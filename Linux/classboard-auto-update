@@ -1,0 +1,111 @@
+#!/usr/bin/python3 -I
+import fcntl
+import hashlib
+import http.client
+import os
+from pathlib import Path
+import platform
+import shutil
+import socket
+import ssl
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+ROOT = Path('/opt/classboard-relay')
+PACKAGE = ROOT / 'state/db/server.release'
+STAMP = ROOT / '.auto-release'
+ASSETS = ('admin.html', 'phone.html', 'teacher.html', 'call.html', 'pcm.js',
+          'android.webmanifest', 'android-worker.js', 'android-192.png', 'android-512.png')
+LIMIT = 128 * 1024 * 1024
+
+def probe(config):
+    bind, port, public = config
+    ctx = ssl.create_default_context()
+    for attempt in range(15):
+        try:
+            with socket.create_connection(('127.0.0.1' if bind == '0.0.0.0' else bind, int(port)), 2) as sock:
+                with ctx.wrap_socket(sock, server_hostname=public) as tls:
+                    tls.settimeout(3)
+                    tls.sendall(('GET /health HTTP/1.1\r\nHost: '+public+'\r\nConnection: close\r\n\r\n').encode())
+                    response = http.client.HTTPResponse(tls)
+                    response.begin()
+                    if response.status == 200 and response.read(32) == b'ClassBoard':
+                        return
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(1)
+    raise RuntimeError('服务健康检查失败')
+
+def record(digest):
+    temp = STAMP.with_suffix('.new')
+    temp.write_bytes(digest)
+    os.replace(str(temp), str(STAMP))
+
+def check(initial=False):
+    try:
+        fd = os.open(str(PACKAGE), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return
+    with os.fdopen(fd, 'rb') as src:
+        size = os.fstat(fd)
+        if not stat.S_ISREG(size.st_mode) or not 64 < size.st_size <= LIMIT+64:
+            raise ValueError('更新文件格式不正确')
+        digest = src.read(64)
+        if initial:
+            if not STAMP.exists():
+                record(digest)
+            return
+        if STAMP.exists() and digest == STAMP.read_bytes():
+            return
+        data = src.read(LIMIT+1)
+    if digest != hashlib.sha256(data).hexdigest().encode():
+        raise ValueError('上传文件损坏，请重新上传')
+    import io
+    with tempfile.TemporaryDirectory(dir=str(ROOT)) as directory, zipfile.ZipFile(io.BytesIO(data)) as archive:
+        stage = Path(directory)
+        names = {'classboard': 'Linux/bin/classboard-'+platform.machine()}
+        names.update({name: 'Linux/'+name for name in ASSETS})
+        entries = archive.namelist()
+        changed = []
+        for name, member in names.items():
+            if entries.count(member) != 1 or archive.getinfo(member).file_size > 64*1024*1024:
+                raise ValueError('缺少或不支持的发布文件：'+member)
+            body = archive.read(member)
+            if name == 'classboard' and body[:4] != b'\x7fELF':
+                raise ValueError('服务程序格式不正确')
+            dest = ROOT/name
+            if dest.read_bytes() == body:
+                continue
+            changed.append(name)
+            new = stage/name
+            new.write_bytes(body)
+            new.chmod(0o755 if name=='classboard' else 0o644)
+            shutil.copy2(str(dest), str(stage/(name+'.old')))
+        if changed:
+            config = subprocess.check_output(['runuser','-u','classboard-relay','--','./classboard','show-network'], cwd=str(ROOT),timeout=10).decode().split()
+            installed = []
+            try:
+                for name in changed:
+                    os.replace(str(stage/name), str(ROOT/name))
+                    installed.append(name)
+                subprocess.run(['systemctl','restart','classboard-relay.service'],check=True)
+                probe(config)
+            except Exception:
+                for name in reversed(installed):
+                    os.replace(str(stage/(name+'.old')), str(ROOT/name))
+                subprocess.run(['systemctl','restart','classboard-relay.service'],check=True)
+                raise
+        record(digest)
+        print('已检查并应用服务端更新。')
+
+if __name__ == '__main__':
+    with open('/run/classboard-update.lock','a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(0)
+        check(sys.argv[1:] == ['--baseline'])

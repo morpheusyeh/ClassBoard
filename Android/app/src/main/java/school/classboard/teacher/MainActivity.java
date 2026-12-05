@@ -1,0 +1,483 @@
+package school.classboard.teacher;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.provider.MediaStore;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.text.DateFormat;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public class MainActivity extends Activity {
+    static final int INK=0xff163732, GREEN=0xff17665b, BG=0xffeff5f2, MUTED=0xff496660;
+    final ExecutorService executor=Executors.newSingleThreadExecutor();
+    final Handler handler=new Handler();final AtomicBoolean recording=new AtomicBoolean();
+    final ArrayList<String> ids=new ArrayList<>(),names=new ArrayList<>();
+    SharedPreferences pref;BoardApi api;LinearLayout page; TextView notice;ScrollView scroll;
+    String room="",tab="文字",draft="";boolean busy,active;int count;
+    byte[] photo,clip; MediaPlayer player;EditText editor;
+    LinearLayout root, heading;
+    TextView feedback;
+    Spinner holdControl;
+    CheckBox speakControl, askControl;
+    EditText firstControl, secondControl;
+    int holdIndex;
+    boolean readChecked, askChecked;
+    String firstChoice="已收到", secondChoice="需要讲解";
+    String stagedOrigin="",stagedUser="";
+    interface Job<T>{T run()throws Exception;}
+    interface Done<T>{void show(T t);}
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);pref=getSharedPreferences("teacher",MODE_PRIVATE);
+        if(saved!=null){
+            draft=saved.getString("draft","");count=saved.getInt("count");
+            holdIndex=saved.getInt("hold");readChecked=saved.getBoolean("read");
+            askChecked=saved.getBoolean("ask");firstChoice=saved.getString("first",firstChoice);
+            secondChoice=saved.getString("second",secondChoice);
+        }
+        stagedOrigin=pref.getString("origin","");stagedUser=pref.getString("user","");
+        String key=pref.getString("session","");
+        if(key.matches("[a-f0-9]{32}")&&!stagedOrigin.isEmpty()){
+            api=new BoardApi(stagedOrigin,key);openLastRoom();
+        }else login();
+    }
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("draft",message());saveComposer();out.putInt("count",count);out.putInt("hold",holdIndex);
+        out.putBoolean("read",readChecked);out.putBoolean("ask",askChecked);
+        out.putString("first",firstChoice);out.putString("second",secondChoice);}
+    @Override protected void onResume(){super.onResume();active=true;handler.removeCallbacks(poll);handler.post(poll);}
+    @Override protected void onPause(){active=false;handler.removeCallbacks(poll);super.onPause();}
+    @Override protected void onStop(){recording.set(false);stopPlayer();super.onStop();}
+    @Override protected void onDestroy(){recording.set(false);stopPlayer();presenceExecutor.shutdownNow();executor.shutdownNow();super.onDestroy();}
+    final ExecutorService presenceExecutor=Executors.newSingleThreadExecutor();
+    boolean checkingPresence;
+    final Runnable poll=new Runnable(){public void run(){
+        if(!active)return;
+        refreshState();
+        handler.removeCallbacks(this);
+        handler.postDelayed(this,5000);
+    }};
+    TextView statusView;
+    private <T> void work(String progress,Job<T> job,Done<T> done){
+        if(busy){if(progress!=null)toast("请等当前操作完成");return;}
+        busy=true;if(progress!=null)note(progress);
+        executor.execute(()->{try{
+            final T result=job.run();runOnUiThread(()->{busy=false;if(isDestroyed()||isFinishing())return;done.show(result);});
+        }catch(Exception e){runOnUiThread(()->{busy=false;if(isDestroyed()||isFinishing())return;
+            if(progress==null){if(statusView!=null)statusView.setText("连接状态待确认");}
+            else note(error(e));
+        });}});
+    }
+    String error(Exception e){
+        if(e instanceof javax.net.ssl.SSLException)return "证书验证失败，请核对学校服务器地址和手机时间。";
+        if(e instanceof java.net.SocketTimeoutException)return "请求超时，请先核对教室状态再重试。";
+        return e.getMessage()==null?"操作失败，请检查网络和白板。":e.getMessage();
+    }
+    void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+    void note(String s){if(notice!=null){notice.setText(s);notice.setVisibility(s.isEmpty()?View.GONE:View.VISIBLE);}}
+    int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    GradientDrawable rounded(int color,int rad){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(rad));return d;}
+    void shell(String title){
+        editor=null;holdControl=null;statusView=null;feedback=null;
+        getWindow().setStatusBarColor(0xff174942);getWindow().setNavigationBarColor(0xff174942);
+        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
+        heading=new LinearLayout(this);heading.setOrientation(LinearLayout.VERTICAL);
+        heading.setPadding(dp(16),dp(6),dp(16),dp(6));heading.setBackgroundColor(0xff174942);root.addView(heading);
+        if(!title.isEmpty())text(heading,title,22,Color.WHITE).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        notice=text(root,"",14,INK);notice.setPadding(dp(16),dp(4),dp(16),dp(4));notice.setMaxLines(3);
+        notice.setOnClickListener(v->new AlertDialog.Builder(this).setMessage(notice.getText()).setPositiveButton("关闭",null).show());
+        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);note("");
+        scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(14),0,dp(14),dp(20));
+        page.setFocusableInTouchMode(true);scroll.addView(page);setContentView(root);
+    }
+    TextView text(LinearLayout parent,String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(size);t.setPadding(0,dp(5),0,dp(5));parent.addView(t);return t;}
+    LinearLayout card(String title){LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setBackground(rounded(-1,15));box.setPadding(dp(14),dp(10),dp(14),dp(12));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(10);page.addView(box,lp);if(!title.isEmpty())text(box,title,18,INK).setTypeface(Typeface.DEFAULT,Typeface.BOLD);return box;}
+    EditText input(LinearLayout box,String label,String initial,int type){
+        text(box,label,14,MUTED);EditText e=new EditText(this);e.setSingleLine(true);e.setInputType(type);e.setText(initial);e.setTextSize(17);e.setTextColor(INK);box.addView(e);return e;
+    }
+    void button(LinearLayout box,String label,boolean primary,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setTextSize(15);b.setTextColor(primary?-1:GREEN);b.setAllCaps(false);b.setMinHeight(dp(46));b.setBackground(rounded(primary?GREEN:0xffe8f3ee,9));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(6);if(box.getOrientation()==LinearLayout.HORIZONTAL){lp.width=0;lp.weight=1;lp.setMargins(dp(2),dp(6),dp(2),0);b.setMinWidth(0);b.setPadding(dp(4),dp(6),dp(4),dp(6));}
+        b.setMinimumHeight(dp(48));box.addView(b,lp);b.setOnClickListener(v->action.run());
+    }
+    Spinner select(LinearLayout box,String label,String[] list,int index){
+        text(box,label,14,MUTED);Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,list);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);if(index>=0&&index<list.length)s.setSelection(index);s.setMinimumHeight(dp(42));box.addView(s);return s;
+    }
+    boolean movable(){if(recording.get()||busy){toast(recording.get()?"请先结束录音":"请等当前操作完成");return false;}return true;}
+    String message(){return editor!=null?editor.getText().toString():draft;}
+    String validText()throws IOException{
+        String s=message().trim();if(s.isEmpty()||s.length()>600||s.split("\\r\\n|[\\r\\n]",-1).length>16)throw new IOException("请填写 1 至 600 个字符，最多 16 行。");return s;
+    }
+    void login(){
+        room="";shell("教师登录");LinearLayout box=card("学校服务器");
+        EditText host=input(box,"HTTPS 地址",stagedOrigin,17);host.setHint("https://服务器IP:端口");
+        EditText user=input(box,"教师账号",stagedUser,1),pw=input(box,"密码","",129);
+        button(box,"登录",true,()->{
+            String u=user.getText().toString().trim(),s=host.getText().toString(),p=pw.getText().toString();
+            if(u.isEmpty()||p.isEmpty()){note("请输入账号和密码");return;}
+            work("正在登录…",()->{String base=BoardApi.origin(s);String t=new BoardApi(base,"").post("/account/login",BoardApi.bytes("user="+BoardApi.form(u)+"&password="+BoardApi.form(p)),null);
+                if(!t.matches("[a-f0-9]{32}"))throw new IOException("服务器登录响应无效");return new BoardApi(base,t);
+            },agent->{api=agent;stagedOrigin=api.base;stagedUser=u;pref.edit().putString("origin",api.base).putString("user",u).putString("session",api.token).apply();pw.setText("");openLastRoom();});
+        });
+    }
+    String roomPref(){return "last|"+stagedOrigin+"|"+stagedUser;}
+    void openLastRoom(){
+        String id=pref.getString(roomPref(),"");
+        String label=pref.getString(roomPref()+"|label","");
+        ids.clear();names.clear();
+        if(!id.isEmpty()&&!label.isEmpty()){ids.add(id);names.add(label);room=id;tab="文字";roomScreen();}
+        else {shell("课堂白板"); button(page,"重新读取班级",false,()->loadRooms(true));button(page,"返回登录",false,()->{if(movable())login();});}
+        loadRooms(true);
+    }
+    void enterRoom(String id){
+        room=id;tab="文字";pref.edit().putString(roomPref(),id).putString(roomPref()+"|label",names.get(ids.indexOf(id))).apply();
+        roomScreen();
+    }
+    void roomsScreen(){
+        room="";shell("我的教室");LinearLayout list=card("授权班级");
+        for(int i=0;i<ids.size();i++){final String id=ids.get(i);button(list,names.get(i),false,()->{if(!movable())return;enterRoom(id);});}
+        button(page,"刷新教室",false,this::loadRooms);
+        button(page,"退出账号",false,()->{if(!movable())return;pref.edit().remove("session").apply();ids.clear();names.clear();api=null;draft="";photo=null;clip=null;gallery.clear();visiblePhotos.clear();login();});
+    }
+    void loadRooms(){loadRooms(false);}
+    void loadRooms(boolean resume){work("正在读取教室…",()->api.post("/account/rooms",new byte[0],null),raw->{
+        ids.clear();names.clear();for(String row:raw.split("\n")){String[] parts=row.split("\t",2);if(parts[0].matches("[a-z0-9][a-z0-9-]{0,30}")){ids.add(parts[0]);names.add(parts.length==2&&!parts[1].trim().isEmpty()?parts[1]:"未命名班级");}}
+        if(resume&&!ids.isEmpty()){String last=pref.getString(roomPref(),"");enterRoom(ids.contains(last)?last:ids.get(0));return;}
+        roomsScreen();note(ids.isEmpty()?"该账号尚未分配教室":"请选择要控制的班级");});}
+    String stateLabel(String s){
+        String v=s.split("\\|")[0];
+        switch(v){case "idle":return "白板在线 · 待机";case "offline":return "白板离线";case "read":return "白板在线 · 正在展示朗读文字";case "text":return "白板在线 · 正在展示文字";case "photo":return "白板在线 · 正在展示图片";case "audio":return "白板在线 · 正在播放音频";default:return "状态待确认";}
+    }
+    void refreshState(){
+        if(!active||checkingPresence||statusView==null||room.isEmpty())return;
+        final String id=room; final TextView dest=statusView; final BoardApi client=api;
+        checkingPresence=true;
+        presenceExecutor.execute(()->{
+            String label, response="";
+            try {label=stateLabel(client.status(id));if(!label.contains("离线"))try{String f=client.plan(id,"feedback");if(f.startsWith("B1|"))response=f.substring(3);}catch(Exception ignored){}}catch(Exception ex){label="状态未知 · 请检查连接或班级授权";}
+            final String value=label, reply=response;
+            runOnUiThread(()->{
+                checkingPresence=false;
+                if(!active||isDestroyed()||isFinishing())return;
+                if(dest==statusView&&id.equals(room)&&client==api){
+                    dest.setText(value);
+                    if(feedback!=null)feedback.setText(reply.isEmpty()?"暂时无法读取学生回应":reply);
+                }
+                else refreshState();
+            });
+        });
+    }
+    void saveComposer(){
+        if(editor==null||holdControl==null)return;
+        draft=message();holdIndex=holdControl.getSelectedItemPosition();
+        readChecked=speakControl.isChecked();askChecked=askControl.isChecked();
+        firstChoice=firstControl.getText().toString();secondChoice=secondControl.getText().toString();
+    }
+    LinearLayout row(LinearLayout parent){
+        LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);
+        parent.addView(r,new LinearLayout.LayoutParams(-1,-2));return r;
+    }
+    void switchClass(){
+        if(!movable())return;
+        saveComposer();
+        new AlertDialog.Builder(this).setTitle("切换班级")
+            .setSingleChoiceItems(names.toArray(new String[0]),ids.indexOf(room),(dialog,i)->{
+                dialog.dismiss();if(!room.equals(ids.get(i)))enterRoom(ids.get(i));
+            }).setNeutralButton("管理班级",(d,w)->roomsScreen()).setNegativeButton("取消",null).show();
+    }
+    void roomScreen(){
+        saveComposer();shell("");
+        LinearLayout header=row(heading);
+        TextView name=text(header,names.get(ids.indexOf(room)),22,Color.WHITE);
+        name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);name.setMaxLines(1);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));name.setOnClickListener(v->switchClass());
+        Button change=new Button(this);change.setText("切换班级");change.setTextColor(Color.WHITE);
+        change.setBackground(rounded(0xff28645b,10));header.addView(change);change.setOnClickListener(v->switchClass());
+        statusView=text(heading,"正在查询白板状态…",14,0xffd7f1e8);refreshState();
+        if(!tab.equals("设置"))desktopPanel();
+        if(tab.equals("文字"))textPanel();else if(tab.equals("图片"))photoPanel();else if(tab.equals("语音"))audioPanel();else settings();
+        LinearLayout nav=row(root);nav.setBackgroundColor(Color.WHITE);nav.setPadding(dp(4),dp(3),dp(4),dp(6));
+        for(String item:new String[]{"文字","图片","语音","设置"}){
+            boolean selected=tab.equals(item);
+            button(nav,item,selected,()->{if(!selected&&movable()){tab=item;roomScreen();}});
+            nav.getChildAt(nav.getChildCount()-1).setSelected(selected);
+        }
+    }
+    void desktopPanel(){
+        LinearLayout box=card("白板实时画面");ImageView img=new ImageView(this);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        box.addView(img,-1,dp(190));img.setVisibility(View.GONE);
+        final BoardApi client=api;final String id=room;
+        final Runnable refresh=new Runnable(){public void run(){
+            if(!active||!img.isShown()||api!=client||!room.equals(id))return;
+            executor.execute(()->{try{Bitmap b=client.desktop(id);runOnUiThread(()->{
+                if(active&&img.isShown()&&api==client&&room.equals(id)){img.setImageBitmap(b);handler.postDelayed(this,700);}
+            });}catch(Exception e){runOnUiThread(()->{if(img.isShown()){img.setVisibility(View.GONE);note(e.getMessage());}});}});
+        }};
+        button(box,"显示 / 收起",false,()->{boolean show=img.getVisibility()!=View.VISIBLE;
+            img.setVisibility(show?View.VISIBLE:View.GONE);handler.removeCallbacks(refresh);if(show)refresh.run();});
+        button(box,"横屏看白板",false,()->openCall(true));
+        if(tab.equals("图片")){
+            img.setContentDescription("在预览上拖动以移动白板图片");
+            new PhotoDrag(img,client,id,executor,this::note);
+        }
+    }
+    void openCall(boolean previewOnly){
+        if(!movable())return;
+        stopPlayer();
+        startActivity(new Intent(this,CallActivity.class).putExtra("room",room)
+            .putExtra("label",names.get(ids.indexOf(room))).putExtra("previewOnly",previewOnly));
+    }
+    void send(String action,byte[] data){final String id=room;
+        work("正在发送…",()->api.send(id,action,data),s->{statusView.setText(stateLabel(s));note("白板已确认接收");});}
+    void textPanel(){
+        LinearLayout box=card("文字通知");editor=new EditText(this);editor.setHint("请输入通知内容");editor.setGravity(51);editor.setMinLines(3);editor.setText(draft);editor.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(600)});box.addView(editor);
+        String[] counts=new String[11];counts[0]="使用教室默认";for(int i=1;i<=10;i++)counts[i]=i+" 遍";
+        editor.setSingleLine(false);editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        Spinner hold=select(box,"展示时长",new String[]{"手动结束","10 秒","30 秒","1 分钟","3 分钟"},holdIndex);
+        CheckBox speak=new CheckBox(this),ask=new CheckBox(this);speak.setText("同时朗读");ask.setText("请学生在白板上回应");speak.setChecked(readChecked);ask.setChecked(askChecked);LinearLayout toggles=row(box);toggles.addView(speak);toggles.addView(ask);
+        LinearLayout choices=new LinearLayout(this);choices.setOrientation(1);box.addView(choices);
+        EditText first=input(choices,"选项一",firstChoice,1),second=input(choices,"选项二",secondChoice,1);
+        firstControl=first;secondControl=second;holdControl=hold;speakControl=speak;askControl=ask;
+        for(EditText option:new EditText[]{first,second})option.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(16)});
+        choices.setVisibility(ask.isChecked()?View.VISIBLE:View.GONE);
+        LinearLayout repeatBox=new LinearLayout(this);repeatBox.setOrientation(1);box.addView(repeatBox);
+        final Spinner repeats=select(repeatBox,"本条朗读次数",counts,count);repeats.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long l){count=i;}});
+        Runnable repeatVisibility=()->repeatBox.setVisibility(speak.isChecked()&&!ask.isChecked()&&hold.getSelectedItemPosition()==0?View.VISIBLE:View.GONE);
+        hold.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onNothingSelected(AdapterView<?> parent){}
+            public void onItemSelected(AdapterView<?> parent,View view,int index,long id){repeatVisibility.run();}
+        });
+        speak.setOnCheckedChangeListener((v,on)->repeatVisibility.run());
+        ask.setOnCheckedChangeListener((v,on)->{choices.setVisibility(on?View.VISIBLE:View.GONE);repeatVisibility.run();});
+        repeatVisibility.run();
+        button(box,"发送到当前班级",true,()->{try{String a=first.getText().toString().trim(),b=second.getText().toString().trim();
+            if(ask.isChecked()&&(a.isEmpty()||b.isEmpty()||a.equals(b)||a.length()>16||b.length()>16||(a+b).matches("(?s).*\\p{Cc}.*")))throw new IOException("请填写两个不同的单行选项，每项最多 16 字");
+            if(speak.isChecked()&&!ask.isChecked()&&hold.getSelectedItemPosition()==0&&repeats.getSelectedItemPosition()>0){
+                send("readn",BoardApi.bytes((repeats.getSelectedItemPosition()-1)+validText()));return;
+            }
+            send("scene",BoardApi.bytes("Q"+hold.getSelectedItemPosition()+(ask.isChecked()?"2":"0")+(speak.isChecked()?"1":"0")+(ask.isChecked()?a+"\n"+b+"\n":"")+validText()));}catch(Exception e){note(error(e));}});
+        LinearLayout classroom=card("课堂状态");
+        feedback=text(classroom,"正在读取学生回应…",15,INK);
+        LinearLayout controls=row(classroom);
+        button(controls,"查看白板",false,()->openCall(true));button(controls,"结束展示",false,()->send("hide",new byte[0]));
+        LinearLayout extra=card("文字工具");
+        shelf(extra,false);
+
+        button(extra,"文字样式与朗读设置",false,()->work("正在读取…",()->api.plan(room,"list4"),this::prefsDialog));
+        button(extra,"朗读音色",false,()->work("正在读取…",()->api.plan(room,"voices"),this::voices));
+        button(extra,"插播朗读，结束后恢复",false,this::interrupt);button(extra,"多班级播报",false,this::groupRead);
+        button(extra,"添加定时朗读",false,this::schedule);
+    }
+    void interrupt(){try{send("scene",BoardApi.bytes("I"+validText()));
+    }catch(IOException e){note(e.getMessage());}}
+    void groupRead(){
+        final String s;try{s=validText();}catch(Exception e){note(error(e));return;}
+        boolean[] marked=new boolean[ids.size()];marked[ids.indexOf(room)]=true;
+        new AlertDialog.Builder(this).setTitle("选择播报班级").setMultiChoiceItems(names.toArray(new String[0]),marked,(d,i,v)->marked[i]=v).setNegativeButton("取消",null).setPositiveButton("发送",(d,w)->{
+            final int c=count;ArrayList<Integer> targets=new ArrayList<>();for(int i=0;i<marked.length;i++)if(marked[i])targets.add(i);
+            if(targets.isEmpty()){note("请至少选择一个班级");return;}
+            work("正在逐班发送…",()->{StringBuilder result=new StringBuilder();for(int i:targets){result.append(names.get(i)).append(" · ");try{api.send(ids.get(i),c==0?"read":"readn",BoardApi.bytes(c==0?s:(c-1)+s));result.append("已确认");}catch(Exception e){result.append(error(e));}result.append("\n");}return result.toString().trim();},this::note);
+        }).show();
+    }
+    void schedule(){
+        final String s;try{s=validText();}catch(Exception e){note(error(e));return;}
+        Calendar time=Calendar.getInstance();time.add(Calendar.MINUTE,2);
+        new DatePickerDialog(this,(d,y,m,day)->{time.set(y,m,day);new TimePickerDialog(this,(t,h,min)->{
+            time.set(Calendar.HOUR_OF_DAY,h);time.set(Calendar.MINUTE,min);time.set(Calendar.SECOND,0);
+            long due=time.getTimeInMillis()/1000;
+            work("正在保存定时朗读…",()->{String[] h1=planHead(api.plan(room,"list4"));if(due<=Long.parseLong(h1[4]))throw new IOException("请选择晚于白板当前时间的时刻");
+                String id=UUID.randomUUID().toString().replace("-","").substring(0,16);
+                return api.room(room,"addtask",BoardApi.bytes(h1[1]+"|"+id+"|"+due+"|10|read\n"+s),null);
+            },ok->note("白板已保存定时朗读 · "+DateFormat.getDateTimeInstance().format(time.getTime())));
+        },time.get(Calendar.HOUR_OF_DAY),time.get(Calendar.MINUTE),true).show();},time.get(Calendar.YEAR),time.get(Calendar.MONTH),time.get(Calendar.DAY_OF_MONTH)).show();
+    }
+    final ArrayList<byte[]> gallery=new ArrayList<>();
+    final BitSet visiblePhotos=new BitSet();
+    void galleryControls(LinearLayout box){
+        button(box,"把当前图片加入展示组",false,()->{
+            if(!movable())return;
+            if(photo==null||gallery.size()==9){note("请先选图，每组最多 9 张");return;}
+            visiblePhotos.set(gallery.size());gallery.add(photo);roomScreen();
+        });
+        for(int i=0;i<gallery.size();i++){
+            final int index=i;
+            CheckBox check=new CheckBox(this);check.setText("图片 "+(i+1));check.setChecked(visiblePhotos.get(i));box.addView(check);
+            BitmapFactory.Options opt=new BitmapFactory.Options();opt.inSampleSize=8;
+            Bitmap thumb=BitmapFactory.decodeByteArray(gallery.get(i),0,gallery.get(i).length,opt);
+            if(thumb!=null){android.graphics.drawable.BitmapDrawable d=new android.graphics.drawable.BitmapDrawable(getResources(),thumb);
+                d.setBounds(0,0,dp(52),dp(40));check.setCompoundDrawables(null,null,d,null);}
+            check.setOnCheckedChangeListener((v,on)->visiblePhotos.set(index,on));
+        }
+        if(gallery.isEmpty())return;
+        button(box,"逐张发送，白板可点编号选图",false,()->{
+            ArrayList<byte[]> items=new ArrayList<>();for(int i=0;i<gallery.size();i++)if(visiblePhotos.get(i))items.add(gallery.get(i));
+            if(items.isEmpty()){note("请先勾选图片");return;}final String id=room;final BoardApi client=api;
+            work("正在逐张发送…",()->{for(byte[] img:items)client.send(id,"photo",img);return "图片已发送";},this::note);
+        });
+        button(box,"拼图展示",true,()->{
+            if(!movable())return;
+            ArrayList<byte[]> items=new ArrayList<>();
+            for(int i=0;i<gallery.size();i++)if(visiblePhotos.get(i))items.add(gallery.get(i));
+            if(items.isEmpty()){send("hide",new byte[0]);return;}
+            work("正在准备图片…",()->{
+                int cols=(int)Math.ceil(Math.sqrt(items.size())),rows=(items.size()+cols-1)/cols;
+                float w=1920f/cols,h=1080f/rows;
+                Bitmap result=Bitmap.createBitmap(1920,1080,Bitmap.Config.ARGB_8888);
+                try{
+                    Canvas canvas=new Canvas(result);canvas.drawColor(Color.BLACK);
+                    Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
+                    for(int i=0;i<items.size();i++){
+                        byte[] bytes=items.get(i);Bitmap img=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
+                        if(img==null)throw new IOException("图片解码失败");
+                        try{
+                            float f=Math.min((w-8)/img.getWidth(),(h-8)/img.getHeight());
+                            float dw=img.getWidth()*f,dh=img.getHeight()*f,x=(i%cols)*w+(w-dw)/2,y=(i/cols)*h+(h-dh)/2;
+                            canvas.drawBitmap(img,null,new RectF(x,y,x+dw,y+dh),paint);
+                        }finally{img.recycle();}
+                    }
+                    return BoardMedia.jpeg(result);
+                }finally{result.recycle();}
+            },bytes->send("photo",bytes));
+        });
+        button(box,"清空本机图片组",false,()->{gallery.clear();visiblePhotos.clear();roomScreen();});
+    }
+    void shelf(LinearLayout box,boolean voice){
+        String kind=voice?"语音":"文字";
+        File dir=new File(getFilesDir(),"shelf-"+UUID.nameUUIDFromBytes(BoardApi.bytes(stagedOrigin+"|"+stagedUser))+"/"+kind);
+        button(box,"保存常用"+kind,false,()->{
+            if(!movable())return;
+            final byte[] bytes;
+            try{bytes=voice?clip:BoardApi.bytes(validText());if(bytes==null)throw new IOException("请先准备语音");}
+            catch(Exception ex){note(error(ex));return;}
+            EditText name=new EditText(this);name.setSingleLine();
+            new AlertDialog.Builder(this).setTitle("素材名称").setView(name).setNegativeButton("取消",null).setPositiveButton("保存",(dlg,id)->{
+                String n=name.getText().toString().trim();
+                if(n.isEmpty()||n.length()>40||n.contains("/")||n.startsWith(".")){note("名称无效，最长 40 字");return;}
+                work("正在保存…",()->{
+                    if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("无法创建素材库");
+                    File dest=new File(dir,n);if(dest.exists())throw new IOException("名称已存在");
+                    File tmp=File.createTempFile(".saving",null,dir);
+                    try{try(FileOutputStream out=new FileOutputStream(tmp)){out.write(bytes);}if(!tmp.renameTo(dest))throw new IOException("保存失败");}finally{tmp.delete();}
+                    return n;
+                },saved->note("已保存："+saved));
+            }).show();
+        });
+        button(box,"载入常用"+kind,false,()->{
+            if(!movable())return;String[] list=dir.list((d,n)->!n.startsWith("."));
+            if(list==null||list.length==0){note("尚未保存"+kind);return;}Arrays.sort(list);
+            new AlertDialog.Builder(this).setTitle("选择"+kind).setItems(list,(dialog,i)->work("正在载入…",()->{
+                File file=new File(dir,list[i]);if(file.length()>6000000)throw new IOException("素材过大");
+                byte[] bytes=new byte[(int)file.length()];try(DataInputStream in=new DataInputStream(new FileInputStream(file))){in.readFully(bytes);}return bytes;
+            },bytes->{if(voice){stopPlayer();clip=bytes;}else editor.setText(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));note("已载入："+list[i]);})).show();
+        });
+    }
+    Intent cameraShot()throws ActivityNotFoundException{
+        File f=new File(getCacheDir(),"classboard-capture.jpg");if(f.exists()&&!f.delete())throw new ActivityNotFoundException("无法准备拍照");
+        Uri uri=Uri.parse("content://"+getPackageName()+".capture/photo");
+        Intent intent=new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT,uri);
+        intent.setClipData(ClipData.newRawUri("photo",uri));intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);return intent;
+    }
+    void photoPanel(){
+        LinearLayout box=card("发送图片");
+        if(photo!=null){ImageView image=new ImageView(this);BitmapFactory.Options opt=new BitmapFactory.Options();opt.inSampleSize=2;image.setImageBitmap(BitmapFactory.decodeByteArray(photo,0,photo.length,opt));image.setScaleType(ImageView.ScaleType.FIT_CENTER);box.addView(image,-1,dp(180));}
+        LinearLayout sources=row(box);button(sources,"相册或文件",false,()->pick("image/*",1));button(sources,"拍照",false,()->{if(!movable())return;try{startActivityForResult(cameraShot(),2);}catch(ActivityNotFoundException e){note("此设备没有可用相机");}});
+        button(box,"发送到白板",true,()->{if(photo==null)note("请先选择图片");else send("photo",photo);});
+        galleryControls(card("多图展示"));
+        LinearLayout screen=card("画面控制");LinearLayout zoom=row(screen);button(zoom,"放大",false,()->send("scene",BoardApi.bytes("+")));button(zoom,"缩小",false,()->send("scene",BoardApi.bytes("-")));
+        button(zoom,"适应",false,()->send("scene",BoardApi.bytes("=")));button(screen,"结束展示",false,()->send("hide",new byte[0]));
+    }
+    void pick(String type,int code){if(!movable())return;Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type);
+        try{startActivityForResult(intent,code);}catch(ActivityNotFoundException e){note("没有可用的文件选择器");}}
+    void audioPanel(){
+        LinearLayout box=card("课堂语音");if(clip!=null)text(box,String.format(Locale.CHINA,"已准备 %.1f 秒语音",(clip.length-44)/48000.0),15,MUTED);
+        LinearLayout rec=row(box);
+        button(rec,"开始录音",false,this::beginRecord);button(rec,"结束录音",false,()->{if(recording.get()){recording.set(false);note("正在生成录音…");}});
+        button(box,"选择本地音频",false,()->pick("audio/*",3));button(box,"手机试听 / 停止",false,this::preview);
+        button(box,"保存为 WAV 文件",false,()->{if(!movable()||clip==null){note("请先录音或选择音频");return;}
+            try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("audio/wav").putExtra(Intent.EXTRA_TITLE,"课堂语音-"+System.currentTimeMillis()+".wav"),4);}catch(ActivityNotFoundException e){note("没有可用的文件保存器");}});
+        button(box,"发送语音",true,()->{if(clip==null)note("请先录音或选择音频");else send("audio",clip);});
+        button(box,"保留图片并播放语音",false,()->{if(clip==null)note("请先录音或选择音频");else send("scene",BoardApi.join("V0",clip));});
+        button(box,"只停止语音",false,()->send("scene",BoardApi.bytes("S")));
+        shelf(card("常用语音"),true);
+    }
+    void beginRecord(){
+        if(!movable())return;
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},12);return;}
+        stopPlayer();recording.set(true);work("正在录音，点“结束录音”后可试听或发送。",()->{try{return BoardMedia.record(recording);}finally{recording.set(false);}},data->{clip=data;roomScreen();note("录音已准备，可先试听");});
+    }
+    @Override public void onRequestPermissionsResult(int req,String[] permissions,int[] result){super.onRequestPermissionsResult(req,permissions,result);if(req==12){if(result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED)beginRecord();else note("录音需要麦克风权限");}}
+    void stopPlayer(){if(player!=null){player.release();player=null;}}
+    void preview(){if(!movable())return;if(player!=null){stopPlayer();note("试听已停止");return;}if(clip==null){note("请先录音或选择音频");return;}
+        try{File f=new File(getCacheDir(),"preview.wav");try(FileOutputStream out=new FileOutputStream(f)){out.write(clip);}
+            player=new MediaPlayer();player.setDataSource(f.getAbsolutePath());player.setOnCompletionListener(p->{stopPlayer();note("试听结束");});player.setOnErrorListener((p,w,x)->{stopPlayer();note("试听失败");return true;});player.prepare();player.start();note("正在手机上试听");
+        }catch(Exception e){stopPlayer();note(error(e));}}
+    @Override protected void onActivityResult(int req,int result,Intent data){
+        super.onActivityResult(req,result,data);if(req==2){
+            Uri uri=Uri.parse("content://"+getPackageName()+".capture/photo");revokeUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            File f=new File(getCacheDir(),"classboard-capture.jpg");
+            if(result==RESULT_OK&&!room.isEmpty())work("正在读取拍照原图…",()->{try{return BoardMedia.jpeg(this,uri);}finally{f.delete();}},v->{photo=v;roomScreen();});
+            else f.delete();return;
+        }if(result!=RESULT_OK||data==null||room.isEmpty())return;
+        Uri uri=data.getData();
+        if(req==1&&uri!=null)work("正在读取图片…",()->BoardMedia.jpeg(this,uri),v->{photo=v;roomScreen();note("图片已准备，可预览后发送");});
+        if(req==3&&uri!=null)work("正在转换音频…",()->BoardMedia.decode(this,uri),v->{clip=v;roomScreen();note("音频已准备");});
+        if(req==4&&uri!=null&&clip!=null)work("正在保存…",()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("无法写入文件");out.write(clip);}return "已保存 WAV 文件";},this::note);
+    }
+    static String[] planHead(String s)throws IOException{String[] h=s.split("\n",2)[0].split("\\|",-1);if(h.length!=11||!h[0].equals("B1"))throw new IOException("请更新白板接收端以使用此设置");return h;}
+    void settings(){
+        LinearLayout box=card("教室播放设置");button(box,"字号、字体、颜色、音量和语速",false,()->work("正在读取…",()->api.plan(room,"list4"),this::prefsDialog));
+        button(box,"选择白板音色",false,()->work("正在读取可用音色…",()->api.plan(room,"voices"),this::voices));
+        button(box,"最近播放记录",false,()->work("正在读取…",()->api.plan(room,"receipts"),this::receipts));
+        button(box,"定时任务列表",false,()->work("正在读取…",()->api.plan(room,"list4"),this::tasks));
+        LinearLayout classroom=card("课堂控制");
+        button(classroom,"查看白板展示",false,()->openCall(true));
+        button(classroom,"教室实时通话",false,()->openCall(false));
+        button(classroom,"结束展示并停止播放",false,()->send("hide",new byte[0]));
+    }
+    void voices(String raw){
+        String[] rows=raw.trim().split("\n"),head=rows[0].split("\\|");
+        if(head.length!=3||!head[1].equals("voices")||rows.length<2){note("此白板未提供音色列表");return;}
+        String[] keys=new String[rows.length-1],labels=new String[keys.length];int current=-1;
+        for(int i=0;i<keys.length;i++){String[] f=rows[i+1].split("\\|",2);if(f.length!=2){note("音色列表无效");return;}keys[i]=f[0];labels[i]=f[1];if(keys[i].equals(head[2]))current=i;}
+        note("");new AlertDialog.Builder(this).setTitle("本教室中文音色").setSingleChoiceItems(labels,current,(d,i)->{d.dismiss();work("正在保存音色…",()->api.plan(room,"voice|"+keys[i]),s->note("已保存音色 · "+labels[i]));}).setNegativeButton("取消",null).show();
+    }
+    void prefsDialog(String raw){try{
+        String[] h=planHead(raw);LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(dp(20),0,dp(20),0);ScrollView wrap=new ScrollView(this);wrap.addView(box);
+        EditText size=input(box,"字号（0 自动，或 24–192）",h[2],2);EditText vol=input(box,"音量（0–100）",h[3],2);
+        Spinner face=select(box,"字体",new String[]{"微软雅黑","宋体","楷体","黑体","Arial"},Integer.parseInt(h[7]));
+        EditText color=input(box,"文字颜色（六位十六进制）",String.format(Locale.US,"%06X",Integer.parseInt(h[8])),1);
+        EditText repeat=input(box,"默认朗读次数（1–10）",h[9],2);
+        Spinner speed=select(box,"语速",new String[]{"很慢","较慢","标准","较快","很快"},Integer.parseInt(h[10]));
+        note("");new AlertDialog.Builder(this).setTitle("播放设置").setView(wrap).setNegativeButton("取消",null).setPositiveButton("保存",(d,w)->{try{
+            int font=Integer.parseInt(size.getText().toString()),v=Integer.parseInt(vol.getText().toString()),r=Integer.parseInt(repeat.getText().toString());
+            String rgb=color.getText().toString().trim();if((font!=0&&(font<24||font>192))||v<0||v>100||r<1||r>10||!rgb.matches("[0-9a-fA-F]{6}"))throw new IllegalArgumentException();
+            String cmd="prefs4|"+h[1]+"|"+font+"|"+v+"|"+face.getSelectedItemPosition()+"|"+Integer.parseInt(rgb,16)+"|"+r+"|"+speed.getSelectedItemPosition();
+            work("正在保存…",()->api.plan(room,cmd),s->note("白板已保存播放设置"));
+        }catch(IllegalArgumentException e){note("请核对字号、颜色、音量和次数的范围");}}).show();
+    }catch(Exception e){note(error(e));}}
+    void receipts(String raw){
+        if(!raw.startsWith("H1|")){note("白板返回的记录无效");return;}
+        String[] statuses={"","播放中","已完整播放","已中断","结束情况未知","播放失败"};StringBuilder out=new StringBuilder();String[] rows=raw.trim().split("\n");
+        for(int i=1;i<rows.length;i++){String[] f=rows[i].split("\\|",7);if(f.length!=7)continue;
+            try{int st=Integer.parseInt(f[3]);if(st<1||st>=statuses.length)continue;out.append(DateFormat.getDateTimeInstance().format(new Date(1000L*Long.parseLong(f[1])))).append(" · ").append(statuses[st]).append("\n").append(f[6]).append("\n\n");}catch(NumberFormatException ignored){}}
+        note("");new AlertDialog.Builder(this).setTitle("最近播放记录").setMessage(out.length()==0?"暂无记录":out).setPositiveButton("完成",null).show();
+    }
+    void tasks(String raw){try{
+        String[] h=planHead(raw),rows=raw.trim().split("\n");note("");if(rows.length<2){note("暂无待执行任务");return;}
+        ArrayList<String> titles=new ArrayList<>(),keys=new ArrayList<>();for(int i=1;i<rows.length;i++){String[] f=rows[i].split("\\|",5);if(f.length!=5)continue;keys.add(f[0]);titles.add(DateFormat.getDateTimeInstance().format(new Date(Long.parseLong(f[1])*1000L))+" · "+f[4]);}
+        new AlertDialog.Builder(this).setTitle("定时任务").setItems(titles.toArray(new String[0]),(d,i)->new AlertDialog.Builder(this).setTitle("取消这项定时任务？").setMessage(titles.get(i)).setNegativeButton("保留",null).setPositiveButton("取消任务",(a,b)->work("正在取消…",()->api.plan(room,"drop|"+h[1]+"|"+keys.get(i)),v->note("任务已取消"))).show()).setNegativeButton("关闭",null).show();
+    }catch(Exception e){note(error(e));}}
+    @Override public void onBackPressed(){if(!movable())return;if(!room.isEmpty()){saveComposer();roomsScreen();return;}super.onBackPressed();}
+}

@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="课堂白板"><meta name="theme-color" content="#f4f5ee"><title>课堂白板遥控</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:light}body{margin:0;background:#f4f5ee;color:#202d25;font:16px/1.55 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:560px;margin:auto;padding:30px 20px calc(105px + env(safe-area-inset-bottom))}
+header,.row,.cardhead,.status,.dockin{display:flex;align-items:center;gap:10px}header{justify-content:space-between;margin:0 0 34px}.brand{display:flex;align-items:center;gap:10px;font-weight:700}
+.mark{width:32px;height:32px;border-radius:9px;background:#184e38;display:grid;place-items:center}.mark:after{content:"";display:block;width:16px;height:11px;border:2px solid white;border-bottom-width:3px;border-radius:2px}
+.status{gap:6px;color:#58685c;font-size:13px}.dot{width:8px;height:8px;border-radius:50%;background:#89928a}.dot.on{background:#27855b}
+h1,h2,p{margin:0}h1{font-size:clamp(30px,7.5vw,40px);letter-spacing:-1px;line-height:1.25}h2{font-size:19px}p{color:#526057}.sub{margin:7px 0 20px}
+.card{background:#fffefa;border:1px solid #d8ded2;border-radius:18px;padding:20px;margin:14px 0;box-shadow:0 2px 8px #24352008}
+.tabs{display:flex;gap:4px;padding:4px;background:#e5eadf;border-radius:13px}.tabs button{flex:1;background:transparent;color:#47574b;padding:10px 4px;min-height:44px;border:0}.tabs button[aria-pressed=true]{background:#fffef9;color:#164e35;box-shadow:0 1px 4px #10261920}
+button,.filebtn{font:inherit;font-weight:650;border-radius:10px;padding:10px 14px;cursor:pointer;min-height:44px}button:disabled{opacity:.55;cursor:wait}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #499776;outline-offset:2px}
+.primary{width:100%;color:white;background:#19573e;border:1px solid #19573e;margin-top:16px}.neutral,.filebtn{border:1px solid #b8c6b9;background:#f8faf4;color:#284637}
+.cardhead{justify-content:space-between;margin-bottom:10px}.meta,.help{font-size:13px;color:#5e6a61}.help{margin:10px 0 0}.inline{display:flex;align-items:center;gap:8px;margin-top:10px}.inline input{width:18px;height:18px;accent-color:#19573e}
+input.pin,textarea{display:block;width:100%;background:#fffefa;border:1px solid #aebcae;border-radius:10px;padding:12px;font:inherit;color:inherit}textarea{resize:vertical;min-height:130px}.pin{letter-spacing:.25em;font-size:22px!important}
+.row{flex-wrap:wrap}.filebtn{position:relative;display:inline-flex;align-items:center;justify-content:center}.filebtn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.filebtn:focus-within{outline:3px solid #499776}
+img{max-width:100%;max-height:200px;border-radius:8px;display:block;margin:12px auto 0}audio{width:100%;height:40px;margin-top:12px}.filename{font-size:14px;overflow-wrap:anywhere;margin-top:8px}
+.notice{min-height:1.6em;color:#305844;margin-top:10px;font-size:14px}.notice.err{color:#973e2d}.dock{position:fixed;bottom:0;left:0;right:0;background:#fafbf5;border-top:1px solid #d6ddcf;padding:10px 20px calc(10px + env(safe-area-inset-bottom))}.dockin{max-width:520px;margin:auto;justify-content:space-between}.dock small{display:block;color:#53645a}.exit{color:#773a2d;background:#fff7f1;border:1px solid #d8b8a8}.pair{margin-top:22px}[hidden]{display:none!important}
+@media(min-width:600px){main{padding-top:45px}}@media(max-height:480px){.dock{position:static}.dockin{padding:0}main{padding-bottom:10px}}
+.planner summary{cursor:pointer;font-weight:700;font-size:18px;color:#19573e}.planner fieldset{border:0;border-top:1px solid #d8ded2;padding:16px 0;margin:12px 0}.planner legend{font-weight:700;padding-right:8px}.planner label,.planner small{display:block;margin:6px 0}.planner select,.planner input:not([type=range]){font:inherit;width:100%;padding:8px;border:1px solid #aebcae;border-radius:8px;background:white;color:inherit}.planner input[type=range]{width:100%;accent-color:#19573e}.planGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}.planner textarea{min-height:70px}.planner ol{padding:0;list-style:none}.planner li{border-top:1px solid #d8ded2;padding:10px 0;overflow-wrap:anywhere}.planner li button{padding:4px 10px}.planner .err{color:#973e2d}#planNote{margin-top:8px}
+body{background:#eff5f4;color:#17353b}header{border-bottom:1px solid #cfdfdb}.card{border-radius:15px;box-shadow:0 3px 12px #18443e08}.tabs{background:#e3eeeb;border-radius:12px;padding:4px;gap:4px}.tabs button[aria-pressed=true]{background:#185d60;color:white}.primary{background:#155e61}details>summary{cursor:pointer;padding:5px 0}#report{white-space:pre-line}#weekdays input,#bell{width:auto}.row button{min-height:44px}#expiryRoom{margin-top:12px}#photobox .filebtn{margin:4px 2px}#panel h1{letter-spacing:.02em}</style></head><body>
+<main><header><div class="brand"><span class="mark" aria-hidden="true"></span>课堂白板</div><div class="status"><i class="dot" id="dot"></i><span id="conn">等待配对</span></div></header>
+<section id="login"><h1>连接白板</h1><p class="sub">输入电脑接收端显示的 8 位配对码。</p>
+<form class="card pair" id="pairForm"><label for="pin"><b>配对码</b></label><input class="pin" id="pin" maxlength="8" minlength="8" inputmode="numeric" pattern="[0-9]{8}" required autocomplete="off"><button class="primary">连接白板</button></form></section>
+<section id="panel" hidden><h1>发送到白板</h1><p class="sub" id="roomName">输入文字，让教室白板读出来。也可以发送图片和录音。</p>
+
+<div class="tabs" aria-label="内容类型"><button data-mode="text" aria-pressed="true">文字</button><button data-mode="photo" aria-pressed="false">图片</button><button data-mode="audio" aria-pressed="false">语音</button></div>
+<div class="card"><section id="textbox"><div class="cardhead"><label for="message"><b>文字内容</b></label><span class="meta" id="count">0 / 600</span></div>
+<label id="messageCountRow">本条朗读次数<select id="messageCount"><option value="0">沿用教室默认</option><option value="1">1 遍</option><option value="2">2 遍</option><option value="3">3 遍</option><option value="4">4 遍</option><option value="5">5 遍</option><option value="6">6 遍</option><option value="7">7 遍</option><option value="8">8 遍</option><option value="9">9 遍</option><option value="10">10 遍</option></select></label><textarea id="message" maxlength="600" placeholder="例如：请翻到课本第 42 页，两人一组朗读对话。"></textarea><button type="button" class="neutral" id="readOver">保留画面，仅朗读文字</button> <button class="neutral" id="interrupt">插播并恢复</button></section>
+<section id="photobox" hidden><div class="cardhead"><h2>选择图片</h2></div><label class="filebtn">从相册选择<input id="picture" type="file" accept="image/*"></label><label class="filebtn">拍照<input id="cameraPic" type="file" accept="image/*" capture="environment"></label><label class="filebtn">从文件选图片<input id="diskPic" type="file" accept=".jpg,.jpeg,.png,.bmp,.gif,.webp,.heic,.heif"></label><img id="preview" alt="待发送的图片预览" hidden><p class="help">图片在白板上按比例完整显示。</p><div class="row"><button id="zoomOut" class="neutral">缩小白板图片</button><button id="zoomFit" class="neutral">适应屏幕</button><button id="zoomIn" class="neutral">放大白板图片</button></div></section>
+<section id="audiobox" hidden><div class="cardhead"><h2>课堂语音</h2></div><div class="row"><label class="filebtn">选择录音文件<input id="audiofile" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.amr,.ogg,.webm,.3gp"></label><button id="record" class="neutral" type="button" hidden>开始录音</button></div>
+<p class="help" id="audiohelp">点“开始录音”，结束后可先在手机试听，再点发送。</p>
+<p class="filename" id="audioName"></p><label id="listenLabel" hidden>在手机试听</label><audio controls aria-label="在手机试听" id="listen" hidden></audio><fieldset class="card"><legend>配图讲解</legend><label class="inline"><input type="checkbox" id="endPicture">讲解结束时退出展示</label><div class="row"><button class="neutral" type="button" id="voiceOver">播放语音并保留当前画面</button><button class="neutral" type="button" id="liveMic">开始实时讲话</button><button class="neutral" type="button" id="voiceStop">停止讲解语音</button><button class="neutral" type="button" id="pictureOff">只退出画面，继续语音</button></div></fieldset></section>
+<label id="expiryRoom">消息有效期<select id="singleTTL"><option value="0">仅现在发送</option><option value="60">1 分钟内</option><option value="600">10 分钟内</option><option value="3600">1 小时内</option><option value="86400">24 小时内</option></select></label><button id="sendBtn" class="primary">让白板朗读</button><button id="textOnly" class="neutral" style="width:100%;margin-top:8px">只显示文字</button></div><details class="card planner" id="planner"><summary>定时任务与播放设置</summary>
+<p class="help" id="planClock"></p>
+<fieldset id="planControls" disabled><legend>播放设置</legend>
+<div class="planGrid"><label>全屏文字大小<select id="planFont"><option value="0">自动适应屏幕</option><option value="32">32 · 小</option><option value="48">48 · 中</option><option value="72">72 · 大</option><option value="96">96 · 特大</option><option value="144">144 · 超大</option><option value="192">192 · 最大</option></select></label>
+<label>文字字体<select id="typeface"><option value="0">微软雅黑</option><option value="1">宋体</option><option value="2">楷体</option><option value="3">黑体</option><option value="4">Arial</option></select></label><label>文字颜色<input type="color" id="ink" value="#f8faf0"></label><label>朗读速度<select id="speechSpeed"><option value="0">很慢</option><option value="1">较慢</option><option value="2" selected>标准</option><option value="3">较快</option><option value="4">很快</option></select></label><label>默认播报次数<select id="repeatCount"><option value="1">1 遍</option><option value="2">2 遍</option><option value="3">3 遍</option><option value="4">4 遍</option><option value="5">5 遍</option><option value="6">6 遍</option><option value="7">7 遍</option><option value="8">8 遍</option><option value="9">9 遍</option><option value="10">10 遍</option></select></label><label>播放音量 <output id="volumeValue"></output><input id="planVolume" type="range" min="0" max="100"></label></div>
+<button type="button" class="neutral" id="savePrefs">应用到这台白板</button></fieldset>
+<fieldset><legend>白板播报音色</legend><label>中文音色<select id="roomVoice" disabled></select></label>
+<button type="button" class="neutral" id="setRoomVoice" disabled>保存音色到本教室</button>
+<p class="help" id="voiceStatus" role="status"></p></fieldset>
+<fieldset id="taskForm" disabled><legend>添加定时任务</legend>
+<label>开始方式<select id="timeGroup"><option value="">指定日期和时间</option></select></label>
+<label>循环方式<select id="repeatWeeks"><option value="">仅此次</option><option value="all">每周</option><option value="odd">单周（起始周为第 1 周）</option><option value="even">双周（起始周为第 1 周）</option></select></label><div id="seriesOptions" hidden><div id="weekdays" class="row"><label><input type="checkbox" value="1" >周一</label><label><input type="checkbox" value="2" >周二</label><label><input type="checkbox" value="3" >周三</label><label><input type="checkbox" value="4" >周四</label><label><input type="checkbox" value="5" >周五</label><label><input type="checkbox" value="6" >周六</label><label><input type="checkbox" value="0" >周日</label></div><label>截止日期<input id="repeatEnd" type="date"></label><label>跳过日期<input id="skipDays" placeholder="例如 2027-01-01 2027-01-02"></label></div><label id="whenRow">开始时间（手机本地时间）<input type="datetime-local" step="1" id="taskWhen"></label>
+<div class="planGrid"><label>任务内容<select id="taskKind"><option value="read">显示并朗读文字</option><option value="text">只显示文字</option><option value="photo">全屏显示图片</option><option value="audio">播放录音</option></select></label>
+<label>最少显示秒数<input id="taskHold" type="number" min="1" max="3600" value="10" inputmode="numeric"></label></div>
+<label id="taskTextRow">文字<textarea id="taskText" maxlength="600" rows="3" placeholder="例如：请开始第一轮听写。"></textarea></label>
+<label id="taskPicRow" hidden>选择图片<input id="taskPic" type="file" accept="image/*"></label>
+<label id="taskAudioRow" hidden>选择录音<input id="taskAudio" type="file" accept="audio/*,.m4a,.wav,.mp3"><small>也可在“语音”页先录好，回到这里加入队列。</small></label>
+<button type="button" class="primary" id="addTask">加入这台白板的队列</button></fieldset>
+<div class="cardhead"><h2>待执行任务</h2><button type="button" id="refreshPlan" class="neutral">刷新</button></div>
+<ol id="taskList"></ol><p class="help" id="taskState"></p><p role="status" aria-live="polite" id="planNote"></p>
+<div class="cardhead"><h2>最近播放记录</h2><button type="button" class="neutral" id="refreshReceipts">刷新记录</button></div><ol id="receiptList"></ol><p class="help" id="receiptNote" role="status"></p>
+</details><details class="card planner"><summary>课堂工具与声音自检</summary>
+<h3>倒计时</h3><div class="row"><select id="minutes"><option value="180">3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select><label><input id="bell" type="checkbox">结束时响铃</label><button id="timerStart">开始</button><button id="timerPause">暂停 / 继续</button><button id="timerAdd">加 1 分钟</button></div>
+<h3>播报自检</h3><div class="row"><button id="diagnose">检查声音设备</button><button id="testVoice">试播一句中文</button></div><p id="report" role="status"></p>
+<div id="quietBox"><h3>每日免打扰</h3><div class="row"><input type="time" id="quietFrom" value="08:00" aria-label="开始时间"><input type="time" id="quietTo" value="08:45" aria-label="结束时间"></div><div class="row"><button id="quietRead">查看时段</button><button id="quietSave">保存时段</button><button id="quietOff">关闭免打扰</button></div></div></details>
+<label class="inline help" id="rememberRow" hidden><input type="checkbox" id="remember">在这部手机上记住配对</label></section>
+<p class="notice" role="status" aria-live="polite" id="note"></p></main>
+<footer class="dock" hidden id="dock"><div class="dockin"><div><small>白板当前状态</small><strong id="screen">待机</strong></div><button class="exit" id="exit">退出全屏</button></div></footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const cloudMode=location.protocol==='https:'&&/^\/b\/[a-z0-9][a-z0-9-]{0,30}\/?$/.test(location.pathname);
+const roomPath=cloudMode?location.pathname.replace(/\/$/,''):'';
+const apiBase=roomPath+'/api/';
+let boardOffline=false;
+if(cloudMode)$('roomName').textContent='当前教室 · '+roomPath.split('/').pop();
+const octets=location.hostname.split('.').map(Number);
+const remoteMode=cloudMode||octets.length===4&&octets[0]===100&&octets[1]>=64&&octets[1]<=127;
+$('rememberRow').hidden=!remoteMode;
+let mode='text', key='', revision=0, version=0, pending=null, audioBlob=null, imageURL='', audioURL='', pollBusy=false;
+let recorder=null, recordTimer=null, recording=false;
+const labels={offline:'白板离线',idle:'待机',text:'正在显示文字',read:'文字朗读页',photo:'正在显示图片',audio:'语音播放页'};
+const captions={text:'让白板朗读',photo:'全屏显示图片',audio:'发送录音到白板'};
+function note(s,bad=false){$('note').textContent=s;$('note').classList.toggle('err',bad)}
+function online(yes){$('dot').classList.toggle('on',yes);$('conn').textContent=yes?(boardOffline?'白板离线':cloudMode?'服务器已连接':remoteMode?'异地已连接':'已连接'):key?'连接中断':'等待配对'}
+let openPlannerOnLogin=false,openVoice=false;
+function showPanel(yes){if(yes&&openVoice){openVoice=false;document.querySelector('[data-mode=audio]').click()}if(yes&&openPlannerOnLogin){openPlannerOnLogin=false;$('planner').open=true;}$('login').hidden=yes;$('panel').hidden=!yes;$('dock').hidden=!yes;online(yes)}
+const storageKey='classboard.key'+roomPath;
+function saveKey(s){
+ key=s;
+ try{
+  if(s)sessionStorage.setItem(storageKey,s);else sessionStorage.removeItem(storageKey);
+  if(remoteMode&&s&&$('remember').checked)localStorage.setItem(storageKey,s);
+  else localStorage.removeItem(storageKey);
+ }catch{}
+}
+$('remember').onchange=()=>saveKey(key);
+function showState(raw){const [kind,rev]=raw.split('|');const r=Number(rev);if(!(kind in labels)||!Number.isInteger(r))throw Error('白板返回了无法识别的状态。');if(r>=revision){revision=r;boardOffline=kind==='offline';$('screen').textContent=labels[kind];$('exit').textContent=kind==='read'?'停止朗读并退出':'退出全屏'}online(true)}
+async function api(path,body='',rev=null,signal=null){
+ const ctrl=new AbortController(), stop=()=>ctrl.abort();
+ if(signal){if(signal.aborted)throw new DOMException('aborted','AbortError');signal.addEventListener('abort',stop,{once:true})}
+ const timer=setTimeout(stop,30000);
+ try{
+  const headers={'X-Board-Client':'1'};if(key)headers['X-Board-Key']=key;if(rev!==null)headers['X-Board-Revision']=String(rev);
+  const res=await fetch(apiBase+path,{method:'POST',headers,body,signal:ctrl.signal,cache:'no-store'});const data=await res.text();
+  if(res.status===403){if(path!=='pair'){saveKey('');revision=0;showPanel(false)}throw Error(path==='pair'?'配对码有误，请核对电脑上的 8 位数字。':'配对已失效，请重新扫码或输入配对码。')}
+  if(!res.ok&&(path==='plan'||path==='addtask')){
+   const reasons={'upgrade-board':'请更新此教室的 Windows 白板程序。','plan-changed':'其他操作已改变队列，已重新读取，请核对后再操作。','past':'该时间已过，请另选开始时间。','queue-full':'队列最多 24 项，总大小最多 48 MB。','storage':'白板无法读写定时任务，请检查 Windows 账户的本地存储。','volume-playback':'已保存设置，但当前音频未能调整。','offline':'白板离线，无法读取或保存任务。','unconfirmed':'尚未收到确认，请先刷新队列再决定是否重试。'};
+   const e=Error((res.status===400&&path==='plan'&&body==='list3'?'请更新 Windows 白板接收端后重试。':'')||reasons[data]||(res.status===404?'请更新服务器与白板程序。':'白板未完成操作，请刷新队列并核对内容。'));e.oldVoice=res.status===400&&body==='voices';e.oldPrefs=res.status===400&&body==='list4';e.planConflict=data==='plan-changed';throw e;
+  }
+  if(!res.ok&&data==='quiet')throw Error('当前处于免打扰时段。可选有效期等待补送，或使用插播。');
+  if(!res.ok)throw Error(({409:'白板状态已改变，如仍要展示，请再点一次发送。',413:'内容太大，请缩短录音或选择较小的图片。',415:'白板未能读取这个文件。',429:'尝试次数太多，请稍后再配对。',503:data==='offline'?'白板未连接服务器，消息未发送。':data==='unconfirmed'?'尚未收到白板确认，请查看状态后再操作。':data==='expired'?'消息已过期，请重新发送。':data==='voice'?'请在白板电脑上检查 Windows 朗读语音，再点“让白板朗读”。':data==='sound'?'电脑无法播放声音，请检查音频输出。':'白板暂时无法接收，请重试。'})[res.status]||'白板未能接收，请重试。');
+  return data;
+ }catch(e){if(e instanceof TypeError||(!signal?.aborted&&e.name==='AbortError')){online(false);throw Error(cloudMode?'无法连接本教室的服务器，请检查地址和网络。':remoteMode?'未能联系白板。请检查手机的 Tailscale 连接，并确认电脑已开启异地连接。':'未能联系白板，请检查 Wi-Fi 和电脑接收端，再重试。')}throw e}
+ finally{clearTimeout(timer);if(signal)signal.removeEventListener('abort',stop)}
+}
+async function pair(pin){const data=await api('pair',pin);if(!/^[a-f0-9]{32}$/.test(data))throw Error('配对未完成，请重试。');saveKey(data);revision=0;showState(await api('status'));showPanel(true);note('')}
+$('pairForm').onsubmit=async e=>{e.preventDefault();try{await pair($('pin').value)}catch(e){note(e.message,true)}};
+document.querySelector('.tabs').onclick=e=>{const m=e.target.dataset.mode;if(!m||recording||pending)return;mode=m;for(const k of ['text','photo','audio'])$(k+'box').hidden=k!==m;document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===m?'true':'false'));$('sendBtn').textContent=captions[m];$('textOnly').hidden=m!=='text';note('')};
+$('message').oninput=()=>$('count').textContent=$('message').value.length+' / 600';
+let chosenPicture=null;
+ for(const id of ['picture','cameraPic','diskPic'])$(id).onchange=()=>{const f=$(id).files[0];if(!f)return;chosenPicture=f;if(imageURL)URL.revokeObjectURL(imageURL);imageURL=URL.createObjectURL(f);$('preview').hidden=false;$('preview').src=imageURL;note('已选择 '+f.name)};
+function setAudio(blob,name){audioBlob=blob;if(audioURL)URL.revokeObjectURL(audioURL);audioURL='';$('listenLabel').hidden=$('listen').hidden=!blob;$('audioName').textContent=blob?name:'';if(blob){audioURL=URL.createObjectURL(blob);$('listen').src=audioURL}note('')}
+$('audiofile').onchange=()=>{const f=$('audiofile').files[0];if(f)setAudio(f,f.name)};
+if(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder){
+ $('record').hidden=false;
+ $('record').onclick=async()=>{
+  if(micSession){note('请先结束实时讲话。',true);return}
+  if(recorder?.state==='recording'){recorder.stop();return}
+  let stream;try{
+   $('listen').pause();recording=true;$('sendBtn').disabled=true;
+   $('record').disabled=true;stream=await navigator.mediaDevices.getUserMedia({audio:true});recorder=new MediaRecorder(stream);const parts=[];
+   let failed=false;
+   recorder.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};
+   recorder.onerror=()=>{failed=true;stream.getTracks().forEach(t=>t.stop());note('录音中断，请重新录音。',true)};
+   recorder.onstop=()=>{
+    clearTimeout(recordTimer);stream.getTracks().forEach(t=>t.stop());
+    if(!failed&&parts.length)setAudio(new Blob(parts,{type:recorder.mimeType}),'刚刚录制的语音');
+    else note('没有录到音频，请重新录音。',true);
+    recording=false;recorder=null;$('record').textContent='重新录音';$('sendBtn').disabled=false;
+   };
+   recorder.start();recording=true;$('sendBtn').disabled=true;$('record').textContent='结束录音';note('录音中…');recordTimer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop()},115000);
+  }catch{if(stream)stream.getTracks().forEach(t=>t.stop());recording=false;$('sendBtn').disabled=false;note('无法启动麦克风。请允许麦克风权限，并使用教室的 HTTPS 地址重试。',true)}finally{$('record').disabled=false}
+ };
+}
+else{$('audiohelp').textContent='当前页面无法使用麦克风。请使用可信的 HTTPS 教室地址，或使用独立版内置录音。'}
+async function photo(f){
+ if(!f)throw Error('请先选择图片。');if(f.size>32*1024*1024)throw Error('原图超过 32 MB，请选择较小的图片。');
+ const url=URL.createObjectURL(f);try{const img=new Image();await new Promise((ok,fail)=>{img.onload=ok;img.onerror=()=>fail(Error('手机无法读取这张图片，请选 JPG、PNG 或截图。'));img.src=url});
+ const s=Math.min(1,3840/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.naturalWidth*s));c.height=Math.max(1,Math.round(img.naturalHeight*s));
+ const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);
+ const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.92));if(!blob||blob.size>7*1024*1024)throw Error('图片转换失败，请选择较小的图片。');return blob;
+ }finally{URL.revokeObjectURL(url)}
+}
+async function wav(file){
+ if(!file)throw Error('请先录一段语音或选择录音文件。');if(file.size>24*1024*1024)throw Error('录音文件超过 24 MB，请先剪短。');
+ const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;if(!Offline)throw Error('此浏览器无法转换音频，请换用系统浏览器。');
+ let decoded;try{const ac=new Offline(1,1,24000);decoded=await ac.decodeAudioData(await file.arrayBuffer())}catch{throw Error('当前浏览器无法解码这段录音。请用系统浏览器打开，或另选 WAV、MP3 文件。')}
+ if(decoded.duration>120||decoded.length===0)throw Error('每段语音最长 2 分钟，请剪短后再发送。');
+ const rate=24000,len=decoded.length,buf=new ArrayBuffer(44+len*2),v=new DataView(buf);
+ const tag=(at,s)=>{for(let i=0;i<s.length;i++)v.setUint8(at+i,s.charCodeAt(i))};
+ tag(0,'RIFF');v.setUint32(4,36+len*2,true);tag(8,'WAVE');tag(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);tag(36,'data');v.setUint32(40,len*2,true);
+ const channels=Array.from({length:decoded.numberOfChannels},(_,i)=>decoded.getChannelData(i));
+ for(let i=0;i<len;i++){let a=0;for(const ch of channels)a+=ch[i];a=Math.max(-1,Math.min(1,a/channels.length));v.setInt16(44+i*2,Math.round(a*(a<0?32768:32767)),true)}
+ return new Blob([buf],{type:'audio/wav'});
+}
+async function sendContent(kind){
+ if(micSession){note('请先结束实时讲话。',true);return}if(pending||recording||$('exit').disabled)return;const v=++version,controller=new AbortController();pending=controller;
+ const text=$('message').value.trim(),pic=chosenPicture||$('picture').files[0],audio=audioBlob;
+ $('sendBtn').disabled=true;
+ try{
+  if(mode==='text'&&!text)throw Error('请先输入要显示的文字。');
+  if(mode==='text'&&text.split(/\r\n|\r|\n/).length>16)throw Error('每条文字最多 16 行，请分成两条发送。');
+  if(kind==='audio')$('listen').pause();note('正在准备内容…');const state=await api('status','',null,controller.signal);showState(state);const rev=Number(state.split('|')[1]);
+  const count=kind==='read'?Number($('messageCount').value):0,action=count?'readn':kind;
+  const data=kind==='photo'?await photo(pic):kind==='audio'?await wav(audio):count?String(count-1)+text:text;
+  if(v!==version)return;
+  if(cloudMode&&Number($('singleTTL').value)){await api('../later/'+action,data,Number($('singleTTL').value),controller.signal);if(count)$('messageCount').value='0';note('已加入有效期队列，过期后不会补播。');return}
+  note('正在发送…');showState(await api(action,data,rev,controller.signal));if(count)$('messageCount').value='0';if(v===version)note(count?'白板已接收，将朗读 '+count+' 遍。':kind==='read'?'朗读文字已发送到白板。':'白板已接收。');
+ }catch(e){if(v===version)note(e.message,true)}
+ finally{if(v===version){pending=null;$('sendBtn').disabled=false}}
+}
+$('sendBtn').onclick=()=>sendContent(mode==='text'?'read':mode);
+$('textOnly').onclick=()=>sendContent('text');
+$('exit').onclick=async()=>{
+ if(micSession)await endMic(micSession);
+ ++version;if(pending)pending.abort();pending=null;$('sendBtn').disabled=true;$('exit').disabled=true;
+ try{showState(await api('hide'));note('全屏消息已退出。')}catch(e){note(e.message,true)}
+ finally{$('exit').disabled=false;$('sendBtn').disabled=recording}
+};
+let micSession=null;
+async function sceneControl(body){
+ const current=await api('status');
+ const rev=Number(current.split('|')[1]);
+ showState(await api('scene',body,rev));
+}
+function afterVoice(){return $('endPicture').checked?'1':'0'}
+async function sceneButton(body){
+ try{await sceneControl(body);note('白板已确认。')}catch(e){note(e.message,true)}
+}
+for(const [id,cmd] of [['pictureOff','D'],['zoomIn','+'],['zoomOut','-'],['zoomFit','=']])$(id).onclick=()=>sceneButton(cmd);
+$('readOver').onclick=async()=>{
+ const text=$('message').value.trim();if(!text||text.length>600){note('请输入 1 至 600 字。',true);return}
+ if(micSession){note('请先结束实时讲话。',true);return}
+ await sceneButton(new Blob(['T0',text]));
+};
+$('voiceOver').onclick=async()=>{
+ if(recording||micSession)return;
+ try{
+  const file=audioBlob;if(!file)throw Error('请先选择语音文件或结束录音。');
+  $('voiceOver').disabled=true;$('listen').pause();
+  const data=await wav(file);await sceneControl(new Blob(['V'+afterVoice(),data]));note('白板已开始播放讲解。');
+ }catch(e){note(e.message,true)}finally{$('voiceOver').disabled=false}
+};
+function micCleanup(s){
+ if(s.input)s.input.disconnect();
+ if(s.proc){s.proc.onaudioprocess=null;s.proc.disconnect()}
+ if(s.stream)s.stream.getTracks().forEach(t=>t.stop());
+ if(s.ac&&s.ac.state!=='closed')s.ac.close().catch(()=>{});
+ s.queue.length=0;
+}
+async function endMic(s,reason){
+ if(!s||s.closed)return;
+ s.closed=true;micCleanup(s);$('liveMic').disabled=true;
+ try{
+  if(s.opening)await s.opening;
+  if(s.open){if(s.flight)await s.flight.catch(()=>{});showState(await api('scene','E'+s.id))}
+  note(reason||'实时讲话已结束。',!!reason);
+ }catch(e){note(reason||e.message,true)}finally{
+  if(micSession===s)micSession=null;
+  $('liveMic').disabled=false;$('liveMic').textContent='开始实时讲话';
+ }
+}
+async function flushMic(s){
+ if(s.sending||s.closed)return;s.sending=true;
+ try{
+  while(s.queue.length&&!s.closed){
+   const body=new Blob(['C'+s.id,s.queue.shift()]);
+   s.flight=api('scene',body);await s.flight;s.flight=null;
+  }
+ }catch(e){if(!s.closed)endMic(s,'实时讲话中断：'+e.message)}
+ finally{s.sending=false}
+}
+$('liveMic').onclick=async()=>{
+ if(micSession){await endMic(micSession);return}
+ if(recording||pending){note('请先结束录音或等待发送完成。',true);return}
+ const s={id:Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,'0')).join(''),queue:[]};
+ micSession=s;$('liveMic').textContent='结束实时讲话';
+ try{
+  if(!navigator.mediaDevices?.getUserMedia)throw Error('请在可信的 HTTPS 教室页面允许麦克风。');
+  $('listen').pause();
+  s.ac=new (window.AudioContext||window.webkitAudioContext)();await s.ac.resume();
+  if(s.closed)return;
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  if(s.closed){stream.getTracks().forEach(t=>t.stop());return}
+  s.stream=stream;s.input=s.ac.createMediaStreamSource(stream);s.proc=s.ac.createScriptProcessor(2048,1,1);
+  s.opening=sceneControl('B'+afterVoice()+s.id).then(()=>{s.open=true});
+  await s.opening;if(s.closed)return;
+  let pcm=new Int16Array(6400),index=0,phase=0,sum=0,count=0;
+  s.proc.onaudioprocess=e=>{
+   if(s.closed)return;
+   const samples=e.inputBuffer.getChannelData(0);
+   for(const value of samples){
+    sum+=value;count++;phase+=16000;if(phase<s.ac.sampleRate)continue;
+    phase-=s.ac.sampleRate;pcm[index++]=Math.round(Math.max(-1,Math.min(1,sum/count))*32767);sum=0;count=0;
+    if(index===pcm.length){
+     if(s.queue.length>=3){endMic(s,'网络未能及时传输语音，请重新开始。');return}
+     s.queue.push(pcm);pcm=new Int16Array(6400);index=0;flushMic(s);
+    }
+   }
+  };
+  s.input.connect(s.proc);s.proc.connect(s.ac.destination);
+  stream.getAudioTracks()[0].onended=()=>endMic(s,'教师端麦克风已断开。');
+  note('正在将教师端麦克风声音传到白板。');
+ }catch(e){if(!s.closed)await endMic(s,e.message)}
+};
+$('voiceStop').onclick=async()=>{
+ if(micSession){await endMic(micSession);return}
+ await sceneButton(afterVoice()==='1'?'X':'S');
+};
+window.addEventListener('pagehide',()=>{if(micSession){micSession.closed=true;micCleanup(micSession)}});
+
+async function poll(force=false){if(!key||pollBusy||pending||(document.hidden&&force!==true))return;pollBusy=true;try{showState(await api('status'));showPanel(true)}catch(e){if(!key)note(e.message,true)}finally{pollBusy=false}}
+const taskNames={read:'朗读',text:'显示文字',photo:'图片',audio:'录音'};
+let planVersion=0, planWorking=false, boardClock=0, planTasks=[];
+function planNote(s,bad=false){$('planNote').textContent=s;$('planNote').classList.toggle('err',bad)}
+function timeLabel(seconds){return new Date(seconds*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})}
+function switchTime(){$('whenRow').hidden=!!$('timeGroup').value}
+function switchKind(){const k=$('taskKind').value;$('taskTextRow').hidden=k!=='text'&&k!=='read';$('taskPicRow').hidden=k!=='photo';$('taskAudioRow').hidden=k!=='audio'}
+function renderPlan(s){
+ const lines=s.trimEnd().split('\n'),head=lines.shift().split('|');
+ if(head[0]!=='B1'||(head.length!==7&&head.length!==9&&head.length!==10&&head.length!==11))throw Error('此白板尚未支持定时任务，请更新接收端。');
+ if(head.length===11)$('speechSpeed').value=head[10];
+ if(head.length>=10)$('repeatCount').value=head[9];
+ if(head.length>=9){$('typeface').value=head[7];$('ink').value='#'+Number(head[8]).toString(16).padStart(6,'0')}
+ planVersion=Number(head[1]);boardClock=Number(head[4]);
+ $('planFont').value=head[2];$('planVolume').value=head[3];$('volumeValue').textContent=head[3]+'%';
+ $('planClock').textContent='白板当前时间（换算为手机时区） '+timeLabel(boardClock);
+ const previous=$('timeGroup').value,group=$('timeGroup');group.options.length=1;
+ const times=new Set(),list=$('taskList');list.textContent='';
+ planTasks=lines.filter(Boolean).map(line=>{const [id,due,hold,kind,title]=line.split('|');return {id,due:Number(due),hold:Number(hold),kind,title}});
+ function button(title,fn){const b=document.createElement('button');b.type='button';b.className='neutral';b.textContent=title;b.onclick=fn;return b}
+ planTasks.forEach((t,i)=>{
+  if(t.due>boardClock&&!times.has(t.due)){times.add(t.due);group.add(new Option('接在 '+timeLabel(t.due)+' 的队列末尾',String(t.due)))}
+  const li=document.createElement('li'),heading=document.createElement('b'),meta=document.createElement('small'),row=document.createElement('div');
+  heading.textContent=(i+1)+'. '+(t.title||taskNames[t.kind]);meta.textContent=timeLabel(t.due)+' · '+taskNames[t.kind]+' · 至少 '+t.hold+' 秒';
+  row.className='row';
+  if(i&&planTasks[i-1].due===t.due)row.append(button('上移',()=>editPlan('move',t.id,'up')));
+  if(i+1<planTasks.length&&planTasks[i+1].due===t.due)row.append(button('下移',()=>editPlan('move',t.id,'down')));
+  row.append(button('取消任务',()=>editPlan('drop',t.id)));li.append(heading,meta,row);list.append(li);
+ });
+ if(!planTasks.length)list.textContent='还没有待执行任务。';
+ if(times.has(Number(previous)))group.value=previous;switchTime();
+ const last={missed:'上次有任务因白板未运行或休眠而错过。',voice:'上一项朗读失败，请检查 Windows 中文语音。',sound:'上一项播放失败，请检查白板音频输出。',failed:'上一项内容读取或显示失败。'};
+ $('taskState').textContent=head[5]?'正在执行定时任务。':last[head[6]]||'';
+ if(!$('taskWhen').value){
+  const next=new Date((boardClock+120)*1000);next.setSeconds(0,0);
+  $('taskWhen').value=new Date(next.getTime()-next.getTimezoneOffset()*60000).toISOString().slice(0,19);
+ }
+}
+async function planWork(fn){
+ if(planWorking)return;planWorking=true;$('planControls').disabled=$('taskForm').disabled=$('refreshPlan').disabled=true;
+ try{await fn()}catch(e){
+  planNote(e.message,true);
+  if(e.planConflict){try{renderPlan(await fetchPrefs())}catch{planVersion=0}}
+ }finally{planWorking=false;$('planControls').disabled=$('taskForm').disabled=!planVersion;$('refreshPlan').disabled=false}
+}
+let speedSupported=false;
+async function fetchPrefs(){
+ try{const result=await api('plan','list4');speedSupported=true;$('speechSpeed').disabled=false;return result}
+ catch(e){if(!e.oldPrefs)throw e;speedSupported=false;$('speechSpeed').disabled=true;return api('plan','list3')}
+}
+let voiceBusy=false;
+async function roomVoices(save=false){
+ if(voiceBusy)return;
+ voiceBusy=true;
+ const menu=$('roomVoice'),button=$('setRoomVoice'),status=$('voiceStatus');
+ const wanted=menu.value;
+ menu.disabled=button.disabled=true;status.textContent=save?'正在保存…':'正在读取白板音色…';
+ try{
+  const raw=await api('plan',save?'voice|'+wanted:'voices');
+  const [header,...rows]=raw.trimEnd().split('\n'),[format,kind,current]=header.split('|');
+  if(format!=='B1'||kind!=='voices')throw Error('请更新本教室的白板接收端。');
+  const options=rows.map(row=>{const [key,title]=row.split('|');return new Option(title,key)});
+  if(!options.some(o=>o.value===current)||(save&&current!==wanted))throw Error('白板返回的音色与选择不符，请刷新。');
+  menu.options.length=0;for(const option of options)menu.add(option);menu.value=current;menu.disabled=button.disabled=false;
+  status.textContent=save?'白板已保存：'+menu.selectedOptions[0].text:'当前音色：'+menu.selectedOptions[0].text;
+ }catch(e){
+  menu.options.length=0;status.textContent=e.oldVoice?'请更新此教室的 Windows 白板接收端，再点刷新。':e.message;
+ }finally{voiceBusy=false}
+}
+$('setRoomVoice').onclick=()=>roomVoices(true);
+function refreshPlan(){roomVoices();return planWork(async()=>{planVersion=0;renderPlan(await fetchPrefs());planNote('')})}
+function editPlan(verb,...values){return planWork(async()=>{renderPlan(await api('plan',[verb,planVersion,...values].join('|')));planNote('白板已保存。')})}
+$('timeGroup').onchange=switchTime;$('taskKind').onchange=switchKind;
+$('planVolume').oninput=()=>{$('volumeValue').textContent=$('planVolume').value+'%'};
+$('savePrefs').onclick=()=>editPlan(speedSupported?'prefs4':'prefs',$('planFont').value,$('planVolume').value,$('typeface').value,parseInt($('ink').value.slice(1),16),$('repeatCount').value,...(speedSupported?[$('speechSpeed').value]:[]));
+$('refreshPlan').onclick=refreshPlan;
+let readingReceipts=false;
+async function readReceipts(){
+ if(readingReceipts||!key||!$('planner').open)return;
+ readingReceipts=true;
+ try{
+  const data=await api('plan','receipts'),rows=data.trimEnd().split('\n'),head=rows.shift();
+  if(!head.startsWith('H1|'))throw Error('请更新 Windows 白板程序。');
+  const list=$('receiptList');list.textContent='';
+  const statuses=['','播放中','已完整播放','已中断','结束情况未知','播放启动或音量调整失败'];
+  for(const row of rows){
+   const [serial,begin,end,status,kind,task,title]=row.split('|');
+   const item=document.createElement('li'),label=document.createElement('b'),time=document.createElement('small');
+   label.textContent='#'+serial+' '+(task?'定时':'即时')+(kind==='read'?'朗读':'录音')+' · '+statuses[Number(status)];
+   time.textContent=timeLabel(Number(begin))+(Number(end)?' 至 '+timeLabel(Number(end)):'')+(title?' · '+title:'');
+   item.append(label,time);list.append(item);
+  }
+  $('receiptNote').textContent=head==='H1|1'?'白板暂时无法将记录写入磁盘。':rows.length?'':'暂无播放记录。';
+ }catch(e){$('receiptNote').textContent='记录未更新：'+e.message}
+ finally{readingReceipts=false}
+}
+$('refreshReceipts').onclick=readReceipts;
+setInterval(()=>{if(!document.hidden)readReceipts()},5000);
+
+$('planner').ontoggle=()=>{if($('planner').open&&key){refreshPlan();readReceipts()}};
+$('addTask').onclick=()=>planWork(async()=>{
+ const due=$('timeGroup').value?Number($('timeGroup').value):Math.floor(new Date($('taskWhen').value).getTime()/1000);
+ const hold=Number($('taskHold').value),kind=$('taskKind').value;
+ if(!Number.isInteger(due)||due<=boardClock)throw Error('请选择未来的开始时间。');
+ if(!Number.isInteger(hold)||hold<1||hold>3600)throw Error('显示时长为 1 至 3600 秒。');
+ let data;
+ if(kind==='photo')data=await photo($('taskPic').files[0]);
+ else if(kind==='audio')data=await wav($('taskAudio').files[0]||audioBlob);
+ else{data=$('taskText').value.trim();if(!data||data.length>600||data.split(/\r\n|\r|\n/).length>16)throw Error('请填写最多 600 个字符、16 行的文字。')}
+ const id=Array.from(crypto.getRandomValues(new Uint8Array(8)),v=>v.toString(16).padStart(2,'0')).join('');
+ const dates=datesForTask(due);
+ const packet=new Blob([[planVersion,id,dates[0],hold,dates.length>1?'~'+kind:kind].join('|')+'\n',dates.length>1?dates.slice(1).join(',')+'\n':'',data]);
+ if(packet.size>7*1024*1024)throw Error('内容太大，请换一张较小的图片或剪短录音。');
+ planNote('正在发送到白板…');renderPlan(await api('addtask',packet));
+ $('taskText').value='';$('taskPic').value='';$('taskAudio').value='';
+ if(Array.from($('timeGroup').options).some(o=>o.value===String(due))){$('timeGroup').value=String(due);switchTime()}
+ planNote('白板已保存 '+dates.length+' 次任务，首次 '+timeLabel(dates[0])+'。');
+});
+
+(async()=>{const pieces=location.hash.slice(1).split('&'),pin=pieces[0];openPlannerOnLogin=pieces.includes('plan');openVoice=pieces.includes('voice');if(pin){try{history.replaceState(null,'',location.pathname)}catch{}}
+ let saved='';try{if(remoteMode)saved=localStorage.getItem(storageKey)||''}catch{}
+ $('remember').checked=!!saved;
+ if(/^\d{8}$/.test(pin)){saveKey('');$('pin').value=pin;try{await pair(pin)}catch(e){note(e.message,true)}}
+ else{try{key=sessionStorage.getItem(storageKey)||saved}catch{}if(key)await poll(true)}
+ setInterval(poll,4000);document.addEventListener('visibilitychange',poll);
+})();
+function datesForTask(due){
+ const mode=$('repeatWeeks').value;if(!mode)return [due];
+ const start=new Date(due*1000),end=new Date($('repeatEnd').value+'T23:59:59');
+ const days=[...document.querySelectorAll('#weekdays input:checked')].map(x=>Number(x.value));
+ if(!days.length||!Number.isFinite(end.getTime())||end<start||end-start>366*86400000)throw Error('请选择星期和一年内的截止日期。');
+ const skip=new Set($('skipDays').value.split(/[，,\s]+/).filter(Boolean));
+ if([...skip].some(x=>!/^\d{4}-\d{2}-\d{2}$/.test(x)))throw Error('跳过日期请用 YYYY-MM-DD，以空格分隔。');
+ const dates=[],monday=(start.getDay()+6)%7;
+ for(let i=0;;i++){
+  const d=new Date(start);d.setDate(d.getDate()+i);if(d>end)break;
+  const key=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+  const week=Math.floor((monday+i)/7)+1;
+  if(days.includes(d.getDay())&&!skip.has(key)&&(mode==='all'||(week%2===1)===(mode==='odd')))dates.push(Math.floor(d.getTime()/1000));
+ }
+ if(!dates.length)throw Error('所选日期范围内没有匹配的上课日。');return dates;
+}
+$('repeatWeeks').onchange=()=>{$('seriesOptions').hidden=!$('repeatWeeks').value};
+async function sceneTool(payload){
+ const state=await api('status');showState(state);showState(await api('scene',payload,revision));
+}
+const tool=(id,fn)=>$(id).onclick=async()=>{try{await fn()}catch(e){note(e.message,true)}};
+tool('interrupt',async()=>{const s=$('message').value.trim();if(!s)throw Error('请填写插播通知。');await sceneTool('I'+s);note('插播已开始，结束后恢复原内容。')});
+tool('testVoice',async()=>{await sceneTool('I同学们好，这是课堂白板中文试音。');note('试音已开始。')});
+tool('diagnose',async()=>{
+ const [mark,outputs,voice,app,system,name,mute]=(await api('plan','diag')).split('|');if(mark!=='D1')throw Error('请升级白板程序。');
+ $('report').textContent=['输出设备：'+(name||(+outputs?'有 '+outputs+' 个设备，名称未报告':'未检测到')),'中文语音合成：'+(+voice?'正常':'失败'),'白板播报音量：'+app+'%','系统音量：'+(+system>=0?system+'%':'未报告'),'系统静音：'+(mute==='1'?'已静音':mute==='0'?'未静音':'未报告')].join('\n');
+});
+tool('timerStart',()=>sceneTool('K'+($('bell').checked?'1':'0')+$('minutes').value));
+tool('timerPause',()=>sceneTool('KP'));tool('timerAdd',()=>sceneTool('KA'));
+$('quietBox').hidden=!cloudMode;$('expiryRoom').hidden=!cloudMode;
+const asMinute=id=>{const t=$(id).value;if(!t)throw Error('请选择开始和结束时间。');const [h,m]=t.split(':').map(Number);return 60*h+m};
+tool('quietSave',async()=>{const a=asMinute('quietFrom'),b=asMinute('quietTo');if(a===b)throw Error('起止时间应不同。');await api('quiet',[a,b,-new Date().getTimezoneOffset()].join('|'));note('已保存每日免打扰时段。')});
+tool('quietOff',async()=>{await api('quiet','0|0|0');note('免打扰已关闭。')});
+tool('quietRead',async()=>{const [a,b,z]=(await api('quiet')).split('|').map(Number);const fmt=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');if(a!==b){$('quietFrom').value=fmt(a);$('quietTo').value=fmt(b)}note(a===b?'免打扰未开启。':'每日 '+fmt(a)+' 至 '+fmt(b)+' 免打扰（UTC 偏移 '+z+' 分钟）。')});
+function lessonTool(parent,title,fn){
+ const b=document.createElement('button');b.textContent=title;parent.appendChild(b);
+ b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){note(e.message,true)}finally{b.disabled=false}};
+ return b;
+}
+const photoGroup=document.createElement('fieldset'),checks=document.createElement('div'),gallery=[];
+$('photobox').appendChild(photoGroup);
+lessonTool(photoGroup,'加入并排展示组',async()=>{
+ const file=chosenPicture||$('picture').files[0];if(!file)throw Error('请先选图');
+ if(gallery.length>=9)throw Error('每组最多 9 张');
+ const blob=await photo(file),label=document.createElement('label'),check=document.createElement('input');
+ check.type='checkbox';check.checked=true;label.append(check,document.createTextNode(file.name||'照片'));checks.appendChild(label);gallery.push({blob,check});
+});
+photoGroup.appendChild(checks);
+lessonTool(photoGroup,'展示勾选图片',async()=>{
+ const items=gallery.filter(item=>item.check.checked);
+ if(!items.length){showState(await api('hide'));return}
+ const cols=Math.ceil(Math.sqrt(items.length)),rows=Math.ceil(items.length/cols);
+ const c=document.createElement('canvas');c.width=1920;c.height=1080;
+ const ctx=c.getContext('2d');ctx.fillStyle='black';ctx.fillRect(0,0,c.width,c.height);
+ const w=c.width/cols,h=c.height/rows;
+ for(const [i,item] of items.entries()){
+   const url=URL.createObjectURL(item.blob);try{
+    const im=new Image();im.src=url;await im.decode();const f=Math.min((w-8)/im.width,(h-8)/im.height);
+    const dw=im.width*f,dh=im.height*f;ctx.drawImage(im,i%cols*w+(w-dw)/2,Math.floor(i/cols)*h+(h-dh)/2,dw,dh);
+   }finally{URL.revokeObjectURL(url)}
+ }
+ const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.87));if(!blob)throw Error('无法生成图片组');
+ const rev=(await api('status')).split('|')[1];showState(await api('photo',blob,rev));
+});
+lessonTool(photoGroup,'清空本机图片组',()=>{gallery.length=0;checks.replaceChildren()});
+async function shelfStore(type,action,param){
+ const db=await new Promise((ok,bad)=>{const req=indexedDB.open('classboard-teacher-shelf',1);
+ req.onupgradeneeded=()=>{for(const name of ['文字','语音'])req.result.createObjectStore(name)};
+ req.onsuccess=()=>ok(req.result);req.onerror=()=>bad(req.error)});
+ try{return await new Promise((ok,bad)=>{
+   const tx=db.transaction(type,action==='put'?'readwrite':'readonly'),store=tx.objectStore(type);
+   const req=action==='put'?store.add(param.data,param.name):action==='list'?store.getAllKeys():store.get(param);
+   tx.oncomplete=()=>ok(req.result);tx.onabort=()=>bad(Error('读写失败，请检查名称是否重复和剩余空间'));
+ })}finally{db.close()}
+}
+for(const [type,id] of [['文字','textbox'],['语音','audiobox']]){
+ const box=document.createElement('details'),title=document.createElement('summary');title.textContent='本机常用'+type;box.appendChild(title);$(id).appendChild(box);
+ const name=document.createElement('input'),list=document.createElement('select');name.placeholder='素材名称';name.maxLength=40;box.append(name,list);
+ const refresh=async()=>{list.replaceChildren();for(const n of await shelfStore(type,'list'))list.add(new Option(n,n))};
+ box.ontoggle=()=>{if(box.open)refresh().catch(e=>note(e.message,true))};
+ lessonTool(box,'保存',async()=>{const n=name.value.trim(),data=type==='文字'?$('message').value:audioBlob;
+   if(!n||!data)throw Error('请准备素材并填写名称');await shelfStore(type,'put',{name:n,data});await refresh();list.value=n;note('已保存')});
+ lessonTool(box,'载入',async()=>{if(!list.value)throw Error('请选择素材');
+   const data=await shelfStore(type,'get',list.value);if(type==='文字'){$('message').value=data;$('message').dispatchEvent(new Event('input'))}else await setAudio(data,list.value);
+ });
+}
+const lesson=document.createElement('details'),caption=document.createElement('summary'),frame=document.createElement('img'),info=document.createElement('p');
+caption.textContent='白板课堂展示 · 实时预览';frame.style.maxWidth='100%';lesson.append(caption,frame,info);$('panel').prepend(lesson);
+let generation=0;
+function closeLesson(){generation++;frame.removeAttribute('src');info.textContent='';}
+lesson.ontoggle=async()=>{
+ closeLesson();const current=generation;if(!lesson.open)return;
+ while(current===generation&&!document.hidden&&lesson.open){
+   try{
+     const reply=await api('plan','display');if(current!==generation||!lesson.open)return;
+     if(reply==='F1|idle'){frame.removeAttribute('src');info.textContent='白板当前没有展示内容'}
+     else if(reply.startsWith('F1|/9j/')){frame.src='data:image/jpeg;base64,'+reply.slice(3);info.textContent=''}
+     else throw Error('请更新服务器和白板程序');
+   }catch(e){if(current===generation){frame.removeAttribute('src');info.textContent=e.message}return}
+   await new Promise(r=>setTimeout(r,1000));
+ }
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){closeLesson();lesson.open=false}});
+
+const quick=document.createElement('section');quick.innerHTML='<label>展示时长 <select id="quickHold"><option>手动结束</option><option>10 秒</option><option>30 秒</option><option>1 分钟</option><option>3 分钟</option></select></label><label><input id="quickRead" type="checkbox">同时朗读</label><label><input id="quickAsk" type="checkbox">请学生在白板上回应</label><div id="choices" hidden><label>选项一<input id="optA" maxlength="16" value="已收到"></label><label>选项二<input id="optB" maxlength="16" value="需要讲解"></label></div><button class="primary" id="quickSend">发送到当前班级</button><p role="status" id="quickFeedback"></p>';
+$('message').after(quick);
+const more=document.createElement('details');more.innerHTML='<summary>更多播报方式</summary>';quick.after(more);
+for(const id of ['messageCountRow','readOver','interrupt'])if($(id))more.appendChild($(id));
+quick.style.display='grid';quick.style.gap='10px';
+$('quickAsk').onchange=()=>{$('choices').hidden=!$('quickAsk').checked};
+$('quickSend').onclick=async()=>{
+ const text=$('message').value.trim();if(!text||text.length>600||text.split(/\r\n|[\r\n]/).length>16){note('请输入最多 600 字、16 行的文字。',true);return}
+ $('quickSend').disabled=true;
+ try{const ask=$('quickAsk').checked,a=$('optA').value.trim(),b=$('optB').value.trim();
+ if(ask&&(!a||!b||a===b||/[\x00-\x1f\x7f]/.test(a+b)))throw Error('请填写两个不同的单行选项，每项最多 16 字');
+ const state=await api('status');showState(await api('scene','Q'+$('quickHold').selectedIndex+(ask?'2':'0')+($('quickRead').checked?'1':'0')+(ask?a+'\n'+b+'\n':'')+text,state.split('|')[1]));note('白板已确认展示');feedbackTick()}catch(e){note(e.message,true)}finally{$('quickSend').disabled=false}
+};
+let readingFeedback=false;
+async function feedbackTick(){if(readingFeedback||document.hidden||$('panel').hidden||!key)return;readingFeedback=true;
+ try{const value=await api('plan','feedback');if(value.startsWith('B1|'))$('quickFeedback').textContent='课堂反馈 · '+value.slice(3)}
+ catch(e){$('quickFeedback').textContent='反馈暂不可用'}finally{readingFeedback=false}}
+setInterval(feedbackTick,3500);
+const pad=document.createElement('div');
+ pad.style.cssText='touch-action:none;padding:18px;text-align:center;background:#e2ece5';pad.textContent='放大图片后，在这里拖动';
+ $('photobox').append(pad);let px=0,py=0,ax=0,ay=0,posting=false;
+ async function movePad(){if(posting)return;posting=true;try{while(ax||ay){const bytes=new Uint8Array(5),v=new DataView(bytes.buffer);bytes[0]=80;v.setInt16(1,Math.max(-10000,Math.min(10000,ax)),true);v.setInt16(3,Math.max(-10000,Math.min(10000,ay)),true);ax=ay=0;await sceneControl(bytes)}}catch(e){note(e.message,true)}finally{posting=false}}
+ pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);px=e.clientX;py=e.clientY};
+ pad.onpointermove=e=>{if(!pad.hasPointerCapture(e.pointerId))return;ax+=Math.round(10000*(e.clientX-px)/pad.clientWidth);ay+=Math.round(10000*(e.clientY-py)/pad.clientWidth);px=e.clientX;py=e.clientY;movePad()};
+</script></body></html>

@@ -1,0 +1,86 @@
+package school.classboard.teacher;
+
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import javax.net.ssl.HttpsURLConnection;
+
+final class BoardApi {
+    final String base, token;
+    BoardApi(String base,String token){this.base=base;this.token=token;}
+    static String origin(String input) throws Exception {
+        String s=input.trim();
+        URI u=new URI(s.contains("://")?s:"https://"+s);
+        if(!"https".equalsIgnoreCase(u.getScheme())||u.getHost()==null||u.getUserInfo()!=null||
+           u.getPort()==0||u.getPort()>65535||u.getQuery()!=null||u.getFragment()!=null||
+           !u.getPath().matches("/?|/android/?|/teacher/?"))throw new IOException("请输入学校 HTTPS 服务器地址，可包含端口。");
+        return "https://"+u.getRawAuthority();
+    }
+    static byte[] bytes(String s){return s.getBytes(StandardCharsets.UTF_8);}
+    static String form(String s)throws Exception{return URLEncoder.encode(s,"UTF-8");}
+    static byte[] join(String head,byte[] data){
+        byte[] prefix=bytes(head),out=new byte[prefix.length+data.length];
+        System.arraycopy(prefix,0,out,0,prefix.length);System.arraycopy(data,0,out,prefix.length,data.length);return out;
+    }
+    static class Failure extends IOException {
+        final int code;
+        Failure(int c,String body){super(body.equals("offline")?"白板离线":body.equals("quiet")?"教室处于免打扰时段":body.equals("unconfirmed")?"未收到确认，请先查看教室状态":body.equals("voice")?"白板语音不可用":body.equals("plan-changed")?"设置已更新，请重新读取":c==403?"登录失效或教室未授权":c==409?"白板状态已改变，请重试":c==429?"操作频繁，请稍后再试":"服务器未完成操作（"+c+"）");code=c;}
+    }
+    String post(String path,byte[] data,String revision)throws Exception {
+        return new String(exchange(path,data,revision,null,false),StandardCharsets.UTF_8);
+    }
+    byte[] call(String room,String action,byte[] body,String sid)throws Exception{
+        if(!room.matches("[a-z0-9][a-z0-9-]{0,30}"))throw new IOException("教室编号无效");
+        return exchange("/b/"+room+"/call/"+action,body,null,sid,true);
+    }
+    private byte[] exchange(String path,byte[] data,String revision,String sid,boolean live)throws Exception{
+        HttpsURLConnection c=(HttpsURLConnection)new URL(base+path).openConnection();
+        try{
+            c.setInstanceFollowRedirects(false);c.setConnectTimeout(live?4000:10000);c.setReadTimeout(live?4000:30000);
+            if(sid!=null)c.setRequestProperty("X-Device-Session",sid);
+            c.setRequestMethod("POST");c.setDoOutput(true);c.setUseCaches(false);
+            c.setRequestProperty("X-Board-Client","1");
+            c.setRequestProperty("Content-Type",path.equals("/account/login")?"application/x-www-form-urlencoded":"application/octet-stream");
+            if(!token.isEmpty())c.setRequestProperty("X-Board-Key",token);
+            if(revision!=null)c.setRequestProperty("X-Board-Revision",revision);
+            c.setFixedLengthStreamingMode(data.length);
+            try(OutputStream out=c.getOutputStream()){out.write(data);}
+            int code=c.getResponseCode();
+            try(InputStream in=code==200?c.getInputStream():c.getErrorStream()){
+                ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;
+                if(in!=null)while((n=in.read(b))!=-1){if(out.size()+n>(path.endsWith("/api/plan")?2097155:262144))throw new IOException("服务器响应过大");out.write(b,0,n);}
+                if(code!=200){
+                    String reason=out.toString("UTF-8");
+                    if(live && code==410)throw new IOException("白板尚未开放会话，或会话已结束。");
+                    if(live && reason.equals("camera-off"))throw new IOException("本节课只开放了语音。");
+                    if(live && reason.equals("busy"))throw new IOException("其他教师正在通话。");
+                    throw new Failure(code,reason);
+                }
+                return out.toByteArray();
+            }
+        }finally{c.disconnect();}
+    }
+    String room(String id,String action,byte[] body,String rev)throws Exception{
+        if(!id.matches("[a-z0-9][a-z0-9-]{0,30}"))throw new IOException("教室编号无效");
+        return post("/b/"+id+"/api/"+action,body,rev);
+    }
+    android.graphics.Bitmap desktop(String room)throws Exception{
+        String reply=plan(room,"hdframe");
+        if(reply.equals("F2|stopped"))throw new IOException("白板端已停止共享。");
+        if(!reply.startsWith("F2|/9j/"))throw new IOException("请更新白板程序和服务端。");
+        byte[] bytes=android.util.Base64.decode(reply.substring(3),android.util.Base64.DEFAULT);
+        android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inJustDecodeBounds=true;
+        android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);
+        if(o.outWidth<1||o.outHeight<1||o.outWidth>1920||o.outHeight>1920)throw new IOException("画面尺寸无效。");
+        android.graphics.Bitmap frame=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length);
+        if(frame==null)throw new IOException("图像解码失败。");return frame;
+    }
+    String plan(String id,String text)throws Exception{return room(id,"plan",bytes(text),null);}
+    String status(String id)throws Exception{return room(id,"status",new byte[0],null);}
+    String send(String id,String action,byte[] data)throws Exception{
+        String[] state=status(id).split("\\|");
+        if(state.length!=2||!state[1].matches("[0-9]+"))throw new IOException("白板状态无效");
+        if("offline".equals(state[0]))throw new IOException("白板离线");
+        return room(id,action,data,state[1]);
+    }
+}

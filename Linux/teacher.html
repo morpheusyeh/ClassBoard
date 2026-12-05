@@ -1,0 +1,202 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>课堂白板 · 教师工作台</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5ef;color:#20382f;font:16px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}main{margin:auto;max-width:920px;padding:48px 24px}header{display:flex;align-items:center;justify-content:space-between;gap:16px}h1{font-size:30px;margin:0}h2{font-size:20px;margin:0 0 16px}form,section{background:#fff;border:1px solid #cbd6ce;padding:24px;border-radius:12px;margin-top:24px}form{max-width:460px}label{display:block;margin:12px 0}input,textarea{padding:10px;font:inherit;border:1px solid #9cac9f;border-radius:6px;width:100%}button{font:inherit;border:1px solid #9eafa4;border-radius:6px;background:white;color:#204f39;padding:8px 15px;cursor:pointer}button:disabled{opacity:.55}button.primary{background:#20573f;color:white}ul{list-style:none;padding:0;margin:0}li{display:flex;align-items:center;gap:16px;padding:8px 0;border-bottom:1px solid #e2e8df}li label{flex:1}input[type=checkbox]{width:auto;margin-right:10px}#msg{white-space:pre-line}small{color:#526558}[hidden]{display:none!important}
+@media(max-width:600px){main{padding:20px 14px}h1{font-size:24px}section,form{padding:15px}li{gap:7px;flex-wrap:wrap}li label{min-width:100px}button{min-height:44px}}#remember{width:auto}
+:root{--ink:#172f38;--sea:#115f64;--line:#d4e2df;--canvas:#eff5f4}body{background:var(--canvas);color:var(--ink);font-family:system-ui,"Microsoft YaHei",sans-serif}main{max-width:1080px;padding:32px 22px}header{border-radius:18px;background:#133f47;color:#fff;padding:20px 26px}header h1{font-size:clamp(22px,4vw,30px);letter-spacing:.02em}#desk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:16px;align-items:start}section,form,.sheet{background:white;border:1px solid var(--line);box-shadow:0 3px 14px #16464b09;border-radius:16px}h2{font-size:21px}button,select,.pick{border:1px solid #a9bfbe;border-radius:9px;background:white;color:var(--ink);padding:8px 12px;font:inherit;min-height:42px;cursor:pointer}button:hover,.pick:hover{background:#eef8f6}button.primary{background:var(--sea);color:white;border-color:var(--sea)}input,textarea,select{border-color:#b4c8c6}textarea{resize:vertical}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #278784}.toolbar{display:flex;align-items:end;gap:7px;flex-wrap:wrap}.toolbar label{margin:0}.toolbar select,label>select{display:block;max-width:100%}.pick{position:relative;overflow:hidden}.pick input{position:absolute;inset:0;opacity:0;cursor:pointer}#rooms{padding:0}#rooms li{border-bottom:1px solid var(--line);gap:7px;flex-wrap:wrap}#rooms label{min-width:42%}#rooms input{width:auto;accent-color:var(--sea)}#rooms small{font-size:13px}#msg{white-space:pre-line}#review{position:fixed;inset:0;background:#142c3670;display:grid;place-items:center;padding:14px;z-index:5}.sheet{padding:24px;width:min(540px,100%);max-height:90vh;overflow:auto}#sample{background:#17382e;color:#f8faf0;padding:20px;text-align:center;white-space:pre-wrap;border-radius:10px;margin:14px 0;overflow-wrap:anywhere}#sample img,#sample audio{max-width:100%;max-height:40vh}#attachment:empty{display:none}[hidden]{display:none!important}@media(max-width:760px){main{padding:14px}#desk:not([hidden]){display:block}header{padding:14px 18px}section{margin-top:12px;padding:16px}}
+.selection{margin:8px 0;color:#436664;font-size:14px}.search{margin-top:18px}.search input{margin-top:4px}#rooms li[hidden]{display:none!important}.manage{position:relative}.manage summary{cursor:pointer;padding:9px 4px;color:#315d62}.manage[open]>div{position:absolute;right:0;top:100%;z-index:2;background:white;min-width:128px;padding:6px;border:1px solid var(--line);border-radius:10px;box-shadow:0 4px 12px #17383b18}.manage button{width:100%;margin:2px 0}</style><main><header><h1>课堂白板 · 教师工作台</h1><button id="out" hidden>退出账号</button></header>
+<button id="install" hidden>安装到主屏幕</button><form id="login"><h2>教师登录</h2><label>账号<input id="user" autocomplete="username" required></label><label>密码<input id="pw" type="password" autocomplete="current-password" required></label><label id="keep" hidden><input id="remember" type="checkbox"> 在此安卓设备记住登录</label><button class="primary">登录</button></form>
+<div id="desk" hidden><section><h2>我的教室</h2><div class="toolbar"><label>教室分组<select id="groups"><option value="">选择分组</option></select></label><button id="useGroup">勾选</button><details class="manage"><summary>管理分组</summary><div><button id="saveGroup">保存分组</button><button id="delGroup">删除分组</button></div></details></div><label class="search">查找教室<input type="search" id="findRoom" placeholder="教室名称或编号"></label><p class="selection" id="selection"></p><ul id="rooms"></ul><p id="empty" hidden>账号尚未分配教室，请联系管理员。</p><button id="refresh">刷新教室</button><details><summary>设置所选教室的播报音色</summary><div class="toolbar"><label>中文音色<select id="deskVoice"><option value="auto">自动选择</option><option value="p1">离线普通话 01</option><option value="p2">离线普通话 02</option><option value="p3">离线普通话 03</option><option value="p4">离线普通话 04</option><option value="p5">离线普通话 05</option><option value="p6">离线普通话 06</option></select></label><button id="applyDeskVoice">应用音色到所选教室</button></div><p id="deskVoiceResult" role="status" style="white-space:pre-line"></p></details></section>
+<section id="groupBox"><h2>准备通知</h2>
+<div class="toolbar"><label>常用模板<select id="templates"><option value="">选择模板</option></select></label><button id="useTemplate">载入</button><details class="manage"><summary>管理模板</summary><div><button id="saveTemplate">保存模板</button><button id="delTemplate">删除模板</button></div></details></div>
+<label>发送内容<select id="kind"><option value="read">显示并朗读</option><option value="text">只显示文字</option><option value="interrupt">插播朗读，结束后恢复</option><option value="photo">图片</option><option value="audio">音频</option></select></label>
+<label id="messageCountRow">本条朗读次数<select id="messageCount"><option value="0">沿用教室默认</option><option value="1">1 遍</option><option value="2">2 遍</option><option value="3">3 遍</option><option value="4">4 遍</option><option value="5">5 遍</option><option value="6">6 遍</option><option value="7">7 遍</option><option value="8">8 遍</option><option value="9">9 遍</option><option value="10">10 遍</option></select></label><label id="wordRow">通知文字<textarea id="words" rows="3" maxlength="600" placeholder="请输入通知，可在模板中用 __ 留出填写位置"></textarea></label>
+<div id="imageRow" class="toolbar" hidden><label class="pick">拍照<input type="file" accept="image/*" capture="environment"></label><label class="pick">从相册选<input type="file" accept="image/*"></label><label class="pick">从文件选图片<input type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif"></label></div>
+<label id="soundRow" hidden>本地音频<input id="groupAudio" type="file" accept="audio/*"></label>
+<p id="attachment"></p>
+<label>消息有效期<select id="expiry"><option value="0">仅现在发送</option><option value="60">1 分钟内可补送</option><option value="600">10 分钟内可补送</option><option value="3600">1 小时内可补送</option><option value="86400">24 小时内可补送</option></select></label>
+<div class="toolbar"><button id="read" class="primary">预览并发送</button><button id="stop">停止所选教室</button></div>
+</section>
+<div id="review" hidden role="dialog" aria-modal="true" aria-labelledby="reviewHeading"><div class="sheet"><h2 id="reviewHeading">发送预览</h2><p id="destinations"></p><p id="reviewMode"></p><div id="sample"></div><div class="toolbar"><button id="confirmSend" class="primary">确认发送</button><button id="dismiss">返回修改</button></div></div></div>
+</div><p id="msg" role="status"></p></main><script>
+'use strict';
+const el=id=>document.getElementById(id),slot='classboard.teacher.session';
+const android=location.pathname.replace(/\/$/,'')==='/android',mobileSlot='classboard.android.session';
+let token=android?(sessionStorage.getItem(mobileSlot)||localStorage.getItem(mobileSlot)||''):(sessionStorage.getItem(slot)||''),rooms=[],busy=false;
+if(android){
+ document.title='课堂白板 · 安卓教师控制端';
+ document.querySelector('h1').textContent='课堂白板 · 教师端';
+ el('keep').hidden=false;
+ const link=document.createElement('link');link.rel='manifest';link.href='/android.webmanifest';document.head.append(link);
+ const theme=document.createElement('meta');theme.name='theme-color';theme.content='#20573f';document.head.append(theme);
+ if('serviceWorker' in navigator)navigator.serviceWorker.register('/android-worker.js').catch(()=>{});
+ if(token)sessionStorage.setItem(mobileSlot,token);
+ let prompt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt=e;el('install').hidden=false});
+ el('install').onclick=async()=>{if(!prompt)return;const p=prompt;prompt=null;el('install').hidden=true;await p.prompt()};
+}
+function signed(yes){el('desk').hidden=el('out').hidden=!yes;el('login').hidden=yes}
+function logout(){el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
+async function post(path,body='',rev=null){
+ const headers={'X-Board-Client':'1'};if(token)headers['X-Board-Key']=token;if(rev!==null)headers['X-Board-Revision']=rev;
+ const r=await fetch(path,{method:'POST',headers,body,redirect:'error',cache:'no-store'}),s=await r.text();
+ if(!r.ok){const e=Error(r.status===403?'账号、密码或教室权限无效。':s==='offline'?'白板离线':s==='quiet'?'正处于免打扰时段，可选择有效期或插播。':r.status===409?'白板状态已改变，请重试。':s==='unconfirmed'?'未收到白板确认。':'请求失败，请检查服务器或白板。');e.code=r.status;throw e}return s;
+}
+const endpoint=(id,action)=>'/b/'+id+'/api/'+action;
+async function state(room){
+ const [kind,rev]=(await post(endpoint(room.id,'status'))).split('|');if(!/^\d+$/.test(rev))throw Error('白板状态无效。');
+ room.status.textContent=({offline:'离线',idle:'在线 · 待机',read:'在线 · 朗读页',audio:'在线 · 录音页',photo:'在线 · 图片页',text:'在线 · 文字页'})[kind]||'未知';
+ return {kind,rev};
+}
+async function load(){
+ owner=await post('/account/who');await Promise.all([options('Group','groups'),options('Template','templates')]);
+ const data=await post('/account/rooms'),list=el('rooms'),selected=new Set(rooms.filter(r=>r.check.checked).map(r=>r.id));list.textContent='';rooms=[];
+ for(const line of data.split('\n').filter(Boolean)){
+  const [id,name]=line.split('\t');if(!/^[a-z0-9][a-z0-9-]{0,30}$/.test(id))continue;
+  const li=document.createElement('li'),label=document.createElement('label'),check=document.createElement('input'),status=document.createElement('small'),open=document.createElement('button');
+  check.type='checkbox';check.checked=selected.has(id);label.append(check,name||id);status.textContent='查询中';open.textContent='进入控制';
+  open.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,name||id]));location.href='/b/'+id+(android?'/#android':'/#teacher')};const call=document.createElement("button");call.textContent="实时通话";call.onclick=()=>{location.href="/call#"+id+(android?"/android":"")};li.append(label,status,open,call);list.append(li);rooms.push({id,name:name||id,check,status});
+ }
+ el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;signed(true);
+ syncSelection();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知'}}
+}
+async function run(fn){if(busy)return;busy=true;el('msg').textContent='';for(const b of document.querySelectorAll('button'))b.disabled=true;
+ try{await fn()}catch(e){el('msg').textContent=e.message}finally{busy=false;for(const b of document.querySelectorAll('button'))b.disabled=false}}
+async function group(stop){
+ const selected=rooms.filter(r=>r.check.checked),text=el('words').value.trim(),result=[];
+ if(!selected.length)throw Error('请先勾选教室。');if(!stop&&(!text||text.split(/\r\n|\n|\r/).length>16))throw Error('请输入朗读文字，最多 16 行。');
+ for(const room of selected){
+  try{if(stop){await post(endpoint(room.id,'hide'))}else{const s=await state(room);if(s.kind==='offline')throw Error('白板离线');await post(endpoint(room.id,'read'),text,s.rev)}
+   result.push(room.name+' · 已确认')}catch(e){result.push(room.name+' · '+e.message)}el('msg').textContent=result.join('\n');
+ }
+}
+el('login').onsubmit=e=>{e.preventDefault();run(async()=>{const body=new URLSearchParams({user:el('user').value.trim(),password:el('pw').value});const t=await post('/account/login',body);if(!/^[0-9a-f]{32}$/.test(t))throw Error('登录响应无效。');el('pw').value='';token=t;sessionStorage.setItem(android?mobileSlot:slot,t);if(android){if(el('remember').checked)localStorage.setItem(mobileSlot,t);else localStorage.removeItem(mobileSlot)}await load()})};
+el('refresh').onclick=()=>run(async()=>{try{await load()}catch(e){if(e.code===403)logout();throw e}});el('out').onclick=logout;el('read').onclick=()=>run(review);el('stop').onclick=()=>run(()=>group(true));
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+async function photo(f){
+ if(!f)throw Error('请先选择图片。');if(f.size>32*1024*1024)throw Error('原图超过 32 MB，请选择较小的图片。');
+ const url=URL.createObjectURL(f);try{const img=new Image();await new Promise((ok,fail)=>{img.onload=ok;img.onerror=()=>fail(Error('手机无法读取这张图片，请选 JPG、PNG 或截图。'));img.src=url});
+ const s=Math.min(1,2560/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.naturalWidth*s));c.height=Math.max(1,Math.round(img.naturalHeight*s));
+ const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);
+ const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));if(!blob||blob.size>7*1024*1024)throw Error('图片转换失败，请选择较小的图片。');return blob;
+ }finally{URL.revokeObjectURL(url)}
+}
+async function wav(file){
+ if(!file)throw Error('请先录一段语音或选择录音文件。');if(file.size>24*1024*1024)throw Error('录音文件超过 24 MB，请先剪短。');
+ const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;if(!Offline)throw Error('此浏览器无法转换音频，请换用系统浏览器。');
+ let decoded;try{const ac=new Offline(1,1,24000);decoded=await ac.decodeAudioData(await file.arrayBuffer())}catch{throw Error('当前浏览器无法解码这段录音。请用系统浏览器打开，或另选 WAV、MP3 文件。')}
+ if(decoded.duration>120||decoded.length===0)throw Error('每段语音最长 2 分钟，请剪短后再发送。');
+ const rate=24000,len=decoded.length,buf=new ArrayBuffer(44+len*2),v=new DataView(buf);
+ const tag=(at,s)=>{for(let i=0;i<s.length;i++)v.setUint8(at+i,s.charCodeAt(i))};
+ tag(0,'RIFF');v.setUint32(4,36+len*2,true);tag(8,'WAVE');tag(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);tag(36,'data');v.setUint32(40,len*2,true);
+ const channels=Array.from({length:decoded.numberOfChannels},(_,i)=>decoded.getChannelData(i));
+ for(let i=0;i<len;i++){let a=0;for(const ch of channels)a+=ch[i];a=Math.max(-1,Math.min(1,a/channels.length));v.setInt16(44+i*2,Math.round(a*(a<0?32768:32767)),true)}
+ return new Blob([buf],{type:'audio/wav'});
+}
+let owner='',shelf,media=null,prepared=null,previewURL='';
+function openShelf(){
+ return new Promise((resolve,reject)=>{
+  const request=indexedDB.open('ClassBoard-teacher-library',1);
+  request.onupgradeneeded=()=>request.result.createObjectStore('items');
+  request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+ });
+}
+async function storeItem(type,name,value,operation){
+ if(!owner)throw Error('请重新登录。');
+ const db=await (shelf||(shelf=openShelf())),key=[owner,type,name];
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('items',operation==='get'?'readonly':'readwrite'),store=tx.objectStore('items');
+  const request=operation==='get'?store.get(key):operation==='delete'?store.delete(key):store.put(value,key);
+  tx.oncomplete=()=>resolve(request.result);tx.onerror=tx.onabort=()=>reject(Error('本机保存失败，请检查剩余空间。'));
+ });
+}
+async function options(type,id){
+ const db=await (shelf||(shelf=openShelf()));
+ const keys=await new Promise((resolve,reject)=>{const r=db.transaction('items').objectStore('items').getAllKeys(IDBKeyRange.bound([owner,type,''],[owner,type,[]]));r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+ const select=el(id),previous=select.value;select.options.length=1;
+ for(const key of keys)select.add(new Option(key[2],key[2]));select.value=keys.some(k=>k[2]===previous)?previous:'';
+}
+function bindShelf(type,id,getValue,apply){
+ const name=()=>{const v=el(id).value;if(!v)throw Error('请先选择一项。');return v};
+ el('use'+type).onclick=()=>run(async()=>apply(await storeItem(type,name(),null,'get')));
+ el('save'+type).onclick=()=>run(async()=>{
+  const value=getValue(),n=(prompt('名称（保存在当前设备的教师账号下）')||'').trim().slice(0,50);if(!n)return;
+  if(await storeItem(type,n,null,'get')&&!confirm('覆盖同名内容？'))return;
+  await storeItem(type,n,value,'put');await options(type,id);el(id).value=n;
+ });
+ el('del'+type).onclick=()=>run(async()=>{const n=name();if(confirm('删除“'+n+'”？')){await storeItem(type,n,null,'delete');await options(type,id)}});
+}
+function syncSelection(){
+ const q=el('findRoom').value.trim().toLowerCase();
+ for(const r of rooms)r.check.closest('li').hidden=!((r.name+' '+r.id).toLowerCase().includes(q));
+ el('selection').textContent='已选 '+rooms.filter(r=>r.check.checked).length+' / '+rooms.length+' 间教室';
+}
+el('rooms').onchange=el('findRoom').oninput=syncSelection;
+const selected=()=>rooms.filter(r=>r.check.checked);
+el('applyDeskVoice').onclick=()=>run(async()=>{
+ const targets=selected(),value=el('deskVoice').value,label=el('deskVoice').selectedOptions[0].text;
+ const note=el('deskVoiceResult'),lines=[];
+ if(!targets.length){note.textContent='请先勾选教室。';return}
+ note.textContent='正在向所选白板保存音色…';
+ for(const room of targets){
+  try{
+   const result=await post(endpoint(room.id,'plan'),'voice|'+value);
+   if(result.split('\n')[0]!=='B1|voices|'+value)throw Error('未收到音色保存确认。');
+   lines.push(room.name+' · 已保存 '+label);
+  }catch(e){lines.push(room.name+' · '+(e.code===400?'请更新白板程序，并确认已复制 Voices 文件夹。':e.message))}
+  note.textContent=lines.join('\n');
+ }
+});
+
+bindShelf('Group','groups',()=>{const ids=selected().map(r=>r.id);if(!ids.length)throw Error('请先勾选教室。');return ids},ids=>{rooms.forEach(r=>r.check.checked=ids.includes(r.id));syncSelection()});
+function showKind(){
+ const kind=el('kind').value;el('imageRow').hidden=kind!=='photo';el('soundRow').hidden=kind!=='audio';
+ el('messageCountRow').hidden=kind!=='read';el('wordRow').hidden=kind==='photo'||kind==='audio';el('expiry').disabled=kind==='interrupt';
+ el('attachment').textContent=el('wordRow').hidden&&media?media.name||'已载入附件':'';
+}
+el('kind').onchange=()=>{media=null;showKind()};
+for(const input of document.querySelectorAll('#imageRow input,#groupAudio'))input.onchange=()=>{if(input.files[0])media=input.files[0];input.value='';showKind()};
+function draft(){
+ const kind=el('kind').value,text=el('words').value.trim();
+ if(kind==='photo'||kind==='audio'){if(!media)throw Error('请先选择文件。');if(media.size>32*1024*1024)throw Error('文件超过 32 MB。')}
+ else if(!text||text.split(/\r\n|\n|\r/).length>16)throw Error('请填写最多 600 字、16 行的文字。');
+ return {kind,text,media,count:kind==='read'?Number(el('messageCount').value):0};
+}
+bindShelf('Template','templates',draft,v=>{el('kind').value=v.kind;el('words').value=v.text;media=v.media;el('messageCount').value=v.count||0;showKind()});
+function clearPreview(){
+ el('review').hidden=true;el('read').setAttribute('aria-expanded','false');prepared=null;if(previewURL)URL.revokeObjectURL(previewURL);previewURL='';el('sample').textContent='';
+}
+async function review(){
+ const targets=selected();if(!targets.length)throw Error('请先勾选教室。');
+ const d=draft(),ttl=d.kind==='interrupt'?0:Number(el('expiry').value);
+ const checks=await Promise.all(targets.map(async r=>{try{return (await state(r)).kind}catch{return 'unknown'}}));
+ const data=d.kind==='photo'?await photo(d.media):d.kind==='audio'?await wav(d.media):d.text;
+ clearPreview();prepared={targets:[...targets],kind:d.count?'readn':d.kind,data:d.count?String(d.count-1)+data:data,ttl};
+ el('destinations').textContent='共 '+targets.length+' 间，在线 '+checks.filter(s=>s!=='offline'&&s!=='unknown').length+' 间 · '+targets.map((r,i)=>r.name+'（'+(checks[i]==='offline'?'离线':checks[i]==='unknown'?'未知':'在线')+'）').join('、');
+ el('reviewMode').textContent=el('kind').selectedOptions[0].text+' · '+(ttl?el('expiry').selectedOptions[0].text:'仅现在发送');
+ if(d.kind==='read')el('reviewMode').textContent+=' · '+(d.count?d.count+' 遍':'教室默认次数');
+ if(d.kind==='audio')el('reviewMode').textContent+=' · '+((data.size-44)/48000).toFixed(1)+' 秒';
+ if(typeof data==='string')el('sample').textContent=data;
+ else{const p=document.createElement(d.kind==='audio'?'audio':'img');p.controls=true;p.alt='图片预览';previewURL=URL.createObjectURL(data);p.src=previewURL;el('sample').append(p)}
+ el('review').hidden=false;el('read').setAttribute('aria-expanded','true');el('dismiss').focus();
+}
+el('dismiss').onclick=()=>{clearPreview();el('read').focus()};
+el('review').addEventListener('keydown',e=>{
+ if(e.key!=='Tab')return;const focusable=[...el('review').querySelectorAll('button,audio[controls]')];
+ if(e.shiftKey&&document.activeElement===focusable[0]){e.preventDefault();focusable[focusable.length-1].focus()}
+ else if(!e.shiftKey&&document.activeElement===focusable[focusable.length-1]){e.preventDefault();focusable[0].focus()}
+});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!busy)clearPreview()});
+el('confirmSend').onclick=()=>run(async()=>{
+ const p=prepared;if(!p)return;clearPreview();const result=[];
+ for(const room of p.targets){
+  try{
+   if(p.ttl){await post('/b/'+room.id+'/later/'+p.kind,p.data,p.ttl);result.push(room.name+' · 已加入有效期队列')}
+   else{const s=await state(room);if(s.kind==='offline')throw Error('白板离线');
+    await post(endpoint(room.id,p.kind==='interrupt'?'scene':p.kind),p.kind==='interrupt'?new Blob(['I',p.data]):p.data,s.rev);
+    result.push(room.name+' · 白板已确认')}
+  }catch(e){result.push(room.name+' · '+e.message)}
+  el('msg').textContent=result.join('\n');
+ }
+ if(p.kind==='readn')el('messageCount').value='0';
+});
+
+if(token)run(async()=>{try{await load()}catch(e){if(e.code===403)logout();throw e}});
+</script></html>

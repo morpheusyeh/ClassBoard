@@ -1,0 +1,62 @@
+#!/usr/bin/python3 -I
+"""Install an administrator-staged ClassBoard bundle approved by the SSH operator."""
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path('/opt/classboard-relay')
+LIMIT = 128 * 1024 * 1024
+
+def install():
+    if os.geteuid() != 0:
+        sys.exit('请使用 sudo 运行。')
+    if len(sys.argv) > 2:
+        sys.exit('用法：classboard-update [发布者提供的 SHA-256]')
+    expected = (sys.argv[1] if len(sys.argv) == 2 else '').strip().lower()
+    if expected and not re.fullmatch('[0-9a-f]{64}', expected):
+        sys.exit('需要 64 位十六进制 SHA-256。')
+    with open('/run/classboard-update.lock','a') as lock, tempfile.TemporaryDirectory() as temp:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fd = os.open(str(ROOT/'state/db/server.release'), os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        bundle = Path(temp)/'package.zip'
+        with os.fdopen(fd,'rb') as src, bundle.open('wb') as dest:
+            info = os.fstat(src.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 64 < info.st_size <= LIMIT+64:
+                sys.exit('待安装包大小或格式无效。')
+            header = src.read(64)
+            digest = hashlib.sha256()
+            remaining = info.st_size-64
+            while remaining:
+                block = src.read(min(1048576,remaining))
+                if not block:
+                    sys.exit('读取待安装包时中断。')
+                remaining -= len(block)
+                dest.write(block)
+                digest.update(block)
+            if src.read(1) or header != digest.hexdigest().encode() or (expected and header != expected.encode()):
+                sys.exit('文件完整性检查失败，请重新上传更新包。')
+        with zipfile.ZipFile(str(bundle)) as archive:
+            if 'Linux/deploy.sh' not in archive.namelist() or sum(i.file_size for i in archive.infolist())>512*1024*1024:
+                sys.exit('需要完整 Linux 部署 ZIP。')
+            for item in archive.infolist():
+                path=Path(item.filename)
+                if path.is_absolute() or '..' in path.parts or stat.S_ISLNK(item.external_attr >> 16):
+                    sys.exit('包内路径无效。')
+            archive.extractall(temp)
+        config=subprocess.check_output(['runuser','-u','classboard-relay','--','./classboard','show-network'],cwd=str(ROOT)).decode().split()
+        bind_ip, port, public_ip=config
+        subprocess.run(['bash',str(Path(temp)/'Linux/deploy.sh'),public_ip,bind_ip,port],check=True)
+
+if __name__=='__main__':
+    try:
+        install()
+    except (OSError,ValueError,EOFError,zipfile.BadZipFile,subprocess.CalledProcessError) as error:
+        sys.exit('更新未完成：'+str(error))

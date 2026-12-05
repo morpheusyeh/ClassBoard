@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>课堂白板 · 管理后台</title>
+<style>
+:root{color-scheme:light;--ink:#183a32;--green:#176754;--edge:#cedbd3;--pale:#f3f7f3}*{box-sizing:border-box}body{margin:0;background:#f5f7f2;color:var(--ink);font:16px/1.55 "Source Sans 3","Microsoft YaHei",system-ui,sans-serif}header{background:#183e35;color:white;padding:16px max(5vw,20px);display:flex;align-items:center;justify-content:space-between}header strong{font-size:22px}main{width:min(1040px,92%);margin:32px auto 70px}h1{margin:0 0 20px;font-size:30px}h2{margin:0 0 14px;font-size:21px}.card{background:#fff;border:1px solid var(--edge);border-radius:16px;padding:clamp(16px,3vw,30px);margin-bottom:18px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.login{max-width:440px;margin:7vh auto}.tabs,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.tabs{margin-bottom:18px}button,input,select{font:inherit}button{background:#fff;color:var(--ink);cursor:pointer;border:1px solid #b4c8bc;border-radius:8px;padding:8px 14px}button.primary,.tabs button[aria-pressed=true]{background:var(--green);color:#fff;border-color:var(--green)}button:disabled{opacity:.6}label{display:block;margin:10px 0 14px}input:not([type=checkbox]),select{display:block;width:100%;margin-top:4px;padding:9px;border:1px solid #9bb3a6;border-radius:7px;background:white;color:var(--ink)}fieldset{margin:12px 0;border:1px solid var(--edge);border-radius:8px}fieldset label{margin:5px 0}ul{list-style:none;padding:0;margin:0}li{padding:10px 0;border-bottom:1px solid #e3ebe4;display:flex;align-items:center;justify-content:space-between;gap:10px}small{display:block;color:#466458}#note{position:sticky;top:8px;background:#e7f3eb;border-radius:8px;padding:8px 14px}#note:empty{padding:0}.error{color:#932c18}a{color:#176754;font-weight:600}[hidden]{display:none!important}@media(max-width:740px){.grid{grid-template-columns:1fr}main{margin-top:18px}li{align-items:flex-start;flex-wrap:wrap}}
+</style>
+<header><strong>课堂白板</strong><button id="signout" hidden>退出登录</button></header>
+<main><p id="note" role="status" aria-live="polite"></p>
+<section id="login" class="card login"><h1>管理员登录</h1><form id="loginForm"><label>管理员账号<input name="user" value="admin" required autocomplete="username"></label><label>密码<input type="password" name="password" required autocomplete="current-password"></label><button class="primary">登录后台</button></form></section>
+<section id="panel" hidden><h1>白板管理后台</h1><nav class="tabs" aria-label="管理分类"><button data-tab="room" aria-pressed="true">教室</button><button data-tab="account" aria-pressed="false">手机账号</button><button data-tab="net" aria-pressed="false">网络设置</button><button data-tab="updates" aria-pressed="false">白板更新</button><button data-tab="teacherUpdate" aria-pressed="false">教师端更新</button><button data-tab="serverUpdate" aria-pressed="false">服务端更新</button></nav>
+<section id="room" class="grid"><div class="card"><h2>已添加的教室</h2><ul id="roomList"></ul></div><div class="card"><h2 id="roomTitle">添加教室</h2><form id="roomForm"><label>教室编号<input name="id" placeholder="例如 class2" pattern="[a-z0-9][a-z0-9\-]{0,30}" maxlength="31" required></label><label>教室名称<input name="label" placeholder="例如 八年级（2）班" maxlength="32" required></label><div class="row"><button class="primary">保存教室</button><button type="button" id="newRoom" hidden>取消编辑</button></div></form></div></section>
+<section id="account" class="grid" hidden><div class="card"><h2>手机账号</h2><ul id="users"></ul></div><div class="card"><h2 id="userTitle">添加手机账号</h2><form id="userForm"><label>登录账号<input name="user" pattern="[a-z0-9][a-z0-9\-]{0,30}" placeholder="例如 teacher-ye" maxlength="31" required autocomplete="off"></label><label id="pwLabel">密码<input type="password" id="mobilePw" name="password" minlength="10" maxlength="128" required autocomplete="new-password"></label><small id="pwHint">至少 10 个字符，最多 128 字节。</small><fieldset><legend>可控制的教室</legend><div id="checks"></div></fieldset><label><input type="checkbox" id="enabled" checked> 启用此账号</label><div class="row"><button class="primary">保存账号</button><button type="button" id="newUser" hidden>取消编辑</button></div></form></div></section>
+<section class="card" id="teacherUpdate" hidden><h2>发布 Windows 教师端</h2><form id="teacherForm"><label>教师端 ZIP（最多 128 MB）<input id="teacherFile" type="file" accept=".zip" required></label><button class="primary">上传并发布</button></form></section>
+<section class="card" id="serverUpdate" hidden><h2>上传 Linux 服务端更新包</h2>
+<form id="serverForm"><label>Linux 部署 ZIP（最多 128 MB）<input id="serverFile" type="file" accept=".zip" required></label><button class="primary">上传待安装版本</button></form>
+<p>服务器每 10 分钟检查一次，自动安装更新。</p></section>
+<section class="card" id="updates" hidden><h2>发布白板完整版</h2><form id="updateForm"><label>更新包（ZIP，最多 128 MB）<input id="releaseFile" type="file" accept=".zip" required></label><button class="primary">上传并发布</button></form></section>
+<section id="net" class="card" hidden><h2>服务器监听设置</h2><form id="netForm"><div class="grid"><label>监听 IPv4<input name="ip" required></label><label>HTTPS 端口<input name="port" type="number" min="1" max="65535" required></label></div><p>填 0.0.0.0 可监听所有本机网卡。公网访问 IP 为 <b id="publicIp"></b>。请先在防火墙和云安全组放行新端口。TCP 80 留给证书验证。</p><p>保存成功后，用新地址登录，重新下载各白板配置，并在手机上使用新地址登录。</p><button class="primary">保存并切换监听</button></form><p><a id="newUrl" hidden>打开新的管理地址</a></p></section>
+</section></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let rooms=[],users=[],roomEdit=false,userEdit=false;
+const lines=text=>text.trimEnd().split('\n').filter(Boolean).map(s=>s.split('\t'));
+function info(text,bad=false){$('note').textContent=text;$('note').classList.toggle('error',bad)}
+function signed(yes){$('login').hidden=yes;$('panel').hidden=!yes;$('signout').hidden=!yes}
+async function api(action,values={}){
+ const response=await fetch('/admin/'+action,{method:'POST',headers:{'X-ClassBoard-Admin':'1'},body:new URLSearchParams(values),credentials:'same-origin',cache:'no-store'});
+ const data=await response.text();
+ if(!response.ok){
+  if(response.status===401)signed(false);
+  const why={'bind-failed':'监听失败。请确认 IP 属于本机、端口空闲。切换同一端口的网卡时，可先换到一个临时端口。原地址仍可用。','invalid-network':'请输入有效 IPv4 和端口，80 留给证书验证。'};
+  throw Error(why[data]||({400:'请核对编号、密码长度和授权教室。',401:'请登录后台。',403:'登录或权限验证失败。',404:'记录不存在，请刷新页面。',409:'编号或账号已存在。',429:'登录尝试频繁，请稍后重试。'}[response.status])||'服务器未完成操作。');
+ }
+ return data;
+}
+function action(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>run(fn);return b}
+function run(fn){return Promise.resolve().then(fn).catch(e=>info(e.message,true))}
+function form(id){return Object.fromEntries(new FormData($(id)))}
+function section(id){for(const t of document.querySelectorAll('[data-tab]')){$(t.dataset.tab).hidden=t.dataset.tab!==id;t.setAttribute('aria-pressed',String(t.dataset.tab===id))}}
+function editRoom(id='',name=''){
+ roomEdit=!!id;const f=$('roomForm');f.elements.id.value=id;f.elements.id.readOnly=roomEdit;f.elements.label.value=name;$('roomTitle').textContent=id?'修改教室名称':'添加教室';$('newRoom').hidden=!id;
+}
+function editUser(user='',enabled='1',grants=''){
+ userEdit=!!user;const f=$('userForm');f.elements.user.value=user;f.elements.user.readOnly=userEdit;f.elements.password.value='';f.elements.password.required=!userEdit;
+ $('pwHint').textContent=user?'保留密码请留空。填写新密码后，旧手机登录将失效。':'至少 10 个字符，最多 128 字节。';
+ $('enabled').checked=enabled==='1';$('userTitle').textContent=user?'编辑手机账号':'添加手机账号';$('newUser').hidden=!user;
+ $('checks').textContent='';for(const [id,name] of rooms){
+  const label=document.createElement('label'),cb=document.createElement('input');cb.type='checkbox';cb.value=id;cb.checked=grants.split(',').includes(id);label.append(cb,' '+name+' · '+id);$('checks').append(label);
+ }if(!rooms.length)$('checks').textContent='请先添加教室。';
+}
+async function ini(id){
+ const data=await api('ini',{id}),a=document.createElement('a'),href=URL.createObjectURL(new Blob([data],{type:'application/octet-stream'}));
+ a.href=href;a.download='ClassBoard-server.ini';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),2000);info('已生成 '+id+' 的白板配置。请放到该教室 ClassBoard.exe 旁。');
+}
+function item(list,title,detail,buttons){
+ const li=document.createElement('li'),name=document.createElement('div'),sub=document.createElement('small'),group=document.createElement('div');group.className='row';
+ name.textContent=title;sub.textContent=detail;name.append(sub);group.append(...buttons);li.append(name,group);list.append(li);
+}
+async function refresh(){
+ const [roomData,userData,netData]=await Promise.all([api('rooms'),api('users'),api('settings')]);
+ rooms=lines(roomData);users=lines(userData);$('roomList').textContent='';$('users').textContent='';
+ for(const [id,name] of rooms)item($('roomList'),name,id,[action('改名',()=>editRoom(id,name)),action('下载配置',()=>ini(id))]);
+ for(const [user,on,grants=''] of users)item($('users'),user,(on==='1'?'已启用':'已停用')+' · '+(grants||'尚未授权教室'),[action('编辑',()=>editUser(user,on,grants))]);
+ if(!rooms.length)$('roomList').textContent='尚未添加教室。';if(!users.length)$('users').textContent='尚未添加手机账号。';
+ const [ip,port,publicIp]=netData.split('\t');$('netForm').elements.ip.value=ip;$('netForm').elements.port.value=port;$('publicIp').textContent=publicIp;editRoom();editUser();signed(true);
+}
+function submit(id,fn){$(id).onsubmit=e=>{e.preventDefault();const b=e.submitter;if(b)b.disabled=true;run(fn).finally(()=>{if(b)b.disabled=false})}}
+submit('loginForm',async()=>{await api('login',form('loginForm'));$('loginForm').elements.password.value='';await refresh();info('')});
+submit('roomForm',async()=>{await api(roomEdit?'rename-room':'create-room',form('roomForm'));await refresh();info('教室已保存。')});
+submit('userForm',async()=>{const data=form('userForm');data.enabled=$('enabled').checked?'1':'0';data.rooms=[...$('checks').querySelectorAll(':checked')].map(c=>c.value).join(',');await api(userEdit?'edit-user':'create-user',data);await refresh();info('账号和教室权限已保存。')});
+async function uploadPackage(fileId,prefix,success){
+ const f=$(fileId).files[0];if(!f||!f.size||f.size>128*1024*1024)throw Error('请选择 128 MB 以内的完整版 ZIP');
+ const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',await f.arrayBuffer()))].map(v=>v.toString(16).padStart(2,'0')).join('');
+ const sid=await api(prefix+'-begin');
+ async function post(op,body,offset){const h={'X-ClassBoard-Admin':'1','X-Device-Session':sid};if(offset!==undefined)h['X-Board-Revision']=String(offset);
+ const res=await fetch('/admin/'+prefix+'-'+op,{method:'POST',headers:h,body});if(!res.ok)throw Error(res.status===409?'上传已被另一次发布替换，请重新上传。':'发布失败，请检查登录状态和 ZIP 内容。');}
+ for(let i=0;i<f.size;i+=1048576){info('正在上传 '+Math.floor(100*i/f.size)+'%');await post('chunk',f.slice(i,i+1048576),i);}
+ await post('publish',digest);info(f.name+'：'+success);
+}
+submit('updateForm',()=>uploadPackage('releaseFile','release','已发布，白板可以检查更新。'));
+submit('teacherForm',()=>uploadPackage('teacherFile','teacher','已发布，Windows 教师端可在工作台检查更新。'));
+submit('serverForm',()=>uploadPackage('serverFile','server','已上传，等待下次自动检查。'));
+submit('netForm',async()=>{const url=await api('network',form('netForm'));$('newUrl').href=url;$('newUrl').hidden=false;info('监听设置已保存。请打开新的管理地址。')});
+$('signout').onclick=()=>run(async()=>{await api('logout');signed(false);info('已退出登录。')});$('newRoom').onclick=()=>editRoom();$('newUser').onclick=()=>editUser();
+for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>{section(b.dataset.tab);info('')};
+api('settings').then(refresh).catch(()=>signed(false));
+</script></html>

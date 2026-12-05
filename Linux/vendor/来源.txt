@@ -1,0 +1,5 @@
+ClassBoard Linux x86_64 release
+The receiver server is built from native/*.c. SQLite 3.50.4 comes from the SQLite public-domain amalgamation (sqlite.org/2025/sqlite-amalgamation-3500400.zip). OpenSSL 3.5.9, glibc, zstd, zlib and GCC runtime components come from Debian 13 x86_64. Copyright notices and license terms are included in licenses/. The bundled ACME client is acme.sh 3.1.3 (github.com/acmesh-official/acme.sh, tag 3.1.3), under the license next to acme.sh.
+The relocatable object in relink/ contains the application and its non-libc dependencies. To relink with compatible replacement C library objects and the GCC runtime, use:
+cc -static relink/classboard-libs.o -ldl -lm -pthread -o classboard-x86_64
+For corresponding Debian library sources see https://sources.debian.org/src/glibc/ and https://snapshot.debian.org/package/glibc/ .

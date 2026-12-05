@@ -1,0 +1,51 @@
+#ifndef CLASSBOARD_H
+#define CLASSBOARD_H
+#include <pthread.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+#define MEDIA_LIMIT (7u * 1024u * 1024u)
+typedef struct {
+    char method[8], path[160], device[65], epoch[33], token[33], client[4], rev[16];
+    char cookie[1024], admin_header[4], peer[48], host[128], origin[180],features[40];
+    unsigned char *body;
+    size_t length;
+} Request;
+typedef struct { int code; char *type; unsigned char *data; size_t length; char extra[240]; int allow_worklet; } Reply;
+typedef struct { char ip[16], public_ip[16]; int port; } Network;
+extern Network network;
+extern pthread_mutex_t settings_lock;
+extern const char *dbpath;
+double now(void);
+void random_hex(char *out, int bytes);
+int is_hex(const char *s, size_t n);
+int identifier(const char *s);
+int room_id(const char *s);
+int good_label(const char *s);
+int constant_equal(const char *a,const char *b);
+Reply message(int code,const char *text);
+Reply bytes(int code,const char *type,const void *data,size_t n);
+Reply asset(const char *name);
+int storage_open(void);
+int room_save(const char *id,const char *label,const char *import_key,int create);
+int room_key(const char *id,char out[65]);
+char *room_list(const char *user);
+char *user_list(void);
+int account_save(const char *name,const char *password,const char *rooms,int enabled,int create,int admin);
+int authenticate(const char *name,const char *password,int admin,char token[33]);
+int permitted(const char *token,const char *room,int admin,char user[32]);
+void logout(const char *token);
+int config_load(Network *cfg);
+int config_store(const Network *cfg);
+int change_listener(const char *ip,const char *port,char *why,size_t size);
+Reply dispatch(Request *r);
+Reply room_request(Request *r,const char *room,const char *channel,const char *action);
+int call_auth(Request *,const char *,const char *);
+Reply call_request(Request *,const char *,const char *,const char *);
+Reply defer_message(Request *,const char *,const char *,int);
+Reply claim_pending(const char *,int);
+int quiet_period(const char *);
+Reply quiet_setting(Request *,const char *);
+int allowed_large(Request *r);
+#endif

@@ -1,0 +1,1628 @@
+import SwiftUI
+import Combine
+import Security
+import PhotosUI
+import ImageIO
+import UniformTypeIdentifiers
+import UIKit
+import AVFoundation
+
+private struct BoardError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+    init(_ message: String) { self.message = message }
+}
+
+private struct Connection: Codable {
+    var base: URL
+    var pin: String
+    var token: String
+    var name: String? = nil
+    var alias: String? = nil
+    var label: String { alias ?? name ?? "未命名班级" }
+
+    static func parse(_ address: String, pin input: String) throws -> Self {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = trimmed.contains("://") ? trimmed : "http://" + trimmed
+        if var remote = URLComponents(string: text), remote.scheme == "https",
+           let host = remote.host, remote.user == nil, remote.password == nil, remote.query == nil,
+           (1...65535).contains(remote.port ?? 443),
+           host.split(separator: ".").count == 4, host.split(separator: ".").allSatisfy({ UInt8($0) != nil }),
+           (remote.path.isEmpty || remote.path == "/" || remote.path.range(of: "^/b/[a-z0-9][a-z0-9-]{0,30}/?$", options: .regularExpression) != nil) {
+            remote.fragment = nil
+            if remote.port == 443 { remote.port = nil }
+            if remote.path.hasSuffix("/") { remote.path.removeLast() }
+            guard let url = remote.url else { throw BoardError("服务器地址无效。") }
+            return Self(base: url, pin: "", token: "")
+        }
+        guard let parts = URLComponents(string: text), parts.scheme == "http",
+              let host = parts.host, parts.port == nil || parts.port == 18765,
+              parts.user == nil, parts.password == nil, parts.query == nil,
+              parts.path.isEmpty || parts.path == "/" else {
+            throw BoardError("请填写白板电脑显示的完整地址。")
+        }
+        let fields = host.split(separator: ".", omittingEmptySubsequences: false)
+        let octets = fields.compactMap { part -> UInt8? in
+            guard !part.isEmpty, part.count <= 3, part.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return UInt8(part)
+        }
+        guard fields.count == 4, octets.count == 4 else { throw BoardError("请使用电脑上显示的 IPv4 地址。") }
+        let a = octets[0], b = octets[1]
+        guard a == 10 || (a == 172 && (16...31).contains(b)) || (a == 192 && b == 168)
+                || (a == 169 && b == 254) || (a == 100 && (64...127).contains(b)) else {
+            throw BoardError("请使用白板的局域网地址或 Tailscale 异地地址。")
+        }
+        let pin = input.isEmpty ? parts.fragment ?? "" : input
+        guard pin.utf8.count == 8, pin.utf8.allSatisfy({ (48...57).contains($0) }) else {
+            throw BoardError("请输入电脑上的 8 位配对码。")
+        }
+        let ip = octets.map { String($0) }.joined(separator: ".")
+        guard let base = URL(string: "http://\(ip):18765") else { throw BoardError("地址无效。") }
+        return Self(base: base, pin: pin, token: "")
+    }
+}
+
+private struct RoomList: Codable {
+    var rooms: [Connection] = []
+    var removed: Set<URL> = []
+    var aliases: [String: String] = [:]
+}
+private enum StoredBoard {
+    static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: Bundle.main.bundleIdentifier ?? "ClassBoard",
+         kSecAttrAccount as String: "paired-board"]
+    }
+    static func load() -> RoomList {
+        var q = query
+        q[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return RoomList() }
+        if let list = try? JSONDecoder().decode(RoomList.self, from: data) { return list }
+        if let rooms = try? JSONDecoder().decode([Connection].self, from: data) { return RoomList(rooms: rooms) }
+        if let old = try? JSONDecoder().decode(Connection.self, from: data) { return RoomList(rooms: [old]) }
+        return RoomList()
+    }
+    static func save(_ connection: [Connection], removed: Set<URL>, aliases: [String: String]) -> Bool {
+        guard let data = try? JSONEncoder().encode(RoomList(rooms: connection, removed: removed, aliases: aliases)) else { return false }
+        let values: [String: Any] = [kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let result = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+        if result == errSecItemNotFound {
+            return SecItemAdd(query.merging(values) { _, value in value } as CFDictionary, nil) == errSecSuccess
+        }
+        return result == errSecSuccess
+    }
+    static func clear() { SecItemDelete(query as CFDictionary) }
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+@MainActor private final class BoardControl: ObservableObject {
+    @Published var connection: Connection?
+    @Published var rooms: [Connection] = []
+    @Published var nickname = ""
+    @Published var username = ""
+    @Published var password = ""
+    private var aliases: [String: String]
+    private var removed: Set<URL>
+    init() {
+        let saved = StoredBoard.load()
+        aliases = saved.aliases
+        removed = saved.removed
+        let list = saved.rooms
+        rooms = list
+        connection = list.first(where: { $0.base.absoluteString == UserDefaults.standard.string(forKey: "classboard.active") }) ?? list.first
+    }
+    func choose(_ room: Connection?) {
+        connection = room; expiry = 0; password = ""; pin = ""; address = ""; nickname = ""; status = ""; text = ""
+        UserDefaults.standard.set(room?.base.absoluteString, forKey: "classboard.active")
+    }
+    func rename(_ base: URL, to input: String) throws {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty && value.count <= 40 else { throw BoardError("请输入 1 至 40 个字的班级名称。") }
+        guard let i = rooms.firstIndex(where: { $0.base == base }) else { throw BoardError("找不到这个班级。") }
+        var next = rooms
+        next[i].alias = value
+        var names = aliases
+        names[base.absoluteString] = value
+        guard StoredBoard.save(next, removed: removed, aliases: names) else { throw BoardError("无法保存到本机，请重试。") }
+        aliases = names
+        rooms = next
+        if connection?.base == base { connection = next[i] }
+    }
+    func forget(_ base: URL) throws {
+        let next = rooms.filter { $0.base != base }
+        var hidden = removed
+        if base.scheme == "https" { hidden.insert(base) }
+        var names = aliases
+        names.removeValue(forKey: base.absoluteString)
+        guard StoredBoard.save(next, removed: hidden, aliases: names) else { throw BoardError("无法保存到本机，请重试。") }
+        aliases = names
+        removed = hidden
+        rooms = next
+        if connection?.base == base { choose(next.first) }
+    }
+    @Published var address = ""
+    @Published var pin = ""
+    @Published var expiry = 0
+    @Published var text = ""
+    @Published var status = ""
+    @Published var busy = false
+    private var operation: Task<Void, Never>?
+    private var generation = 0
+    private let network = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+
+    func call(_ board: Connection, _ action: String, _ text: String = "", revision: Int? = nil, payload: Data? = nil, channel: String = "api", observing: Bool = false) async throws -> String {
+        let url = board.base.appendingPathComponent(channel).appendingPathComponent(action)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: observing ? 4 : 20)
+        req.httpMethod = "POST"
+        req.httpBody = payload ?? Data(text.utf8)
+        req.setValue("1", forHTTPHeaderField: "X-Board-Client")
+        req.setValue(payload == nil ? "text/plain; charset=utf-8" : "application/octet-stream", forHTTPHeaderField: "Content-Type")
+        if !board.token.isEmpty { req.setValue(board.token, forHTTPHeaderField: "X-Board-Key") }
+        if let revision { req.setValue(String(revision), forHTTPHeaderField: "X-Board-Revision") }
+        try Task.checkCancellation()
+        let (data, response) = try await network.data(for: req)
+        try Task.checkCancellation()
+        let reply = String(decoding: data, as: UTF8.self)
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200: return reply
+        case 403:
+            if !observing && action != "pair" { rooms.removeAll { $0.base == board.base }; _ = StoredBoard.save(rooms, removed: removed, aliases: aliases); if connection?.base == board.base { choose(nil); address = board.base.absoluteString } }
+            if board.base.scheme == "https" { throw BoardError("登录失效或教室授权已撤销，请重新登录。") }
+            throw BoardError(action == "pair" ? "配对码有误，请核对 8 位数字。" : "接收端的配对已失效，请重新配对。")
+        case 409 where reply == "quiet": throw BoardError("教室处于免打扰时段。")
+        case 409 where reply == "plan-changed": throw BoardError("其他教师刚修改了队列或设置，请刷新后重试。")
+        case 409: throw BoardError("画面刚刚改变，请再点一次。")
+        case 429: throw BoardError("配对尝试太多，请稍后再试。")
+        case 503 where reply == "offline": throw BoardError("本教室白板离线，消息未发送。")
+        case 503 where reply == "unconfirmed": throw BoardError("未收到白板确认，请先查看状态。")
+        case 503 where reply == "sound": throw BoardError("请在 Windows 声音设置中选择白板扬声器或 HDMI 输出。")
+        case 503 where reply == "voice": throw BoardError("请在白板点“测试中文朗读”，检查是否安装了中文文本转语音。")
+        default: throw BoardError("白板未能完成操作，请重试。")
+        }
+    }
+
+    private func perform(_ work: @escaping @MainActor () async throws -> String) {
+        operation?.cancel()
+        generation += 1
+        let id = generation
+        busy = true
+        operation = Task {
+            do { let result = try await work(); if id == generation { status = result } }
+            catch { if id == generation {
+                status = (error as? BoardError)?.message ?? "无法连接当前教室，请检查服务器地址、手机网络和电脑接收端。"
+            } }
+            if id == generation { busy = false; operation = nil }
+        }
+    }
+
+    private func loginToServer(_ entered: Connection) async throws -> String {
+        guard var components = URLComponents(url: entered.base, resolvingAgainstBaseURL: false) else { throw BoardError("地址无效。") }
+        components.path = ""
+        guard let origin = components.url else { throw BoardError("地址无效。") }
+        func exchange(_ action: String, _ body: String, _ token: String = "") async throws -> String {
+            var req = URLRequest(url: origin.appendingPathComponent("account").appendingPathComponent(action))
+            req.timeoutInterval = 20
+            req.httpMethod = "POST"
+            req.httpBody = Data(body.utf8)
+            req.setValue("1", forHTTPHeaderField: "X-Board-Client")
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Board-Key") }
+            let (data, response) = try await network.data(for: req)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw BoardError("登录失败，请核对账号、密码或稍后重试。") }
+            return String(decoding: data, as: UTF8.self)
+        }
+        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        guard let user = username.trimmingCharacters(in: .whitespacesAndNewlines).addingPercentEncoding(withAllowedCharacters: safe),
+              let secret = password.addingPercentEncoding(withAllowedCharacters: safe) else { throw BoardError("账号或密码无效。") }
+        let token = try await exchange("login", "user="+user+"&password="+secret)
+        guard token.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil else { throw BoardError("登录响应无效。") }
+        password = ""
+        let rows = try await exchange("rooms", "", token)
+        let allowed = rows.split(separator: "\n").compactMap { row -> Connection? in
+            let fields = row.split(separator: "\t", maxSplits: 1)
+            guard fields.count == 2, String(fields[0]).range(of: "^[a-z0-9][a-z0-9-]{0,30}$", options: .regularExpression) != nil else { return nil }
+            let base = origin.appendingPathComponent("b").appendingPathComponent(String(fields[0]))
+            return Connection(base: base, pin: "", token: token, name: String(fields[1]), alias: aliases[base.absoluteString])
+        }
+        guard !allowed.isEmpty else { throw BoardError("请让管理员给这个账号分配教室。") }
+        let explicit = entered.base.path.hasPrefix("/b/")
+        if explicit && !allowed.contains(where: { $0.base == entered.base }) { throw BoardError("账号没有这间教室的权限。") }
+        let visible = allowed.filter { !removed.contains($0.base) || (explicit && $0.base == entered.base) }
+        let previous = UserDefaults.standard.string(forKey: "classboard.active")
+        let selected = explicit ? visible.first { $0.base == entered.base } : (visible.first { $0.base.absoluteString == previous } ?? visible.first)
+        if explicit { removed.remove(entered.base) }
+        rooms.removeAll { $0.base.scheme == "https" && $0.base.host == origin.host && ($0.base.port ?? 443) == (origin.port ?? 443) }
+        rooms.append(contentsOf: visible)
+        choose(selected)
+        let saved = StoredBoard.save(rooms, removed: removed, aliases: aliases)
+        if selected == nil { return "已移除本服务器的班级。可扫描班级二维码或输入完整班级地址重新添加。" }
+        return saved ? "已登录，授权教室已载入。" : "已登录，本次连接可用。"
+    }
+    func scanned(_ result: Result<String, BoardError>) {
+        do {
+            let raw = try result.get()
+            guard raw.hasPrefix("https://") || raw.hasPrefix("http://") else { throw BoardError("请扫描白板接收端显示的教室二维码。") }
+            let target = try Connection.parse(raw, pin: "")
+            if let saved = rooms.first(where: { $0.base == target.base && (target.base.scheme == "https" || $0.pin == target.pin) }) {
+                choose(saved)
+                status = "已切换到扫描的教室。"
+            } else {
+                choose(nil)
+                address = target.base.absoluteString
+                pin = target.pin
+                status = target.base.scheme == "https" ? "已识别教室地址，请输入手机账号和密码。" : "已识别地址和配对码，请点连接。"
+            }
+        } catch { status = (error as? BoardError)?.message ?? "未能识别白板二维码。" }
+    }
+
+    func pair() {
+        perform {
+            var board = try Connection.parse(self.address, pin: self.pin)
+            if board.base.scheme == "https" { return try await self.loginToServer(board) }
+            board.token = try await self.call(board, "pair", board.pin)
+            guard board.token.utf8.count == 32,
+                  board.token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                throw BoardError("未收到有效配对确认。")
+            }
+            if !self.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { board.name = self.nickname }
+            board.alias = self.aliases[board.base.absoluteString]
+            self.rooms.removeAll { $0.base == board.base }; self.rooms.append(board)
+            self.choose(board)
+            return StoredBoard.save(self.rooms, removed: self.removed, aliases: self.aliases) ? "已配对。" : "已配对，本次连接可用。"
+        }
+    }
+
+    func deliver(_ room: Connection, _ action: String, _ payload: Data) async throws {
+        let state = try await call(room,"status").components(separatedBy:"|")
+        guard state.count == 2, let revision = Int(state[1]) else { throw BoardError("白板状态无效。") }
+        guard state[0] != "offline" else { throw BoardError("白板当前离线。") }
+        _ = try await call(room,action,revision:revision,payload:payload)
+    }
+
+    func submit(_ room: Connection, action: String, payload: Data) async throws -> String {
+        if expiry > 0 && room.base.scheme == "https" {
+            _ = try await call(room,action,revision:expiry,payload:payload,channel:"later")
+            return "已加入有效期队列。"
+        }
+        try await deliver(room,action,payload)
+        return "白板已确认接收。"
+    }
+
+    func quickNotice(_ hold:Int,_ ask:Bool,_ read:Bool,_ first:String,_ second:String) {
+        guard let room=connection else{return}
+        let value=text.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !value.isEmpty,value.utf16.count<=600,value.components(separatedBy:"\n").count<=16 else {status="请输入最多 600 字、16 行的文字";return}
+        let a=first.trimmingCharacters(in:.whitespacesAndNewlines), b=second.trimmingCharacters(in:.whitespacesAndNewlines)
+        if ask && (a.isEmpty || b.isEmpty || a==b || max(a.utf16.count,b.utf16.count)>16 || (a+b).rangeOfCharacter(from:.controlCharacters) != nil){status="请填写两个不同的单行选项，每项最多 16 字";return}
+        let prefix="Q"+String(hold)+(ask ? "2":"0")+(read ? "1":"0")
+        let data=Data((prefix+(ask ? a+"\n"+b+"\n":"")+value).utf8)
+        perform {try await self.deliver(room,"scene",data);return "白板已确认展示"}
+    }
+
+    func send(read: Bool, count: Int = 0, scene: String? = nil) {
+        guard let room = connection else { return }
+        let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty, message.utf16.count <= 600, message.components(separatedBy:"\n").count <= 16 else {
+            status = "请输入 1 至 600 个字符，最多 16 行。"; return
+        }
+        perform {
+            if let scene {
+                try await self.deliver(room,"scene",Data((scene+message).utf8))
+                return "白板已开始朗读。"
+            }
+            let action = read ? (count > 0 ? "readn" : "read") : "text"
+            let content = (read && count > 0 ? String(count-1) : "") + message
+            return try await self.submit(room,action:action,payload:Data(content.utf8))
+        }
+    }
+
+    func sendGroup(to selected: Set<URL>, stop: Bool, message: String, count: Int = 0) {
+        let targets = rooms.filter { selected.contains($0.base) }
+        let content = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !targets.isEmpty else { return }
+        guard stop || (!content.isEmpty && content.utf16.count <= 600 && content.components(separatedBy: "\n").count <= 16) else {
+            status = "请输入 1 至 600 个字符，最多 16 行。"; return
+        }
+        perform {
+            var results: [String] = []
+            for room in targets {
+                try Task.checkCancellation()
+                do {
+                    if stop { _ = try await self.call(room, "hide") }
+                    else {
+                        let value = try await self.call(room, "status")
+                        if value.hasPrefix("offline|") { throw BoardError("离线") }
+                        let fields = value.split(separator: "|")
+                        guard fields.count == 2, let rev = Int(fields[1]) else { throw BoardError("状态无效") }
+                        _ = try await self.call(room, count > 0 ? "readn" : "read", count > 0 ? String(count - 1) + content : content, revision: rev)
+                    }
+                    results.append(room.label + " · 已确认")
+                } catch { results.append(room.label + " · " + ((error as? BoardError)?.message ?? "未收到确认")) }
+            }
+            return results.joined(separator: "\n")
+        }
+    }
+
+    func stop() {
+        guard let board = connection else { return }
+        perform { _ = try await self.call(board, "hide"); return "已停止朗读并退出全屏。" }
+    }
+
+
+}
+
+private struct LocalShelf: View {
+    let kind: String
+    let current: () throws -> Data
+    let choose: (Data) throws -> Void
+    @State private var name = ""
+    @State private var entries: [URL] = []
+    @State private var note = ""
+    private var directory: URL {
+        FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+            .appendingPathComponent("ClassBoardShelf").appendingPathComponent(kind)
+    }
+    private func reload() {
+        entries = ((try? FileManager.default.contentsOfDirectory(at:directory, includingPropertiesForKeys:nil)) ?? [])
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+    var body: some View {
+        DisclosureGroup("本机常用"+kind) {
+            TextField("素材名称",text:$name)
+            Button("保存到素材库") {
+                do {
+                    let n = name.trimmingCharacters(in:.whitespacesAndNewlines)
+                    guard !n.isEmpty, n.count<=40, !n.hasPrefix("."), !n.contains("/"), !n.contains(":") else { throw BoardError("请输入有效的素材名称，最多 40 字。") }
+                    let data = try current()
+                    guard !data.isEmpty else { throw BoardError("请先准备素材。") }
+                    try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+                    try data.write(to:directory.appendingPathComponent(n),options:.withoutOverwriting)
+                    reload(); name=""; note="已保存"
+                } catch { note=error.localizedDescription }
+            }
+            ForEach(entries,id:\.self) { file in
+                HStack {
+                    Button(file.lastPathComponent) { do { try choose(Data(contentsOf:file)); note="已载入" } catch { note=error.localizedDescription } }
+                    Spacer()
+                    Button(role:.destructive) { do { try FileManager.default.removeItem(at:file);reload() } catch { note=error.localizedDescription } } label:{ Image(systemName:"trash") }
+                }.buttonStyle(.borderless)
+            }
+            if !note.isEmpty { Text(note).font(.caption) }
+        }.onAppear { reload() }
+    }
+}
+
+private struct VoiceComposer: View {
+    @ObservedObject var board: BoardControl
+    let onClip: (Data) -> Void
+    @State private var recorder: AVAudioRecorder?
+    @State private var clip: URL?
+    @State private var prompt = ""
+    @State private var requesting = false
+    @State private var recording = false
+    @State private var visible = false
+    private let pulse = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button(recording ? "结束录音" : (clip == nil ? "开始录音" : "重新录音")) {
+                if recording { finish() } else { start() }
+            }.disabled(requesting || board.busy)
+            if !prompt.isEmpty { Text(prompt).font(.footnote) }
+        }
+        .buttonStyle(.borderless)
+        .onAppear { visible = true }
+        .onReceive(pulse) { _ in
+            if recording && recorder?.isRecording == false { finish() }
+        }
+        .onDisappear {
+            visible = false
+            if recording { finish() }
+            recorder = nil
+            if let url = clip { try? FileManager.default.removeItem(at: url) }
+            clip = nil
+            recording = false
+            deactivate()
+        }
+    }
+    private func deactivate() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    private func finish() {
+        recorder?.stop()
+        recorder = nil
+        recording = false
+        deactivate()
+        prompt = "录音已结束，可试听或发送。"
+        if let clip {
+            do { onClip(try packet(clip)) } catch { prompt = "录音未能读取，请重录。" }
+        }
+    }
+    private func start() {
+        requesting = true
+        let session = AVAudioSession.sharedInstance()
+        session.requestRecordPermission { allowed in
+            DispatchQueue.main.async {
+                requesting = false
+                guard visible else { return }
+                guard allowed else { prompt = "请在 iPhone 设置中允许课堂白板使用麦克风。"; return }
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+                do {
+                    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+                    try session.setActive(true)
+                    let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM,
+                        AVSampleRateKey: 24000.0, AVNumberOfChannelsKey: 1,
+                        AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
+                    let mic = try AVAudioRecorder(url: url, settings: settings)
+                    guard mic.record(forDuration: 119) else { throw BoardError("无法开始录音。") }
+                    if let old = clip { try? FileManager.default.removeItem(at: old) }
+                    clip = url
+                    recorder = mic
+                    recording = true
+                    prompt = "录音中，点结束后可试听。"
+                } catch {
+                    try? FileManager.default.removeItem(at: url)
+                    deactivate()
+                    prompt = "无法开始录音，请检查麦克风。"
+                }
+            }
+        }
+    }
+    private func packet(_ url: URL) throws -> Data {
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatInt16, interleaved: false)
+        let format = file.processingFormat
+        guard format.sampleRate == 24000, format.channelCount == 1, file.length > 0, file.length <= 2880000,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else {
+            throw BoardError("录音格式有误。")
+        }
+        try file.read(into: buffer)
+        guard let samples = buffer.int16ChannelData?[0], buffer.frameLength > 0 else { throw BoardError("录音为空。") }
+        let bytes = UInt32(buffer.frameLength) * 2
+        var data = Data()
+        func appendLE<T: FixedWidthInteger>(_ value: T) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        data.append(contentsOf: "RIFF".utf8)
+        appendLE(bytes + 36)
+        data.append(contentsOf: "WAVEfmt ".utf8)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1))
+        appendLE(UInt16(1))
+        appendLE(UInt32(24000))
+        appendLE(UInt32(48000))
+        appendLE(UInt16(2))
+        appendLE(UInt16(16))
+        data.append(contentsOf: "data".utf8)
+        appendLE(bytes)
+        data.append(Data(bytes: samples, count: Int(bytes)))
+        return data
+    }
+}
+
+@MainActor private struct RoomTools: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    @State private var minutes = 3
+    @State private var bell = true
+    @State private var start = Date()
+    @State private var end = Date()
+    @State private var note = ""
+    @State private var busy = false
+    var body: some View {
+        Section("课堂工具") {
+            Picker("倒计时", selection:$minutes) {
+                Text("3 分钟").tag(3); Text("5 分钟").tag(5); Text("10 分钟").tag(10)
+            }
+            Toggle("结束时响铃",isOn:$bell)
+            Button("开始倒计时") { scene("K" + (bell ? "1" : "0") + String(minutes*60)) }
+            Button("暂停 / 继续") { scene("KP") }
+            Button("加一分钟") { scene("KA") }
+            Button("测试白板中文语音") { scene("I同学们好，这是课堂白板中文试音。") }
+        }.disabled(busy)
+        if room.base.scheme == "https" {
+            Section("每日免打扰（手机当地时间）") {
+                DatePicker("开始",selection:$start,displayedComponents:.hourAndMinute)
+                DatePicker("结束",selection:$end,displayedComponents:.hourAndMinute)
+                Button("保存免打扰") {
+                    let a = minute(start), b = minute(end)
+                    if a == b { note = "请选择不同的开始和结束时间。"; return }
+                    quiet("\(a)|\(b)|\(TimeZone.current.secondsFromGMT()/60)")
+                }
+                Button("查询免打扰") { quiet("") }
+                Button("关闭免打扰") { quiet("0|0|0") }
+            }.disabled(busy)
+        }
+        if !note.isEmpty { Text(note).font(.footnote) }
+    }
+    func minute(_ date: Date) -> Int { Calendar.current.component(.hour,from:date)*60 + Calendar.current.component(.minute,from:date) }
+    func quiet(_ cmd: String) {
+        guard !busy else { return }; busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let raw = try await board.call(room,"quiet",cmd)
+                if cmd.isEmpty {
+                    let v = raw.split(separator:"|").compactMap { Int($0) }
+                    guard v.count == 3 else { throw BoardError("无法读取免打扰设置。") }
+                    note = v[0] == v[1] ? "免打扰已关闭。" : String(format:"%02d:%02d 至 %02d:%02d（UTC 偏移 %d 分钟）",v[0]/60,v[0]%60,v[1]/60,v[1]%60,v[2])
+                } else { note = "白板免打扰设置已保存。" }
+            } catch { note = error.localizedDescription }
+        }
+    }
+    func scene(_ text: String) {
+        guard !busy else { return }; busy = true
+        Task { defer { busy = false }; do { try await board.deliver(room,"scene",Data(text.utf8)); note = "白板已确认。" } catch { note = error.localizedDescription } }
+    }
+}
+private struct ExpiryPicker: View {
+    @Binding var value: Int
+    var body: some View {
+        Picker("消息有效期",selection:$value) {
+            Text("立即发送").tag(0); Text("1 分钟").tag(60); Text("10 分钟").tag(600); Text("1 小时").tag(3600); Text("24 小时").tag(86400)
+        }
+    }
+}
+
+private struct NativeCamera: UIViewControllerRepresentable {
+    let receive: (UIImage?) -> Void
+    final class Delegate: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let receive: (UIImage?) -> Void
+        init(_ receive: @escaping (UIImage?) -> Void) { self.receive = receive }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { receive(nil) }
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            receive(info[.originalImage] as? UIImage)
+        }
+    }
+    func makeCoordinator() -> Delegate { Delegate(receive) }
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+}
+
+private enum MediaFile {
+    static func jpeg(_ source: CGImageSource) throws -> Data {
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 3840]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let data = UIImage(cgImage: cg).jpegData(compressionQuality: 0.92), data.count <= 6*1024*1024 else {
+            throw BoardError("图片无法读取或太大，请换一张。")
+        }
+        return data
+    }
+    static func wave(_ url: URL) throws -> Data {
+        let file = try AVAudioFile(forReading: url)
+        let input = file.processingFormat
+        guard file.length > 0, Double(file.length)/input.sampleRate <= 120,
+              let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: input, to: target),
+              let chunk = AVAudioPCMBuffer(pcmFormat: input, frameCapacity: 8192),
+              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 8192) else { throw BoardError("请选择两分钟以内的音频。") }
+        var pcm = Data()
+        var failed = false
+        while true {
+            var err: NSError?
+            let result = converter.convert(to: output, error: &err) { count, state in
+                do { try file.read(into: chunk, frameCount: min(count, chunk.frameCapacity)) }
+                catch { failed = true; state.pointee = .endOfStream; return nil }
+                state.pointee = chunk.frameLength > 0 ? .haveData : .endOfStream
+                return chunk.frameLength > 0 ? chunk : nil
+            }
+            if failed || result == .error { throw BoardError("无法转换这个音频文件。") }
+            if let p = output.int16ChannelData?[0], output.frameLength > 0 {
+                pcm.append(Data(bytes: p, count: Int(output.frameLength)*2))
+            }
+            guard pcm.count <= 5760000 else { throw BoardError("音频超过两分钟。") }
+            if result == .endOfStream { break }
+            if output.frameLength == 0 { throw BoardError("音频解码中断。") }
+        }
+        guard !pcm.isEmpty else { throw BoardError("音频为空。") }
+        var data = Data("RIFF".utf8)
+        func number<T: FixedWidthInteger>(_ n: T) {
+            var le = n.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        number(UInt32(36+pcm.count)); data.append(Data("WAVEfmt ".utf8)); number(UInt32(16))
+        number(UInt16(1)); number(UInt16(1)); number(UInt32(24000)); number(UInt32(48000))
+        number(UInt16(2)); number(UInt16(16)); data.append(Data("data".utf8)); number(UInt32(pcm.count)); data.append(pcm)
+        return data
+    }
+}
+private struct WaveDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.wav] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+@MainActor private struct MediaPanel: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    @Binding var photo: Data?
+    @Binding var sound: Data?
+    @State private var pictures: [Data] = []
+    @State private var selected = Set<Int>()
+    @State private var picked: PhotosPickerItem?
+    @State private var camera = false
+    @State private var importing = false
+    @State private var importingAudio = false
+    @State private var exporting = false
+    @State private var player: AVAudioPlayer?
+    @State private var finishDisplay = false
+    @State private var busy = false
+    @State private var note = ""
+    @State private var page = 0
+    var body: some View {
+        Form {
+            Picker("素材类型",selection:$page) {
+                Text("图片").tag(0)
+                Text("语音").tag(1)
+            }.pickerStyle(.segmented)
+            if !note.isEmpty { Text(note).font(.callout) }
+            if room.base.scheme == "https" {InlineBoard(board:board,room:room,drag:page==0).id(page)}
+            if page == 0 { pictureControls } else { audioControls }
+            if room.base.scheme == "https" { Section("投递") { ExpiryPicker(value:$board.expiry) } }
+        }
+        .onChange(of: page) { _ in player?.stop(); note = "" }
+        .onDisappear { player?.stop() }
+        .sheet(isPresented: $camera) {
+            NativeCamera { image in
+                camera = false
+                if let image, let data = image.jpegData(compressionQuality: 0.9) { loadPhoto(data) }
+            }
+        }
+        .onChange(of: picked) { item in
+            guard let item else { return }
+            Task {
+                do {
+                    guard let bytes = try await item.loadTransferable(type: Data.self) else { throw BoardError("无法读取照片。") }
+                    if item == picked { loadPhoto(bytes) }
+                } catch { note = error.localizedDescription }
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: importingAudio ? [.audio] : [.image]) { result in
+            do {
+                let url = try result.get(), audio = importingAudio
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if audio { sound = try MediaFile.wave(url); player?.stop(); note = "音频已准备，可试听或发送。" }
+                else {
+                    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw BoardError("无法读取图片。") }
+                    photo = try MediaFile.jpeg(src); note = "图片已准备。"
+                }
+            } catch { note = error.localizedDescription }
+        }
+        .fileExporter(isPresented: $exporting, document: WaveDocument(data: sound ?? Data()), contentType: .wav, defaultFilename: "课堂语音") { result in
+            do { _ = try result.get(); note = "录音已保存。" } catch { note = error.localizedDescription }
+        }
+    }
+    @ViewBuilder var pictureControls: some View {
+        Section("图片") {
+            PhotosPicker(selection: $picked, matching: .images) { Label("从相册选择", systemImage:"photo.on.rectangle") }
+            Button { camera = true } label: { Label("拍照",systemImage:"camera") }.disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+            Button { importingAudio = false; importing = true } label: { Label("从文件选择",systemImage:"folder") }
+            if let photo, let image = UIImage(data: photo) {
+                Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
+                Button("加入并排展示组") {
+                    guard pictures.count<9 else { note="每组最多 9 张";return }
+                    selected.insert(pictures.count);pictures.append(photo)
+                }
+                Button { send("photo", photo) } label: {
+                    Label("发送这张图片",systemImage:"paperplane.fill").frame(maxWidth:.infinity,minHeight:32)
+                }.buttonStyle(.borderedProminent)
+            }
+            if !pictures.isEmpty {
+                ForEach(pictures.indices,id:\.self) { i in
+                    Toggle(isOn:Binding(get:{selected.contains(i)},set:{ on in
+                        if on {selected.insert(i)}else{selected.remove(i)}
+                    })) { HStack {
+                        if let im=UIImage(data:pictures[i]) { Image(uiImage:im).resizable().scaledToFit().frame(width:56,height:40) }
+                        Text("图片 "+String(i+1))
+                    }}
+                }
+                Button("展示勾选图片") {
+                    let items=selected.sorted().map { pictures[$0] }
+                    guard !items.isEmpty else {send("hide",Data());return}
+                    let cols=Int(ceil(sqrt(Double(items.count)))),rows=(items.count+cols-1)/cols
+                    let size=CGSize(width:1920,height:1080)
+                    let format=UIGraphicsImageRendererFormat();format.scale=1;format.opaque=true
+                    let sheet=UIGraphicsImageRenderer(size:size,format:format).image { ctx in
+                        UIColor.black.setFill();ctx.fill(CGRect(origin:.zero,size:size))
+                        let w=size.width/CGFloat(cols),h=size.height/CGFloat(rows)
+                        for (i,data) in items.enumerated() {
+                            guard let img=UIImage(data:data) else {continue}
+                            let f=min((w-8)/img.size.width,(h-8)/img.size.height)
+                            let width=img.size.width*f,height=img.size.height*f
+                            img.draw(in:CGRect(x:CGFloat(i%cols)*w+(w-width)/2,y:CGFloat(i/cols)*h+(h-height)/2,width:width,height:height))
+                        }
+                    }
+                    if let data=sheet.jpegData(compressionQuality:0.86){send("photo",data)}
+                }
+                Button("逐张发送，白板可点编号选图"){
+                    let items=selected.sorted().map{ pictures[$0] }
+                    busy=true;Task {defer{busy=false};do{for item in items{try await board.deliver(room,"photo",item)};note="图片已发送。"}catch{note=error.localizedDescription}}
+                }.disabled(selected.isEmpty||busy)
+                Button("清空本机图片组"){selected.removeAll();pictures.removeAll()}
+            }
+            HStack {
+                Button("缩小") { scene("-") }; Spacer(); Button("适应屏幕") { scene("=") }; Spacer(); Button("放大") { scene("+") }
+            }.buttonStyle(.borderless)
+            Button("退出图片，保留声音") { scene("D") }
+        }.disabled(busy)
+    }
+    @ViewBuilder var audioControls: some View {
+        Section("录制与选取") {
+            VoiceComposer(board: board, onClip: { sound = $0; note = "录音已选中，可配图、保存或加入定时任务。" })
+            Button("选择本地音频") { importingAudio = true; importing = true }
+        }.disabled(busy)
+        Section("语音播放") {
+            if let sound {
+                Button("试听 / 停止") {
+                    if player?.isPlaying == true { player?.stop(); return }
+                    do { player = try AVAudioPlayer(data: sound); player?.play() } catch { note = "无法试听。" }
+                }
+                Button("保存 WAV 到文件") { exporting = true }
+                Button { send("audio", sound) } label: {
+                    Label("发送语音",systemImage:"paperplane.fill").frame(maxWidth:.infinity,minHeight:32)
+                }.buttonStyle(.borderedProminent)
+                Toggle("讲解结束时退出图片", isOn: $finishDisplay)
+                Button("在当前图片上播放讲解") { send("scene", Data((finishDisplay ? "V1" : "V0").utf8) + sound) }
+            }
+            LocalShelf(kind:"语音",current:{
+                guard let sound else {throw BoardError("请先选择或录制语音。")};return sound
+            },choose:{ data in player?.stop();sound=data })
+            Button("停止讲解声音") { scene("S") }
+        }.disabled(busy)
+        LiveSpeechPanel(board: board, room: room)
+
+    }
+    func loadPhoto(_ data: Data) {
+        do {
+            guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { throw BoardError("无法读取图片。") }
+            photo = try MediaFile.jpeg(src); note = "图片已准备。"
+        } catch { note = error.localizedDescription }
+    }
+    func scene(_ command: String) { send("scene", Data(command.utf8)) }
+    func send(_ action: String, _ payload: Data) {
+        guard !busy else { return }
+        busy = true; player?.stop(); note = "正在发送…"
+        Task {
+            defer { busy = false }
+            do {
+                if action == "audio" || action == "photo" { note = try await board.submit(room,action:action,payload:payload) }
+                else { try await board.deliver(room,action,payload); note = "白板已确认。" }
+            }
+            catch { note = error.localizedDescription }
+        }
+    }
+}
+
+private struct PlannedItem: Identifiable {
+    let id: String, due: Int, title: String
+}
+@MainActor private struct NativePlanner: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    let photo: Data?, sound: Data?
+    @Binding var pane: Int
+    @Binding var message: String
+    @State private var version = ""
+    @State private var size = 0
+    @State private var face = 0
+    @State private var repeats = 1
+    @State private var speed = 2
+    @State private var volume = 75.0
+    @State private var ink = Color.white
+    @State private var voice = ""
+    @State private var voiceIDs: [String] = []
+    @State private var labels: [String] = []
+    @State private var items: [PlannedItem] = []
+    @State private var due = Date().addingTimeInterval(120)
+    @State private var end = Date().addingTimeInterval(7*86400)
+    @State private var days: Set<Int> = [2,3,4,5,6]
+    @State private var cycle = 0
+    @State private var hold = 10
+    @State private var skip = ""
+    @State private var kind = "read"
+    @State private var receipts: [String] = []
+    @State private var note = ""
+    @State private var busy = false
+    var body: some View {
+        Group {
+            Picker("课堂工具", selection:$pane) {
+                Text("播放设置").tag(0); Text("任务队列").tag(1); Text("课堂工具").tag(2)
+            }.pickerStyle(.segmented)
+            if pane != 2 {
+                Button("刷新白板设置与任务") { run { try await refresh() } }
+            }
+            if pane == 0, !version.isEmpty { Section("文字与声音") { prefs } }
+            if pane == 1 {
+                Section("定时任务") {
+                    Picker("内容", selection: $kind) {
+                        Text("朗读文字").tag("read"); Text("展示文字").tag("text"); Text("已选图片").tag("photo"); Text("已选语音").tag("audio")
+                    }
+                    if kind == "text" || kind == "read" { TextField("通知内容", text: $message, axis: .vertical) }
+                    else { Text(kind == "photo" ? (photo == nil ? "请先到媒体页选图" : "已选择图片") : (sound == nil ? "请先到媒体页选择或录制语音" : "已选择语音")) }
+                    DatePicker("首次时间", selection: $due)
+                    Stepper("至少展示 \(hold) 秒", value: $hold, in: 1...3600)
+                    Picker("循环", selection: $cycle) {
+                        Text("仅一次").tag(0); Text("每周").tag(1); Text("单周").tag(2); Text("双周").tag(3)
+                    }
+                    if cycle != 0 {
+                        DatePicker("有效期至", selection: $end, displayedComponents: .date)
+                        ForEach(1...7, id: \.self) { n in
+                            Toggle(["周日","周一","周二","周三","周四","周五","周六"][n-1],
+                                   isOn: Binding(get: { days.contains(n) }, set: { if $0 { days.insert(n) } else { days.remove(n) } }))
+                        }
+                        TextField("跳过日期，如 2026-12-25，多个用空格分隔", text: $skip)
+                    }
+                    Button("添加到白板") { run { try await add() } }.disabled(version.isEmpty)
+                }
+                Section("白板待执行队列") {
+                    if items.isEmpty { Text("暂无任务").foregroundStyle(.secondary) }
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        VStack(alignment: .leading) {
+                            Text(item.title); Text(Date(timeIntervalSince1970: Double(item.due)).formatted()).font(.caption)
+                            HStack {
+                                Button("接在此时间后") { due = Date(timeIntervalSince1970: Double(item.due)); cycle = 0 }
+                                if index > 0 && items[index-1].due == item.due { Button("上移") { edit("move|\(version)|\(item.id)|up") } }
+                                if index+1 < items.count && items[index+1].due == item.due { Button("下移") { edit("move|\(version)|\(item.id)|down") } }
+                                Button("取消任务", role: .destructive) { edit("drop|\(version)|\(item.id)") }
+                            }.buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
+            if pane == 2 {
+                Section("最近播放记录") {
+                    Button("读取播放回执") { run { try await readHistory() } }
+                    ForEach(receipts.indices, id: \.self) { Text(receipts[$0]) }
+                }
+                RoomTools(board:board,room:room)
+                Section("音频自检") {
+                    Button("检查白板音频输出") { run {
+                        let s = try await board.call(room,"plan","diag").components(separatedBy:"|")
+                        guard s.count >= 7, s[0] == "D1" else { throw BoardError("白板未提供自检结果。") }
+                        note = "设备：\(s[5].isEmpty ? s[1] + " 个输出" : s[5])\n中文朗读：\(s[2] == "1" ? "正常" : "不可用")\n播报音量：\(s[3])%\n系统静音：\(s[6] == "1" ? "是" : s[6] == "0" ? "否" : "未知")"
+                    } }
+                }
+            }
+            if busy { ProgressView() }
+            if !note.isEmpty { Text(note).font(.callout) }
+        }
+        .disabled(busy)
+        .onAppear { if version.isEmpty { run { try await refresh() } } }
+    }
+    @ViewBuilder var prefs: some View {
+        Picker("字号", selection: $size) {
+            ForEach(Array(Set([0,32,48,72,96,144,192,size])).sorted(), id: \.self) { n in Text(n == 0 ? "自动" : String(n)).tag(n) }
+        }
+        Picker("字体", selection: $face) {
+            ForEach(0..<5) { n in Text(["微软雅黑","宋体","楷体","黑体","Arial"][n]).tag(n) }
+        }
+        ColorPicker("文字颜色", selection: $ink, supportsOpacity: false)
+        Text("白板播报音量 \(Int(volume))%"); Slider(value: $volume, in: 0...100, step: 1)
+        Stepper("默认播报 \(repeats) 遍", value: $repeats, in: 1...10)
+        Picker("语速", selection: $speed) { ForEach(0..<5) { n in Text(["很慢","较慢","标准","较快","很快"][n]).tag(n) } }
+        Button("保存播放设置") {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            guard UIColor(ink).getRed(&r, green: &g, blue: &b, alpha: &a) else { note = "请选择 RGB 颜色。"; return }
+            let rgb = (Int((r*255).rounded()) << 16) | (Int((g*255).rounded()) << 8) | Int((b*255).rounded())
+            edit("prefs4|\(version)|\(size)|\(Int(volume))|\(face)|\(rgb)|\(repeats)|\(speed)")
+        }
+        Button("读取可用音色") { run { try await loadVoices("voices") } }
+        if !voiceIDs.isEmpty {
+            Picker("朗读音色", selection: $voice) {
+                ForEach(voiceIDs.indices, id: \.self) { i in Text(labels[i]).tag(voiceIDs[i]) }
+            }
+            Button("保存音色") { run { try await loadVoices("voice|" + voice); note = "已保存音色。" } }
+        }
+    }
+    func run(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }; busy = true; note = ""
+        Task { defer { busy = false }; do { try await operation() } catch { note = error.localizedDescription } }
+    }
+    func edit(_ command: String) {
+        run { try parse(try await board.call(room,"plan",command)); note = "白板已保存。" }
+    }
+    func refresh() async throws { try parse(try await board.call(room,"plan","list4")) }
+    func parse(_ raw: String) throws {
+        let lines = raw.split(separator:"\n").map(String.init)
+        let h = (lines.first ?? "").components(separatedBy:"|")
+        guard [7,9,10,11].contains(h.count), h[0] == "B1", Int(h[1]) != nil, let s = Int(h[2]), let v = Double(h[3]) else { throw BoardError("请刷新或更新 Windows 白板接收端。") }
+        version = h[1]; size = s; volume = v
+        if h.count >= 9, let f = Int(h[7]), let rgb = Int(h[8]) {
+            face = f
+            ink = Color(red: Double((rgb >> 16) & 255)/255, green: Double((rgb >> 8) & 255)/255, blue: Double(rgb & 255)/255)
+        }
+        if h.count >= 10, let n = Int(h[9]) { repeats = n }
+        if h.count >= 11, let sp = Int(h[10]) { speed = sp }
+        items = lines.dropFirst().compactMap {
+            let p = $0.components(separatedBy:"|")
+            guard p.count >= 5, let time = Int(p[1]) else { return nil }
+            return PlannedItem(id: p[0], due: time, title: p[4].isEmpty ? p[3] : p[4])
+        }
+    }
+    func loadVoices(_ cmd: String) async throws {
+        let raw = try await board.call(room,"plan",cmd)
+        let rows = raw.split(separator:"\n").map { String($0).components(separatedBy:"|") }
+        guard let h = rows.first, h.count == 3, h[1] == "voices" else { throw BoardError("白板未提供音色列表。") }
+        let options = rows.dropFirst().filter { $0.count == 2 }
+        voiceIDs = options.map { $0[0] }; labels = options.map { $0[1] }; voice = h[2]
+    }
+    func readHistory() async throws {
+        let raw = try await board.call(room,"plan","receipts")
+        guard raw.hasPrefix("H1|") else { throw BoardError("无法读取播放回执。") }
+        let states = ["","播放中","已完整播放","已中断","结束情况未知","播放失败"]
+        receipts = raw.split(separator:"\n").dropFirst().compactMap {
+            let row = String($0).components(separatedBy:"|")
+            guard row.count >= 7, let i = Int(row[3]), states.indices.contains(i), let t = Double(row[1]) else { return nil }
+            return "\(Date(timeIntervalSince1970:t).formatted()) · \(states[i])\n\(row[6])"
+        }
+        note = receipts.isEmpty ? "暂无播放记录。" : ""
+    }
+    func add() async throws {
+        let data: Data
+        switch kind {
+        case "photo": guard let photo else { throw BoardError("请先到媒体页选择图片。") }; data = photo
+        case "audio": guard let sound else { throw BoardError("请先选择或录制音频。") }; data = sound
+        default:
+            let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.utf16.count <= 600, text.components(separatedBy:"\n").count <= 16 else { throw BoardError("请输入 1 至 600 个字符，最多 16 行。") }
+            data = Data(text.utf8)
+        }
+        let calendar = Calendar.current
+        guard due > Date() else { throw BoardError("请选择未来的开始时间。") }
+        var dates = [Int(due.timeIntervalSince1970)]
+        if cycle != 0 {
+            let start = calendar.startOfDay(for: due), last = calendar.startOfDay(for: end)
+            let span = calendar.dateComponents([.day], from: start, to: last).day ?? -1
+            guard (0...366).contains(span), !days.isEmpty else { throw BoardError("请选择星期与一年内的截止日期。") }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier:"en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
+            let skipped = Set(skip.components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:",，"))).filter { !$0.isEmpty })
+            guard skipped.allSatisfy({ s in formatter.date(from:s).map { formatter.string(from:$0) == s } ?? false }) else { throw BoardError("跳过日期请按 YYYY-MM-DD 填写。") }
+            let monday = (calendar.component(.weekday, from: due)+5)%7
+            dates = (0...span).compactMap { offset in
+                guard let date = calendar.date(byAdding:.day,value:offset,to:due),
+                      days.contains(calendar.component(.weekday,from:date)), !skipped.contains(formatter.string(from:date)),
+                      cycle == 1 || ((monday+offset)/7)%2 == cycle-2 else { return nil }
+                return Int(date.timeIntervalSince1970)
+            }
+        }
+        guard let first = dates.first else { throw BoardError("有效期内没有匹配的上课日。") }
+        let id = String(UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased().prefix(16))
+        var header = "\(version)|\(id)|\(first)|\(hold)|" + (dates.count > 1 ? "~" : "") + kind + "\n"
+        if dates.count > 1 { header += dates.dropFirst().map { String($0) }.joined(separator:",") + "\n" }
+        try parse(try await board.call(room,"addtask",payload:Data(header.utf8)+data))
+        note = "白板已保存 \(dates.count) 次任务。"
+    }
+}
+
+private final class SpeechPackets {
+    private var phase = 0.0, sum = 0.0
+    private var samples = 0
+    private var data = Data()
+    func consume(_ buffer: AVAudioPCMBuffer, rate: Double, emit: (Data) -> Void) {
+        guard let values = buffer.floatChannelData?[0] else { return }
+        for i in 0..<Int(buffer.frameLength) {
+            sum += Double(values[i]); samples += 1; phase += 16000
+            if phase >= rate {
+                phase -= rate
+                var value = Int16((min(1,max(-1,sum/Double(samples)))*32767).rounded()).littleEndian
+                withUnsafeBytes(of:&value) { data.append(contentsOf:$0) }
+                sum = 0; samples = 0
+                if data.count == 12800 { emit(data); data = Data() }
+            }
+        }
+    }
+}
+@MainActor private final class SpeechSession: ObservableObject {
+    @Published var active = false
+    @Published var note = ""
+    private var job: Task<Void,Never>?
+    private var closeInput: (() -> Void)?
+    func stop() {
+        job?.cancel()
+        closeInput?()
+    }
+    func start(_ board: BoardControl, room: Connection, exitImage: Bool) {
+        guard job == nil else { return }
+        active = true; note = "正在连接白板…"
+        job = Task {
+            let session = AVAudioSession.sharedInstance()
+            let engine = AVAudioEngine()
+            let id = String(UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased().prefix(16))
+            var opened = false, tap = false, configured = false
+            do {
+                let allowed: Bool = await withCheckedContinuation { continuation in
+                    session.requestRecordPermission { continuation.resume(returning:$0) }
+                }
+                try Task.checkCancellation()
+                guard allowed else { throw BoardError("请允许使用 iPhone 麦克风。") }
+                try session.setCategory(.playAndRecord, mode:.default, options:[.defaultToSpeaker])
+                try session.setActive(true); configured = true
+                let input = engine.inputNode, format = input.outputFormat(forBus:0)
+                guard format.sampleRate >= 16000, format.channelCount > 0, format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else { throw BoardError("麦克风格式不支持。") }
+                try await board.deliver(room,"scene",Data(("B" + (exitImage ? "1" : "0") + id).utf8))
+                opened = true
+                try Task.checkCancellation()
+                let packetizer = SpeechPackets()
+                typealias Stream = AsyncThrowingStream<Data,Error>
+                let stream = Stream(bufferingPolicy:.bufferingOldest(3)) { continuation in
+                    self.closeInput = { continuation.finish() }
+                    input.installTap(onBus:0, bufferSize:2048, format:format) { buffer,_ in
+                        packetizer.consume(buffer, rate:format.sampleRate) { data in
+                            if case .dropped = continuation.yield(data) {
+                                continuation.finish(throwing:BoardError("网络较慢，实时讲话已结束。"))
+                            }
+                        }
+                    }
+                }
+                tap = true; try engine.start(); note = "正在把 iPhone 麦克风声音传到白板。"
+                for try await data in stream {
+                    try Task.checkCancellation()
+                    _ = try await board.call(room,"scene",payload:Data(("C"+id).utf8)+data)
+                }
+                note = "实时讲话已结束。"
+            } catch { note = Task.isCancelled ? "实时讲话已结束。" : error.localizedDescription }
+            if tap { engine.inputNode.removeTap(onBus:0) }
+            engine.stop(); closeInput = nil
+            if configured { try? session.setActive(false,options:.notifyOthersOnDeactivation) }
+            if opened {
+                let ending = Task { @MainActor in try await board.call(room,"scene","E"+id) }
+                do { _ = try await ending.value } catch { note += " 白板结束确认未收到。" }
+            }
+            job = nil; active = false
+        }
+    }
+}
+@MainActor private struct LiveSpeechPanel: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    @StateObject private var live = SpeechSession()
+    @Environment(\.scenePhase) private var phase
+    @State private var exitImage = false
+    var body: some View {
+        Section("实时讲话到白板") {
+            Toggle("讲话结束时退出图片",isOn:$exitImage).disabled(live.active)
+            Button(live.active ? "结束实时讲话" : "开始实时讲话") {
+                if live.active { live.stop() } else { live.start(board,room:room,exitImage:exitImage) }
+            }
+            if !live.note.isEmpty { Text(live.note).font(.footnote) }
+        }
+        .onDisappear { live.stop() }
+        .onChange(of:phase) { if $0 == .background { live.stop() } }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in live.stop() }
+    }
+}
+
+private struct ReadCountPicker: View {
+    @Binding var count: Int
+    var body: some View {
+        Picker("本条朗读次数", selection: $count) {
+            Text("沿用教室默认").tag(0)
+            ForEach(1...10, id: \.self) { n in Text("\(n) 遍").tag(n) }
+        }
+    }
+}
+
+@MainActor private struct GroupPanel: View {
+    @ObservedObject var board: BoardControl
+    @State private var count = 0
+    @State private var selected: Set<URL> = []
+    @State private var message = ""
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("选择要操作的教室") {
+                    ForEach(board.rooms, id: \.base) { room in
+                        Toggle(room.label, isOn: Binding(get: { selected.contains(room.base) }, set: { on in
+                            if on { selected.insert(room.base) } else { selected.remove(room.base) }
+                        }))
+                    }
+                }
+                Section("朗读文字") { TextEditor(text: $message).frame(minHeight: 90); ReadCountPicker(count: $count) }
+                Section {
+                    Button("让所选白板朗读") { board.sendGroup(to: selected, stop: false, message: message, count: count); dismiss() }
+                        .disabled(selected.isEmpty || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("停止所选白板并退出", role: .destructive) { board.sendGroup(to: selected, stop: true, message: ""); dismiss() }
+                        .disabled(selected.isEmpty)
+                }
+            }.navigationTitle("多教室操作").onAppear { message = board.text }
+             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+        }
+    }
+}
+
+// The session runs on a serial queue so camera startup and dismissal cannot race.
+private final class BoardCameraController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    var onResult: ((Result<String, BoardError>) -> Void)?
+    private let capture = AVCaptureSession()
+    private let cameraQueue = DispatchQueue(label: "classboard.qr.camera")
+    private var preview: AVCaptureVideoPreviewLayer?
+    private var active = false
+    private var returned = false
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        let layer = AVCaptureVideoPreviewLayer(session: capture)
+        layer.videoGravity = .resizeAspectFill
+        view.layer.addSublayer(layer)
+        preview = layer
+    }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        active = true
+        if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] _ in
+                DispatchQueue.main.async { self?.openCamera() }
+            }
+        } else { openCamera() }
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        preview?.frame = view.bounds
+        if let c = preview?.connection, c.isVideoOrientationSupported,
+           let orientation = view.window?.windowScene?.interfaceOrientation {
+            switch orientation {
+            case .landscapeLeft: c.videoOrientation = .landscapeLeft
+            case .landscapeRight: c.videoOrientation = .landscapeRight
+            case .portraitUpsideDown: c.videoOrientation = .portraitUpsideDown
+            default: c.videoOrientation = .portrait
+            }
+        }
+    }
+    override func viewWillDisappear(_ animated: Bool) {
+        active = false
+        super.viewWillDisappear(animated)
+        let session = capture
+        cameraQueue.async { if session.isRunning { session.stopRunning() } }
+    }
+    private func finish(_ result: Result<String, BoardError>) {
+        guard active, !returned else { return }
+        returned = true
+        onResult?(result)
+    }
+    private func openCamera() {
+        guard active, !returned else { return }
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+            finish(.failure(BoardError("请在 iPhone 设置中允许课堂白板访问相机，或手动填写地址。")))
+            return
+        }
+        let session = capture
+        cameraQueue.async { [weak self] in
+            guard let self else { return }
+            if session.inputs.isEmpty {
+                session.beginConfiguration()
+                let output = AVCaptureMetadataOutput()
+                guard let camera = AVCaptureDevice.default(for: .video),
+                      let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input) else {
+                    session.commitConfiguration()
+                    DispatchQueue.main.async { self.finish(.failure(BoardError("相机暂时不可用，请手动填写地址。"))) }
+                    return
+                }
+                session.addInput(input)
+                guard session.canAddOutput(output) else {
+                    session.removeInput(input)
+                    session.commitConfiguration()
+                    DispatchQueue.main.async { self.finish(.failure(BoardError("相机不支持扫码，请手动填写地址。"))) }
+                    return
+                }
+                session.addOutput(output)
+                guard output.availableMetadataObjectTypes.contains(.qr) else {
+                    session.removeOutput(output)
+                    session.removeInput(input)
+                    session.commitConfiguration()
+                    DispatchQueue.main.async { self.finish(.failure(BoardError("相机不支持二维码，请手动填写地址。"))) }
+                    return
+                }
+                output.setMetadataObjectsDelegate(self, queue: .main)
+                output.metadataObjectTypes = [.qr]
+                session.commitConfiguration()
+            }
+            if !session.isRunning { session.startRunning() }
+        }
+    }
+    func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject], from connection: AVCaptureConnection) {
+        for case let object as AVMetadataMachineReadableCodeObject in objects where object.type == .qr {
+            if let value = object.stringValue { finish(.success(value)); return }
+        }
+    }
+}
+private struct CameraScanner: UIViewControllerRepresentable {
+    let onResult: (Result<String, BoardError>) -> Void
+    func makeUIViewController(context: Context) -> BoardCameraController {
+        let camera = BoardCameraController()
+        camera.onResult = onResult
+        return camera
+    }
+    func updateUIViewController(_ controller: BoardCameraController, context: Context) {}
+}
+
+@MainActor private struct HDCanvas: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    var interactive = false
+    var rotated = false
+    @State private var image: UIImage?
+    @State private var note = "正在连接教室…"
+    @Environment(\.scenePhase) private var phase
+    @State private var last = CGSize.zero
+    @State private var pending = CGSize.zero
+    @State private var sending = false
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black
+                if let image { Image(uiImage:image).resizable().scaledToFit() }
+                else { Text(note).foregroundColor(.white).multilineTextAlignment(.center) }
+            }.contentShape(Rectangle())
+            .simultaneousGesture(DragGesture(minimumDistance:3).onChanged { v in
+                guard interactive, image != nil else {return}
+                move(v.translation,size:geo.size)
+            }.onEnded { v in
+                if interactive, image != nil {move(v.translation,size:geo.size)}
+                last = .zero
+            })
+        }.task(id:phase) {
+            guard phase == .active else { image=nil;return }
+            while !Task.isCancelled {
+                do {
+                    let r=try await board.call(room,"plan",room.base.scheme=="https" ? "hdframe":"display",observing:true)
+                    try Task.checkCancellation()
+                    if r=="F2|stopped" {image=nil;note="白板端已停止共享";return}
+                    if r=="F1|idle" {image=nil;note="白板当前没有课堂展示";try await Task.sleep(nanoseconds:850_000_000);continue}
+                    guard r.hasPrefix(room.base.scheme=="https" ? "F2|/9j/":"F1|/9j/"),r.utf8.count<=2097155,
+                          let data=Data(base64Encoded:String(r.dropFirst(3))),let img=UIImage(data:data)
+                    else { throw BoardError("请更新白板程序和服务端。") }
+                    image=img;try await Task.sleep(nanoseconds:650_000_000)
+                } catch {if !Task.isCancelled {image=nil;note=error.localizedDescription};return}
+            }
+        }.onDisappear { image=nil;pending = .zero }
+    }
+    private func move(_ total:CGSize,size:CGSize){
+        guard let image, image.size.width>0,image.size.height>0 else{return}
+        let scale=min(size.width/image.size.width,size.height/image.size.height)
+        pending.width += (total.width-last.width)*10000/max(1,image.size.width*scale)
+        pending.height += (total.height-last.height)*10000/max(1,image.size.height*scale)
+        last=total
+        guard !sending else{return};sending=true
+        Task {
+            defer {sending=false}
+            while abs(pending.width)>=1 || abs(pending.height)>=1 {
+                let x=Int16(max(-10000,min(10000,pending.width))),y=Int16(max(-10000,min(10000,pending.height)))
+                pending = .zero
+                do {try await board.deliver(room,"scene",Data([80,UInt8(truncatingIfNeeded:x),UInt8(truncatingIfNeeded:x>>8),UInt8(truncatingIfNeeded:y),UInt8(truncatingIfNeeded:y>>8)]))}
+                catch {note=error.localizedDescription;return}
+            }
+        }
+    }
+}
+@MainActor private struct InlineBoard: View {
+    @ObservedObject var board:BoardControl
+    let room:Connection
+    var drag=false
+    @State private var expanded=false
+    var body:some View {
+        DisclosureGroup("白板实时画面",isExpanded:$expanded) {
+            if expanded { HDCanvas(board:board,room:room,interactive:drag).aspectRatio(16/9,contentMode:.fit) }
+        }.onDisappear {expanded=false}
+    }
+}
+@MainActor private struct BoardViewport: View {
+    @ObservedObject var board:BoardControl
+    var desktop=false
+    let room:Connection
+    @Environment(\.dismiss) private var dismiss
+    var body:some View {
+        GeometryReader { g in
+            let portrait=g.size.height>g.size.width
+            VStack(spacing:4) {
+                HDCanvas(board:board,room:room,interactive:true)
+                Button("结束预览") { dismiss() }
+            }.frame(width:portrait ? g.size.height:g.size.width,height:portrait ? g.size.width:g.size.height)
+            .rotationEffect(.degrees(portrait ? 90:0)).position(x:g.size.width/2,y:g.size.height/2)
+        }
+    }
+}
+
+@MainActor private struct RoomPresence: View {
+    let room: Connection
+    let board: BoardControl
+    @Environment(\.scenePhase) private var phase
+    @Binding var feedback: String
+    @State private var label = "正在查询白板状态…"
+    var body: some View {
+        Label(label, systemImage: "display")
+            .font(.subheadline)
+            .task(id: phase) {
+                guard phase == .active else { return }
+                label = "正在查询白板状态…"
+                let states = ["offline":"白板离线", "idle":"白板在线 · 待机", "text":"白板在线 · 展示文字",
+                              "read":"白板在线 · 正在朗读", "photo":"白板在线 · 展示图片", "audio":"白板在线 · 播放音频"]
+                while !Task.isCancelled {
+                    do {
+                        let reply = try await board.call(room, "status", observing: true)
+                        try Task.checkCancellation()
+                        let fields = reply.components(separatedBy:"|")
+                        label = fields.count == 2 && Int(fields[1]) != nil ? states[fields[0]] ?? "白板状态未知" : "白板状态未知"
+                        if fields.first == "offline" { feedback = "白板离线" }
+                        else if let f = try? await board.call(room,"plan","feedback",observing:true), f.hasPrefix("B1|") {
+                            try Task.checkCancellation()
+                            feedback = String(f.dropFirst(3))
+                        } else if !Task.isCancelled { feedback = "暂时无法读取回应" }
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        feedback = "暂时无法读取回应"
+                        label = "状态未知 · 请检查连接或班级授权"
+                    }
+                    do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+                }
+            }
+    }
+}
+
+@MainActor private struct ControlView: View {
+    @StateObject private var board = BoardControl()
+    @State private var managing = false
+    @State private var scanner = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let room = board.connection {
+                    ClassroomDesk(board: board, room: room).id(room.base)
+                } else {
+                    Form {
+                    Section("连接白板") {
+                        TextField("HTTPS 服务器地址或局域网白板地址", text: $board.address)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        if board.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("https://") {
+                            TextField("手机账号", text: $board.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            SecureField("账号密码", text: $board.password)
+                        } else {
+                            TextField("教室名称（可选）", text: $board.nickname)
+                            SecureField("8 位配对码", text: $board.pin).keyboardType(.numberPad)
+                        }
+                        Button("连接") { board.pair() }.disabled(board.busy)
+                    }
+                        if board.busy { ProgressView("正在连接") }
+                        if !board.status.isEmpty { Text(board.status) }
+                    }
+                }
+            }
+            .navigationTitle(board.connection == nil ? "连接教室" : "课堂白板")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) { roomMenu }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { scanner = true } label: { Label("扫码连接",systemImage:"qrcode.viewfinder") }
+                        .disabled(board.busy)
+                }
+            }
+            .sheet(isPresented: $managing) {
+                NavigationStack {
+                    List {
+                        if board.rooms.isEmpty { Text("本机没有已连接的班级。") }
+                        ForEach(board.rooms, id: \.base) { room in
+                            NavigationLink { RoomEditor(board: board, room: room) } label: {
+                                VStack(alignment: .leading) {
+                                    Text(room.label)
+                                    Text(room.base.absoluteString).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .navigationTitle("管理班级")
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { managing = false } } }
+                }
+            }
+            .sheet(isPresented: $scanner) {
+                NavigationStack {
+                    CameraScanner { result in scanner = false; board.scanned(result) }
+                        .navigationTitle("对准白板二维码").navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { scanner = false } } }
+                }
+            }
+
+        }.tint(.teal)
+    }
+    private var roomMenu: some View {
+        Menu {
+            ForEach(board.rooms,id:\.base) { room in
+                Button {
+                    if board.connection?.base != room.base { board.choose(room) }
+                } label: {
+                    if board.connection?.base == room.base { Label(room.label,systemImage:"checkmark") }
+                    else { Text(room.label) }
+                }
+            }
+            Divider()
+            Button("添加教室") { board.choose(nil) }
+            Button("管理班级") { managing = true }
+        } label: { Label("切换班级",systemImage:"arrow.left.arrow.right").labelStyle(.titleAndIcon) }
+        .disabled(board.busy)
+    }
+}
+
+@MainActor private struct ClassroomDesk: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    @State private var tab = 0
+    @State private var taskDraft = ""
+    @State private var pane = 0
+    @State private var hold = 0
+    @State private var ask = false
+    @State private var speak = false
+    @State private var firstChoice = "已收到"
+    @State private var secondChoice = "需要讲解"
+    @State private var count = 0
+    @State private var feedback = "正在读取回应…"
+    @State private var viewport = false
+    @State private var desktopPreview = false
+    @State private var group = false
+    @State private var photo: Data?
+    @State private var sound: Data?
+    @FocusState private var writing: Bool
+
+    var body: some View {
+        VStack(spacing:0) {
+            VStack(alignment:.leading,spacing:4) {
+                Text(room.label).font(.title3.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
+                RoomPresence(room:room,board:board,feedback:$feedback).font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal,20).padding(.vertical,8)
+            .frame(maxWidth:.infinity,alignment:.leading)
+            .background(Color(uiColor:.secondarySystemGroupedBackground))
+            if board.busy || !board.status.isEmpty {
+                HStack {
+                    if board.busy { ProgressView().controlSize(.small) }
+                    Text(board.busy ? "正在联系白板…" : board.status)
+                        .font(.footnote).fixedSize(horizontal:false,vertical:true)
+                }.padding(.horizontal).padding(.vertical,4).frame(maxWidth:.infinity,alignment:.leading)
+            }
+            Divider()
+            TabView(selection:$tab) {
+                notice.tabItem { Label("文字",systemImage:"text.bubble") }.tag(0)
+                MediaPanel(board:board,room:room,photo:$photo,sound:$sound)
+                    .tabItem { Label("图片与语音",systemImage:"photo.on.rectangle") }.tag(1)
+                Form { NativePlanner(board:board,room:room,photo:photo,sound:sound,pane:$pane,message:$taskDraft) }
+                    .tabItem { Label("课堂",systemImage:"slider.horizontal.3") }.tag(2)
+            }
+        }
+        .onChange(of:tab) { _ in writing = false }
+        .fullScreenCover(isPresented:$viewport) { BoardViewport(board:board,desktop:desktopPreview,room:room) }
+        .sheet(isPresented:$group) { GroupPanel(board:board) }
+    }
+
+    private var plain: Bool { hold == 0 && !ask }
+    private var valid: Bool {
+        let value = board.text.trimmingCharacters(in:.whitespacesAndNewlines)
+        return !value.isEmpty && value.utf16.count <= 600 && value.components(separatedBy:"\n").count <= 16
+    }
+    private func sendNotice() {
+        writing = false
+        if plain { board.send(read:speak,count:speak ? count : 0) }
+        else { board.quickNotice(hold,ask,speak,firstChoice,secondChoice) }
+    }
+
+    private var notice: some View {
+        Form {
+            Section {
+                TextField("输入课堂通知，可换行",text:$board.text,axis:.vertical)
+                    .lineLimit(3...8).focused($writing).accessibilityLabel("通知正文")
+                HStack {
+                    Text(board.text.components(separatedBy:"\n").count > 16 ? "最多 16 行" : "通知内容")
+                    Spacer()
+                    Text("\(board.text.utf16.count) / 600").monospacedDigit()
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+            Section("展示与朗读") {
+                Picker("展示时长",selection:$hold) {
+                    ForEach(0..<5,id:\.self) { index in
+                        Text(["手动结束","10 秒","30 秒","1 分钟","3 分钟"][index]).tag(index)
+                    }
+                }
+                Toggle("同时朗读",isOn:$speak)
+                if speak && plain { ReadCountPicker(count:$count) }
+                Toggle("请学生回应",isOn:$ask)
+                if ask {
+                    TextField("选项一",text:$firstChoice)
+                    TextField("选项二",text:$secondChoice)
+                }
+                if plain && room.base.scheme == "https" { ExpiryPicker(value:$board.expiry) }
+            }
+            Section("课堂反馈") {
+                if room.base.scheme=="https" { InlineBoard(board:board,room:room) }
+                Text(feedback).font(.callout)
+                Button { preview(false) } label: { Label("横屏看白板",systemImage:"display") }
+                Button("停止播放并退出展示",role:.destructive) { board.stop() }
+            }.disabled(board.busy)
+            textTools
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge:.bottom,spacing:0) {
+            Button(action:sendNotice) {
+                Label(plain && room.base.scheme == "https" && board.expiry > 0 ? "加入投递队列" : "发送到当前班级",systemImage:"paperplane.fill")
+                    .font(.headline).frame(maxWidth:.infinity,minHeight:36)
+            }.buttonStyle(.borderedProminent).disabled(!valid || board.busy)
+                .padding(.horizontal,16).padding(.vertical,6).background(.regularMaterial)
+        }
+    }
+    private func preview(_ desktop:Bool) {
+        writing = false;desktopPreview = desktop;viewport = true
+    }
+    private var textTools: some View {
+        Section("文字工具") {
+            LocalShelf(kind:"文字",current:{ Data(board.text.utf8) },choose:{ board.text=String(decoding:$0,as:UTF8.self) })
+            Button("字体、音量与音色") { pane = 0;tab = 2 }
+            Button("用这段文字安排任务") { taskDraft = board.text;pane = 1;tab = 2 }
+            if board.rooms.count > 1 { Button("多班级发送") { writing=false;group=true } }
+            DisclosureGroup("插播与共享画面") {
+                Button("保留当前画面并朗读") { writing=false;board.send(read:true,scene:"T0") }
+                Button("插播朗读，结束后恢复") { writing=false;board.send(read:true,scene:"I") }
+                if room.base.scheme == "https" { Button("横屏看白板") { preview(true) } }
+            }
+        }.disabled(board.busy)
+    }
+}
+
+@MainActor private struct RoomEditor: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    @State private var name: String
+    @State private var confirming = false
+    @State private var error = ""
+    @Environment(\.dismiss) private var dismiss
+
+    init(board: BoardControl, room: Connection) {
+        self.board = board
+        self.room = room
+        _name = State(initialValue: room.label)
+    }
+
+    var body: some View {
+        Form {
+            Section("本机班级名称") {
+                TextField("班级名称", text: $name)
+                Text(room.base.absoluteString).font(.caption).foregroundStyle(.secondary)
+                Button("保存名称") {
+                    do { try board.rename(room.base, to: name); dismiss() }
+                    catch { self.error = error.localizedDescription }
+                }
+            }
+            Button("从本机移除", role: .destructive) { confirming = true }
+            if !error.isEmpty { Text(error).foregroundStyle(.red) }
+        }
+        .navigationTitle("编辑班级")
+        .alert("从本机移除“" + room.label + "”？", isPresented: $confirming) {
+            Button("取消", role: .cancel) {}
+            Button("移除", role: .destructive) {
+                do { try board.forget(room.base); dismiss() }
+                catch { self.error = error.localizedDescription }
+            }
+        } message: { Text("移除后，可扫描该班级二维码或输入完整班级地址重新添加。") }
+    }
+}
+
+@main struct ClassBoardApp: App {
+    var body: some Scene { WindowGroup { ControlView() } }
+}

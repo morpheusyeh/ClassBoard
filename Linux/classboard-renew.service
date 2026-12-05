@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew and publish the ClassBoard IP certificate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/classboard-relay/renew.sh
+UMask=0077
+PrivateTmp=yes

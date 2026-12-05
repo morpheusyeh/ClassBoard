@@ -1,0 +1,155 @@
+package school.classboard.teacher;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.*;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.WindowManager;
+import android.widget.*;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+/** A foreground-only teacher endpoint for an attended classroom session. */
+public final class CallActivity extends Activity {
+    private final Object devices = new Object();
+    private volatile boolean running;
+    private boolean foreground, pendingVideo, working;
+    private AudioRecord recorder;
+    private AudioTrack speaker;
+    private BoardApi api;
+    private String room;
+    private ImageView screen;
+    private TextView status;
+    private Button video,audio,end;
+    private boolean previewOnly,autoStart;
+
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);
+        previewOnly=getIntent().getBooleanExtra("previewOnly",false); autoStart=previewOnly;if(previewOnly)setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        room=getIntent().getStringExtra("room");
+        SharedPreferences p=getSharedPreferences("teacher",MODE_PRIVATE);
+        api=new BoardApi(p.getString("origin",""),p.getString("session",""));
+        LinearLayout layout=new LinearLayout(this);
+        layout.setPadding(24,20,24,16);layout.setOrientation(LinearLayout.VERTICAL);setContentView(layout);
+        TextView title=new TextView(this); title.setTextSize(23);
+        title.setText(getIntent().getStringExtra("label")+(previewOnly?" · 白板实时画面":" · 实时通话"));layout.addView(title);
+        screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(0xff122421);
+        if(previewOnly)new PhotoDrag(screen,api,room,cmd->new Thread(cmd,"PhotoDrag").start(),msg->status.setText(msg));screen.setContentDescription("白板现场共享画面");layout.addView(screen,new LinearLayout.LayoutParams(-1,0,1));
+        status=new TextView(this);status.setText("请先由老师在白板开启本节课通话。");layout.addView(status);
+        video=button(layout,previewOnly?"重新连接":"视频通话",()->{if(previewOnly)start(true);else ask(true);});audio=button(layout,"仅语音通话",()->ask(false));
+        if(previewOnly)audio.setVisibility(android.view.View.GONE);
+        end=button(layout,previewOnly?"结束预览":"挂断",()->{hangup();if(previewOnly)finish();});end.setEnabled(false);
+    }
+    private Button button(LinearLayout layout,String label,Runnable action){
+        Button b=new Button(this);b.setText(label);layout.addView(b);b.setOnClickListener(v->action.run());return b;
+    }
+    private void ask(boolean wantVideo){
+        if(working)return;
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            pendingVideo=wantVideo;requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},13);return;
+        }
+        start(wantVideo);
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] names,int[] grant){
+        super.onRequestPermissionsResult(request,names,grant);
+        if(request==13&&grant.length>0&&grant[0]==PackageManager.PERMISSION_GRANTED&&foreground)start(pendingVideo);
+        else status.setText("通话需要手机麦克风权限，请允许后重试。");
+    }
+    private void start(boolean withVideo){
+        if(!foreground||working)return;
+        working=true;running=true;video.setEnabled(false);audio.setEnabled(false);end.setEnabled(true);
+        status.setText("正在连接教室…");getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        new Thread(()->runCall(withVideo),"ClassBoard-call").start();
+    }
+    private void openDevices()throws IOException{
+        synchronized(devices){
+            if(!running)return;
+            int rate=16000,format=AudioFormat.ENCODING_PCM_16BIT;
+            int in=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,format);
+            int out=AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,format);
+            if(in<=0||out<=0)throw new IOException("手机不支持通话音频格式。");
+            recorder=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,rate,AudioFormat.CHANNEL_IN_MONO,format,Math.max(16000,in));
+            speaker=new AudioTrack(AudioManager.STREAM_MUSIC,rate,AudioFormat.CHANNEL_OUT_MONO,format,Math.max(out,16000),AudioTrack.MODE_STREAM);
+            if(recorder.getState()!=AudioRecord.STATE_INITIALIZED||speaker.getState()!=AudioTrack.STATE_INITIALIZED)throw new IOException("手机音频设备未就绪。");
+            recorder.startRecording();speaker.play();
+            if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("无法开始通话录音。");
+        }
+    }
+    private void closeDevices(){
+        synchronized(devices){
+            if(recorder!=null){try{recorder.stop();}catch(IllegalStateException ignored){}recorder.release();recorder=null;}
+            if(speaker!=null){try{speaker.pause();speaker.flush();}catch(IllegalStateException ignored){}speaker.release();speaker=null;}
+        }
+    }
+    private void hangup(){
+        running=false;closeDevices();screen.setImageDrawable(null);end.setEnabled(false);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(working)status.setText("正在结束通话…");
+    }
+    @Override public void onStart(){super.onStart();foreground=true;if(autoStart){autoStart=false;start(true);}}
+    @Override public void onStop(){foreground=false;hangup();super.onStop();}
+    private void runCall(boolean withVideo){
+        String sid=null,message="通话已结束。";
+        try{
+            if(!running)return;
+            if(previewOnly){
+                while(running){
+                    final Bitmap frame=api.desktop(room);
+                    runOnUiThread(()->{if(foreground&&running){screen.setImageBitmap(frame);status.setText("白板主屏幕");}});
+                    Thread.sleep(1000);
+                }
+                return;
+            }
+            String assigned=new String(api.call(room,"start",BoardApi.bytes(withVideo?"V":"A"),null),StandardCharsets.US_ASCII);
+            if(!assigned.matches("[0-9a-f]{32}"))throw new IOException("服务器返回的会话无效。");
+            sid=assigned;if(!previewOnly)openDevices();
+            byte[] pcm=new byte[16002];
+            long lastFrame=0;
+            while(running){
+                int n=0;
+                if(!previewOnly)synchronized(devices){
+                    if(!running||recorder==null)break;
+                    n=recorder.read(pcm,2,16000,AudioRecord.READ_NON_BLOCKING);
+                }
+                if(n<0)throw new IOException("手机麦克风已断开。");
+                pcm[0]=(byte)(n>>8);pcm[1]=(byte)n;
+                byte[] result=api.call(room,"media",Arrays.copyOf(pcm,n+2),sid);
+                if(!running)break;
+                if(result.length<3||result[0]!=(withVideo?'V':'A'))throw new IOException("通话响应无效。");
+                int size=((result[1]&255)<<8)|(result[2]&255),offset=size+3;
+                if((size&1)!=0||size>16000||offset>result.length||result.length-offset>60000)throw new IOException("通话数据无效。");
+                synchronized(devices){if(running&&speaker!=null&&size>0&&speaker.write(result,3,size,AudioTrack.WRITE_NON_BLOCKING)<0)throw new IOException("扬声器输出失败。");}
+                Bitmap image=null;
+                if(withVideo&&result.length>offset){
+                    BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+                    BitmapFactory.decodeByteArray(result,offset,result.length-offset,bounds);
+                    if(bounds.outWidth<1||bounds.outHeight<1||bounds.outWidth>2048||bounds.outHeight>2048)throw new IOException("共享画面无效。");
+                    image=BitmapFactory.decodeByteArray(result,offset,result.length-offset);
+                    if(image==null)throw new IOException("共享画面解码失败。");
+                    lastFrame=SystemClock.elapsedRealtime();
+                }
+                final Bitmap frame=image;final boolean stale=lastFrame==0||SystemClock.elapsedRealtime()-lastFrame>2500;
+                runOnUiThread(()->{if(!running||!foreground)return;
+                    if(frame!=null)screen.setImageBitmap(frame);else if(stale)screen.setImageDrawable(null);
+                    status.setText(!withVideo?"语音通话中":stale?"等待白板共享画面…":previewOnly?"正在预览现场共享画面":"视频通话中");
+                });
+                Thread.sleep(90);
+            }
+        }catch(Exception ex){if(running)message=ex.getMessage()==null?"通话中断。":ex.getMessage();}
+        finally{
+            running=false;closeDevices();
+            final String reason=message;
+            runOnUiThread(()->{if(!isDestroyed()){screen.setImageDrawable(null);status.setText(reason);end.setEnabled(false);}});
+            if(sid!=null)try{api.call(room,"end",new byte[0],sid);}catch(Exception ignored){}
+            runOnUiThread(()->{working=false;if(!isDestroyed()){
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);video.setEnabled(true);audio.setEnabled(true);
+            }});
+        }
+    }
+}

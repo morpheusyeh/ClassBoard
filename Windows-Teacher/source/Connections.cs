@@ -1,0 +1,63 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using System.Text.RegularExpressions;
+
+sealed partial class Teacher {
+    bool localRoom;
+    readonly TextBox pin=new TextBox{Width=160,MaxLength=8,UseSystemPasswordChar=true};
+    readonly Label online=new Label{AutoSize=true,Padding=new Padding(0,6,0,0)};
+    readonly System.Windows.Forms.Timer poll=new System.Windows.Forms.Timer{Interval=5000};
+    bool polling;
+    static Uri LocalAddress(string address){
+        Uri u;IPAddress ip;if(!Uri.TryCreate(address,UriKind.Absolute,out u)||u.Scheme!="http"||u.Port!=18765||u.UserInfo!=""||u.Query!=""||u.AbsolutePath!="/"||!IPAddress.TryParse(u.Host,out ip))throw new Exception("请使用白板显示的局域网 http://IP:18765 地址。");
+        var b=ip.GetAddressBytes();
+        if(b.Length!=4||!(b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31||b[0]==100&&b[1]>=64&&b[1]<128||b[0]==169&&b[1]==254))throw new Exception("此地址不属于支持的本地网络。");
+        return u;
+    }
+    void UseAddress(string raw){
+        Uri u;if(!Uri.TryCreate(raw,UriKind.Absolute,out u)||!string.IsNullOrEmpty(u.UserInfo))throw new Exception("无效的教室二维码。");
+        if(key!="")throw new Exception("切换连接前请先退出当前账号。");
+        requestedRoom="";
+        if(u.Scheme=="http"){LocalAddress(raw);pin.Text=u.Fragment.TrimStart('#');}
+        else if(u.Scheme=="https"){var m=Regex.Match(u.AbsolutePath,"^/b/([a-z0-9-]{1,31})/?$");if(m.Success)requestedRoom=m.Groups[1].Value;else if(u.AbsolutePath!="/")throw new Exception("无效的教室二维码。");}
+        else throw new Exception("二维码未包含白板地址。");
+        host.Text=u.GetLeftPart(UriPartial.Authority);status.Text="已识别教室地址，请连接。";
+    }
+    async Task Pair(){
+        if(key!="")throw new Exception("请先退出当前连接。");var uri=LocalAddress(host.Text.Trim());
+        if(!Regex.IsMatch(pin.Text,"^[0-9]{8}$"))throw new Exception("请输入白板上的 8 位配对码。");
+        origin=new Uri(uri.GetLeftPart(UriPartial.Authority));key="";var token=await Post("/api/pair",new ByteArrayContent(Utf(pin.Text)));
+        if(!Regex.IsMatch(token,"^[a-f0-9]{32}$"))throw new Exception("配对失败。");
+        localRoom=true;key=token;loginOwner="local";rooms.Items.Clear();rooms.Items.Add(new Item{Id="local",Name=origin.Host});rooms.SelectedIndex=0;ApplyAliases();pin.Clear();ShowLogin(false);
+    }
+    void InitConnections(Control account){
+        Add(account,"局域网白板配对码",pin);ActionButton(account,"使用配对码直连",Pair);
+        top.Controls.Add(online);poll.Tick+=async(s,e)=>{if(polling||busy||streaming||rooms.SelectedItem==null||key.Length==0)return;
+            var r=Selected(rooms);polling=true;try{string raw=await Api("status",room:r);if(rooms.SelectedItem!=r)return;online.Text=State(raw);
+                if(raw.StartsWith("offline|"))feedbackLine.Text="白板离线，暂时无法读取回应";
+                else await ReadFeedback(r);}
+            catch{if(rooms.SelectedItem==r){online.Text="连接待确认";feedbackLine.Text="暂时无法读取回应";}}finally{polling=false;}
+        };poll.Start();
+        tabs.SelectedIndexChanged+=(s,e)=>{if(streaming&&tabs.SelectedTab.Text!="实时讲话与通话")CancelStream();};
+    }
+    async Task ReadFeedback(Item room){
+        try{
+            string reply=await Api("plan",Utf("feedback"),room:room);
+            if(rooms.SelectedItem==room)feedbackLine.Text=reply.StartsWith("B1|")?reply.Substring(3):"当前白板未返回课堂反馈";
+        }catch{
+            if(rooms.SelectedItem==room)feedbackLine.Text="暂时无法读取回应，请检查连接和白板版本";
+        }
+    }
+    async Task HideRoom(bool restore){
+        EnsureRoom();if(localRoom)throw new Exception("局域网教室可通过退出连接移除。");
+        if(!restore){var r=Selected(rooms);if(rooms.Items.Count==1)throw new Exception("仅剩一个教室，可退出连接。");
+            if(MessageBox.Show(this,"从本机列表移除 "+r.Name+"？可用“恢复已移除教室”加回。","管理教室",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;Atomic(Entry(r.Id,".hidden"),new byte[0]);}
+        else foreach(var f in Directory.GetFiles(ShelfDirectory(),"*.hidden"))File.Delete(f);
+        await ReadRooms();
+    }
+}

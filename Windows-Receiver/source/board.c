@@ -1,0 +1,567 @@
+#include "win.h"
+typedef UP Socket;
+static int net_send(Socket s,const char *p,int n){return send(s,p,n,0);}
+static int net_recv(Socket s,char *p,int n){return recv(s,p,n,0);}
+#include "remote.h"
+#include "server.h"
+#include "qr.h"
+
+#define PORT 18765
+#define APP_CMD 0x8041
+#define INVALID_SOCKET_VALUE ((UP)-1)
+static H instance,home,overlay,passwordButton,nextButton,remoteButton,displayFont;
+static volatile U cloudGeneration;
+static char cloudAddress[92];
+static UP gdiToken;static int comReady,scaleDpi=96;
+static char ips[24][16],address[90];static int ipCount,ipIndex;
+static Socket listener=INVALID_SOCKET_VALUE;static volatile L workers;
+static const Guid emptyGuid={0},dispatchGuid={0x00020400,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+
+static int revision=1,failedPairs;static uint64_t pairWindow;
+static enum Action showing=A_HIDE;static W message[604];
+static H picture,stream;static unsigned char *sound;static U imageWidth,imageHeight;
+static Rect closeArea,answerArea[2];
+static int timedRev,questionRev,answer;
+static uint64_t expiresAt;
+static char questionTitle[100],answerText[2][49];
+static W answerLabel[2][17];
+static const int holds[]={0,10,30,60,180};
+
+static const char *kind_name(void){
+    switch(showing){case A_TEXT:return "text";case A_READ:return "read";case A_PHOTO:return "photo";case A_AUDIO:return "audio";default:return "idle";}
+}
+static int dp(int x){return (x*scaleDpi+48)/96;}
+static H font(int px,int weight){return CreateFontW(-px,0,0,0,weight,0,0,0,1,0,0,5,0,L"Microsoft YaHei UI");}
+static void solid(H dc,const Rect *r,U color){H b=CreateSolidBrush(color);FillRect(dc,r,b);DeleteObject(b);}
+static void label(H dc,const W *s,Rect r,int size,int weight,U color,U style){
+    H f=font(size,weight),old=SelectObject(dc,f);SetBkMode(dc,1);SetTextColor(dc,color);
+    DrawTextW(dc,s,-1,&r,style|0x800);SelectObject(dc,old);DeleteObject(f);
+}
+static Rect rect(int l,int t,int r,int b){Rect v={l,t,r,b};return v;}
+static void wide(const char *s,W *w,int n){if(!MultiByteToWideChar(65001,0,s,-1,w,n))w[0]=0;}
+static void list_ips(void){
+    char name[256];ipCount=0;
+    if(gethostname(name,sizeof(name))==0){
+        HostEntry *he=gethostbyname(name);
+        if(he&&he->type==2&&he->len==4)for(char **ap=he->list;*ap&&ipCount<24;ap++){
+            U a;memcpy(&a,*ap,4);if(!private_ip(a)||(a&255)==127)continue;
+            char ip[16];sprintf(ip,"%u.%u.%u.%u",a&255,(a>>8)&255,(a>>16)&255,(a>>24)&255);
+            int seen=0;for(int i=0;i<ipCount;i++)if(!strcmp(ip,ips[i]))seen=1;
+            if(!seen)memcpy(ips[ipCount++],ip,strlen(ip)+1);
+        }
+    }
+}
+static void update_address(void){
+    U remote=(U)mesh_state();address[0]=0;
+    if(cloudGeneration&1)sprintf(address,"%s",cloudAddress);
+    else if(remote)sprintf(address,"http://%u.%u.%u.%u:%d",remote&255,(remote>>8)&255,(remote>>16)&255,(remote>>24)&255,PORT);
+    else if(ipCount)sprintf(address,"http://%s:%d",ips[ipIndex],PORT);
+    if(address[0]){char link[108];if(cloudGeneration&1)sprintf(link,"%s/",address);else sprintf(link,"%s/#%s",address,pairPin);make_qr(link);}
+    if(nextButton)ShowWindow(nextButton,!(cloudGeneration&1)&&!remote&&ipCount>1?5:0);
+    if(remoteButton)SetWindowTextW(remoteButton,remote?L"关闭异地连接":L"开启异地连接");
+}
+static H rateBox,voiceBox;
+static int speech_rate(void);
+#include "speech.h"
+#include "playlist.h"
+static int speech_rate(void){return ((int)plan.rateIndex-2)*2;}
+#include "scene.h"
+#include "gesture.h"
+static void release_stream(H st){if(st){Dispatch *obj=(Dispatch *)st;obj->vt->release(obj);}}
+#include "gallery.h"
+static void clear_countdown(void);
+static void stop_media(void){
+    clear_countdown();
+    gestureKind=0;exitAfter=0;zoom=ZOOM_FIT;panX=panY=dragging=0;live_close();release_playback();activeTask[0]=0;taskEnd=0;
+    if(picture){release_photo_cache();GdipDisposeImage(picture);picture=0;}
+    if(stream){release_stream(stream);stream=0;}
+}
+static void finish_notice(void);
+static void hide_message(void){
+    finish_notice();
+    stop_media();showing=A_HIDE;message[0]=0;revision++;
+    ShowWindow(overlay,0);InvalidateRect(home,0,0);
+}
+extern H FindWindowW(const W *,const W *);
+extern int GetWindowRect(H,Rect *);
+static int lastCallTop;
+static int call_strip_top(void){
+    H strip=FindWindowW(0,L"ClassBoard · 实时通话状态");
+    Rect r;return strip&&GetWindowRect(strip,&r)?r.top:-2147483647;
+}
+static void pop(void){
+    MonitorInfo m={0};m.size=sizeof(m);GetMonitorInfoW(MonitorFromWindow(home,2),&m);
+    lastCallTop=call_strip_top();
+    if(lastCallTop>m.monitor.top&&lastCallTop<m.monitor.bottom)m.monitor.bottom=lastCallTop;
+    SetWindowPos(overlay,(H)(IP)-1,m.monitor.left,m.monitor.top,m.monitor.right-m.monitor.left,m.monitor.bottom-m.monitor.top,0x10|0x40);
+    InvalidateRect(overlay,0,0);UpdateWindow(overlay);
+}
+#include "interrupt.h"
+#include "countdown.h"
+static int lesson_frame(Command *,int desktop);
+static int handle_request(Command *c){
+    if(c->cloudLease&&(c->cloudLease!=cloudGeneration||GetTickCount64()>=c->deadline)){sprintf(c->result,"expired");return 409;}
+    if(c->remoteLease&&c->remoteLease!=mesh_state())return 403;
+    if(c->action==A_PLAN&&c->size==7&&bytes_eq(c->data,"hdframe",7))return c->cloudLease?lesson_frame(c,2):403;
+    if(c->action==A_PLAN && c->size==7 && bytes_eq(c->data,"display",7))return lesson_frame(c,0);
+    if(c->action==A_PLAN && c->size==7 && bytes_eq(c->data,"desktop",7))
+        return c->cloudLease?lesson_frame(c,1):403;
+    U repeats=plan.extra;
+    if(c->action==A_READN){
+        /* The first digit encodes the number of additional plays (0..9). */
+        if(c->size<2||c->size>4000||c->data[0]<'0'||c->data[0]>'9'||
+           (int)strlen((char*)c->data)!=c->size)return 400;
+        repeats=c->data[0]-'0';c->data++;c->size--;c->action=A_READ;
+    }
+    if(c->action==A_PLAN&&c->size==8&&bytes_eq(c->data,"feedback",8)){
+        const char *state=answer==1?answerText[0]:answer==2?answerText[1]:questionRev==revision?"等待学生选择":"已结束，未作答";
+        if(questionRev)sprintf(c->result,"B1|%s · %s",questionTitle,state);
+        else sprintf(c->result,"B1|暂无课堂反馈");
+        return 200;
+    }
+    if(c->action==A_SCENE&&c->size>=5&&*c->data=='Q'){
+        int duration=c->data[1]-'0',ask=c->data[2]-'0',read=c->data[3]-'0';
+        if(duration<0||duration>4||(unsigned)ask>2||(unsigned)read>1)return 400;
+        Command sub=*c;sub.action=read?A_READ:A_TEXT;sub.data+=4;sub.size-=4;
+        char labels[2][49]={"已收到","需要讲解"};
+        W wideLabels[2][17]={L"已收到",L"需要讲解"};
+        if(ask==2){
+            for(int i=0;i<2;i++){
+                int n=0;
+                while(n<sub.size&&sub.data[n]!=10){
+                    if(sub.data[n]<32||sub.data[n]==127||n>=48)return 400;
+                    n++;
+                }
+                if(!n||n>=sub.size)return 400;
+                int units=MultiByteToWideChar(65001,8,(char*)sub.data,n,wideLabels[i],16);
+                if(!units)return 400;
+                wideLabels[i][units]=0;memcpy(labels[i],sub.data,n);labels[i][n]=0;
+                sub.data+=n+1;sub.size-=n+1;
+            }
+            if(!strcmp(labels[0],labels[1]))return 400;
+        }
+        if(sub.size<1)return 400;
+        if((int)strlen((char*)sub.data)!=sub.size)return 400;
+        int rc=handle_request(&sub);memcpy(c->result,sub.result,sizeof c->result);
+        if(rc==200){
+            timedRev=revision;expiresAt=duration?GetTickCount64()+1000u*holds[duration]:0;
+            if(ask){memcpy(answerLabel,wideLabels,sizeof answerLabel);memcpy(answerText,labels,sizeof answerText);questionRev=revision;answer=0;
+                int n=0;while(message[n]&&n<20)n++;
+                if(n&&message[n-1]>=0xd800&&message[n-1]<=0xdbff)n--;
+                int bytes=WideCharToMultiByte(65001,0,message,n,questionTitle,95,0,0);
+                questionTitle[bytes]=0;
+            }
+            InvalidateRect(overlay,0,0);
+        }
+        return rc;
+    }
+    if(c->action==A_PLAN&&c->size==4&&bytes_eq(c->data,"diag",4))return diagnostics(c);
+    if(c->action==A_SCENE&&c->size&&*c->data=='I'){
+        int rc=interrupt_read(c);if(rc==200)sprintf(c->result,"%s|%d",kind_name(),revision);return rc;
+    }
+    if(noticeDevice&&c->action!=A_STATUS&&c->action!=A_PLAN&&c->action!=A_ADDTASK){
+        if(c->action==A_HIDE)finish_notice();else return 409;
+    }
+    if(c->action==A_SCENE&&c->size&&*c->data=='K'){int rc=clock_command(c);if(rc==200)sprintf(c->result,"%s|%d",kind_name(),revision);return rc;}
+    if(c->action==A_PLAN||c->action==A_ADDTASK)return plan_command(c);
+    if(c->action==A_SCENE){int rc= c->size&&c->data[0]=='P'?drag_scene(c):scene_command(c);if(rc==200)sprintf(c->result,"%s|%d",kind_name(),revision);return rc;}
+    if(c->action==A_PAIR){
+        uint64_t now=GetTickCount64();if(now-pairWindow>=60000){failedPairs=0;pairWindow=now;}
+        if(failedPairs>=12)return 429;
+        if(strcmp((char *)c->data,pairPin)){failedPairs++;return 403;}
+        memcpy(c->result,sessionKey,33);return 200;
+    }
+    if(c->action==A_HIDE)hide_message();
+    else if(c->action!=A_STATUS){
+        if(c->revision!=revision)return 409;
+        H newPic=0,newStream=0;unsigned char *newSound=0;W newText[604];U w=0,h=0;
+        if(c->action==A_TEXT||c->action==A_READ){
+            int n=MultiByteToWideChar(65001,8,(char *)c->data,c->size,newText,600);if(n<=0)return 400;newText[n]=0;
+            int lines=1;for(int i=0;i<n;i++)if(newText[i]=='\n')lines++;
+            if(lines>16)return 400;
+            if(c->action==A_READ){
+                newSound=render_speech(newText);if(!newSound){sprintf(c->result,"voice");return 503;}
+                if(c->cloudLease&&GetTickCount64()>=c->deadline){free(newSound);sprintf(c->result,"expired");return 409;}
+            }
+        }else if(c->action==A_PHOTO){
+            newStream=SHCreateMemStream(c->data,(U)c->size);
+            if(!newStream||GdipLoadImageFromStream(newStream,&newPic)||!newPic||GdipGetImageWidth(newPic,&w)||GdipGetImageHeight(newPic,&h)||!w||!h){
+                if(newPic)GdipDisposeImage(newPic);
+                release_stream(newStream);return 415;
+            }
+        }else if(c->action==A_AUDIO){
+            newSound=malloc((size_t)c->size);if(!newSound)return 503;memcpy(newSound,c->data,(size_t)c->size);
+        }
+        if(c->cloudLease&&GetTickCount64()>=c->deadline){
+            if(newPic)GdipDisposeImage(newPic);
+            release_stream(newStream);free(newSound);return plan_error(c,409,"expired");
+        }
+        stop_media();showing=c->action;revision++;
+        if(showing==A_PHOTO){remember_image(c->data,c->size);picture=newPic;stream=newStream;imageWidth=w;imageHeight=h;}
+        if(showing==A_AUDIO||showing==A_READ){
+            sound=newSound;
+            if(!start_playback()){receipt_start(c,R_FAILED);hide_message();speechProblem=L"Windows 未能播放音频。请在系统声音设置中选择白板扬声器或 HDMI 音频输出。";sprintf(c->result,"sound");return 503;}
+            remaining=repeats;receipt_start(c,R_PLAYING);
+        }
+        if(showing==A_TEXT||showing==A_READ){
+            int i=0;do{message[i]=newText[i];}while(newText[i++]!=0);
+        }
+        pop();
+    }
+    sprintf(c->result,"%s|%d",kind_name(),revision);return 200;
+}
+static int handlingCommand;
+static int handle(Command *c){
+    if(handlingCommand&&c->action!=A_STATUS)return 503;
+    handlingCommand++;int code=handle_request(c);handlingCommand--;return code;
+}
+#include "tasktimer.h"
+static int dispatch(Command *c){return (int)SendMessageW(home,APP_CMD,0,(IP)c);}
+#include "cloud.h"
+#include "startup.h"
+static U worker(void *arg){
+    Socket s=(Socket)arg;serve(s);closesocket(s);__atomic_sub_fetch(&workers,1,__ATOMIC_SEQ_CST);return 0;
+}
+static U server_loop(void *unused){
+    (void)unused;
+    for(;;){
+        Address addr={0};int len=sizeof(addr);Socket s=accept(listener,&addr,&len);
+        if(s==INVALID_SOCKET_VALUE)break;
+
+        int timeout=12000;setsockopt(s,0xffff,0x1006,(char *)&timeout,4);setsockopt(s,0xffff,0x1005,(char *)&timeout,4);
+        if(__atomic_add_fetch(&workers,1,__ATOMIC_SEQ_CST)>12){__atomic_sub_fetch(&workers,1,__ATOMIC_SEQ_CST);closesocket(s);continue;}
+        H thread=CreateThread(0,0,worker,(void *)s,0,0);
+        if(thread)CloseHandle(thread);else{__atomic_sub_fetch(&workers,1,__ATOMIC_SEQ_CST);closesocket(s);}
+    }
+    return 0;
+}
+static int start_network(void){
+    unsigned char wsa[512]={0};if(WSAStartup(0x202,wsa))return 0;
+    listener=socket(2,1,6);if(listener==INVALID_SOCKET_VALUE)return 0;
+    int exclusive=1;setsockopt(listener,0xffff,-5,(char *)&exclusive,4);
+    Address a={0};a.family=2;a.port=(unsigned short)(((PORT&255)<<8)|(PORT>>8));
+    if(bind(listener,&a,sizeof(a))||listen(listener,16)){closesocket(listener);listener=INVALID_SOCKET_VALUE;return 0;}
+    list_ips();update_address();
+    return 1;
+}
+static int wrap_lines(H dc,const W *s,int width,int *starts,int *lengths){
+    int n=0,at=0;
+    do{
+        int end=at;while(s[end]&&s[end]!='\n'&&s[end]!='\r')end++;
+        if(at==end){starts[n]=at;lengths[n++]=0;}
+        while(at<end&&n<601){
+            int fit=0;Point extent;
+            GetTextExtentExPointW(dc,s+at,end-at,width,&fit,0,&extent);
+            if(fit<1)fit=1;
+            if(fit<end-at){
+                if(s[at+fit-1]>=0xd800&&s[at+fit-1]<=0xdbff){if(fit>1)fit--;else fit++;}
+                for(int j=fit-1;j>=fit/2;j--)if(s[at+j]==' '){fit=j+1;break;}
+            }
+            starts[n]=at;lengths[n++]=fit;at+=fit;
+        }
+        if(!s[at]||n>=601)break;
+        if(s[at]=='\r'&&s[at+1]=='\n')at++;
+        at++;
+    }while(n<601);
+    return n;
+}
+static H message_font(int px){
+    static const W *const faces[]={L"Microsoft YaHei UI",L"SimSun",L"KaiTi",L"SimHei",L"Arial"};
+    return CreateFontW(-px,0,0,0,600,0,0,0,1,0,0,5,0,faces[plan.face]);
+}
+static void paint_message(H dc,Rect r){
+    static int starts[604],lengths[604];int height=r.bottom-r.top,width=r.right-r.left;
+    int lo=4,hi=height/3;if(hi>190)hi=190;
+    if(plan.font)hi=dp((int)plan.font);
+    while(lo<hi){
+        int sz=(lo+hi+1)/2;H f=message_font(sz),old=SelectObject(dc,f);
+        Point line;GetTextExtentPoint32W(dc,L"国Ag",3,&line);
+        int count=wrap_lines(dc,message,width,starts,lengths);
+        SelectObject(dc,old);DeleteObject(f);
+        if(count*(line.y+sz/5)<=height)lo=sz;else hi=sz-1;
+    }
+    H f=message_font(lo),old=SelectObject(dc,f);Point line;GetTextExtentPoint32W(dc,L"国Ag",3,&line);
+    int count=wrap_lines(dc,message,width,starts,lengths),step=line.y+lo/5,y=r.top+(height-count*step)/2;
+    SetBkMode(dc,1);U rgb=plan.colorXor^0xf8faf0u;SetTextColor(dc,RGB((rgb>>16)&255,(rgb>>8)&255,rgb&255));
+    for(int i=0;i<count;i++,y+=step){Point box={0,0};GetTextExtentPoint32W(dc,message+starts[i],lengths[i],&box);TextOutW(dc,r.left+(width-box.x)/2,y,message+starts[i],lengths[i]);}
+    SelectObject(dc,old);DeleteObject(f);
+}
+static void draw_overlay(H dc,Rect r){
+    int w=r.right,h=r.bottom,margin=w/24,top=dp(68);solid(dc,&r,RGB(19,38,31));
+    closeArea=rect(w-dp(122),dp(12),w-dp(15),dp(54));solid(dc,&closeArea,RGB(47,69,58));
+    label(dc,L"退出全屏",closeArea,dp(17),500,RGB(239,244,235),1|4|32);
+    label(dc,L"课堂白板",rect(margin,dp(12),w/2,dp(54)),dp(17),600,RGB(166,198,175),4|32);
+    Rect body=rect(margin,top,w-margin,h-dp(35));
+    if(questionRev==revision&&(showing==A_TEXT||showing==A_READ)){
+        int bottom=h-dp(22),y=bottom-dp(72);
+        answerArea[0]=rect(margin,y,w/2-dp(8),bottom);answerArea[1]=rect(w/2+dp(8),y,w-margin,bottom);
+        for(int i=0;i<2;i++){
+            solid(dc,&answerArea[i],answer==i+1?RGB(18,117,83):RGB(58,82,74));
+            label(dc,answerLabel[i],answerArea[i],dp(24),600,0xffffff,1|4|32);
+        }
+        body.bottom=y-dp(8);
+    }if(body.bottom<=top||body.right<=body.left)return;
+    if(showing==A_TEXT||showing==A_READ)paint_message(dc,body);
+    else if(showing==A_PHOTO&&picture){
+        paint_photo(dc,body);
+        smaller=rect(margin,dp(10),margin+dp(54),dp(54));fit=rect(smaller.right,dp(10),smaller.right+dp(82),dp(54));larger=rect(fit.right,dp(10),fit.right+dp(54),dp(54));
+        Rect tools=rect(smaller.left,smaller.top,larger.right,larger.bottom);solid(dc,&tools,RGB(47,69,58));
+        label(dc,L"−",smaller,dp(21),600,0xffffff,1|4|32);label(dc,L"适应",fit,dp(16),600,0xffffff,1|4|32);label(dc,L"+",larger,dp(21),600,0xffffff,1|4|32);
+        if(slideCount>1){
+            int sw=(closeArea.left-larger.right-dp(8))/slideCount;if(sw>dp(46))sw=dp(46);
+            for(int i=0;i<slideCount;i++){
+                int left=larger.right+dp(4)+i*sw;slideAreas[i]=rect(left,dp(10),left+sw-1,dp(54));
+                if(sw<dp(16))continue;
+                W number[2]={(W)('1'+i),0};solid(dc,&slideAreas[i],i==currentSlide?RGB(15,119,86):RGB(50,70,68));
+                label(dc,number,slideAreas[i],dp(16),600,0xffffff,1|4|32);
+            }
+        }
+    }else if(showing==A_AUDIO){
+        label(dc,L"课堂语音",rect(0,h/2-dp(78),w,h/2+dp(15)),dp(62),650,RGB(248,250,240),1|4|32);
+        label(dc,L"点击“退出全屏”返回课件",rect(0,h/2+dp(19),w,h/2+dp(64)),dp(20),400,RGB(176,200,182),1|4|32);
+    }
+}
+#include "lessonpreview.h"
+static void draw_home(H dc,Rect r){
+    solid(dc,&r,RGB(246,247,239));U ink=RGB(28,56,41),muted=RGB(72,94,79);int pad=dp(25);
+    label(dc,L"课堂白板",rect(pad,dp(16),r.right-pad,dp(65)),dp(33),700,ink,4|32);
+    label(dc,(cloudGeneration&1)?(cloudStatus==1?L"服务器已连接。iPhone 请使用下方地址和老师账号登录。":cloudStatus==3?L"服务器拒绝设备密钥。请核对本教室的配置文件。":cloudStatus==4?L"此教室已有电脑在线。请为每台电脑分配不同的教室。":L"正在连接服务器。请检查网络、HTTPS 证书和配置。"):(U)mesh_state()?L"异地连接已开启。手机连上 Tailscale，扫码或输入下方地址。":L"同一网络可直接扫码。手机在外地时，请先开启异地连接。",rect(pad,dp(65),r.right-pad,dp(97)),dp(16),400,muted,4|32);
+    if(!address[0]){label(dc,L"尚未找到局域网地址。可连接 Wi-Fi 后重启，或连接 Tailscale 后点击“开启异地连接”。",rect(pad,dp(120),r.right-pad,dp(265)),dp(20),600,ink,16);return;}
+    int cell=dp(5);int left=pad,top=dp(113);Rect white=rect(left,top,left+41*cell,top+41*cell);solid(dc,&white,RGB(255,255,255));
+    H b=GetStockObject(4);
+    for(int y=0;y<33;y++)for(int x=0;x<33;x++)if(qr[y][x]){Rect tile=rect(left+(x+4)*cell,top+(y+4)*cell,left+(x+5)*cell,top+(y+5)*cell);FillRect(dc,&tile,b);}
+    int start=white.right+dp(21);W addr[96],pin[12];wide(address,addr,96);wide(pairPin,pin,12);
+    label(dc,(cloudGeneration&1)?L"服务器教室地址":(U)mesh_state()?L"手机异地控制地址":L"手机局域网地址",rect(start,top+dp(12),r.right-pad,top+dp(42)),dp(16),400,muted,4|32);
+    label(dc,addr,rect(start,top+dp(42),r.right-dp(8),top+dp(83)),(cloudGeneration&1)?dp(15):dp(19),600,ink,(cloudGeneration&1)?16:4|32);
+    if(cloudGeneration&1){label(dc,L"使用管理员分配的手机账号",rect(start,top+dp(95),r.right-pad,top+dp(155)),dp(16),400,muted,4|32);return;}
+    label(dc,L"配对码",rect(start,top+dp(95),r.right-pad,top+dp(125)),dp(16),400,muted,4|32);
+    label(dc,pin,rect(start,top+dp(125),r.right-pad,top+dp(192)),dp(39),650,ink,4|32);
+}
+extern H ShellExecuteW(H,const W *,const W *,const W *,const W *,int);
+extern H CreateEventW(void *,int,int,const W *);
+extern U GetCurrentProcessId(void);
+extern U WaitForSingleObject(H,U);
+extern U GetSystemDirectoryW(W *,U);
+extern int _snwprintf(W *,size_t,const W *,...);
+static H updateExit;
+#include "receiver_update.h"
+static void call_panel(void){
+    W path[1024];U n=GetModuleFileNameW(0,path,1024);
+    if(!n||n>=1000)return;
+    while(n&&path[n-1]!=92)n--;
+    const W *name=L"StartCall.cmd";while(*name)path[n++]=*name++;path[n]=0;
+    if(GetFileAttributesW(path)==(U)-1||(IP)ShellExecuteW(home,L"open",path,0,0,1)<=32)
+        MessageBoxW(home,L"请把新版 Windows 文件夹中的 StartCall.cmd 和 ClassBoardCall.py 放到白板程序旁。",L"现场通话",0x40);
+}
+#include "tray.h"
+static IP window_proc(H hwnd,U msg,UP wp,IP lp){
+    if(hwnd==desktopBadge&&hwnd){
+        if(msg==15){
+            Paint ps;Rect r;H dc=BeginPaint(hwnd,&ps);GetClientRect(hwnd,&r);
+            solid(dc,&r,0x544523);label(dc,L"主屏幕共享中 · 点此停止",r,dp(13),500,0xffffff,1|4|32);
+            EndPaint(hwnd,&ps);return 0;
+        }
+        if(msg==0x202||msg==0x10){
+            desktopStopped=GetTickCount64()+5000;
+            ShowWindow(hwnd,0);return 0;
+        }
+        if(msg==0x113){
+            if(GetTickCount64()>=desktopUntil){KillTimer(hwnd,1);ShowWindow(hwnd,0);}
+            return 0;
+        }
+        return DefWindowProcW(hwnd,msg,wp,lp);
+    }
+    if(hwnd==home&&home){
+        if(classroomLocked){
+            if(msg==TRAY_OPEN){management(RESTORE_WINDOW);return 0;}
+            if(msg==TRAY_EVENT||msg==0x10||msg==0x111||msg==shellRestart||
+               (msg==0x112&&((wp&0xfff0)==0xf060||(wp&0xfff0)==0xf120||(wp&0xfff0)==0xf020))||
+               (msg==5&&wp==1))return 0;
+        }
+        if(shellRestart&&msg==shellRestart&&trayHidden){tray_hide();return 0;}
+        if(msg==TRAY_OPEN){tray_restore();return 0;}
+        if(msg==0x10||(msg==0x112&&(wp&0xfff0)==0xf020)||(msg==5&&wp==1)){
+            if(!trayHidden)tray_hide();
+            return 0;
+        }
+        if(msg==TRAY_EVENT&&wp==tray.id){
+            if(lp==0x202||lp==0x400||lp==0x401)tray_restore();
+            else if(lp==0x205||lp==0x7b)tray_menu();
+            return 0;
+        }
+    }
+    if(hwnd==overlay&&msg==0x113&&wp==PHOTO_SETTLE_TIMER){
+        KillTimer(overlay,PHOTO_SETTLE_TIMER);photoMoving=0;
+        if(showing==A_PHOTO)invalidate_photo();
+        return 0;
+    }
+    if(msg==APP_CMD)return handle((Command *)lp);
+    if(msg==0x113&&hwnd==home&&wp==PLAN_TIMER){if(updateExit&&!handlingCommand&&WaitForSingleObject(updateExit,0)==0){DestroyWindow(home);return 0;}if(!handlingCommand&&timedRev==revision&&expiresAt&&GetTickCount64()>=expiresAt){expiresAt=0;hide_message();}if(!handlingCommand)task_tick();if(showing!=A_HIDE&&lastCallTop!=call_strip_top())pop();return 0;}
+    if(msg==CLOUD_UPDATE){if((U)wp==cloudGeneration){cloudStatus=(int)lp;InvalidateRect(home,0,0);}return 0;}
+    if(msg==15){
+        Paint ps;H dc=BeginPaint(hwnd,&ps);Rect r;GetClientRect(hwnd,&r);
+        if(hwnd==overlay){
+            Rect body=photo_body(r);
+            if(showing==A_PHOTO&&picture&&ps.area.left>=body.left&&ps.area.top>=body.top&&
+               ps.area.right<=body.right&&ps.area.bottom<=body.bottom)paint_photo(dc,body);
+            else draw_overlay(dc,r);
+        }else draw_home(dc,r);
+        EndPaint(hwnd,&ps);return 0;
+    }
+    if(msg==20)return 1;
+    if(msg==0x111&&hwnd==home){
+        if((wp&65535)==109&&(wp>>16)==1){
+            IP index=SendMessageW(voiceBox,0x147,0,0);
+            if(index>=0&&index<=voiceCount){
+                if(!store_voice((int)index-1)){SendMessageW(voiceBox,0x14e,chosenVoice+1,0);MessageBoxW(home,L"无法保存音色，请检查白板本地存储。",L"中文播报音色",0x30);}
+            }
+            return 0;
+        }
+        if((wp&65535)==108&&(wp>>16)==1){
+            IP index=SendMessageW(rateBox,0x147,0,0);
+            if(index>=0&&index<5){
+                candidate=plan;candidate.rateIndex=(U)index;
+                if(!planReady||!commit_plan()){
+                    SendMessageW(rateBox,0x14e,plan.rateIndex,0);
+                    MessageBoxW(home,L"无法保存朗读速度，请检查白板本地存储。",L"朗读速度",0x30);
+                }
+            }
+            return 0;
+        }
+
+        if((wp&65535)==110){check_release();return 0;}
+        if((wp&65535)==107){call_panel();return 0;}
+        if((wp&65535)==106){
+            unsigned char *sample=render_speech(L"同学们好，这是白板中文朗读测试。");
+            if(!sample){MessageBoxW(home,speechProblem,L"朗读测试",0x30);return 0;}
+            if(showing!=A_HIDE)hide_message();else stop_media();
+            sound=sample;
+            if(!start_playback()){
+                stop_media();MessageBoxW(home,L"播放失败。请在 Windows 声音设置中选择教室的扬声器。",L"朗读测试",0x30);
+            }
+            return 0;
+        }
+        if((wp&65535)==105){toggle_startup();return 0;}
+        if((wp&65535)==104){toggle_cloud();return 0;}
+        if((wp&65535)==101){management(SET_PASSWORD);return 0;}
+        if((wp&65535)==103){
+            U ip=0;
+            if(!(U)mesh_state()){
+                ip=find_mesh();
+                if(!ip){
+                    MessageBoxW(home,L"请先让白板电脑和手机加入同一个获准使用的 Tailscale 网络。电脑显示已连接后，再点击“开启异地连接”。",L"异地连接",0x40);
+                    return 0;
+                }
+            }
+            set_mesh(ip);update_address();InvalidateRect(home,0,0);
+        }
+        if((wp&65535)==102&&ipCount){ipIndex=(ipIndex+1)%ipCount;update_address();InvalidateRect(home,0,0);}
+        return 0;
+    }
+    if(hwnd==overlay&&showing==A_PHOTO&&msg==0x119&&picture_gesture(hwnd,(H)lp))return 0;
+    if(hwnd==overlay&&showing==A_PHOTO){
+        if(gestureKind&&(msg==0x200||msg==0x201||msg==0x202))return 0;
+        int x=(short)(lp&65535),y=(short)((lp>>16)&65535);
+        if(msg==0x201&&y>=dp(68)){dragging=1;dragX=x;dragY=y;return 0;}
+        if(msg==0x200&&dragging){
+            if(!(wp&1)){dragging=0;return 0;}
+            panX+=x-dragX;panY+=y-dragY;dragX=x;dragY=y;photo_motion();return 0;
+        }
+        if(msg==0x202&&dragging){dragging=0;return 0;}
+    }
+    if(hwnd==overlay&&showing==A_PHOTO&&msg==0x20a){set_zoom((short)(wp>>16)>0?25:-25);return 0;}
+    if(hwnd==overlay&&(msg==0x202||msg==0x100)){
+        int x=(short)(lp&65535),y=(short)((lp>>16)&65535);
+        if(msg==0x202&&questionRev==revision&&!answer&&(showing==A_TEXT||showing==A_READ)){
+            for(int i=0;i<2;i++){Rect a=answerArea[i];if(x>=a.left&&x<a.right&&y>=a.top&&y<a.bottom){answer=i+1;InvalidateRect(overlay,0,0);return 0;}}
+        }
+        if(msg==0x202&&showing==A_PHOTO&&slideCount>1){
+            for(int i=0;i<slideCount;i++){Rect a=slideAreas[i];if(a.right-a.left>=dp(16)-1&&x>=a.left&&x<a.right&&y>=a.top&&y<a.bottom){choose_slide(i);return 0;}}
+        }
+        if(msg==0x202&&showing==A_PHOTO&&y>=fit.top&&y<fit.bottom&&x>=smaller.left&&x<larger.right){set_zoom(x<smaller.right?-25:x<fit.right?0:25);return 0;}
+        if((msg==0x100&&wp==27)||(msg==0x202&&x>=closeArea.left&&x<closeArea.right&&y>=closeArea.top&&y<closeArea.bottom)){hide_message();return 0;}
+    }
+    if(hwnd==overlay&&msg==0x21)return 3; /* MA_NOACTIVATE: keep the lesson window in focus. */
+    if(msg==0x10){if(hwnd==overlay)hide_message();else DestroyWindow(hwnd);return 0;}
+    if(msg==2&&hwnd==home){if(trayHidden)Shell_NotifyIconW(2,&tray);PostQuitMessage(0);return 0;}
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+static int unattendedStartup;
+static void fail(const W *s){if(!unattendedStartup)MessageBoxW(0,s,L"课堂白板",0x10);ExitProcess(1);}
+void entry(void){
+    update_mode();
+    int autoStart=launched_at_login();unattendedStartup=autoStart;
+    H singleton=CreateMutexW(0,0,L"Local\\ClassBoardReceiverDesktopV1");
+    if(!singleton)fail(L"无法创建白板接收端。");
+    if(GetLastError()==183){
+        if(!autoStart){H existing=FindWindowW(L"ClassBoardLocalWindowV1",L"课堂白板 · 电脑接收端");if(existing){PostMessageW(existing,TRAY_OPEN,0,0);}}
+        CloseHandle(singleton);ExitProcess(0);
+    }
+    unsigned char secret[20];static const char hex[]="0123456789abcdef";
+    if(BCryptGenRandom(0,secret,sizeof(secret),2)<0)fail(L"无法生成本次配对码，请重启软件。");
+    for(int i=0;i<16;i++){sessionKey[i*2]=hex[secret[i]>>4];sessionKey[i*2+1]=hex[secret[i]&15];}
+    sprintf(pairPin,"%08u",le32(secret+16)%100000000);
+    SetProcessDPIAware();H dc=GetDC(0);if(dc){scaleDpi=GetDeviceCaps(dc,88);ReleaseDC(0,dc);}if(scaleDpi<72||scaleDpi>384)scaleDpi=96;
+    GdiInit init={1,0,0,0};if(GdiplusStartup(&gdiToken,&init,0))fail(L"电脑图形组件未能启动。");
+    comReady=CoInitializeEx(0,2)>=0;instance=GetModuleHandleW(0);
+    WClass cls={0};cls.size=sizeof(cls);cls.proc=window_proc;cls.instance=instance;cls.cursor=LoadCursorW(0,(W *)(UP)32512);cls.icon=LoadIconW(instance,(W *)(UP)1);cls.name=L"ClassBoardLocalWindowV1";
+    if(!RegisterClassExW(&cls))fail(L"无法创建接收窗口。");
+    int lanReady=start_network();
+    CloudClient configured={0};int hasCloud=config(&configured);
+    if(!lanReady&&!hasCloud)fail(L"本地接收端无法启动。请检查端口 18765，或放入本教室的服务器配置文件。");
+    home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(590),0,0,instance,0);
+    overlay=CreateWindowExW(0x08000088,cls.name,L"课堂白板 · 消息",0x80000000,0,0,1,1,0,0,instance,0);
+    if(!home||!overlay)fail(L"无法创建白板窗口。");
+    tray_init(cls.icon);
+    enable_photo_gestures(overlay);
+    plan_open(hasCloud?configured.host:"",hasCloud?configured.room:"");
+    if(!SetTimer(home,PLAN_TIMER,250,0))planReady=0;
+    displayFont=font(dp(17),500);
+    passwordButton=CreateWindowExW(0,L"BUTTON",L"设置教师管理密码",0x50010000,dp(25),dp(330),dp(210),dp(45),home,(H)(UP)101,instance,0);
+    nextButton=CreateWindowExW(0,L"BUTTON",L"切换网络地址",0x40010000,dp(419),dp(330),dp(185),dp(45),home,(H)(UP)102,instance,0);
+    remoteButton=CreateWindowExW(0,L"BUTTON",L"开启异地连接",0x50010000,dp(249),dp(330),dp(156),dp(45),home,(H)(UP)103,instance,0);
+    cloudButton=CreateWindowExW(0,L"BUTTON",L"连接我的服务器",0x50010000,dp(25),dp(384),dp(210),dp(40),home,(H)(UP)104,instance,0);
+    startupButton=CreateWindowExW(0,L"BUTTON",L"启用开机自启",0x50010000,dp(249),dp(384),dp(156),dp(40),home,(H)(UP)105,instance,0);
+    H speechButton=CreateWindowExW(0,L"BUTTON",L"测试中文朗读",0x50010000,dp(419),dp(384),dp(185),dp(40),home,(H)(UP)106,instance,0);
+    H updater=CreateWindowExW(0,L"BUTTON",L"检查并安装更新",0x50010000,dp(419),dp(435),dp(185),dp(40),home,(H)(UP)110,instance,0);
+    SendMessageW(updater,0x30,(UP)displayFont,1);
+    H callButton=CreateWindowExW(0,L"BUTTON",L"现场通话设置",0x50010000,dp(25),dp(435),dp(210),dp(40),home,(H)(UP)107,instance,0);
+    rateBox=CreateWindowExW(0,L"COMBOBOX",L"",0x50010003,dp(249),dp(438),dp(200),dp(190),home,(H)(UP)108,instance,0);
+    const W *rates[]={L"朗读速度 · 很慢",L"朗读速度 · 较慢",L"朗读速度 · 标准",L"朗读速度 · 较快",L"朗读速度 · 很快"};
+    SendMessageW(rateBox,0x30,(UP)displayFont,1);
+    for(U i=0;i<5;i++)SendMessageW(rateBox,0x143,0,(IP)rates[i]);
+    SendMessageW(rateBox,0x14e,plan.rateIndex,0);
+    H voiceLabel=CreateWindowExW(0,L"STATIC",L"中文播报音色",0x50000000,dp(25),dp(492),dp(135),dp(36),home,0,instance,0);
+    SendMessageW(voiceLabel,0x30,(UP)displayFont,1);
+    voiceBox=CreateWindowExW(0,L"COMBOBOX",L"",0x50010003,dp(160),dp(485),dp(444),dp(220),home,(H)(UP)109,instance,0);
+    SendMessageW(voiceBox,0x30,(UP)displayFont,1);
+    SendMessageW(voiceBox,0x143,0,(IP)L"自动选择");
+    load_voice_choices();
+    W savedVoice[512]={0};
+    if(!planReady||read_file("voice.dat",savedVoice,sizeof savedVoice)!=1)savedVoice[0]=0;
+    savedVoice[511]=0;
+    for(int i=0;i<voiceCount;i++){
+        SendMessageW(voiceBox,0x143,0,(IP)chineseVoices[i].title);
+        if(savedVoice[0]&&!lstrcmpiW(savedVoice,chineseVoices[i].id))chosenVoice=i;
+    }
+    SendMessageW(voiceBox,0x14e,chosenVoice+1,0);
+    SendMessageW(callButton,0x30,(UP)displayFont,1);
+    SendMessageW(speechButton,0x30,(UP)displayFont,1);
+    SendMessageW(startupButton,0x30,(UP)displayFont,1);set_startup_caption();
+    SendMessageW(cloudButton,0x30,(UP)displayFont,1);
+    SendMessageW(remoteButton,0x30,(UP)displayFont,1);
+    SendMessageW(passwordButton,0x30,(UP)displayFont,1);SendMessageW(nextButton,0x30,(UP)displayFont,1);update_address();
+    if(lanReady){H thread=CreateThread(0,0,server_loop,0,0,0);if(!thread)fail(L"无法开始接收，请重启软件。");CloseHandle(thread);}
+    load_management();
+    if(hasCloud&&(autoStart||!lanReady||classroomLocked))toggle_cloud();
+    if(classroomLocked){trayHidden=1;}
+    else if(autoStart&&((cloudGeneration&1)||lanReady))tray_hide();else ShowWindow(home,5);
+    UpdateWindow(home);
+    if(planReady&&!hasPassword&&!autoStart&&!classroomLocked)management(SET_PASSWORD);
+    Msg msg;while(GetMessageW(&msg,0,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    closesocket(listener);stop_media();
+    for(int i=0;i<voiceCount;i++)release_object(chineseVoices[i].token);
+    unload_pack();
+    if(comReady)CoUninitialize();
+    GdiplusShutdown(gdiToken);DeleteObject(displayFont);WSACleanup();ExitProcess(0);
+}

@@ -1,0 +1,181 @@
+#include "board.h"
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct Job {
+    char id[17], token[33], action[8], result[4096];
+    char *frame;
+    const unsigned char *body;
+    size_t length;
+    int revision, taken, code;
+    double expires;
+    struct Job *next;
+} Job;
+typedef struct Classroom {
+    char id[32], epoch[33], boot[33], kind[8];
+    int revision, local_revision, planning;
+    double seen;
+    Job *jobs;
+    pthread_mutex_t lock;
+    pthread_cond_t changed;
+    struct Classroom *next;
+} Classroom;
+static Classroom *rooms;
+static pthread_mutex_t room_lock=PTHREAD_MUTEX_INITIALIZER;
+
+static Classroom *lookup(const char *id){
+    pthread_mutex_lock(&room_lock);
+    Classroom *c=rooms;
+    while(c&&strcmp(c->id,id))c=c->next;
+    if(!c && (c=calloc(1,sizeof *c))){
+        strcpy(c->id,id);c->revision=1;pthread_mutex_init(&c->lock,NULL);
+        pthread_condattr_t attr;pthread_condattr_init(&attr);pthread_condattr_setclock(&attr,CLOCK_MONOTONIC);
+        pthread_cond_init(&c->changed,&attr);pthread_condattr_destroy(&attr);c->next=rooms;rooms=c;
+    }
+    pthread_mutex_unlock(&room_lock);return c;
+}
+static int plan_action(const char *action){return !strcmp(action,"plan")||!strcmp(action,"addtask");}
+static int known_error(const char *s){
+    const char *errors[]={"sound","voice","expired","plan-changed","volume-playback","storage","queue-full","past"};
+    for(size_t i=0;i<sizeof errors/sizeof errors[0];i++)if(!strcmp(s,errors[i]))return 1;
+    return 0;
+}
+static int live(Classroom *c){return c->epoch[0]&&c->kind[0]&&now()-c->seen<8;}
+static void state(Classroom *c,char out[64]){snprintf(out,64,"%s|%d",live(c)?c->kind:"offline",c->revision);}
+static void bump(Classroom *c){c->revision=c->revision>=999999999?1:c->revision+1;}
+static void complete(Job *j,int code,const char *result){j->code=code;snprintf(j->result,sizeof j->result,"%s",result);}
+static void clear(Classroom *c){
+    c->epoch[0]=c->kind[0]=0;bump(c);
+    for(Job *j=c->jobs;j;j=j->next)if(!j->code)complete(j,503,j->taken?"unconfirmed":"offline");
+    pthread_cond_broadcast(&c->changed);
+}
+static int set_state(Classroom *c,const char *input){
+    char kind[8],revision[12],extra;
+    if(sscanf(input,"%7[a-z]|%9[0-9]%c",kind,revision,&extra)!=2||revision[0]=='0')return 0;
+    if(strcmp(kind,"idle")&&strcmp(kind,"text")&&strcmp(kind,"read")&&strcmp(kind,"photo")&&strcmp(kind,"audio"))return 0;
+    int n=atoi(revision);
+    if(strcmp(c->kind,kind)||c->local_revision!=n){strcpy(c->kind,kind);c->local_revision=n;bump(c);}
+    c->seen=now();return 1;
+}
+static void wait_until(Classroom *c,double deadline){
+    struct timespec t;t.tv_sec=(time_t)deadline;t.tv_nsec=(long)((deadline-t.tv_sec)*1e9);
+    pthread_cond_timedwait(&c->changed,&c->lock,&t);
+}
+static Reply device(Request *r,Classroom *c,const char *action){
+    char *body=(char*)r->body;
+    if(r->length>(!strcmp(action,"ack")?2097216u:180u)||strlen(body)!=r->length)return message(400,"size");
+    if(!strcmp(action,"connect")){
+        char *sep=strchr(body,'|');
+        if(!sep||strlen(sep+1)!=8||strspn(sep+1,"0123456789")!=8)return message(400,"registration");
+        *sep=0;if(!is_hex(body,32))return message(400,"registration");
+        if(c->epoch[0]&&now()-c->seen<8&&strcmp(c->boot,body))return message(409,"room-occupied");
+        clear(c);c->planning=!strcmp(r->features,"plan1");strcpy(c->boot,body);random_hex(c->epoch,16);c->seen=now();return message(200,c->epoch);
+    }
+    if(!constant_equal(r->epoch,c->epoch)||now()-c->seen>=8)return message(410,"reconnect");
+    if(!strcmp(action,"bye")){clear(c);return message(200,"closed");}
+    if(!strcmp(action,"poll")){
+        if(!set_state(c,body))return message(400,"state");
+        double until=now()+1.2;
+        for(;;){
+            if(!constant_equal(r->epoch,c->epoch))return message(410,"reconnect");
+            for(Job *j=c->jobs;j;j=j->next){
+                if(j->code||j->taken||j->expires<=now())continue;
+                if(!permitted(j->token,c->id,0,NULL)){complete(j,403,"denied");pthread_cond_broadcast(&c->changed);continue;}
+                int ms=(int)((j->expires-now())*1000);if(ms<1)continue;
+                char head[100];int n=snprintf(head,sizeof head,"%s|%s|%d|%d\n",j->id,j->action,j->revision,ms);
+                Reply res={.code=200,.type="application/octet-stream",.length=n+j->length};
+                res.data=malloc(res.length);if(!res.data)return message(503,"busy");
+                memcpy(res.data,head,n);memcpy(res.data+n,j->body,j->length);
+                j->taken=1;return res;
+            }
+            if(!c->jobs&&!quiet_period(c->id)){
+                Reply pending=claim_pending(c->id,c->local_revision);
+                if(pending.code!=204)return pending;
+            }
+            if(now()>=until)return message(204,"");
+            wait_until(c,until);
+        }
+    }
+    if(!strcmp(action,"ack")){
+        char *first=strchr(body,'|'),*second=first?strchr(first+1,'|'):NULL;
+        if(!second)return message(400,"ack");
+        *first++=0;*second++=0;if(!is_hex(body,16)||strlen(first)!=3||strspn(first,"0123456789")!=3)return message(400,"ack");
+        for(Job *j=c->jobs;j;j=j->next)if(!strcmp(j->id,body)&&j->taken&&!j->code&&j->expires>now()){
+            int code=atoi(first);char result[64];
+            if(code==200&&plan_action(j->action)){
+                int hd=!strcmp(j->action,"plan")&&j->length==7&&!memcmp(j->body,"hdframe",7);
+                int desktop=hd||(!strcmp(j->action,"plan")&&j->length==7&&!memcmp(j->body,"desktop",7));
+                if(desktop||(!strcmp(j->action,"plan")&&j->length==7&&!memcmp(j->body,"display",7))){
+                    if(desktop&&!permitted(j->token,c->id,0,NULL)){
+                        complete(j,403,"denied");pthread_cond_broadcast(&c->changed);break;
+                    }
+                    if(strncmp(second,desktop?"F2|":"F1|",3)||strlen(second)>(hd?2097155u:240003u))return message(400,"frame");
+                    j->frame=strdup(second);complete(j,j->frame?200:503,j->frame?"ok":"busy");
+                    c->seen=now();pthread_cond_broadcast(&c->changed);break;
+                }
+                int history=!strcmp(j->action,"plan")&&j->length==8&&!memcmp(j->body,"receipts",8);
+                int diag=!strcmp(j->action,"plan")&&j->length==4&&!memcmp(j->body,"diag",4);
+                if(strncmp(second,diag?"D1|":history?"H1|":"B1|",3)||strlen(second)>=sizeof j->result)return message(400,"plan");
+                c->seen=now();complete(j,200,second);pthread_cond_broadcast(&c->changed);break;
+            }
+            if(code==200){if(!set_state(c,second))return message(400,"state");state(c,result);}
+            else{
+                if(code!=400&&code!=403&&code!=409&&code!=413&&code!=415&&code!=503)return message(400,"ack");
+                snprintf(result,sizeof result,"%s",known_error(second)?second:"rejected");
+            }
+            complete(j,code,result);pthread_cond_broadcast(&c->changed);break;
+        }
+        return message(200,"ok");
+    }
+    return message(404,"route");
+}
+static Reply phone(Request *r,Classroom *c,const char *action){
+    char status[64];state(c,status);
+    if(!strcmp(action,"status"))return message(200,status);
+    int hide=!strcmp(action,"hide"),text=!strcmp(action,"text")||!strcmp(action,"readn")||!strcmp(action,"read");
+    int planning=plan_action(action);
+    int scene=!strcmp(action,"scene"),packet=scene&&r->length&&(*r->body=='C'||*r->body=='E');
+    if(!planning&&!scene&&!hide&&!text&&strcmp(action,"photo")&&strcmp(action,"audio"))return message(404,"route");
+    if(!live(c))return message(503,"offline");
+    if(planning&&!c->planning)return message(503,"upgrade-board");
+    if(!strcmp(action,"plan")&&r->length>100)return message(413,"size");
+    if(hide?r->length>0:(!r->length||r->length>(text?4000u:MEDIA_LIMIT)))return message(413,"size");
+    if(text&&memchr(r->body,0,r->length))return message(400,"text");
+    char expected[16];snprintf(expected,sizeof expected,"%d",c->revision);
+    if(!packet&&!planning&&!hide&&strcmp(expected,r->rev))return message(409,"changed");
+    Job **tail=&c->jobs;
+    for(;*tail;tail=&(*tail)->next){
+        Job *prev=*tail;if(prev->code||planning||plan_action(prev->action))continue;
+        if(!hide)return message(409,"changed");
+        if(!prev->taken)complete(prev,409,"cancelled");
+    }
+    Job j={.body=r->body,.length=r->length,.revision=c->local_revision,.expires=now()+8};
+    strcpy(j.action,action);strcpy(j.token,r->token);random_hex(j.id,8);*tail=&j;
+    if(!planning&&!packet)bump(c);
+    pthread_cond_broadcast(&c->changed);
+    while(!j.code&&now()<j.expires)wait_until(c,j.expires);
+    if(!j.code)complete(&j,503,j.taken?"unconfirmed":"expired");
+    Job **node=&c->jobs;while(*node!=&j)node=&(*node)->next;*node=j.next;
+    Reply answer=message(j.code,j.frame?j.frame:j.result);free(j.frame);return answer;
+}
+Reply room_request(Request *r,const char *id,const char *channel,const char *action){
+    int board=!strcmp(channel,"board");
+    int later=!strcmp(channel,"later");
+    if(!board&&!later&&strcmp(channel,"api"))return message(404,"route");
+    if(!board&&(strcmp(r->client,"1")||!permitted(r->token,id,0,NULL)))return message(403,"account");
+    if(!board&&!strcmp(action,"readn")&&(r->length<2||r->length>4000||r->body[0]<'0'||r->body[0]>'9'||memchr(r->body,0,r->length)))return message(400,"repeat");
+    if(later){
+        if(strcmp(action,"text")&&strcmp(action,"readn")&&strcmp(action,"read")&&strcmp(action,"photo")&&strcmp(action,"audio"))return message(400,"type");
+        if(strcmp(r->rev,"60")&&strcmp(r->rev,"600")&&strcmp(r->rev,"3600")&&strcmp(r->rev,"86400"))return message(400,"expiry");
+        return defer_message(r,id,action,atoi(r->rev));
+    }
+    if(!board&&!strcmp(action,"quiet"))return quiet_setting(r,id);
+    if(!board&&((!strcmp(action,"scene")&&r->length&&r->body[0]=='Q')||!strcmp(action,"text")||!strcmp(action,"readn")||!strcmp(action,"read")||!strcmp(action,"photo")||!strcmp(action,"audio"))&&quiet_period(id))return message(409,"quiet");
+    char secret[65];if(!room_key(id,secret))return message(404,"room");
+    if(board&&!constant_equal(secret,r->device))return message(403,"denied");
+    Classroom *c=lookup(id);if(!c)return message(503,"busy");
+    pthread_mutex_lock(&c->lock);
+    Reply reply=board?device(r,c,action):phone(r,c,action);
+    pthread_mutex_unlock(&c->lock);return reply;
+}

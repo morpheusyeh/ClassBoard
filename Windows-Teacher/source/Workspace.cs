@@ -1,0 +1,173 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Drawing;
+using System.Globalization;
+using System.Windows.Forms;
+using System.Threading.Tasks;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Net.Http;
+
+sealed partial class Teacher {
+    readonly ListBox nav=new ListBox{Dock=DockStyle.Fill,IntegralHeight=false,ItemHeight=32,DrawMode=DrawMode.OwnerDrawFixed};
+    Control stopPanel;
+    readonly CheckBox keep=new CheckBox{Text="在本机记住登录",AutoSize=true};
+    readonly ComboBox ttl=Choice(),mode=Choice(),cycle=Choice(),groups=Choice(),templates=Choice();
+    readonly int[] expirySeconds={0,60,600,3600,86400};
+    readonly NumericUpDown hold=Number(1,3600,10), minutes=Number(1,60,5);
+    readonly CheckBox bell=new CheckBox{Text="结束时响铃",AutoSize=true};
+    readonly CheckedListBox days=new CheckedListBox{Width=360,Height=52,MultiColumn=true,ColumnWidth=50,CheckOnClick=true};
+    readonly CheckedListBox targets=new CheckedListBox{Width=425,Height=140,CheckOnClick=true,HorizontalScrollbar=true};
+    readonly DateTimePicker until=new DateTimePicker{Format=DateTimePickerFormat.Short,Value=DateTime.Today.AddDays(28)};
+    readonly TextBox skip=new TextBox{Width=350}, search=new TextBox{Width=210}, shelfName=new TextBox{Width=250};
+    readonly DateTimePicker quietFrom=Clock(8,0),quietTo=Clock(8,45);
+    readonly HashSet<string> checkedIds=new HashSet<string>();
+    bool filling;
+    string loginOwner="",requestedRoom="";
+    static DateTimePicker Clock(int h,int m){return new DateTimePicker{Value=DateTime.Today.AddHours(h).AddMinutes(m),Format=DateTimePickerFormat.Custom,CustomFormat="HH:mm",ShowUpDown=true,Width=85};}
+    static void Choices(ComboBox box,params string[] names){box.Items.AddRange(names);box.SelectedIndex=0;}
+    void EnsureRoom(){if(key==""||origin==null||rooms.SelectedItem==null)throw new InvalidOperationException("请先在「账号与连接」登录并选择教室。");}
+    string SessionFile{get{return saved+".session";}}
+    void StoreSession(){
+        loginOwner=user.Text.Trim();
+        if(!keep.Checked){ForgetSession();return;}
+        var data=ProtectedData.Protect(Utf(origin.AbsoluteUri+"\n"+loginOwner+"\n"+key),null,DataProtectionScope.CurrentUser);
+        Atomic(SessionFile,data);
+    }
+    static void Atomic(string path,byte[] bytes){string tmp=path+"."+Guid.NewGuid().ToString("N");try{File.WriteAllBytes(tmp,bytes);if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);}finally{if(File.Exists(tmp))File.Delete(tmp);}}
+    void ForgetSession(){if(File.Exists(SessionFile))File.Delete(SessionFile);}
+    async Task ResumeLogin(){
+        if(!File.Exists(SessionFile))return;
+        busy=true;
+        try{var f=Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(SessionFile),null,DataProtectionScope.CurrentUser)).Split('\n');
+            if(f.Length!=3||new Uri(f[0]).Scheme!="https"||!System.Text.RegularExpressions.Regex.IsMatch(f[2],"^[a-f0-9]{32}$"))throw new Exception();
+            origin=new Uri(f[0]);host.Text=f[0];loginOwner=user.Text=f[1];key=f[2];keep.Checked=true;await ReadRooms();ShowLogin(false);
+        }catch{key="";status.Text="自动登录未完成，请核对网络或重新登录。";}finally{busy=false;}
+    }
+    void AddWorkspacePages(FlowLayoutPanel plan,FlowLayoutPanel account){
+        nav.BorderStyle=BorderStyle.None;nav.BackColor=Color.FromArgb(27,51,56);nav.ItemHeight=38;
+        nav.DrawItem+=(s,e)=>{
+            if(e.Index<0)return;
+            bool selected=(e.State&DrawItemState.Selected)!=0;
+            using(var fill=new SolidBrush(selected?Color.FromArgb(32,104,94):nav.BackColor))e.Graphics.FillRectangle(fill,e.Bounds);
+            var bounds=e.Bounds;bounds.X+=12;bounds.Width-=12;
+            TextRenderer.DrawText(e.Graphics,nav.Items[e.Index].ToString(),nav.Font,bounds,Color.White,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+            e.DrawFocusRectangle();
+        };
+        account.Controls.Add(keep);ActionButton(account,"扫描白板二维码",()=>Camera(true));
+        var multi=Page("教室与群发");
+        Add(multi,"筛选教室（名称或编号）",search);multi.Controls.Add(targets);
+        ActionButton(multi,"刷新授权教室",ReadRooms);ActionButton(multi,"修改当前教室本机名称",RenameRoom);ActionButton(multi,"从本机移除当前教室",()=>HideRoom(false));ActionButton(multi,"恢复已移除教室",()=>HideRoom(true));
+        search.TextChanged+=(s,e)=>RefreshTargets();
+        targets.ItemCheck+=(s,e)=>{if(!filling){var id=((Item)targets.Items[e.Index]).Id;if(e.NewValue==CheckState.Checked)checkedIds.Add(id);else checkedIds.Remove(id);}};
+        Add(multi,"消息类型（内容取自文字、图片或语音页）",mode);
+        Choices(mode,"朗读文字","展示文字","图片","语音","插播后恢复");
+        Add(multi,"消息有效期（用于单班和群发）",ttl);
+        Choices(ttl,"立即发送","1 分钟","10 分钟","1 小时","24 小时");
+        ActionButton(multi,"预览并向所选教室发送",()=>Broadcast("send"));
+        ActionButton(multi,"停止所选白板展示",()=>Broadcast("hide"));
+        ActionButton(multi,"将播放设置页选中的音色应用到所选教室",()=>Broadcast("voice"));
+        var shelf=Page("模板与分组");Add(shelf,"名称（保存时填写）",shelfName);
+        ShelfButtons(shelf,"教室分组",groups,true);ShelfButtons(shelf,"通知模板",templates,false);
+        var tools=Page("课堂工具");Add(tools,"倒计时分钟数",minutes);tools.Controls.Add(bell);
+        var r=Row();tools.Controls.Add(r);ActionButton(r,"开始倒计时",()=>Scene("K"+(bell.Checked?"1":"0")+((int)minutes.Value*60)));ActionButton(r,"暂停 / 继续",()=>Scene("KP"));ActionButton(r,"加一分钟",()=>Scene("KA"));
+        ActionButton(tools,"声音设备自检",async()=>{var v=(await Plan("diag")).Split('|');if(v.Length<7||v[0]!="D1")throw new Exception("白板未提供自检结果。");MessageBox.Show(this,"输出设备："+v[5]+"（"+v[1]+" 个）\n中文朗读："+(v[2]=="1"?"正常":"不可用")+"\n播报音量："+v[3]+"%\n系统音量："+v[4]+"%\n系统静音："+(v[6]=="1"?"是":v[6]=="0"?"否":"未知"),"声音设备自检");});
+        ActionButton(tools,"试播一句中文",()=>Scene("I同学们好，这是课堂白板中文试音。"));
+        Add(tools,"每日免打扰开始时间",quietFrom);Add(tools,"结束时间",quietTo);
+        ActionButton(tools,"查看免打扰",async()=>{var v=(await Api("quiet")).Split('|');int a=int.Parse(v[0]),b=int.Parse(v[1]);quietFrom.Value=DateTime.Today.AddMinutes(a);quietTo.Value=DateTime.Today.AddMinutes(b);status.Text=a==b?"免打扰已关闭。":"免打扰 "+quietFrom.Text+" 至 "+quietTo.Text+"，UTC 偏移 "+v[2]+" 分钟。";});
+        ActionButton(tools,"保存免打扰",async()=>{var a=quietFrom.Value.Hour*60+quietFrom.Value.Minute;var b=quietTo.Value.Hour*60+quietTo.Value.Minute;if(a==b)throw new Exception("起止时间须不同。");await Api("quiet",Utf(a+"|"+b+"|"+(int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes));});
+        ActionButton(tools,"关闭免打扰",async()=>{await Api("quiet",Utf("0|0|0"));});
+        Add(plan,"至少展示秒数",hold);Add(plan,"重复方式",cycle);Choices(cycle,"仅一次","每周","单周","双周");
+        foreach(var name in new[]{"一","二","三","四","五","六","日"})days.Items.Add("周"+name,days.Items.Count<5);
+        Add(plan,"循环星期",days);Add(plan,"循环截止日期",until);Add(plan,"跳过日期（YYYY-MM-DD，空格分隔）",skip);
+        ActionButton(plan,"接在所选任务同一时间",()=>{var it=tasks.SelectedItem as Item;if(it==null)throw new Exception("请先刷新并选择任务。");due.Value=DateTimeOffset.FromUnixTimeSeconds(it.Due).LocalDateTime;cycle.SelectedIndex=0;return Task.CompletedTask;});
+        AddCalls();
+    }
+    void RefreshTargets(){
+        filling=true;try{targets.Items.Clear();var q=search.Text.Trim();foreach(Item it in rooms.Items)
+            if((it.Name+" "+it.Id).IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0)targets.Items.Add(it,checkedIds.Contains(it.Id));
+        }finally{filling=false;}
+    }
+    string ShelfDirectory(){
+        if(key==""||origin==null)throw new Exception("请先登录。");
+        using(var h=SHA256.Create()){
+            var dir=Path.Combine(Path.GetDirectoryName(saved),"ClassBoardTeacher",BitConverter.ToString(h.ComputeHash(Utf(origin.AbsoluteUri+"\n"+loginOwner))).Replace("-",""));
+            Directory.CreateDirectory(dir);return dir;}
+    }
+    string Entry(string name,string ext){
+        if(string.IsNullOrWhiteSpace(name)||name.Length>60)throw new Exception("请输入 1 至 60 字的名称。");
+        string file=BitConverter.ToString(Utf(name)).Replace("-","");if(file.Length>185)throw new Exception("名称过长，请缩短。");
+        return Path.Combine(ShelfDirectory(),file+ext);
+    }
+    void LoadShelves(){foreach(var pair in new[]{Tuple.Create(groups,".group"),Tuple.Create(templates,".template")}){
+        pair.Item1.Items.Clear();foreach(var f in Directory.GetFiles(ShelfDirectory(),"*"+pair.Item2)){using(var rd=new BinaryReader(File.OpenRead(f)))pair.Item1.Items.Add(rd.ReadString());}
+        if(pair.Item1.Items.Count>0)pair.Item1.SelectedIndex=0;
+    }}
+    void ShelfButtons(FlowLayoutPanel p,string title,ComboBox box,bool group){
+        Add(p,title,box);var r=Row();p.Controls.Add(r);
+        foreach(var verb in new[]{"保存","载入","删除"})ActionButton(r,verb+title,()=>{
+            string n=verb=="保存"?shelfName.Text.Trim():box.SelectedItem as string;string path=Entry(n,group?".group":".template");
+            if(verb=="删除"){if(MessageBox.Show(this,"删除 "+n+"？",title,MessageBoxButtons.YesNo)==DialogResult.Yes)File.Delete(path);}
+            else if(verb=="保存"){
+                if(File.Exists(path)&&MessageBox.Show(this,"覆盖 "+n+"？",title,MessageBoxButtons.YesNo)!=DialogResult.Yes)return Task.CompletedTask;
+                using(var m=new MemoryStream())using(var w=new BinaryWriter(m)){w.Write(n);
+                    if(group){if(checkedIds.Count==0)throw new Exception("请先勾选教室。");w.Write(string.Join(",",checkedIds));}
+                    else {var bytes=Content();w.Write(mode.SelectedIndex);w.Write((int)count.Value);w.Write(bytes.Length);w.Write(bytes);}
+                    w.Flush();Atomic(path,m.ToArray());}
+            }else using(var rd=new BinaryReader(File.OpenRead(path))){
+                rd.ReadString();if(group){checkedIds.Clear();foreach(var id in rd.ReadString().Split(','))checkedIds.Add(id);RefreshTargets();}
+                else{int k=rd.ReadInt32(),c=rd.ReadInt32(),length=rd.ReadInt32();if(k<0||k>=5||c<0||c>10||length<0||length>7*1024*1024)throw new Exception("模板无效。");
+                    var bytes=rd.ReadBytes(length);if(bytes.Length!=length)throw new Exception("模板文件不完整。");mode.SelectedIndex=k;count.Value=c;
+                    if(k==2){using(var stream=new MemoryStream(bytes))using(var im=Image.FromStream(stream)){ResetImage();preview.Image=new Bitmap(im);}photo=bytes;}
+                    else if(k==3){StopPreview();audio=bytes;fileLabel.Text=n;}else message.Text=Encoding.UTF8.GetString(bytes);}
+                nav.SelectedIndex=tabs.TabPages.Cast<TabPage>().ToList().FindIndex(x=>x.Text=="教室与群发");
+            }
+            LoadShelves();return Task.CompletedTask;
+        });
+    }
+    static string AskName(IWin32Window owner,string caption,string value){
+        using(var f=new Form{Text=caption,Width=380,Height=150,StartPosition=FormStartPosition.CenterParent}){
+            var field=new TextBox{Dock=DockStyle.Top,Text=value,MaxLength=40};var ok=new Button{Text="保存",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};f.Controls.Add(field);f.Controls.Add(ok);f.AcceptButton=ok;
+            return f.ShowDialog(owner)==DialogResult.OK?field.Text.Trim():null;}
+    }
+    void ApplyAliases(){foreach(Item it in rooms.Items){var p=Entry(it.Id,".alias");if(File.Exists(p))it.Name=File.ReadAllText(p);}}
+    Task RenameRoom(){EnsureRoom();var it=Selected(rooms);var name=AskName(this,"本机教室备注",it.Name);if(!string.IsNullOrEmpty(name)){Atomic(Entry(it.Id,".alias"),Utf(name));it.Name=name;int i=rooms.SelectedIndex;rooms.Items[i]=it;rooms.SelectedIndex=i;RefreshTargets();}return Task.CompletedTask;}
+    byte[] Content(){return mode.SelectedIndex==2?Require(photo,"请先选择图片。"):mode.SelectedIndex==3?Require(audio,"请先录音或选择音频。"):Utf(TextValue());}
+    async Task Broadcast(string op){
+        EnsureRoom();var dest=rooms.Items.Cast<Item>().Where(i=>checkedIds.Contains(i.Id)).ToArray();
+        if(dest.Length==0)throw new Exception("请先勾选目标教室或载入分组。");
+        int k=mode.SelectedIndex;var bytes=op=="send"?Content():new byte[0];
+        string action=new[]{"read","text","photo","audio","scene"}[k],voice=op=="voice"?Selected(voices).Id:"";
+        var checks=new List<string>();foreach(var it in dest){try{checks.Add(it.Name+" · "+State(await Api("status",room:it)));}catch{checks.Add(it.Name+" · 状态未知");}}
+        if(!Review(op,bytes,checks))return;
+        if(op=="send"&&k==4)bytes=Utf("I").Concat(bytes).ToArray();
+        if(op=="send"&&k==0&&count.Value>0){action="readn";bytes=Utf((count.Value-1).ToString()).Concat(bytes).ToArray();}
+        var results=new List<string>();foreach(var it in dest){try{if(op=="send")await Send(action,bytes,it);else await Api(op=="hide"?"hide":"plan",op=="voice"?Utf("voice|"+voice):null,room:it);
+            results.Add(it.Name+" · "+(op=="send"?status.Text:"白板已确认"));}catch(Exception ex){results.Add(it.Name+" · "+ex.Message);}}
+        MessageBox.Show(this,string.Join("\n",results),"逐班结果");
+    }
+    bool Review(string op,byte[] bytes,List<string> checks){
+        using(var f=new Form{Text="发送预览",Width=550,Height=465,StartPosition=FormStartPosition.CenterParent})
+        using(var sounds=new System.Media.SoundPlayer()){
+            var p=Column();p.Dock=DockStyle.Fill;f.Controls.Add(p);
+            p.Controls.Add(new Label{AutoSize=true,MaximumSize=new Size(480,0),Text=string.Join("、",checks)});
+            p.Controls.Add(new Label{AutoSize=true,Text=op=="send"?mode.Text+" · "+(mode.SelectedIndex==4?"立即插播":ttl.Text):op=="hide"?"停止展示":"应用音色"});
+            if(op=="send"){if(mode.SelectedIndex==2)p.Controls.Add(new PictureBox{Image=preview.Image,Size=new Size(410,185),SizeMode=PictureBoxSizeMode.Zoom});
+                else if(mode.SelectedIndex==3){var b=new Button{Text="试听",AutoSize=true};sounds.Stream=new MemoryStream(bytes);b.Click+=(s,e)=>sounds.Play();p.Controls.Add(b);}
+                else p.Controls.Add(new TextBox{Text=Encoding.UTF8.GetString(bytes),ReadOnly=true,Multiline=true,Size=new Size(420,110)});}
+            var go=new Button{Text="确认",DialogResult=DialogResult.OK};p.Controls.Add(go);var cancel=new Button{Text="取消",DialogResult=DialogResult.Cancel};p.Controls.Add(cancel);f.CancelButton=cancel;return f.ShowDialog(this)==DialogResult.OK;
+        }
+    }
+    List<long> Occurrences(){
+        if(cycle.SelectedIndex==0)return new List<long>{new DateTimeOffset(due.Value).ToUnixTimeSeconds()};
+        var start=due.Value;int span=(until.Value.Date-start.Date).Days;
+        if(span<0||span>366||days.CheckedIndices.Count==0)throw new Exception("请选择循环星期和一年内的截止日期。");
+        var exceptions=new HashSet<DateTime>();foreach(var s in skip.Text.Split(new[]{' ','，',',',';','\n'},StringSplitOptions.RemoveEmptyEntries)){
+            DateTime d;if(!DateTime.TryParseExact(s,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out d))throw new Exception("跳过日期格式为 YYYY-MM-DD。");exceptions.Add(d.Date);}
+        var dates=new List<long>();for(int i=0;i<=span;i++){var d=start.AddDays(i);int day=((int)d.DayOfWeek+6)%7, week=(i+((int)start.DayOfWeek+6)%7)/7;
+            if(days.GetItemChecked(day)&&!exceptions.Contains(d.Date)&&(cycle.SelectedIndex==1||week%2==cycle.SelectedIndex-2))dates.Add(new DateTimeOffset(d).ToUnixTimeSeconds());}
+        if(dates.Count==0)throw new Exception("范围内没有符合条件的日期。");return dates;
+    }
+}

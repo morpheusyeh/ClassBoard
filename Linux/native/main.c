@@ -1,0 +1,232 @@
+#include "board.h"
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+Network network;
+pthread_mutex_t settings_lock=PTHREAD_MUTEX_INITIALIZER;
+static int listener=-1;
+static SSL_CTX *tls;
+static const char *pem="tls/server.pem";
+static volatile sig_atomic_t reload_cert;
+static pthread_mutex_t budget_lock=PTHREAD_MUTEX_INITIALIZER;
+static size_t reserved_bytes,workers;
+typedef struct {int fd;SSL *ssl;char peer[48];} Client;
+
+double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec/1e9;}
+Reply bytes(int code,const char *type,const void *data,size_t n){
+    Reply r={.code=code,.type=(char*)type,.length=n};
+    if(n){r.data=malloc(n);if(!r.data){r.code=503;r.length=0;}else memcpy(r.data,data,n);}
+    return r;
+}
+Reply message(int code,const char *text){return bytes(code,"text/plain; charset=utf-8",text,strlen(text));}
+Reply asset(const char *name){
+    FILE *f=fopen(name,"rb");if(!f)return message(500,"missing-page");
+    if(fseek(f,0,SEEK_END)){fclose(f);return message(500,"page");}
+    long n=ftell(f);rewind(f);if(n<1||n>200000){fclose(f);return message(500,"page");}
+    Reply r={.code=200,.type="text/html; charset=utf-8",.length=(size_t)n,.data=malloc(n)};
+    if(!r.data||fread(r.data,1,n,f)!=(size_t)n){free(r.data);r=message(500,"page");}
+    fclose(f);return r;
+}
+static int ipv4(const char *s){struct in_addr a;return inet_pton(AF_INET,s,&a)==1;}
+static int port_value(const char *s){
+    if(!*s||strlen(s)>5||strspn(s,"0123456789")!=strlen(s))return 0;
+    int n=atoi(s);return n>0&&n<=65535&&n!=80?n:0;
+}
+static int open_socket(const Network *cfg){
+    int fd=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);if(fd<0)return -1;
+    int yes=1;setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof yes);
+    struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(cfg->port)};
+    if(inet_pton(AF_INET,cfg->ip,&a.sin_addr)!=1||bind(fd,(void*)&a,sizeof a)||listen(fd,128)){
+        int saved=errno;close(fd);errno=saved;return -1;
+    }
+    return fd;
+}
+int change_listener(const char *ip,const char *port,char *why,size_t size){
+    if(!ipv4(ip)||!port_value(port)){snprintf(why,size,"invalid-network");return 400;}
+    pthread_mutex_lock(&settings_lock);
+    Network next=network;strcpy(next.ip,ip);next.port=port_value(port);
+    int code=200;
+    if(strcmp(next.ip,network.ip)||next.port!=network.port){
+        int fd=open_socket(&next);
+        if(fd<0){snprintf(why,size,"bind-failed");code=409;}
+        else if(!config_store(&next)){close(fd);snprintf(why,size,"storage");code=500;}
+        else{int old=listener;listener=fd;network=next;close(old);}
+    }
+    if(code==200)snprintf(why,size,"https://%s:%d/admin",network.public_ip,network.port);
+    pthread_mutex_unlock(&settings_lock);return code;
+}
+static SSL_CTX *certificate(void){
+    SSL_CTX *ctx=SSL_CTX_new(TLS_server_method());
+    if(!ctx)return NULL;
+    if(!SSL_CTX_set_min_proto_version(ctx,TLS1_2_VERSION)||SSL_CTX_use_certificate_chain_file(ctx,pem)!=1||
+       SSL_CTX_use_PrivateKey_file(ctx,pem,SSL_FILETYPE_PEM)!=1||!SSL_CTX_check_private_key(ctx)){
+        SSL_CTX_free(ctx);return NULL;
+    }
+    SSL_CTX_set_options(ctx,SSL_OP_NO_COMPRESSION|SSL_OP_NO_RENEGOTIATION);return ctx;
+}
+static void hup(int sig){(void)sig;reload_cert=1;}
+static int ready(Client *c,int ret,double deadline){
+    int e=SSL_get_error(c->ssl,ret);
+    if(e!=SSL_ERROR_WANT_READ&&e!=SSL_ERROR_WANT_WRITE)return 0;
+    struct pollfd f={c->fd,e==SSL_ERROR_WANT_READ?POLLIN:POLLOUT,0};
+    while(now()<deadline){
+        int remaining=(int)((deadline-now())*1000)+1;if(remaining<=0)return 0;
+        int rc=poll(&f,1,remaining);if(rc>=0)return rc>0;if(errno!=EINTR)return 0;
+    }
+    return 0;
+}
+static int receive(Client *c,void *buf,int n,double deadline){
+    while(now()<deadline){int got=SSL_read(c->ssl,buf,n);if(got>0)return got;if(!ready(c,got,deadline))break;}
+    return -1;
+}
+static int send_data(Client *c,const void *buf,size_t n,double deadline){
+    const unsigned char *p=buf;
+    while(n&&now()<deadline){int sent=SSL_write(c->ssl,p,(int)n);if(sent>0){p+=sent;n-=sent;}else if(!ready(c,sent,deadline))break;}
+    return n==0;
+}
+static void respond(Client *c,Reply *res){
+    char headers[1500];
+    int n=snprintf(headers,sizeof headers,"HTTP/1.1 %d %s\r\nConnection: close\r\nContent-Type: %s\r\n%s"
+        "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n"
+        "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'%s; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n%s",
+        res->code,res->code<300?"OK":"Error",res->type,res->extra,res->allow_worklet?" 'self'":"",res->code==204?"\r\n":"");
+    if(res->code!=204)n+=snprintf(headers+n,sizeof headers-n,"Content-Length: %zu\r\n\r\n",res->length);
+    double deadline=now()+18;
+    if(send_data(c,headers,n,deadline)&&res->length)send_data(c,res->data,res->length,deadline);
+    free(res->data);
+}
+static int capture(char *to,size_t capacity,const char *v){
+    size_t n=strlen(v);if(*to||!n||n>=capacity)return 0;memcpy(to,v,n+1);return 1;
+}
+#define HEADER(name,member) if(!strcasecmp(key,name)){if(!capture(r->member,sizeof r->member,v))return 400;continue;}
+static int headers(Request *r,char *buf){
+    char *line=strstr(buf,"\r\n");if(!line)return 400;*line=0;
+    char version[12],extra;
+    if(sscanf(buf,"%7s %159s %11s%c",r->method,r->path,version,&extra)!=3||strcmp(version,"HTTP/1.1")||
+       r->path[0]!='/'||(strcmp(r->method,"POST")&&strcmp(r->method,"GET")))return 400;
+    int has_length=0;
+    for(char *key=line+2;*key;key=line+2){
+        line=strstr(key,"\r\n");if(!line)return 400;*line=0;
+        char *v=strchr(key,':');if(!v||key==v)return 400;*v++=0;
+        if(strspn(key,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")!=strlen(key))return 400;
+        while(*v==' '||*v=='\t')v++;
+        char *end=v+strlen(v);while(end>v&&(end[-1]==' '||end[-1]=='\t'))*--end=0;
+        if(!strcasecmp(key,"Transfer-Encoding"))return 400;
+        if(!strcasecmp(key,"Content-Length")){
+            if(has_length++||!*v||strlen(v)>9||strspn(v,"0123456789")!=strlen(v))return 400;
+            r->length=strtoul(v,NULL,10);if(r->length>MEDIA_LIMIT)return 413;continue;
+        }
+        HEADER("Host",host) HEADER("Origin",origin) HEADER("Cookie",cookie)
+        HEADER("X-Board-Client",client) HEADER("X-Board-Key",token) HEADER("X-Board-Revision",rev)
+        HEADER("X-Board-Features",features) HEADER("X-Device-Key",device) HEADER("X-ClassBoard-Admin",admin_header)
+        if(!strcasecmp(key,"X-Device-Session")&&!*v)continue;
+        HEADER("X-Device-Session",epoch)
+    }
+    if(!*r->host||(!strcmp(r->method,"GET")&&r->length))return 400;
+    return 200;
+}
+static Reply handle(Client *c){
+    char head[16385];size_t used=0;char *end=NULL;double deadline=now()+12;
+    while(!end&&used<sizeof head-1){
+        int n=receive(c,head+used,(int)(sizeof head-1-used),deadline);if(n<=0)return message(408,"timeout");
+        used+=n;head[used]=0;end=memmem(head,used,"\r\n\r\n",4);
+    }
+    if(!end||memchr(head,0,(size_t)(end-head)))return message(400,"header");
+    size_t offset=(size_t)(end-head)+4;end[2]=0;
+    Request r={0};snprintf(r.peer,sizeof r.peer,"%s",c->peer);
+    int status=headers(&r,head);if(status!=200)return message(status,"header");
+    if(r.length>8192&&!allowed_large(&r))return message(403,"denied");
+    size_t got=used-offset;if(got>r.length)return message(400,"length");
+    pthread_mutex_lock(&budget_lock);
+    if(reserved_bytes+r.length>64*1024*1024){pthread_mutex_unlock(&budget_lock);return message(503,"busy");}
+    reserved_bytes+=r.length;pthread_mutex_unlock(&budget_lock);
+    r.body=malloc(r.length+1);Reply out;
+    if(!r.body)out=message(503,"busy");
+    else{
+        memcpy(r.body,head+offset,got);deadline=now()+25;
+        while(got<r.length){int n=receive(c,r.body+got,(int)(r.length-got),deadline);if(n<=0)break;got+=n;}
+        r.body[r.length]=0;out=got==r.length?dispatch(&r):message(408,"timeout");
+        OPENSSL_cleanse(r.body,r.length);free(r.body);
+    }
+    pthread_mutex_lock(&budget_lock);reserved_bytes-=r.length;pthread_mutex_unlock(&budget_lock);return out;
+}
+static void *serve(void *arg){
+    Client *c=arg;double deadline=now()+7;
+    while(now()<deadline){
+        int ret=SSL_accept(c->ssl);
+        if(ret==1){Reply r=handle(c);respond(c,&r);SSL_shutdown(c->ssl);break;}
+        if(!ready(c,ret,deadline))break;
+    }
+    SSL_free(c->ssl);close(c->fd);free(c);
+    pthread_mutex_lock(&budget_lock);workers--;pthread_mutex_unlock(&budget_lock);return NULL;
+}
+static int run(void){
+    int guard=open("state/db/service.lock",O_CREAT|O_RDWR|O_CLOEXEC,0600);
+    if(guard<0||flock(guard,LOCK_EX|LOCK_NB)){fprintf(stderr,"Another service owns the state directory.\n");return 1;}
+    if(!config_load(&network)||(listener=open_socket(&network))<0){perror("listen/config");return 1;}
+    if(!(tls=certificate())){ERR_print_errors_fp(stderr);return 1;}
+    signal(SIGPIPE,SIG_IGN);signal(SIGHUP,hup);
+    pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setdetachstate(&attr,PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr,512*1024);
+    for(;;){
+        if(reload_cert){reload_cert=0;SSL_CTX *next=certificate();if(next){SSL_CTX_free(tls);tls=next;}else ERR_print_errors_fp(stderr);}
+        pthread_mutex_lock(&settings_lock);struct pollfd waiting={listener,POLLIN,0};pthread_mutex_unlock(&settings_lock);
+        if(poll(&waiting,1,250)<=0)continue;
+        struct sockaddr_in peer;socklen_t n=sizeof peer;
+        pthread_mutex_lock(&settings_lock);int fd=accept4(listener,(void*)&peer,&n,SOCK_NONBLOCK|SOCK_CLOEXEC);pthread_mutex_unlock(&settings_lock);
+        if(fd<0)continue;
+        pthread_mutex_lock(&budget_lock);int full=workers>=192;if(!full)workers++;pthread_mutex_unlock(&budget_lock);
+        if(full){close(fd);continue;}
+        Client *c=calloc(1,sizeof *c);pthread_t thread;
+        if(c && (c->ssl=SSL_new(tls))){
+            c->fd=fd;inet_ntop(AF_INET,&peer.sin_addr,c->peer,sizeof c->peer);SSL_set_fd(c->ssl,fd);
+            if(!pthread_create(&thread,&attr,serve,c))continue;
+            SSL_free(c->ssl);
+        }
+        free(c);close(fd);pthread_mutex_lock(&budget_lock);workers--;pthread_mutex_unlock(&budget_lock);
+    }
+}
+int main(int argc,char **argv){
+    umask(0077);
+    if(!storage_open()){fprintf(stderr,"Cannot open state/db/classboard.db\n");return 1;}
+    if(argc==2&&!strcmp(argv[1],"serve"))return run();
+    Network cfg={0};
+    if(argc==5&&!strcmp(argv[1],"init")){
+        if(!ipv4(argv[2])||!strcmp(argv[2],"0.0.0.0")||!ipv4(argv[3])||!port_value(argv[4]))return 2;
+        if(!config_load(&cfg)){
+            strcpy(cfg.public_ip,argv[2]);strcpy(cfg.ip,argv[3]);cfg.port=port_value(argv[4]);if(!config_store(&cfg))return 1;
+        }
+        char password[33];random_hex(password,16);
+        int rc=account_save("admin",password,"",1,1,1);
+        if(rc==200)printf("管理员 admin 的初始密码（仅显示一次）  %s\n",password);
+        return (rc==200||rc==409)?0:1;
+    }
+    if(argc==2&&!strcmp(argv[1],"reset-admin")){
+        char *password=getpass("管理员新密码（10 至 128 字节） ");if(!password)return 1;
+        return account_save("admin",password,"",1,0,1)==200?0:1;
+    }
+    if(argc==2&&!strcmp(argv[1],"show-network")&&config_load(&cfg)){printf("%s %d %s\n",cfg.ip,cfg.port,cfg.public_ip);return 0;}
+    if(argc==4&&!strcmp(argv[1],"set-network")&&config_load(&cfg)&&ipv4(argv[2])&&port_value(argv[3])){
+        strcpy(cfg.ip,argv[2]);cfg.port=port_value(argv[3]);return config_store(&cfg)?0:1;
+    }
+    if(argc==4&&!strcmp(argv[1],"import-room")){
+        FILE *f=fopen(argv[3],"r");char key[68];if(!f)return 1;
+        int ok=fgets(key,sizeof key,f)!=NULL;fclose(f);if(!ok)return 1;key[strcspn(key,"\r\n")]=0;
+        char existing[65];if(room_key(argv[2],existing))return constant_equal(existing,key)?0:1;
+        return room_save(argv[2],argv[2],key,1)==200?0:1;
+    }
+    fprintf(stderr,"classboard serve | init PUBLIC_IPV4 BIND_IPV4 PORT | reset-admin | show-network | set-network BIND_IPV4 PORT | import-room ID KEYFILE\n");return 2;
+}

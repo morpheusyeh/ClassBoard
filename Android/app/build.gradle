@@ -1,0 +1,12 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'school.classboard.teacher'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'school.classboard.teacher.nativecall'
+        minSdk 24
+        targetSdk 34
+        versionCode 7
+        versionName '2.5'
+    }
+}

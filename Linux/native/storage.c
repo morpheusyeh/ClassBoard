@@ -1,0 +1,244 @@
+#include "board.h"
+#include <sqlite3.h>
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <openssl/sha.h>
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+static sqlite3 *db;
+static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+const char *dbpath="state/db/classboard.db";
+
+void random_hex(char *out,int n){
+    static const char digits[]="0123456789abcdef";
+    unsigned char buf[32];
+    if(n<1 || n>32 || RAND_bytes(buf,n)!=1) abort();
+    for(int i=0;i<n;i++){out[2*i]=digits[buf[i]>>4];out[2*i+1]=digits[buf[i]&15];}
+    out[2*n]=0;
+}
+int is_hex(const char *s,size_t n){return strlen(s)==n && strspn(s,"0123456789abcdef")==n;}
+int identifier(const char *s){
+    size_t n=strlen(s);return n>0 && n<32 && isalnum((unsigned char)s[0]) &&
+        strspn(s,"abcdefghijklmnopqrstuvwxyz0123456789-")==n;
+}
+int room_id(const char *s){return identifier(s);}
+int good_label(const char *s){
+    size_t n=strlen(s);if(!n||n>96)return 0;
+    for(size_t i=0;i<n;i++)if((unsigned char)s[i]<32||s[i]==127)return 0;
+    return 1;
+}
+int constant_equal(const char *a,const char *b){
+    size_t n=strlen(a);return n && n==strlen(b) && CRYPTO_memcmp(a,b,n)==0;
+}
+/* All database operations run under lock. Bind every external value. */
+static sqlite3_stmt *statement(const char *sql){
+    sqlite3_stmt *s=NULL;
+    if(sqlite3_prepare_v2(db,sql,-1,&s,NULL)!=SQLITE_OK) return NULL;
+    return s;
+}
+static void bindstr(sqlite3_stmt *s,int i,const char *v){sqlite3_bind_text(s,i,v,-1,SQLITE_TRANSIENT);}
+static const char *value(sqlite3_stmt *s,int i){const unsigned char *v=sqlite3_column_text(s,i);return v?(const char *)v:"";}
+static int done(sqlite3_stmt *s){int rc=sqlite3_step(s);sqlite3_finalize(s);return rc==SQLITE_DONE;}
+static int sql(const char *q){return sqlite3_exec(db,q,NULL,NULL,NULL)==SQLITE_OK;}
+int storage_open(void){
+    if(sqlite3_open(dbpath,&db)!=SQLITE_OK)return 0;
+    sqlite3_busy_timeout(db,5000);
+    return sql("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;"
+        "CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,label TEXT NOT NULL,secret TEXT NOT NULL);"
+        "CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,salt TEXT NOT NULL,hash TEXT NOT NULL,enabled INTEGER NOT NULL,admin INTEGER NOT NULL);"
+        "CREATE TABLE IF NOT EXISTS grants(uid TEXT REFERENCES users(id),room TEXT REFERENCES rooms(id),PRIMARY KEY(uid,room));"
+        "CREATE TABLE IF NOT EXISTS tokens(hash TEXT PRIMARY KEY,uid TEXT REFERENCES users(id),expires INTEGER);"
+        "CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY,uid TEXT NOT NULL,room TEXT NOT NULL,action TEXT NOT NULL,body BLOB NOT NULL,expires INTEGER NOT NULL);"
+        "CREATE TABLE IF NOT EXISTS quiet(room TEXT PRIMARY KEY,start INTEGER,end INTEGER,tz INTEGER);"
+        "CREATE INDEX IF NOT EXISTS token_user ON tokens(uid);"
+        "CREATE TABLE IF NOT EXISTS network(id INTEGER PRIMARY KEY,ip TEXT NOT NULL,port INTEGER NOT NULL,publicip TEXT NOT NULL);");
+}
+int config_store(const Network *cfg){
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("INSERT OR REPLACE INTO network VALUES(1,?,?,?)");
+    bindstr(s,1,cfg->ip);sqlite3_bind_int(s,2,cfg->port);bindstr(s,3,cfg->public_ip);
+    int ok=done(s);pthread_mutex_unlock(&lock);return ok;
+}
+int config_load(Network *cfg){
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("SELECT ip,port,publicip FROM network WHERE id=1");
+    int ok=sqlite3_step(s)==SQLITE_ROW;
+    if(ok){snprintf(cfg->ip,sizeof cfg->ip,"%s",value(s,0));cfg->port=sqlite3_column_int(s,1);snprintf(cfg->public_ip,sizeof cfg->public_ip,"%s",value(s,2));}
+    sqlite3_finalize(s);pthread_mutex_unlock(&lock);return ok;
+}
+int room_save(const char *id,const char *label,const char *key,int create){
+    if(!room_id(id)||!good_label(label)||(key&&!is_hex(key,64)))return 400;
+    char generated[65];if(!key){random_hex(generated,32);key=generated;}
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement(create?"INSERT INTO rooms(label,id,secret) VALUES(?,?,?)":"UPDATE rooms SET label=? WHERE id=?");
+    bindstr(s,1,label);bindstr(s,2,id);if(create)bindstr(s,3,key);
+    int ok=done(s),changed=sqlite3_changes(db);
+    pthread_mutex_unlock(&lock);return !ok?409:changed?200:404;
+}
+int room_key(const char *id,char out[65]){
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("SELECT secret FROM rooms WHERE id=?");bindstr(s,1,id);
+    int found=sqlite3_step(s)==SQLITE_ROW;
+    if(found)snprintf(out,65,"%s",value(s,0));
+    sqlite3_finalize(s);pthread_mutex_unlock(&lock);return found;
+}
+static char *listing(const char *query,const char *user,int cols){
+    char *result=NULL;size_t size=0;FILE *stream=open_memstream(&result,&size);
+    if(!stream)return NULL;
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement(query);if(user)bindstr(s,1,user);
+    int rc;
+    while((rc=sqlite3_step(s))==SQLITE_ROW){
+        for(int i=0;i<cols;i++)fprintf(stream,"%s%s",i?"\t":"",value(s,i));
+        fputc('\n',stream);
+    }
+    sqlite3_finalize(s);pthread_mutex_unlock(&lock);
+    if(fclose(stream)!=0||rc!=SQLITE_DONE){free(result);return NULL;}
+    return result;
+}
+char *room_list(const char *user){
+    return user?listing("SELECT id,label FROM rooms JOIN grants ON id=room WHERE uid=? ORDER BY id",user,2):
+        listing("SELECT id,label FROM rooms ORDER BY id",NULL,2);
+}
+char *user_list(void){
+    return listing("SELECT id,enabled,coalesce((SELECT group_concat(room,',') FROM grants WHERE uid=id),'') FROM users WHERE admin=0 ORDER BY id",NULL,3);
+}
+static int derive(const char *password,const char *salt,char out[65]){
+    unsigned char hash[32];if(!PKCS5_PBKDF2_HMAC(password,(int)strlen(password),(const unsigned char*)salt,32,600000,EVP_sha256(),32,hash))return 0;
+    for(int i=0;i<32;i++)sprintf(out+2*i,"%02x",hash[i]);
+    OPENSSL_cleanse(hash,sizeof hash);return 1;
+}
+static void token_digest(const char *token,char out[65]){
+    unsigned char hash[32];SHA256((const unsigned char*)token,strlen(token),hash);
+    for(int i=0;i<32;i++)sprintf(out+2*i,"%02x",hash[i]);
+}
+int account_save(const char *name,const char *password,const char *rooms,int enabled,int create,int admin){
+    if(!identifier(name)||(!admin&&!strcmp(name,"admin"))||strlen(rooms)>4096)return 400;
+    size_t n=strlen(password);
+    size_t chars=0;
+    for(size_t i=0;i<n;i++)if(((unsigned char)password[i]&0xC0)!=0x80)chars++;
+    if((n||create||admin)&&(chars<10||n>128))return 400;
+    char salt[33]="",hash[65]="";
+    if(n){random_hex(salt,16);if(!derive(password,salt,hash))return 500;}
+    char *grants=strdup(rooms);if(!grants)return 500;
+    pthread_mutex_lock(&lock);
+    int ok=sql("BEGIN IMMEDIATE"),result=500;
+    if(!ok)goto finish;
+    sqlite3_stmt *s=statement(create?"INSERT INTO users(salt,hash,enabled,id,admin) VALUES(?,?,?,?,?)":
+        "UPDATE users SET salt=CASE WHEN ?1='' THEN salt ELSE ?1 END,hash=CASE WHEN ?2='' THEN hash ELSE ?2 END,enabled=?3 WHERE id=?4 AND admin=?5");
+    bindstr(s,1,salt);bindstr(s,2,hash);sqlite3_bind_int(s,3,enabled);bindstr(s,4,name);sqlite3_bind_int(s,5,admin);
+    if(!done(s)||!sqlite3_changes(db)){result=create?409:404;goto rollback;}
+    s=statement("DELETE FROM grants WHERE uid=?");bindstr(s,1,name);if(!done(s))goto rollback;
+    char *save=NULL;
+    for(char *r=strtok_r(grants,",",&save);r;r=strtok_r(NULL,",",&save)){
+        if(!room_id(r)){result=400;goto rollback;}
+        s=statement("INSERT INTO grants(uid,room) VALUES(?,?)");bindstr(s,1,name);bindstr(s,2,r);
+        if(!done(s)){result=400;goto rollback;}
+    }
+    s=statement("DELETE FROM pending WHERE uid=? AND (?=0 OR NOT EXISTS (SELECT 1 FROM grants g WHERE g.uid=pending.uid AND g.room=pending.room))");
+    bindstr(s,1,name);sqlite3_bind_int(s,2,enabled);if(!done(s))goto rollback;
+    if(n||!enabled){
+        s=statement("DELETE FROM tokens WHERE uid=?");bindstr(s,1,name);if(!done(s))goto rollback;
+    }
+    if(sql("COMMIT")){result=200;goto finish;}
+rollback:
+    sql("ROLLBACK");
+finish:
+    pthread_mutex_unlock(&lock);free(grants);OPENSSL_cleanse(hash,sizeof hash);return result;
+}
+int authenticate(const char *name,const char *password,int admin,char token[33]){
+    if(!identifier(name)||strlen(password)>128)return 403;
+    char salt[33]="00000000000000000000000000000000",stored[65]="",computed[65],digest[65];
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("SELECT salt,hash FROM users WHERE id=? AND enabled=1 AND admin=?");
+    bindstr(s,1,name);sqlite3_bind_int(s,2,admin);
+    if(sqlite3_step(s)==SQLITE_ROW){snprintf(salt,sizeof salt,"%s",value(s,0));snprintf(stored,sizeof stored,"%s",value(s,1));}
+    sqlite3_finalize(s);pthread_mutex_unlock(&lock);
+    if(!derive(password,salt,computed)||!constant_equal(stored,computed))return 403;
+    random_hex(token,16);token_digest(token,digest);
+    pthread_mutex_lock(&lock);
+    sql("DELETE FROM tokens WHERE expires<=CAST(strftime('%s','now') AS INTEGER)");
+    s=statement("INSERT INTO tokens SELECT ?,id,CAST(strftime('%s','now') AS INTEGER)+? FROM users WHERE id=? AND enabled=1 AND hash=? AND admin=?");
+    bindstr(s,1,digest);sqlite3_bind_int(s,2,admin?8*3600:30*86400);bindstr(s,3,name);bindstr(s,4,stored);sqlite3_bind_int(s,5,admin);
+    int ok=done(s)&&sqlite3_changes(db)==1;pthread_mutex_unlock(&lock);return ok?200:403;
+}
+int permitted(const char *token,const char *room,int admin,char user[32]){
+    if(!is_hex(token,32))return 0;
+    char digest[65];token_digest(token,digest);
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("SELECT id FROM users JOIN tokens ON uid=id WHERE tokens.hash=? AND expires>CAST(strftime('%s','now') AS INTEGER) AND enabled=1 AND admin=? AND (?3='' OR EXISTS(SELECT 1 FROM grants WHERE uid=id AND room=?3))");
+    bindstr(s,1,digest);sqlite3_bind_int(s,2,admin);bindstr(s,3,room?room:"");
+    int ok=sqlite3_step(s)==SQLITE_ROW;if(ok && user)snprintf(user,32,"%s",value(s,0));
+    sqlite3_finalize(s);pthread_mutex_unlock(&lock);return ok;
+}
+void logout(const char *token){
+    char digest[65];token_digest(token,digest);pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("DELETE FROM tokens WHERE hash=?");bindstr(s,1,digest);done(s);pthread_mutex_unlock(&lock);
+}
+
+/* Deferred messages are claimed once, before leaving the server. */
+Reply defer_message(Request *r,const char *room,const char *action,int ttl){
+    char user[32];
+    if(!permitted(r->token,room,0,user))return message(403,"account");
+    if(!r->length||r->length>MEDIA_LIMIT)return message(413,"size");
+    char id[17];random_hex(id,8);
+    pthread_mutex_lock(&lock);
+    sql("DELETE FROM pending WHERE expires<=CAST(strftime('%s','now') AS INTEGER)");
+    sqlite3_stmt *s=statement("INSERT INTO pending SELECT ?,?,?,?,?,CAST(strftime('%s','now') AS INTEGER)+? WHERE (SELECT count(*) FROM pending WHERE room=?)<24 AND (SELECT coalesce(sum(length(body)),0) FROM pending)+?<=67108864");
+    int ok=0,stored=0;
+    if(s){bindstr(s,1,id);bindstr(s,2,user);bindstr(s,3,room);bindstr(s,4,action);
+        sqlite3_bind_blob(s,5,r->body,(int)r->length,SQLITE_TRANSIENT);sqlite3_bind_int(s,6,ttl);
+        bindstr(s,7,room);sqlite3_bind_int(s,8,(int)r->length);ok=done(s);stored=sqlite3_changes(db);}
+    pthread_mutex_unlock(&lock);
+    return message(!ok?500:!stored?413:202,!ok?"storage":!stored?"queue-full":id);
+}
+Reply claim_pending(const char *room,int revision){
+    Reply reply=message(204,"");
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("SELECT p.id,p.action,p.body,p.expires-CAST(strftime('%s','now') AS INTEGER) FROM pending p JOIN users u ON u.id=p.uid AND u.enabled=1 JOIN grants g ON g.uid=p.uid AND g.room=p.room WHERE p.room=? AND p.expires>CAST(strftime('%s','now') AS INTEGER) ORDER BY p.rowid LIMIT 1");
+    char id[17]="";
+    if(s){bindstr(s,1,room);if(sqlite3_step(s)==SQLITE_ROW){
+        snprintf(id,sizeof id,"%s",value(s,0));
+        int sec=sqlite3_column_int(s,3);char header[100];
+        int n=snprintf(header,sizeof header,"%s|%s|%d|%d\n",id,value(s,1),revision,sec>8?8000:sec*1000);
+        int len=sqlite3_column_bytes(s,2);
+        unsigned char *data=malloc((size_t)n+len);
+        if(data){memcpy(data,header,n);memcpy(data+n,sqlite3_column_blob(s,2),len);
+            reply=(Reply){.code=200,.type="application/octet-stream",.data=data,.length=(size_t)n+len};}
+    }sqlite3_finalize(s);}
+    if(reply.code==200){
+        s=statement("DELETE FROM pending WHERE id=?");
+        if(s)bindstr(s,1,id);
+        if(!s||!done(s)){free(reply.data);reply=message(500,"storage");}
+    }
+    pthread_mutex_unlock(&lock);return reply;
+}
+int quiet_period(const char *room){
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("SELECT start,end,tz FROM quiet WHERE room=?");int quiet=0;
+    if(s){bindstr(s,1,room);if(sqlite3_step(s)==SQLITE_ROW){
+        int start=sqlite3_column_int(s,0),end=sqlite3_column_int(s,1);
+        int minute=(int)((time(NULL)/60+sqlite3_column_int(s,2))%1440);
+        quiet=start<end?(minute>=start&&minute<end):(start>end&&(minute>=start||minute<end));
+    }sqlite3_finalize(s);}
+    pthread_mutex_unlock(&lock);return quiet;
+}
+Reply quiet_setting(Request *r,const char *room){
+    int a,b,z;char extra;
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=NULL;Reply out;
+    if(!r->length){
+        s=statement("SELECT start,end,tz FROM quiet WHERE room=?");
+        char line[48]="0|0|0";if(s){bindstr(s,1,room);if(sqlite3_step(s)==SQLITE_ROW){
+            snprintf(line,sizeof line,"%d|%d|%d",sqlite3_column_int(s,0),sqlite3_column_int(s,1),sqlite3_column_int(s,2));}sqlite3_finalize(s);}
+        out=message(200,line);
+    }else if(r->length<32&&sscanf((char*)r->body,"%d|%d|%d%c",&a,&b,&z,&extra)==3&&a>=0&&b>=0&&a<1440&&b<1440&&z>=-720&&z<=840){
+        s=statement("INSERT OR REPLACE INTO quiet VALUES(?,?,?,?)");if(s){bindstr(s,1,room);sqlite3_bind_int(s,2,a);sqlite3_bind_int(s,3,b);sqlite3_bind_int(s,4,z);}
+        out=s&&done(s)?message(200,"ok"):message(500,"storage");
+    }else out=message(400,"time");
+    pthread_mutex_unlock(&lock);return out;
+}

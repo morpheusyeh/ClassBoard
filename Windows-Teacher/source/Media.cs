@@ -1,0 +1,113 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Net;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using NAudio.Wave;
+using AForge.Video;
+using AForge.Video.DirectShow;
+
+sealed partial class Teacher {
+    bool streaming,closeAfterCall;
+    CancellationTokenSource streamStop;
+    readonly PictureBox classroom=new PictureBox{SizeMode=PictureBoxSizeMode.Zoom,Width=475,Height=235,BackColor=Color.FromArgb(20,35,33)};
+    readonly Label connectionNote=new Label{AutoSize=true,MaximumSize=new Size(500,0)};
+    void AddCalls(){
+        var page=Page("实时讲话与通话");page.Controls.Add(classroom);page.Controls.Add(connectionNote);
+        ActionButton(page,"实时讲话到白板（单向）",()=>Live(0));
+        ActionButton(page,"双向语音通话",()=>Live(1));
+        ActionButton(page,"查看白板实时画面（桌面 / 摄像头）",()=>Live(2));
+        var end=new Button{Text="结束讲话 / 挂断",AutoSize=true};end.Click+=(s,e)=>CancelStream();page.Controls.Add(end);
+        connectionNote.Text="由现场教师选择共享白板桌面或摄像头，再开放通话。";
+    }
+    void CancelStream(){if(streamStop!=null)streamStop.Cancel();}
+    async Task<byte[]> Call(Item room,string action,string id,byte[] data,CancellationToken token){
+        using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
+            timeout.CancelAfter(4500);
+            using(var req=new HttpRequestMessage(HttpMethod.Post,new Uri(origin,"/b/"+room.Id+"/call/"+action))){
+                req.Content=new ByteArrayContent(data);req.Headers.Add("X-Board-Client","1");req.Headers.Add("X-Board-Key",key);
+                if(id!=null)req.Headers.Add("X-Device-Session",id);
+                using(var reply=await http.SendAsync(req,timeout.Token)){
+                    if(!reply.IsSuccessStatusCode){var why=await reply.Content.ReadAsStringAsync();
+                        throw new IOException(why=="camera-off"?"白板本次只开放语音。":why=="not-ready"?"白板尚未开放通话，或通话已结束。":why=="busy"?"教室正在通话。":"通话失败，请核对教室权限或网络。");}
+                    return await reply.Content.ReadAsByteArrayAsync();
+                }
+            }
+        }
+    }
+    async Task Live(int type){
+        EnsureRoom();if(type!=0&&localRoom)throw new Exception("双向通话需要登录学校服务器。");
+        var room=Selected(rooms);StopPreview();var stop=new CancellationTokenSource();streamStop=stop;streaming=true;
+        var lockAudio=new object();var pcm=new MemoryStream();string id=null;WaveInEvent input=null;WaveOutEvent output=null;
+        var audioFormat=new WaveFormat(16000,16,1);
+        var buffer=new BufferedWaveProvider(audioFormat){BufferDuration=TimeSpan.FromMilliseconds(700),DiscardOnBufferOverflow=true};
+        connectionNote.Text="正在连接 "+room.Name+"…";bool opened=false;Exception micFailure=null;
+        try{
+            if(type==0){id=Guid.NewGuid().ToString("N").Substring(0,16);await Send("scene",Utf("B"+(closeImage.Checked?"1":"0")+id),room);}
+            else {id=System.Text.Encoding.ASCII.GetString(await Call(room,"start",null,Utf(type==2?"V":"A"),stop.Token));
+                if(!System.Text.RegularExpressions.Regex.IsMatch(id,"^[a-f0-9]{32}$"))throw new IOException("会话标识无效。");}
+            opened=true;stop.Token.ThrowIfCancellationRequested();
+            input=new WaveInEvent{WaveFormat=audioFormat,BufferMilliseconds=50,NumberOfBuffers=3};
+            input.DataAvailable+=(s,e)=>{lock(lockAudio){if(stop.IsCancellationRequested)return;
+                if(pcm.Length+e.BytesRecorded>16000){pcm.SetLength(0);pcm.Position=0;}pcm.Write(e.Buffer,0,e.BytesRecorded);}};
+            input.RecordingStopped+=(s,e)=>{if(e.Exception!=null){micFailure=e.Exception;stop.Cancel();}};
+            input.StartRecording();
+            if(type!=0){output=new WaveOutEvent{DesiredLatency=120};output.Init(buffer);output.Play();}
+            connectionNote.Text=type==0?"正在向 "+room.Name+" 实时讲话":"已接入 "+room.Name+(type==2?" · 等待白板共享画面":" · 双向语音");
+            var frameTime=DateTime.UtcNow;
+            while(!stop.IsCancellationRequested){
+                await Task.Delay(type==0?300:95,stop.Token);byte[] bytes;
+                lock(lockAudio){bytes=pcm.ToArray();pcm.SetLength(0);pcm.Position=0;}
+                if(type==0){if(bytes.Length>0)await Api("scene",Utf("C"+id).Concat(bytes).ToArray(),room:room);continue;}
+                var packet=new byte[2+bytes.Length];packet[0]=(byte)(bytes.Length>>8);packet[1]=(byte)bytes.Length;Buffer.BlockCopy(bytes,0,packet,2,bytes.Length);
+                var result=await Call(room,"media",id,packet,stop.Token);stop.Token.ThrowIfCancellationRequested();
+                if(result.Length<3||result[0]!=(type==2?'V':'A'))throw new IOException("收到无效的通话数据。");
+                int n=result[1]*256+result[2],off=3+n;
+                if(n>16000||(n&1)!=0||off>result.Length||result.Length-off>60000)throw new IOException("收到无效的媒体长度。");
+                if(n>0)buffer.AddSamples(result,3,n);
+                if(type==2&&result.Length>off){using(var m=new MemoryStream(result,off,result.Length-off))using(var frame=Image.FromStream(m,true,true)){
+                    if(frame.Width>2048||frame.Height>2048)throw new IOException("画面尺寸过大。");
+                    var old=classroom.Image;classroom.Image=new Bitmap(frame);if(old!=null)old.Dispose();}
+                    connectionNote.Text="视频通话中 · "+room.Name;frameTime=DateTime.UtcNow;
+                }else if(type==2&&(DateTime.UtcNow-frameTime).TotalSeconds>3){ClearFrame();connectionNote.Text="正在等待白板共享画面。";}
+            }
+        }catch(OperationCanceledException){if(!stop.IsCancellationRequested)throw new IOException("教室连接超时。");}
+        finally{
+            stop.Cancel();if(input!=null){input.StopRecording();input.Dispose();}if(output!=null){output.Stop();output.Dispose();}
+            ClearFrame();connectionNote.Text="通话已结束。";
+            try{if(opened){if(type==0)await Api("scene",Utf("E"+id),room:room);else await Call(room,"end",id,new byte[0],CancellationToken.None);}}catch{connectionNote.Text+=" 白板结束确认未收到。";}
+            pcm.Dispose();streamStop=null;streaming=false;stop.Dispose();if(closeAfterCall){closeAfterCall=false;BeginInvoke((Action)Close);}
+        }
+        if(micFailure!=null)throw new IOException("教师麦克风已断开。",micFailure);
+    }
+    void ClearFrame(){var old=classroom.Image;classroom.Image=null;if(old!=null)old.Dispose();}
+    Task Camera(bool scan){
+        var devices=new FilterInfoCollection(FilterCategory.VideoInputDevice);
+        if(devices.Count==0)throw new Exception("未找到教师电脑摄像头。");
+        using(var f=new Form{Text=scan?"扫码连接教室":"拍照发往白板",Width=580,Height=485,StartPosition=FormStartPosition.CenterParent})
+        using(var screen=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom})
+        using(var timer=new System.Windows.Forms.Timer{Interval=220}){
+            var select=Choice();select.Dock=DockStyle.Top;foreach(FilterInfo d in devices)select.Items.Add(d.Name);select.SelectedIndex=0;
+            var snap=new Button{Dock=DockStyle.Bottom,Text=scan?"识别当前二维码":"使用这张照片",Height=44};
+            f.Controls.Add(screen);f.Controls.Add(select);f.Controls.Add(snap);
+            var sync=new object();Bitmap latest=null,chosen=null;VideoCaptureDevice device=null;string qr=null;
+            Action close=()=>{if(device!=null){device.SignalToStop();device.WaitForStop();device=null;}lock(sync){if(latest!=null)latest.Dispose();latest=null;}};
+            Action open=()=>{close();device=new VideoCaptureDevice(devices[select.SelectedIndex].MonikerString);
+                device.NewFrame+=(s,e)=>{lock(sync){if(latest!=null)latest.Dispose();latest=(Bitmap)e.Frame.Clone();}};device.Start();};
+            var reader=new ZXing.BarcodeReader{AutoRotate=true};
+            Action<bool> capture=manual=>{if(screen.Image==null)return;if(scan){var hit=reader.Decode((Bitmap)screen.Image);if(hit==null){if(manual)f.Text="未识别，请对准白板二维码";return;}qr=hit.Text;}
+                else chosen=new Bitmap(screen.Image);f.DialogResult=DialogResult.OK;};
+            timer.Tick+=(s,e)=>{Bitmap next=null;lock(sync){if(latest!=null)next=new Bitmap(latest);}if(next==null)return;var old=screen.Image;screen.Image=next;if(old!=null)old.Dispose();if(scan)capture(false);};
+            snap.Click+=(s,e)=>capture(true);select.SelectedIndexChanged+=(s,e)=>open();
+            try{open();timer.Start();if(f.ShowDialog(this)==DialogResult.OK){
+                if(scan)UseAddress(qr);else using(chosen){var factor=Math.Min(1,2304.0/Math.Max(chosen.Width,chosen.Height));using(var small=new Bitmap(chosen,(int)(chosen.Width*factor),(int)(chosen.Height*factor)))using(var stream=new MemoryStream()){
+                    small.Save(stream,ImageFormat.Jpeg);photo=stream.ToArray();ResetImage();preview.Image=new Bitmap(small);}}
+            }} finally{timer.Stop();close();if(screen.Image!=null)screen.Image.Dispose();}
+        }return Task.CompletedTask;
+    }
+}

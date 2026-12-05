@@ -1,0 +1,86 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>教室实时通话</title><style>
+body{font:17px/1.55 system-ui,sans-serif;color:#18392f;background:#f4f6f2;margin:0}main{max-width:640px;margin:auto;padding:24px}button,a{font:inherit;padding:10px;margin:4px}button{border:1px solid #77968a;border-radius:8px;background:white;color:#18392f}#start{background:#20573f;color:white}img{display:block;width:100%;height:auto}img[hidden]{display:none}
+</style><main><a id="back" href="/teacher">返回教师工作台</a><h1>教室实时通话</h1><p id="room"></p><label><input type="checkbox" id="camera"> 同时查看白板摄像头</label><p><button id="start">开始通话</button><button disabled id="end">结束通话</button></p><p role="status" id="status">等待发起</p><img hidden id="picture" alt="教室实时画面"></main><script>
+'use strict';
+const el=id=>document.getElementById(id);
+const [room,source]=location.hash.slice(1).split('/');
+const token=sessionStorage.getItem(source==='android'?'classboard.android.session':source==='room'?'classboard.key/b/'+room:'classboard.teacher.session');
+el('back').href=source==='android'?'/android':'/teacher';
+el('room').textContent='当前教室 · '+room;
+let current=null;
+async function post(s,action,body){
+  const headers={'X-Board-Client':'1','X-Board-Key':token};
+  if(s.id)headers['X-Device-Session']=s.id;
+  const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),4500);
+  try{
+  const response=await fetch('/b/'+room+'/call/'+action,{method:'POST',headers,body,cache:'no-store',redirect:'error',signal:timeout.signal});
+  if(!response.ok){
+    const error=await response.text();
+    throw Error(({busy:'此教室正在通话。','not-ready':'白板尚未开放本次通话，或通话已结束。','camera-off':'白板本次只允许语音。',denied:'请重新登录并检查教室权限。',revoked:'教室权限已变更。'})[error]||'通话已断开。');
+  }
+  return action==='media'?await response.arrayBuffer():await response.text();
+  }finally{clearTimeout(timer)}
+}
+function stop(s,message){
+  if(current!==s)return;
+  current=null;
+  if(s.stream)s.stream.getTracks().forEach(t=>t.stop());
+  if(s.audio)s.audio.close().catch(()=>{});
+  if(s.id)post(s,'end','').catch(()=>{});
+  if(s.url)URL.revokeObjectURL(s.url);
+  el('picture').hidden=true;el('picture').removeAttribute('src');
+  el('start').disabled=el('camera').disabled=false;el('end').disabled=true;
+  el('status').textContent=message;
+}
+async function start(){
+  if(current)return;
+  const s={parts:[],next:0};current=s;
+  el('start').disabled=el('camera').disabled=true;el('end').disabled=false;
+  try{
+    if(!token||!/^[a-z0-9-]{1,31}$/.test(room))throw Error('请从已登录的教师工作台进入。');
+    el('status').textContent='正在连接麦克风…';
+    s.audio=new AudioContext({sampleRate:16000});
+    await s.audio.resume();
+    if(current!==s)return;
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+    if(current!==s){stream.getTracks().forEach(t=>t.stop());return}
+    s.stream=stream;
+    await s.audio.audioWorklet.addModule('/pcm.js');
+    if(current!==s)return;
+    s.node=new AudioWorkletNode(s.audio,'call-microphone');
+    s.audio.createMediaStreamSource(stream).connect(s.node);s.node.connect(s.audio.destination);
+    s.node.port.onmessage=e=>{s.parts.push(new Uint8Array(e.data));if(s.parts.length>5)s.parts.shift()};
+    s.id=await post(s,'start',el('camera').checked?'V':'A');
+    if(current!==s){await post(s,'end','');return}
+    el('status').textContent='正在等待白板接通…';
+    while(current===s){
+      const parts=s.parts.splice(0),size=parts.reduce((n,p)=>n+p.length,0);
+      const packet=new Uint8Array(2+size);
+      new DataView(packet.buffer).setUint16(0,size);
+      let pos=2;for(const p of parts){packet.set(p,pos);pos+=p.length}
+      const res=new Uint8Array(await post(s,'media',packet));
+      if(current!==s)return;
+      if(res.length<3)throw Error('音频数据异常。');
+      const n=res[1]*256+res[2];
+      if(n&&n%2===0&&3+n<=res.length){
+        const pcm=new DataView(res.buffer,3,n),audio=s.audio.createBuffer(1,n/2,16000),out=audio.getChannelData(0);
+        for(let i=0;i<out.length;i++)out[i]=pcm.getInt16(i*2,true)/32768;
+        const node=s.audio.createBufferSource();node.buffer=audio;node.connect(s.audio.destination);
+        if(s.next<s.audio.currentTime||s.next>s.audio.currentTime+0.55)s.next=s.audio.currentTime+0.025;
+        node.start(s.next);s.next+=audio.duration;
+        el('status').textContent=res[0]===86?'语音已接通 · 摄像头已请求':'语音已接通';
+      }
+      if(res.length>3+n){
+        const url=URL.createObjectURL(new Blob([res.subarray(3+n)],{type:'image/jpeg'}));
+        el('picture').src=url;el('picture').hidden=false;if(s.url)URL.revokeObjectURL(s.url);s.url=url;
+        el('status').textContent='语音和摄像头画面已接通';
+      }
+      await new Promise(resolve=>setTimeout(resolve,125));
+    }
+  }catch(e){stop(s,e.message)}
+}
+el('start').onclick=start;el('end').onclick=()=>{if(current)stop(current,'已结束通话。')};
+window.addEventListener('pagehide',()=>{if(current)stop(current,'已离开通话页面。')});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&current)stop(current,'页面进入后台，通话已结束。')});
+</script></html>

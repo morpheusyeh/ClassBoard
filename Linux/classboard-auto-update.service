@@ -1,0 +1,8 @@
+[Unit]
+Description=Check uploaded ClassBoard server update
+After=classboard-relay.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/classboard-auto-update
+UMask=0077
