@@ -1,0 +1,32 @@
+name: Build ClassBoard IPA for AltStore
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ios-altstore.yml
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: iOS
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned iPhone app
+        run: |
+          xcodebuild -project ClassBoard/ClassBoard.xcodeproj -scheme ClassBoard \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          ditto build/Build/Products/Release-iphoneos/ClassBoard.app Payload/ClassBoard.app
+          ditto -c -k --keepParent Payload ClassBoard-AltStore.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClassBoard-AltStore
+          path: iOS/ClassBoard-AltStore.ipa
+          if-no-files-found: error
