@@ -41,7 +41,7 @@ public final class CallActivity extends Activity {
         title.setText(getIntent().getStringExtra("label")+(previewOnly?" · 白板实时画面":" · 实时通话"));layout.addView(title);
         screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(0xff122421);
         if(previewOnly)new PhotoDrag(screen,api,room,cmd->new Thread(cmd,"PhotoDrag").start(),msg->status.setText(msg));screen.setContentDescription("白板现场共享画面");layout.addView(screen,new LinearLayout.LayoutParams(-1,0,1));
-        status=new TextView(this);status.setText("请先由老师在白板开启本节课通话。");layout.addView(status);
+        status=new TextView(this);status.setText(previewOnly?"正在连接白板画面…":"点击下方按钮即可直接通话，无需白板端确认。");layout.addView(status);
         video=button(layout,previewOnly?"重新连接":"视频通话",()->{if(previewOnly)start(true);else ask(true);});audio=button(layout,"仅语音通话",()->ask(false));
         if(previewOnly)audio.setVisibility(android.view.View.GONE);
         end=button(layout,previewOnly?"结束预览":"挂断",()->{hangup();if(previewOnly)finish();});end.setEnabled(false);

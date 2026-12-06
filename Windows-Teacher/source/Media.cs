@@ -23,7 +23,7 @@ sealed partial class Teacher {
         ActionButton(page,"双向语音通话",()=>Live(1));
         ActionButton(page,"查看白板实时画面（桌面 / 摄像头）",()=>Live(2));
         var end=new Button{Text="结束讲话 / 挂断",AutoSize=true};end.Click+=(s,e)=>CancelStream();page.Controls.Add(end);
-        connectionNote.Text="由现场教师选择共享白板桌面或摄像头，再开放通话。";
+        connectionNote.Text="可直接发起双向语音或摄像头音视频通话，无需白板端确认。";
     }
     void CancelStream(){if(streamStop!=null)streamStop.Cancel();}
     async Task<byte[]> Call(Item room,string action,string id,byte[] data,CancellationToken token){
@@ -34,7 +34,7 @@ sealed partial class Teacher {
                 if(id!=null)req.Headers.Add("X-Device-Session",id);
                 using(var reply=await http.SendAsync(req,timeout.Token)){
                     if(!reply.IsSuccessStatusCode){var why=await reply.Content.ReadAsStringAsync();
-                        throw new IOException(why=="camera-off"?"白板本次只开放语音。":why=="not-ready"?"白板尚未开放通话，或通话已结束。":why=="busy"?"教室正在通话。":"通话失败，请核对教室权限或网络。");}
+                        throw new IOException(why=="camera-off"?"白板当前未启用摄像头。":why=="not-ready"?"白板未在线、通话组件未就绪，或通话已结束。":why=="busy"?"教室正在通话。":"通话失败，请核对教室权限或网络。");}
                     return await reply.Content.ReadAsByteArrayAsync();
                 }
             }

@@ -16,6 +16,9 @@ typedef struct Classroom {
     char id[32], epoch[33], boot[33], kind[8];
     int revision, local_revision, planning;
     double seen;
+    char call_sid[33], call_jid[17], call_active_sid[33];
+    char call_mode;
+    double call_expires;
     Job *jobs;
     pthread_mutex_t lock;
     pthread_cond_t changed;
@@ -46,7 +49,9 @@ static void state(Classroom *c,char out[64]){snprintf(out,64,"%s|%d",live(c)?c->
 static void bump(Classroom *c){c->revision=c->revision>=999999999?1:c->revision+1;}
 static void complete(Job *j,int code,const char *result){j->code=code;snprintf(j->result,sizeof j->result,"%s",result);}
 static void clear(Classroom *c){
-    c->epoch[0]=c->kind[0]=0;bump(c);
+    c->epoch[0]=c->kind[0]=0;
+    c->call_sid[0]=c->call_jid[0]=c->call_active_sid[0]=0;
+    bump(c);
     for(Job *j=c->jobs;j;j=j->next)if(!j->code)complete(j,503,j->taken?"unconfirmed":"offline");
     pthread_cond_broadcast(&c->changed);
 }
@@ -62,7 +67,21 @@ static void wait_until(Classroom *c,double deadline){
     struct timespec t;t.tv_sec=(time_t)deadline;t.tv_nsec=(long)((deadline-t.tv_sec)*1e9);
     pthread_cond_timedwait(&c->changed,&c->lock,&t);
 }
-static Reply device(Request *r,Classroom *c,const char *action){
+int room_start_call(const char *room,const char *sid,int video){
+    Classroom *c=lookup(room);
+    if(!c)return 0;
+    pthread_mutex_lock(&c->lock);
+    int ok=live(c)&&c->planning;
+    if(ok){
+        snprintf(c->call_sid,sizeof c->call_sid,"%s",sid);
+        c->call_mode=video?'V':'A';
+        c->call_expires=now()+12;
+        pthread_cond_broadcast(&c->changed);
+    }
+    pthread_mutex_unlock(&c->lock);
+    return ok;
+}
+static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33]){
     char *body=(char*)r->body;
     if(r->length>(!strcmp(action,"ack")?2097216u:180u)||strlen(body)!=r->length)return message(400,"size");
     if(!strcmp(action,"connect")){
@@ -79,6 +98,21 @@ static Reply device(Request *r,Classroom *c,const char *action){
         double until=now()+1.2;
         for(;;){
             if(!constant_equal(r->epoch,c->epoch))return message(410,"reconnect");
+            if(c->call_sid[0]){
+                if(c->call_expires<=now()){c->call_sid[0]=0;}
+                else{
+                    char payload[48];
+                    int plen=snprintf(payload,sizeof payload,"call|%c|%s",c->call_mode,c->call_sid);
+                    char jid[17];random_hex(jid,8);
+                    char head[100];int n=snprintf(head,sizeof head,"%s|plan|%d|8000\n",jid,c->local_revision);
+                    Reply res={.code=200,.type="application/octet-stream",.length=(size_t)(n+plen)};
+                    res.data=malloc(res.length);if(!res.data)return message(503,"busy");
+                    memcpy(res.data,head,n);memcpy(res.data+n,payload,plen);
+                    strcpy(c->call_jid,jid);strcpy(c->call_active_sid,c->call_sid);
+                    c->call_sid[0]=0;
+                    return res;
+                }
+            }
             for(Job *j=c->jobs;j;j=j->next){
                 if(j->code||j->taken||j->expires<=now())continue;
                 if(!permitted(j->token,c->id,0,NULL)){complete(j,403,"denied");pthread_cond_broadcast(&c->changed);continue;}
@@ -101,6 +135,12 @@ static Reply device(Request *r,Classroom *c,const char *action){
         char *first=strchr(body,'|'),*second=first?strchr(first+1,'|'):NULL;
         if(!second)return message(400,"ack");
         *first++=0;*second++=0;if(!is_hex(body,16)||strlen(first)!=3||strspn(first,"0123456789")!=3)return message(400,"ack");
+        if(c->call_jid[0]&&!strcmp(c->call_jid,body)){
+            if(atoi(first)!=200)strcpy(abort_sid,c->call_active_sid);
+            c->call_jid[0]=c->call_active_sid[0]=0;
+            c->seen=now();
+            return message(200,"ok");
+        }
         for(Job *j=c->jobs;j;j=j->next)if(!strcmp(j->id,body)&&j->taken&&!j->code&&j->expires>now()){
             int code=atoi(first);char result[64];
             if(code==200&&plan_action(j->action)){
@@ -140,6 +180,7 @@ static Reply phone(Request *r,Classroom *c,const char *action){
     if(!live(c))return message(503,"offline");
     if(planning&&!c->planning)return message(503,"upgrade-board");
     if(!strcmp(action,"plan")&&r->length>100)return message(413,"size");
+    if(!strcmp(action,"plan")&&r->length>=5&&!memcmp(r->body,"call|",5))return message(400,"plan");
     if(hide?r->length>0:(!r->length||r->length>(text?4000u:MEDIA_LIMIT)))return message(413,"size");
     if(text&&memchr(r->body,0,r->length))return message(400,"text");
     char expected[16];snprintf(expected,sizeof expected,"%d",c->revision);
@@ -175,7 +216,10 @@ Reply room_request(Request *r,const char *id,const char *channel,const char *act
     char secret[65];if(!room_key(id,secret))return message(404,"room");
     if(board&&!constant_equal(secret,r->device))return message(403,"denied");
     Classroom *c=lookup(id);if(!c)return message(503,"busy");
+    char abort_sid[33]="";
     pthread_mutex_lock(&c->lock);
-    Reply reply=board?device(r,c,action):phone(r,c,action);
-    pthread_mutex_unlock(&c->lock);return reply;
+    Reply reply=board?device(r,c,action,abort_sid):phone(r,c,action);
+    pthread_mutex_unlock(&c->lock);
+    if(abort_sid[0])call_abort(id,abort_sid);
+    return reply;
 }

@@ -17,7 +17,7 @@ async function post(s,action,body){
   const response=await fetch('/b/'+room+'/call/'+action,{method:'POST',headers,body,cache:'no-store',redirect:'error',signal:timeout.signal});
   if(!response.ok){
     const error=await response.text();
-    throw Error(({busy:'此教室正在通话。','not-ready':'白板尚未开放本次通话，或通话已结束。','camera-off':'白板本次只允许语音。',denied:'请重新登录并检查教室权限。',revoked:'教室权限已变更。'})[error]||'通话已断开。');
+    throw Error(({busy:'此教室正在通话。','not-ready':'白板未在线、通话组件未就绪，或通话已结束。','camera-off':'白板当前未启用摄像头。',denied:'请重新登录并检查教室权限。',revoked:'教室权限已变更。'})[error]||'通话已断开。');
   }
   return action==='media'?await response.arrayBuffer():await response.text();
   }finally{clearTimeout(timer)}
@@ -53,7 +53,7 @@ async function start(){
     s.node.port.onmessage=e=>{s.parts.push(new Uint8Array(e.data));if(s.parts.length>5)s.parts.shift()};
     s.id=await post(s,'start',el('camera').checked?'V':'A');
     if(current!==s){await post(s,'end','');return}
-    el('status').textContent='正在等待白板接通…';
+    el('status').textContent='正在直连白板音视频…';
     while(current===s){
       const parts=s.parts.splice(0),size=parts.reduce((n,p)=>n+p.length,0);
       const packet=new Uint8Array(2+size);

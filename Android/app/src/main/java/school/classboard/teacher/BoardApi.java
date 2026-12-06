@@ -51,8 +51,8 @@ final class BoardApi {
                 if(in!=null)while((n=in.read(b))!=-1){if(out.size()+n>(path.endsWith("/api/plan")?2097155:262144))throw new IOException("服务器响应过大");out.write(b,0,n);}
                 if(code!=200){
                     String reason=out.toString("UTF-8");
-                    if(live && code==410)throw new IOException("白板尚未开放会话，或会话已结束。");
-                    if(live && reason.equals("camera-off"))throw new IOException("本节课只开放了语音。");
+                    if(live && code==410)throw new IOException("白板未在线、通话组件未就绪，或通话已结束。");
+                    if(live && reason.equals("camera-off"))throw new IOException("白板当前未启用摄像头。");
                     if(live && reason.equals("busy"))throw new IOException("其他教师正在通话。");
                     throw new Failure(code,reason);
                 }

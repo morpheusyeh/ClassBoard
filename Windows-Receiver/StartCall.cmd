@@ -9,7 +9,7 @@ if not exist ".call-env\ready-v2" (
   if errorlevel 1 goto fail
   echo ready>".call-env\ready-v2"
 )
-start "" ".call-env\Scripts\pythonw.exe" ClassBoardCall.py
+start "" ".call-env\Scripts\pythonw.exe" ClassBoardCall.py %*
 if errorlevel 1 goto fail
 exit /b 0
 :fail

@@ -99,6 +99,7 @@ static void pop(void){
 #include "interrupt.h"
 #include "countdown.h"
 static int lesson_frame(Command *,int desktop);
+static int launch_call(char mode,const char *sid,Command *cmd);
 static int handle_request(Command *c){
     if(c->cloudLease&&(c->cloudLease!=cloudGeneration||GetTickCount64()>=c->deadline)){sprintf(c->result,"expired");return 409;}
     if(c->remoteLease&&c->remoteLease!=mesh_state())return 403;
@@ -106,6 +107,11 @@ static int handle_request(Command *c){
     if(c->action==A_PLAN && c->size==7 && bytes_eq(c->data,"display",7))return lesson_frame(c,0);
     if(c->action==A_PLAN && c->size==7 && bytes_eq(c->data,"desktop",7))
         return c->cloudLease?lesson_frame(c,1):403;
+    if(c->action==A_PLAN&&c->size==39&&bytes_eq(c->data,"call|",5)&&(c->data[5]=='A'||c->data[5]=='V')&&c->data[6]=='|'){
+        if(!c->cloudLease)return 403;
+        char sid[33];memcpy(sid,c->data+7,32);sid[32]=0;
+        return launch_call((char)c->data[5],sid,c);
+    }
     U repeats=plan.extra;
     if(c->action==A_READN){
         /* The first digit encodes the number of additional plays (0..9). */
@@ -345,13 +351,33 @@ extern U GetSystemDirectoryW(W *,U);
 extern int _snwprintf(W *,size_t,const W *,...);
 static H updateExit;
 #include "receiver_update.h"
+static int launch_call(char mode,const char *sid,Command *cmd){
+    if((mode!='A'&&mode!='V')||!ishexstr(sid,32))return 400;
+    W dir[1024],pyw[1024],script[1024],args[128],wsid[33];
+    U n=GetModuleFileNameW(0,dir,1024);
+    if(!n||n>=960)return 503;
+    while(n&&dir[n-1]!=92&&dir[n-1]!='/')n--;
+    dir[n]=0;
+    _snwprintf(pyw,1023,L"%ls.call-env\\Scripts\\pythonw.exe",dir);pyw[1023]=0;
+    _snwprintf(script,1023,L"%lsClassBoardCall.py",dir);script[1023]=0;
+    if(GetFileAttributesW(pyw)==(U)-1||GetFileAttributesW(script)==(U)-1){
+        sprintf(cmd->result,"call-env-missing");return 503;
+    }
+    wide(sid,wsid,33);
+    _snwprintf(args,127,L"\"ClassBoardCall.py\" --session %ls --mode %ls",wsid,mode=='V'?L"V":L"A");args[127]=0;
+    if((IP)ShellExecuteW(0,L"open",pyw,args,dir,0)<=32){
+        sprintf(cmd->result,"call-launch-failed");return 503;
+    }
+    sprintf(cmd->result,"B1|call-ok");
+    return 200;
+}
 static void call_panel(void){
     W path[1024];U n=GetModuleFileNameW(0,path,1024);
     if(!n||n>=1000)return;
     while(n&&path[n-1]!=92)n--;
     const W *name=L"StartCall.cmd";while(*name)path[n++]=*name++;path[n]=0;
     if(GetFileAttributesW(path)==(U)-1||(IP)ShellExecuteW(home,L"open",path,0,0,1)<=32)
-        MessageBoxW(home,L"请把新版 Windows 文件夹中的 StartCall.cmd 和 ClassBoardCall.py 放到白板程序旁。",L"现场通话",0x40);
+        MessageBoxW(home,L"请把新版 Windows 文件夹中的 StartCall.cmd 和 ClassBoardCall.py 放到白板程序旁。",L"实时通话",0x40);
 }
 #include "tray.h"
 static IP window_proc(H hwnd,U msg,UP wp,IP lp){
@@ -525,7 +551,7 @@ void entry(void){
     H speechButton=CreateWindowExW(0,L"BUTTON",L"测试中文朗读",0x50010000,dp(419),dp(384),dp(185),dp(40),home,(H)(UP)106,instance,0);
     H updater=CreateWindowExW(0,L"BUTTON",L"检查并安装更新",0x50010000,dp(419),dp(435),dp(185),dp(40),home,(H)(UP)110,instance,0);
     SendMessageW(updater,0x30,(UP)displayFont,1);
-    H callButton=CreateWindowExW(0,L"BUTTON",L"现场通话设置",0x50010000,dp(25),dp(435),dp(210),dp(40),home,(H)(UP)107,instance,0);
+    H callButton=CreateWindowExW(0,L"BUTTON",L"启动实时通话服务",0x50010000,dp(25),dp(435),dp(210),dp(40),home,(H)(UP)107,instance,0);
     rateBox=CreateWindowExW(0,L"COMBOBOX",L"",0x50010003,dp(249),dp(438),dp(200),dp(190),home,(H)(UP)108,instance,0);
     const W *rates[]={L"朗读速度 · 很慢",L"朗读速度 · 较慢",L"朗读速度 · 标准",L"朗读速度 · 较快",L"朗读速度 · 很快"};
     SendMessageW(rateBox,0x30,(UP)displayFont,1);
