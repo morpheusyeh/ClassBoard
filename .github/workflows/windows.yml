@@ -1,0 +1,45 @@
+name: Build ClassBoard for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/windows.yml
+      - Windows-Receiver/source/**
+      - Windows-Teacher/source/**
+
+permissions:
+  contents: read
+
+jobs:
+  receiver:
+    name: Build Windows x64 receiver
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+      - name: Build receiver
+        run: python3 Windows-Receiver/source/build.py --output ClassBoard.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClassBoard-Windows-Receiver
+          path: ClassBoard.exe
+          if-no-files-found: error
+
+  teacher:
+    name: Build Windows teacher app
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build teacher app
+        shell: powershell
+        run: ./Windows-Teacher/source/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClassBoard-Windows-Teacher
+          path: Windows-Teacher/source/ClassBoardTeacher.exe
+          if-no-files-found: error
