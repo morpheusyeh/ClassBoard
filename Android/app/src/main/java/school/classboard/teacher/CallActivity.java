@@ -18,7 +18,7 @@ import java.util.Arrays;
 /** A foreground-only teacher endpoint for an attended classroom session. */
 public final class CallActivity extends Activity {
     private final Object devices = new Object();
-    private volatile boolean running;
+    private volatile boolean running, micEnabled = true;
     private boolean foreground, pendingVideo, working;
     private AudioRecord recorder;
     private AudioTrack speaker;
@@ -26,6 +26,7 @@ public final class CallActivity extends Activity {
     private String room;
     private ImageView screen;
     private TextView status;
+    private CheckBox micToggle;
     private Button video,audio,end;
     private boolean previewOnly,autoStart;
 
@@ -42,6 +43,11 @@ public final class CallActivity extends Activity {
         screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(0xff122421);
         if(previewOnly)new PhotoDrag(screen,api,room,cmd->new Thread(cmd,"PhotoDrag").start(),msg->status.setText(msg));screen.setContentDescription("白板现场共享画面");layout.addView(screen,new LinearLayout.LayoutParams(-1,0,1));
         status=new TextView(this);status.setText(previewOnly?"正在连接白板画面…":"点击下方按钮即可直接通话，无需白板端确认。");layout.addView(status);
+        if(!previewOnly){
+            micToggle=new CheckBox(this);micToggle.setText("开启手机麦克风");micToggle.setChecked(true);
+            micToggle.setOnCheckedChangeListener((v,checked)->onMicToggle(checked));
+            layout.addView(micToggle);
+        }
         video=button(layout,previewOnly?"重新连接":"视频通话",()->{if(previewOnly)start(true);else ask(true);});audio=button(layout,"仅语音通话",()->ask(false));
         if(previewOnly)audio.setVisibility(android.view.View.GONE);
         end=button(layout,previewOnly?"结束预览":"挂断",()->{hangup();if(previewOnly)finish();});end.setEnabled(false);
@@ -51,15 +57,54 @@ public final class CallActivity extends Activity {
     }
     private void ask(boolean wantVideo){
         if(working)return;
-        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+        boolean wantMic=micToggle==null||micToggle.isChecked();
+        micEnabled=wantMic;
+        if(wantMic&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
             pendingVideo=wantVideo;requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},13);return;
         }
         start(wantVideo);
     }
+    private void onMicToggle(boolean checked){
+        micEnabled=checked;
+        if(!working||!running||previewOnly)return;
+        if(!checked){
+            new Thread(this::stopRecorder,"ClassBoard-mic-off").start();
+            status.setText("已关闭手机麦克风（仍可收听白板声音）");
+            return;
+        }
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},14);
+            return;
+        }
+        new Thread(()->{
+            try{openRecorder();}
+            catch(IOException ex){
+                micEnabled=false;
+                runOnUiThread(()->{if(!isDestroyed()){micToggle.setChecked(false);status.setText("无法开启手机麦克风："+ex.getMessage());}});
+            }
+        },"ClassBoard-mic-on").start();
+    }
     @Override public void onRequestPermissionsResult(int request,String[] names,int[] grant){
         super.onRequestPermissionsResult(request,names,grant);
-        if(request==13&&grant.length>0&&grant[0]==PackageManager.PERMISSION_GRANTED&&foreground)start(pendingVideo);
-        else status.setText("通话需要手机麦克风权限，请允许后重试。");
+        boolean granted=grant.length>0&&grant[0]==PackageManager.PERMISSION_GRANTED;
+        if(request==13){
+            if(granted&&foreground)start(pendingVideo);
+            else status.setText("需要手机麦克风权限，或先取消勾选“开启手机麦克风”仅收听/观看。");
+        }else if(request==14){
+            if(granted&&foreground&&working&&running){
+                new Thread(()->{
+                    try{openRecorder();}
+                    catch(IOException ex){
+                        micEnabled=false;
+                        runOnUiThread(()->{if(!isDestroyed()){micToggle.setChecked(false);status.setText("无法开启手机麦克风："+ex.getMessage());}});
+                    }
+                },"ClassBoard-mic-on").start();
+            }else{
+                micEnabled=false;
+                if(micToggle!=null)micToggle.setChecked(false);
+                if(working&&running)status.setText("未授予麦克风权限，继续仅收听/观看。");
+            }
+        }
     }
     private void start(boolean withVideo){
         if(!foreground||working)return;
@@ -67,19 +112,35 @@ public final class CallActivity extends Activity {
         status.setText("正在连接教室…");getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         new Thread(()->runCall(withVideo),"ClassBoard-call").start();
     }
+    private void openRecorder()throws IOException{
+        synchronized(devices){
+            if(!running||!micEnabled||recorder!=null)return;
+            int rate=16000,format=AudioFormat.ENCODING_PCM_16BIT;
+            int in=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,format);
+            if(in<=0)throw new IOException("手机不支持通话录音格式。");
+            AudioRecord rec=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,rate,AudioFormat.CHANNEL_IN_MONO,format,Math.max(16000,in));
+            if(rec.getState()!=AudioRecord.STATE_INITIALIZED){rec.release();throw new IOException("手机麦克风未就绪。");}
+            rec.startRecording();
+            if(rec.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING){rec.release();throw new IOException("无法开始通话录音。");}
+            recorder=rec;
+        }
+    }
+    private void stopRecorder(){
+        synchronized(devices){
+            if(recorder!=null){try{recorder.stop();}catch(IllegalStateException ignored){}recorder.release();recorder=null;}
+        }
+    }
     private void openDevices()throws IOException{
         synchronized(devices){
             if(!running)return;
             int rate=16000,format=AudioFormat.ENCODING_PCM_16BIT;
-            int in=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,format);
             int out=AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,format);
-            if(in<=0||out<=0)throw new IOException("手机不支持通话音频格式。");
-            recorder=new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION,rate,AudioFormat.CHANNEL_IN_MONO,format,Math.max(16000,in));
+            if(out<=0)throw new IOException("手机不支持通话音频格式。");
             speaker=new AudioTrack(AudioManager.STREAM_MUSIC,rate,AudioFormat.CHANNEL_OUT_MONO,format,Math.max(out,16000),AudioTrack.MODE_STREAM);
-            if(recorder.getState()!=AudioRecord.STATE_INITIALIZED||speaker.getState()!=AudioTrack.STATE_INITIALIZED)throw new IOException("手机音频设备未就绪。");
-            recorder.startRecording();speaker.play();
-            if(recorder.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("无法开始通话录音。");
+            if(speaker.getState()!=AudioTrack.STATE_INITIALIZED)throw new IOException("手机扬声器未就绪。");
+            speaker.play();
         }
+        if(micEnabled)openRecorder();
     }
     private void closeDevices(){
         synchronized(devices){
@@ -113,9 +174,9 @@ public final class CallActivity extends Activity {
             long lastFrame=0;
             while(running){
                 int n=0;
-                if(!previewOnly)synchronized(devices){
-                    if(!running||recorder==null)break;
-                    n=recorder.read(pcm,2,16000,AudioRecord.READ_NON_BLOCKING);
+                if(!previewOnly&&micEnabled)synchronized(devices){
+                    if(!running)break;
+                    if(recorder!=null)n=recorder.read(pcm,2,16000,AudioRecord.READ_NON_BLOCKING);
                 }
                 if(n<0)throw new IOException("手机麦克风已断开。");
                 pcm[0]=(byte)(n>>8);pcm[1]=(byte)n;
@@ -135,9 +196,10 @@ public final class CallActivity extends Activity {
                     lastFrame=SystemClock.elapsedRealtime();
                 }
                 final Bitmap frame=image;final boolean stale=lastFrame==0||SystemClock.elapsedRealtime()-lastFrame>2500;
+                final String micTag=micEnabled?"":"（手机静音）";
                 runOnUiThread(()->{if(!running||!foreground)return;
                     if(frame!=null)screen.setImageBitmap(frame);else if(stale)screen.setImageDrawable(null);
-                    status.setText(!withVideo?"语音通话中":stale?"等待白板共享画面…":previewOnly?"正在预览现场共享画面":"视频通话中");
+                    status.setText((!withVideo?"语音通话中":stale?"等待白板共享画面…":previewOnly?"正在预览现场共享画面":"视频通话中")+micTag);
                 });
                 Thread.sleep(90);
             }
