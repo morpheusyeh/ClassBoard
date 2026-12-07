@@ -238,18 +238,18 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - name: Build ClassBoardTeacher.exe
+      - name: Build WinForms ClassBoardTeacher.exe
         shell: powershell
         run: ./Windows-Teacher/source/build.ps1
-      - name: Create ClassBoard-Windows-Teacher.zip
+      - name: Wrap launcher and create full ClassBoard-Windows-Teacher.zip
         shell: powershell
-        run: python -c "import hashlib, zipfile, pathlib; out=pathlib.Path('ClassBoard-Windows-Teacher.zip'); zf=zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED); zf.write('Windows-Teacher/source/ClassBoardTeacher.exe','ClassBoardTeacher.exe'); zf.close(); print(out, out.stat().st_size, 'SHA256='+hashlib.sha256(out.read_bytes()).hexdigest())"
+        run: python Windows-Teacher/launcher/build_launcher.py --app Windows-Teacher/source/ClassBoardTeacher.exe --output ClassBoardTeacher.exe --zip ClassBoard-Windows-Teacher.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ClassBoard-Windows-Teacher
           path: |
             ClassBoard-Windows-Teacher.zip
-            Windows-Teacher/source/ClassBoardTeacher.exe
+            ClassBoardTeacher.exe
           if-no-files-found: error
 
   android:
@@ -316,18 +316,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: raw-artifacts
-      - name: Prepare release assets
+      - name: Prepare full release assets
         run: |
           mkdir -p release-assets
           cp raw-artifacts/ClassBoard-Linux-Server/ClassBoard-Linux-Server.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard.exe release-assets/
           cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release-assets/
-          cp raw-artifacts/ClassBoard-Windows-Teacher/Windows-Teacher/source/ClassBoardTeacher.exe release-assets/
+          cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoardTeacher.exe release-assets/
           cp raw-artifacts/ClassBoard-Android-APK/app-debug.apk release-assets/ClassBoardTeacher-android.apk
           cp raw-artifacts/ClassBoard-iOS-and-Scriptable/iOS/ClassBoardTeacher.ipa release-assets/ClassBoardTeacher-ios.ipa
           cp raw-artifacts/ClassBoard-iOS-and-Scriptable/Scriptable/ClassBoard-iPhone-HD.scriptable release-assets/
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets/
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -340,8 +341,23 @@ jobs:
           else
             TAG="v${VER}"
           fi
+          NOTES=$(cat <<EOF
+          ClassBoard ${TAG} 全平台完整发行包（由 GitHub Actions run ${GITHUB_RUN_ID} 构建，commit \`${GITHUB_SHA}\`）。
+
+          ### 包含文件
+          - \`ClassBoard-Linux-Server.zip\`：Linux x86_64 服务端完整包（含静态链接 \`classboard-x86_64\`、部署与自动更新脚本、网页端）
+          - \`ClassBoard-Windows-Receiver.zip\`：Windows x64 白板接收端完整包（含 \`ClassBoard.exe\`、\`Voices/\` 离线普通话语音包、通话与守护脚本、使用说明）
+          - \`ClassBoard.exe\`：Windows x64 白板接收端单程序
+          - \`ClassBoard-Windows-Teacher.zip\`：Windows x64 教师端完整包（含外层自更新启动器 \`ClassBoardTeacher.exe\`、内置全部依赖库、使用说明与开源许可）
+          - \`ClassBoardTeacher.exe\`：Windows x64 教师端完整自更新单程序
+          - \`ClassBoardTeacher-android.apk\`：Android 教师端安装包
+          - \`ClassBoardTeacher-ios.ipa\`：iOS 教师端个人签安装包
+          - \`ClassBoard-iPhone-HD.scriptable\`：iPhone Scriptable 快捷脚本
+          - \`SHA256SUMS.txt\`：所有文件 SHA-256 校验值
+          EOF
+          )
           gh release delete "$TAG" --repo "${{ github.repository }}" --yes 2>/dev/null || true
           gh release create "$TAG" release-assets/* \
             --repo "${{ github.repository }}" \
             --title "ClassBoard $TAG" \
-            --notes "Built by GitHub Actions run ${GITHUB_RUN_ID} (${GITHUB_SHA})."
+            --notes "$NOTES"
