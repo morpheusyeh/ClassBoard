@@ -26,3 +26,13 @@
 - [Windows 白板接收端和语音资源](https://chatgpt.com/library?file_id=libfile_bbb5c4c785508191b34ebfed786ce645&account_id=personal)
 - [Windows 教师端 3.2](https://chatgpt.com/library?file_id=libfile_b97d1625c73c8191aa56e61000f56493&account_id=personal)
 - [安卓 2.5 APK](https://chatgpt.com/library?file_id=libfile_045cdde427388191be13a05b4722154f&account_id=personal)
+
+## 3.5.0 进展（2026-12-07）
+
+- 统一版本号 `3.5.0`（`VERSION`、README、安卓 `versionCode 10`、Windows 教师端）。已合并到 `main` 并打 tag `v3.5.0`。GitHub Actions 五端构建全部通过。Release 附完整包：https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.5.0 。以后发布 Release 都附完整包。
+- 三个完整包（教师端、Linux 服务端、白板接收端）已上传到学校服务器的发布槽位，SHA-256 已校验，服务器 `classboard-update` 定时任务会自动升级。
+- **远程桌面控制**：控制端看白板实时画面时可以直接操作白板桌面。协议是 `POST /b/{room}/api/scene`，二进制前缀 `M`，单包上限 1024B，继续用教室授权和 HTTPS `cloudLease` 鉴权。子指令：`L` 单击、`D` 双击、`R` 右键、`G` 拖动（原子操作）、`W` 滚轮、`K` 白名单快捷键、`T` UTF-8 文本。白板在 `remote_input.h` 里用 `SendInput` 执行；`relay.c` 不做 revision 判断，排队转发，并回传 `remote-stopped`（各端对这个 403 不当作登出）。控制端轮询约 280–300ms，有输入时立即唤醒。
+- 按用户要求，白板端执行远程控制时**不弹授权、不显示文字提示**，完全由控制端操作（已去掉红色提示条和本机开关）。注意这一点和 AGENTS.md 里“白板有可见停止入口”的要求有冲突，已按用户的明确指令执行，后续改动前先和用户确认。
+- 各端入口：Web 教师工作台 `Linux/teacher.html`（`#boardCtrlBtn`/`#boardDeck`）、单教室页 `Linux/phone.html` 的 `screenPanel()`、Windows 教师端 `Desktop.cs`/`Teacher.cs`（主菜单“看白板画面”页 `AddBoardHomePage()` 和全屏 `LessonView()`）、安卓 `BoardApi.java`/`PhotoDrag.java`/`CallActivity.java`、iOS `BoardApp.swift`（`RemoteDeckBar`、`BoardViewport`）、Scriptable `ClassBoard-iPhone-HD.scriptable` 的 `previewScreen()`。
+- 其他改动：“看白板画面”入口移到主菜单；各端界面改成接近 iOS 的风格；实时通话默认不开麦克风；屏幕和摄像头画面放大。
+- 验证情况：本地 `make -C Linux/native`（-Wall -Wextra）零告警，白板 `build.py` 构建通过，JS `node --check` 通过，`node tests/web-preview.cjs` 通过，CI 五端构建通过。**尚未做真机联调**：远程点击、拖动、文本输入的坐标精度（尤其是旋转和多显示器）、各端在实体白板上的延迟。
