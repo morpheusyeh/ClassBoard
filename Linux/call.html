@@ -49,8 +49,8 @@ h1{font-size:18px;font-weight:700;letter-spacing:-.015em;margin:0;white-space:no
   width:100dvh;height:100vw;transform:translate(-50%,-50%) rotate(90deg);
 }
 .stage-placeholder{color:rgba(235,235,245,.58);font-size:14px;text-align:center;padding:20px;max-width:440px}
-img#picture{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:block}
-img#picture[hidden]{display:none}
+img#picture,video#rtcVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:block}
+img#picture[hidden],video#rtcVideo[hidden]{display:none}
 #expandBtn{
   position:absolute;top:12px;right:12px;z-index:5;flex:none;
   min-height:34px;padding:6px 14px;border-radius:999px;font-size:13px;font-weight:600;
@@ -114,14 +114,15 @@ button:disabled{opacity:.45;cursor:not-allowed;transform:none}
   </div>
   <div class="card">
     <div class="stage" id="stage">
-      <span class="stage-placeholder">默认静音接入（不占用本机麦克风）。勾选“同时查看白板摄像头”可观看自适应清晰画面（语音优先），点右上角可全屏横屏观看。</span>
+      <span class="stage-placeholder">默认静音接入（不占用本机麦克风）。优先使用 WebRTC（H.264 + Opus）低延迟直连，穿透失败时自动切换安全 HTTPS 通道。</span>
       <img hidden id="picture" alt="教室实时画面">
+      <video hidden id="rtcVideo" autoplay playsinline></video>
       <button type="button" id="expandBtn">全屏画面</button>
     </div>
     <div class="controls-grid">
       <div class="toggles">
         <label class="toggle-row"><span>开启控制端麦克风</span><input type="checkbox" id="mic"></label>
-        <label class="toggle-row"><span>同时查看白板摄像头（语音优先）</span><input type="checkbox" id="camera"></label>
+        <label class="toggle-row"><span>同时查看白板摄像头（WebRTC / 语音优先）</span><input type="checkbox" id="camera"></label>
       </div>
       <div class="actions">
         <button id="start">开始通话</button>
@@ -138,6 +139,7 @@ const [room,source]=location.hash.slice(1).split('/');
 const token=sessionStorage.getItem(source==='android'?'classboard.android.session':source==='room'?'classboard.key/b/'+room:'classboard.teacher.session');
 el('back').href=source==='android'?'/android':'/teacher';
 el('room').textContent='当前教室 · '+room;
+const STUN_URLS=['stun:stun.miwifi.com:3478','stun:stun.chat.bilibili.com:3478','stun:stun.l.google.com:19302'];
 let current=null,fullStage=false;
 function layoutStage(){
   const st=el('stage'),rot=fullStage&&innerHeight>innerWidth;
@@ -155,7 +157,7 @@ async function post(s,action,body,allow404=false){
   try{
   const response=await fetch('/b/'+room+'/call/'+action,{method:'POST',headers,body,cache:'no-store',redirect:'error',signal:timeout.signal});
   if(allow404&&response.status===404)return null;
-  if(action==='video'&&response.status===204)return new Uint8Array(0);
+  if((action==='video'||action==='signal')&&response.status===204)return action==='signal'?'':new Uint8Array(0);
   if(!response.ok){
     const error=await response.text();
     throw Error(({busy:'此教室正在通话。','not-ready':'白板未在线、通话组件未就绪，或通话已结束。','camera-off':'白板当前未启用摄像头。',denied:'请重新登录并检查教室权限。',revoked:'教室权限已变更。'})[error]||'通话已断开。');
@@ -164,17 +166,23 @@ async function post(s,action,body,allow404=false){
   }finally{clearTimeout(timer)}
 }
 function disableMic(s){
+  if(s.audioSender){try{s.audioSender.replaceTrack(null)}catch{}}
   if(s.source){try{s.source.disconnect()}catch{}s.source=null}
   if(s.node){try{s.node.disconnect()}catch{}s.node.port.onmessage=null;s.node=null}
   if(s.stream){s.stream.getTracks().forEach(t=>t.stop());s.stream=null}
   s.parts.length=0;
 }
 async function enableMic(s){
-  if(s.stream||!s.audio)return;
+  if(s.stream)return;
   if(!navigator.mediaDevices?.getUserMedia)throw Error('当前页面无法使用麦克风，请使用 HTTPS 地址。');
-  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
   if(current!==s||!el('mic').checked){stream.getTracks().forEach(t=>t.stop());return}
   s.stream=stream;
+  const track=stream.getAudioTracks()[0];
+  if(s.audioSender&&track){
+    try{await s.audioSender.replaceTrack(track);}catch{}
+  }
+  if(s.rtcActive||!s.audio)return;
   if(!s.workletLoaded){
     await s.audio.audioWorklet.addModule('/pcm.js');
     s.workletLoaded=true;
@@ -185,9 +193,16 @@ async function enableMic(s){
   s.source.connect(s.node);s.node.connect(s.audio.destination);
   s.node.port.onmessage=e=>{if(el('mic').checked){s.parts.push(new Uint8Array(e.data));if(s.parts.length>8)s.parts.shift()}};
 }
+function closeRtc(s){
+  s.rtcActive=false;
+  s.audioSender=null;
+  if(s.pc){try{s.pc.close()}catch{}s.pc=null}
+  const v=el('rtcVideo');v.hidden=true;v.srcObject=null;
+}
 function stop(s,message){
   if(current!==s)return;
   current=null;
+  closeRtc(s);
   disableMic(s);
   if(s.audio)s.audio.close().catch(()=>{});
   if(s.id)post(s,'end','').catch(()=>{});
@@ -201,24 +216,25 @@ el('mic').onchange=async()=>{
   const s=current;
   if(!el('mic').checked){
     disableMic(s);
-    el('status').textContent='已关闭控制端麦克风（仍可收听白板声音）';
+    el('status').textContent=(s.rtcActive?'WebRTC 直连中 · ':'')+'已关闭控制端麦克风（仍可收听白板声音）';
   }else{
     try{
       await enableMic(s);
-      if(current===s&&el('mic').checked)el('status').textContent='已开启控制端麦克风';
+      if(current===s&&el('mic').checked)el('status').textContent=(s.rtcActive?'WebRTC 直连中 · ':'')+'已开启控制端麦克风';
     }catch(e){
       if(current===s){el('mic').checked=false;el('status').textContent='无法开启麦克风：'+e.message;}
     }
   }
 };
 function showFrame(s,bytes){
+  if(s.rtcActive)return;
   const url=URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'}));
   el('picture').src=url;el('picture').hidden=false;if(s.url)URL.revokeObjectURL(s.url);s.url=url;
   s.hasVideo=true;
 }
 async function videoLoop(s){
   while(current===s&&s.split){
-    const t0=performance.now();
+    if(s.rtcActive){await new Promise(resolve=>setTimeout(resolve,300));continue}
     try{
       const buf=await post(s,'video','',true);
       if(current!==s||!s.split)return;
@@ -232,9 +248,86 @@ async function videoLoop(s){
     }
   }
 }
+async function tryWebRTC(s,wantVideo){
+  if(typeof RTCPeerConnection==='undefined')return false;
+  let pc;
+  try{
+    pc=new RTCPeerConnection({iceServers:[{urls:STUN_URLS}]});
+    s.pc=pc;
+    const audioTx=pc.addTransceiver('audio',{direction:'sendrecv'});
+    s.audioSender=audioTx.sender;
+    if(s.stream&&s.stream.getAudioTracks()[0]){
+      await s.audioSender.replaceTrack(s.stream.getAudioTracks()[0]);
+    }
+    if(wantVideo)pc.addTransceiver('video',{direction:'recvonly'});
+    const remoteStream=new MediaStream();
+    pc.ontrack=e=>{
+      if(current!==s||s.pc!==pc)return;
+      remoteStream.addTrack(e.track);
+      const v=el('rtcVideo');
+      v.srcObject=remoteStream;
+      if(e.track.kind==='video'){v.hidden=false;el('picture').hidden=true;s.hasVideo=true;}
+      v.play().catch(()=>{});
+    };
+    let resolveConn;
+    const connected=new Promise(r=>{resolveConn=r});
+    pc.onconnectionstatechange=()=>{
+      if(current!==s||s.pc!==pc)return;
+      if(pc.connectionState==='connected'){
+        s.rtcActive=true;
+        el('picture').hidden=true;
+        resolveConn(true);
+      }else if(pc.connectionState==='failed'||pc.connectionState==='closed'||pc.connectionState==='disconnected'){
+        if(s.rtcActive){
+          closeRtc(s);
+          post(s,'signal',JSON.stringify({type:'fallback'}),true).catch(()=>{});
+          if(el('mic').checked&&s.stream&&!s.node&&s.audio)enableMic(s).catch(()=>{});
+        }
+        resolveConn(false);
+      }
+    };
+    const offer=await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await new Promise(resolve=>{
+      if(pc.iceGatheringState==='complete')return resolve();
+      const timer=setTimeout(resolve,2000);
+      pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete'){clearTimeout(timer);resolve()}};
+    });
+    if(current!==s)return false;
+    const sent=await post(s,'signal',JSON.stringify({type:pc.localDescription.type,sdp:pc.localDescription.sdp}),true);
+    if(sent===null){closeRtc(s);return false}
+    const deadline=performance.now()+4500;
+    let answered=false;
+    while(current===s&&s.pc===pc&&!answered&&performance.now()<deadline){
+      const raw=await post(s,'signal','',true);
+      if(raw===null){closeRtc(s);return false}
+      if(!raw)continue;
+      for(const line of raw.split('\n')){
+        if(!line.trim())continue;
+        let msg;try{msg=JSON.parse(line)}catch{continue}
+        if(msg.type==='unavailable'){closeRtc(s);return false}
+        if(msg.type==='answer'&&msg.sdp){
+          await pc.setRemoteDescription({type:'answer',sdp:msg.sdp});
+          answered=true;break;
+        }
+      }
+    }
+    if(!answered||current!==s){closeRtc(s);return false}
+    const ok=await Promise.race([connected,new Promise(r=>setTimeout(()=>r(false),Math.max(500,deadline-performance.now())))]);
+    if(!ok||current!==s){
+      closeRtc(s);
+      post(s,'signal',JSON.stringify({type:'fallback'}),true).catch(()=>{});
+      return false;
+    }
+    return true;
+  }catch(_){
+    closeRtc(s);
+    return false;
+  }
+}
 async function start(){
   if(current)return;
-  const s={parts:[],next:0,split:true,hasVideo:false};current=s;
+  const s={parts:[],next:0,split:true,hasVideo:false,rtcActive:false,pc:null,audioSender:null};current=s;
   el('start').disabled=el('camera').disabled=true;el('end').disabled=false;
   try{
     if(!token||!/^[a-z0-9-]{1,31}$/.test(room))throw Error('请从已登录的教师工作台进入。');
@@ -247,9 +340,22 @@ async function start(){
     const wantVideo=el('camera').checked;
     s.id=await post(s,'start',wantVideo?'V':'A');
     if(current!==s){await post(s,'end','');return}
-    el('status').textContent='正在直连白板音视频…';
+    el('status').textContent='正在建立 WebRTC 低延迟直连…';
+    const rtcOk=await tryWebRTC(s,wantVideo);
+    if(current!==s)return;
+    if(!rtcOk&&el('mic').checked&&s.stream&&!s.node){
+      await enableMic(s);
+    }
     let videoStarted=false,nextTick=performance.now();
     while(current===s){
+      const micTag=el('mic').checked?'':'（控制端静音）';
+      if(s.rtcActive){
+        el('status').textContent=(wantVideo?'WebRTC 高清视频与语音已直连':'WebRTC 低延迟语音已直连')+micTag;
+        await post(s,'audio',new Uint8Array([0,0]),true);
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        nextTick=performance.now();
+        continue;
+      }
       const parts=el('mic').checked?s.parts.splice(0):(s.parts.length=0,[]),size=parts.reduce((n,p)=>n+p.length,0);
       const packet=new Uint8Array(2+size);
       new DataView(packet.buffer).setUint16(0,size);
@@ -268,14 +374,13 @@ async function start(){
         node.start(s.next);s.next+=audio.duration;
       }
       if(wantVideo&&s.split&&!videoStarted){videoStarted=true;videoLoop(s);}
-      const micTag=el('mic').checked?'':'（控制端静音）';
       if(!s.split&&res.length>3+n){
         showFrame(s,res.subarray(3+n));
       }
       if(s.hasVideo){
-        el('status').textContent='语音和摄像头画面已接通'+micTag;
+        el('status').textContent='HTTPS 通道 · 语音和摄像头画面已接通'+micTag;
       }else{
-        el('status').textContent=(res[0]===86?'语音已接通 · 摄像头加载中':'语音已接通')+micTag;
+        el('status').textContent=(res[0]===86?'HTTPS 通道 · 语音已接通，摄像头加载中':'HTTPS 通道 · 语音已接通')+micTag;
       }
       const nowT=performance.now();
       nextTick=Math.max(nowT,nextTick+80);

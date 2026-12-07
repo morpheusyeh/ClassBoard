@@ -102,7 +102,7 @@ static int is_call_path(const char *path){
     char room[32],channel[10],action[20],end;
     return sscanf(path,"/b/%31[a-z0-9-]/%9[a-z]/%19[a-z]%c",room,channel,action,&end)==3&&
            (!strcmp(channel,"station")||!strcmp(channel,"call"))&&
-           (!strcmp(action,"audio")||!strcmp(action,"video")||!strcmp(action,"media"));
+           (!strcmp(action,"audio")||!strcmp(action,"video")||!strcmp(action,"media")||!strcmp(action,"signal"));
 }
 static int respond(Client *c,Reply *res,int keep_alive){
     char headers[1600];

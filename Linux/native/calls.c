@@ -6,10 +6,13 @@
 #define PCM_BUF 32000
 #define PCM_SEND 16000
 #define JPEG 360000
+#define SIG_BUF 65536
 #define CALL_SLOTS 128
 typedef struct { unsigned char pcm[PCM_BUF]; size_t n; } Audio;
+typedef struct { char data[SIG_BUF]; size_t n; } SigBuf;
 typedef struct {
     Audio from_board, from_teacher;
+    SigBuf sig_to_board, sig_to_teacher;
     unsigned char image[JPEG];
     size_t image_size;
 } MediaBuf;
@@ -121,6 +124,35 @@ static Reply exchange_video(Call *c,Request *r,const char *room,int station){
     if(res.code==200)m->image_size=0;
     return res;
 }
+static Reply exchange_signal(Call *c,Request *r,const char *room,int station){
+    MediaBuf *m=c->media;
+    SigBuf *dst=station?&m->sig_to_teacher:&m->sig_to_board;
+    SigBuf *src=station?&m->sig_to_board:&m->sig_to_teacher;
+    if(r->length>0){
+        if(r->length>32768)return message(400,"signal");
+        if(dst->n+r->length+1>SIG_BUF){dst->n=0;}
+        memcpy(dst->data+dst->n,r->body,r->length);
+        dst->n+=r->length;
+        dst->data[dst->n++]='\n';
+        pthread_cond_broadcast(&call_changed);
+        return message(200,"ok");
+    }
+    if(!src->n){
+        double until=now()+1.0;
+        while(now()<until&&c->room[0]&&!strcmp(c->room,room)&&constant_equal(r->epoch,c->id)&&c->media&&!(station?c->media->sig_to_board.n:c->media->sig_to_teacher.n)){
+            wait_call(until);
+        }
+        if(!c->room[0]||strcmp(c->room,room)||!constant_equal(r->epoch,c->id))return message(410,"not-ready");
+        if(station)c->board_seen=now();else c->teacher_seen=now();
+        m=c->media;
+        if(!m)return (Reply){.code=204,.type="text/plain; charset=utf-8",.data=NULL,.length=0};
+        src=station?&m->sig_to_board:&m->sig_to_teacher;
+        if(!src->n)return (Reply){.code=204,.type="text/plain; charset=utf-8",.data=NULL,.length=0};
+    }
+    Reply res=bytes(200,"text/plain; charset=utf-8",src->data,src->n);
+    if(res.code==200)src->n=0;
+    return res;
+}
 static Reply exchange(Call *c,Request *r,int station){
     if(r->length<2)return message(400,"packet");
     size_t n=(size_t)r->body[0]*256+r->body[1];
@@ -202,14 +234,14 @@ static Reply action_locked(Request *r,const char *room,const char *channel,const
     if(!c)return message(410,"not-ready");
     if(!constant_equal(r->epoch,c->id)||(!station&&!constant_equal(c->teacher,r->token)))return message(403,"session");
     if(!strcmp(action,"end")){clear_call(c);pthread_cond_broadcast(&call_changed);return message(200,"ended");}
-    int is_media=!strcmp(action,"media"),is_audio=!strcmp(action,"audio"),is_video=!strcmp(action,"video");
-    if(!is_media&&!is_audio&&!is_video)return message(404,"route");
+    int is_media=!strcmp(action,"media"),is_audio=!strcmp(action,"audio"),is_video=!strcmp(action,"video"),is_signal=!strcmp(action,"signal");
+    if(!is_media&&!is_audio&&!is_video&&!is_signal)return message(404,"route");
     if(station){
         c->station_joined=1;
         c->board_seen=t;
         if(!c->teacher[0]){
             c->deadline=t+300;
-            if(is_video)return message(200,"W");
+            if(is_video||is_signal)return message(200,"W");
             double until=t+1.2;
             while(now()<until&&c->room[0]&&!strcmp(c->room,room)&&constant_equal(r->epoch,c->id)&&!c->teacher[0]){
                 wait_call(until);
@@ -226,6 +258,7 @@ static Reply action_locked(Request *r,const char *room,const char *channel,const
     if(!c->media&&!(c->media=calloc(1,sizeof *c->media)))return message(503,"busy");
     if(is_audio)return exchange_audio(c,r,station);
     if(is_video)return exchange_video(c,r,room,station);
+    if(is_signal)return exchange_signal(c,r,room,station);
     return exchange(c,r,station);
 }
 Reply call_request(Request *r,const char *room,const char *channel,const char *action){

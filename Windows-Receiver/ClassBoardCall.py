@@ -1,9 +1,12 @@
-"""Windows classroom call worker. Streams microphone and camera directly without local confirmation."""
+"""Windows classroom call worker. Streams microphone and camera via WebRTC (H.264/Opus) with automatic HTTPS fallback."""
 import argparse
+import asyncio
 import configparser
 from contextlib import ExitStack
+from fractions import Fraction
 import io
 from ipaddress import IPv4Address
+import json
 import os
 from pathlib import Path
 import re
@@ -13,6 +16,12 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parent
+
+STUN_URLS = (
+    'stun:stun.miwifi.com:3478',
+    'stun:stun.chat.bilibili.com:3478',
+    'stun:stun.l.google.com:19302',
+)
 
 
 class SessionEnded(Exception):
@@ -86,9 +95,14 @@ def open_camera(stack):
         cam.release()
         return cv2, None
     stack.callback(cam.release)
+    try:
+        cam.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+    except Exception:
+        pass
     cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
     cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
     try:
+        cam.set(cv2.CAP_PROP_FPS, 30)
         cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     except Exception:
         pass
@@ -116,6 +130,60 @@ def camera_frame(cv2, cam, tier=1):
     if not ok:
         return b''
     return encode_frame(cv2, frame, tier)
+
+
+class CameraFeed:
+    """Shared latest-frame camera grabber so WebRTC and HTTPS fallback never fight over the device."""
+    def __init__(self, source='camera'):
+        self.source = source
+        self.cv2 = None
+        self.cam = None
+        self.lock = threading.Lock()
+        self.frame = None
+        self.seq = 0
+        self.stop_event = threading.Event()
+        self.thread = None
+        self._stack = ExitStack()
+        self._started = False
+
+    def ensure_started(self):
+        with self.lock:
+            if self._started:
+                return self.source == 'desktop' or self.cam is not None
+            self._started = True
+        if self.source == 'desktop':
+            return True
+        try:
+            self.cv2, self.cam = open_camera(self._stack)
+        except Exception:
+            self.cv2, self.cam = None, None
+        if self.cam is None:
+            return False
+
+        def grabber():
+            while not self.stop_event.is_set():
+                ok, f = self.cam.read()
+                if ok and f is not None:
+                    with self.lock:
+                        self.frame = f
+                        self.seq += 1
+                else:
+                    self.stop_event.wait(0.025)
+
+        self.thread = threading.Thread(target=grabber, daemon=True)
+        self.thread.start()
+        return True
+
+    def latest(self):
+        with self.lock:
+            return self.frame, self.seq
+
+    def close(self):
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(timeout=1.2)
+            self.thread = None
+        self._stack.close()
 
 
 def open_audio(stack, captured, speaker, lock):
@@ -153,18 +221,217 @@ def open_audio(stack, captured, speaker, lock):
             drain_speaker(outdata)
 
     try:
-        stack.enter_context(sd.RawStream(samplerate=16000, blocksize=640, channels=1, dtype='int16', callback=duplex))
+        stack.enter_context(sd.RawStream(samplerate=16000, blocksize=320, channels=1, dtype='int16', callback=duplex))
         return
     except Exception:
         pass
     try:
-        stack.enter_context(sd.RawInputStream(samplerate=16000, blocksize=640, channels=1, dtype='int16', callback=input_only))
+        stack.enter_context(sd.RawInputStream(samplerate=16000, blocksize=320, channels=1, dtype='int16', callback=input_only))
     except Exception:
         pass
     try:
-        stack.enter_context(sd.RawOutputStream(samplerate=16000, blocksize=640, channels=1, dtype='int16', callback=output_only))
+        stack.enter_context(sd.RawOutputStream(samplerate=16000, blocksize=320, channels=1, dtype='int16', callback=output_only))
     except Exception:
         pass
+
+
+def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, lock, stop_event, webrtc_active):
+    import requests
+
+    def worker():
+        shttp = requests.Session()
+        shttp.headers['X-Device-Key'] = key
+        shttp.headers['X-Device-Session'] = sid
+        try:
+            try:
+                import av
+                import numpy as np
+                from aiortc import MediaStreamTrack, RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
+                has_rtc = True
+            except Exception:
+                has_rtc = False
+
+            def send_sig(obj):
+                payload = json.dumps(obj, separators=(',', ':')).encode('utf-8')
+                shttp.post(base + 'signal', data=payload, timeout=(2, 4), allow_redirects=False)
+
+            async def run_rtc():
+                pc = None
+                rx_tasks = []
+
+                async def close_pc():
+                    nonlocal pc
+                    webrtc_active.clear()
+                    for t in rx_tasks:
+                        t.cancel()
+                    rx_tasks.clear()
+                    if pc is not None:
+                        try:
+                            await pc.close()
+                        except Exception:
+                            pass
+                        pc = None
+
+                if has_rtc:
+                    class BoardAudioTrack(MediaStreamTrack):
+                        kind = 'audio'
+
+                        def __init__(self):
+                            super().__init__()
+                            self.pts = 0
+                            self.start_t = None
+
+                        async def recv(self):
+                            if self.start_t is None:
+                                self.start_t = time.monotonic()
+                            target = self.start_t + (self.pts / 16000.0)
+                            delay = target - time.monotonic()
+                            if delay > 0:
+                                await asyncio.sleep(delay)
+                            with lock:
+                                if len(captured) >= 640:
+                                    raw = bytes(captured[:640])
+                                    del captured[:640]
+                                else:
+                                    raw = bytes(captured) + bytes(640 - len(captured))
+                                    captured.clear()
+                            arr = np.frombuffer(raw, dtype=np.int16).reshape(1, 320)
+                            frame = av.AudioFrame.from_ndarray(arr, format='s16', layout='mono')
+                            frame.sample_rate = 16000
+                            frame.pts = self.pts
+                            frame.time_base = Fraction(1, 16000)
+                            self.pts += 320
+                            return frame
+
+                    class BoardVideoTrack(MediaStreamTrack):
+                        kind = 'video'
+
+                        def __init__(self):
+                            super().__init__()
+                            self.pts = 0
+                            self.start_t = None
+
+                        async def recv(self):
+                            if self.start_t is None:
+                                self.start_t = time.monotonic()
+                            target = self.start_t + (self.pts / 25.0)
+                            delay = target - time.monotonic()
+                            if delay > 0:
+                                await asyncio.sleep(delay)
+                            if feed.source == 'desktop':
+                                from PIL import ImageGrab
+                                img = ImageGrab.grab(all_screens=False).convert('RGB')
+                                img.thumbnail((1280, 720))
+                                arr = np.asarray(img)
+                                vframe = av.VideoFrame.from_ndarray(arr, format='rgb24')
+                            else:
+                                img, _ = feed.latest()
+                                if img is None:
+                                    arr = np.zeros((360, 640, 3), dtype=np.uint8)
+                                    vframe = av.VideoFrame.from_ndarray(arr, format='bgr24')
+                                else:
+                                    vframe = av.VideoFrame.from_ndarray(img, format='bgr24')
+                            vframe.pts = self.pts
+                            vframe.time_base = Fraction(1, 25)
+                            self.pts += 1
+                            return vframe
+
+                async def handle_offer(sdp_text):
+                    nonlocal pc
+                    if not has_rtc:
+                        await asyncio.to_thread(send_sig, {'type': 'unavailable'})
+                        return
+                    await close_pc()
+                    cfg = RTCConfiguration(iceServers=[RTCIceServer(urls=list(STUN_URLS))])
+                    pc = RTCPeerConnection(configuration=cfg)
+
+                    @pc.on('connectionstatechange')
+                    async def on_state():
+                        if pc is None:
+                            return
+                        if pc.connectionState == 'connected':
+                            webrtc_active.set()
+                        elif pc.connectionState in ('failed', 'closed', 'disconnected'):
+                            webrtc_active.clear()
+
+                    @pc.on('track')
+                    def on_track(track):
+                        if track.kind != 'audio':
+                            return
+
+                        async def consume_audio():
+                            resampler = av.AudioResampler(format='s16', layout='mono', rate=16000)
+                            try:
+                                while not stop_event.is_set():
+                                    frame = await track.recv()
+                                    for rf in resampler.resample(frame):
+                                        raw = rf.to_ndarray().tobytes()
+                                        if raw:
+                                            with lock:
+                                                speaker.extend(raw)
+                                                del speaker[:-AUDIO_BUF_LIMIT]
+                            except Exception:
+                                pass
+
+                        rx_tasks.append(asyncio.create_task(consume_audio()))
+
+                    pc.addTrack(BoardAudioTrack())
+                    if want_video and feed.ensure_started():
+                        pc.addTrack(BoardVideoTrack())
+
+                    await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp_text, type='offer'))
+                    answer = await pc.createAnswer()
+                    await pc.setLocalDescription(answer)
+                    gather_deadline = time.monotonic() + 2.0
+                    while pc.iceGatheringState != 'complete' and time.monotonic() < gather_deadline and not stop_event.is_set():
+                        await asyncio.sleep(0.05)
+                    await asyncio.to_thread(send_sig, {'type': pc.localDescription.type, 'sdp': pc.localDescription.sdp})
+
+                def poll_sig():
+                    r = shttp.post(base + 'signal', data=b'', timeout=(2, 4), allow_redirects=False)
+                    return r.status_code, r.content
+
+                try:
+                    while not stop_event.is_set():
+                        try:
+                            code, body = await asyncio.to_thread(poll_sig)
+                        except Exception:
+                            await asyncio.sleep(0.4)
+                            continue
+                        if code in (403, 404, 410) or body == b'W':
+                            break
+                        if code == 204 or not body:
+                            continue
+                        for line in body.decode('utf-8', 'ignore').splitlines():
+                            line = line.strip()
+                            if not line:
+                                continue
+                            try:
+                                msg = json.loads(line)
+                            except Exception:
+                                continue
+                            if msg.get('type') == 'offer' and msg.get('sdp'):
+                                try:
+                                    await handle_offer(msg['sdp'])
+                                except Exception:
+                                    await close_pc()
+                                    try:
+                                        await asyncio.to_thread(send_sig, {'type': 'unavailable'})
+                                    except Exception:
+                                        pass
+                            elif msg.get('type') == 'fallback':
+                                await close_pc()
+                finally:
+                    await close_pc()
+
+            asyncio.run(run_rtc())
+        finally:
+            webrtc_active.clear()
+            shttp.close()
+
+    th = threading.Thread(target=worker, daemon=True)
+    th.start()
+    return th
 
 
 def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=None):
@@ -191,11 +458,16 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
     captured, speaker = bytearray(), bytearray()
     lock = threading.Lock()
     script_path = Path(__file__).resolve()
-    stop_video = threading.Event()
+    stop_workers = threading.Event()
+    webrtc_active = threading.Event()
+    feed = CameraFeed(source=source)
     video_thread = None
+    rtc_thread = None
 
-    def start_video_worker(video_mode):
-        nonlocal video_thread
+    def start_media_workers(video_mode):
+        nonlocal video_thread, rtc_thread
+        if rtc_thread is None:
+            rtc_thread = start_webrtc_worker(base, key, sid, video_mode, feed, captured, speaker, lock, stop_workers, webrtc_active)
         if not video_mode or video_thread is not None:
             return
 
@@ -206,81 +478,54 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
             tier = 1
             fast_streak = 0
             try:
-                with ExitStack() as vstack:
-                    cv2_mod, cam_dev = None, None
-                    use_desktop = source == 'desktop'
-                    latest = {'frame': None, 'seq': 0}
-                    flock = threading.Lock()
-                    grab_stop = threading.Event()
-                    grab_thread = None
-                    if not use_desktop:
-                        try:
-                            cv2_mod, cam_dev = open_camera(vstack)
-                        except Exception:
-                            cv2_mod, cam_dev = None, None
-                        if cam_dev is None:
-                            return
-
-                        def grabber():
-                            while not grab_stop.is_set() and not stop_video.is_set():
-                                ok, f = cam_dev.read()
-                                if ok and f is not None:
-                                    with flock:
-                                        latest['frame'] = f
-                                        latest['seq'] += 1
-                                else:
-                                    grab_stop.wait(0.03)
-
-                        grab_thread = threading.Thread(target=grabber, daemon=True)
-                        grab_thread.start()
-                        vstack.callback(grab_stop.set)
-                        vstack.callback(lambda: grab_thread.join(timeout=1.0))
-
-                    last_seq = 0
-                    while not stop_video.is_set():
-                        started = time.monotonic()
-                        try:
-                            if use_desktop:
-                                jpg = desktop_frame(tier)
-                            else:
-                                with flock:
-                                    f = latest['frame']
-                                    seq = latest['seq']
-                                if f is None or seq == last_seq:
-                                    stop_video.wait(0.02)
-                                    continue
-                                last_seq = seq
-                                jpg = encode_frame(cv2_mod, f, tier)
-                        except Exception:
-                            jpg = b''
-                        if not jpg:
-                            stop_video.wait(0.15)
-                            continue
-                        try:
-                            r = vhttp.post(base + 'video', data=jpg, timeout=(2, 4), allow_redirects=False)
-                        except Exception:
-                            tier = min(len(VIDEO_TIERS) - 1, tier + 1)
-                            fast_streak = 0
-                            stop_video.wait(0.35)
-                            continue
-                        if r.status_code in (403, 404, 410) or r.content in (b'A', b'W'):
-                            return
-                        elapsed = time.monotonic() - started
-                        if elapsed > 0.22:
-                            tier = min(len(VIDEO_TIERS) - 1, tier + 1)
-                            fast_streak = 0
-                        elif elapsed < 0.08:
-                            fast_streak += 1
-                            if fast_streak >= 6 and tier > 0:
-                                tier -= 1
-                                fast_streak = 0
+                if not feed.ensure_started():
+                    return
+                last_seq = 0
+                while not stop_workers.is_set():
+                    if webrtc_active.is_set():
+                        stop_workers.wait(0.25)
+                        continue
+                    started = time.monotonic()
+                    try:
+                        if source == 'desktop':
+                            jpg = desktop_frame(tier)
                         else:
+                            f, seq = feed.latest()
+                            if f is None or seq == last_seq:
+                                stop_workers.wait(0.02)
+                                continue
+                            last_seq = seq
+                            jpg = encode_frame(feed.cv2, f, tier)
+                    except Exception:
+                        jpg = b''
+                    if not jpg:
+                        stop_workers.wait(0.15)
+                        continue
+                    try:
+                        r = vhttp.post(base + 'video', data=jpg, timeout=(2, 4), allow_redirects=False)
+                    except Exception:
+                        tier = min(len(VIDEO_TIERS) - 1, tier + 1)
+                        fast_streak = 0
+                        stop_workers.wait(0.35)
+                        continue
+                    if r.status_code in (403, 404, 410) or r.content in (b'A', b'W'):
+                        return
+                    elapsed = time.monotonic() - started
+                    if elapsed > 0.22:
+                        tier = min(len(VIDEO_TIERS) - 1, tier + 1)
+                        fast_streak = 0
+                    elif elapsed < 0.08:
+                        fast_streak += 1
+                        if fast_streak >= 6 and tier > 0:
+                            tier -= 1
                             fast_streak = 0
-                        target_gap = VIDEO_TIERS[tier][3]
-                        wait = max(0.01, target_gap - elapsed)
-                        if elapsed > 0.50:
-                            wait = max(wait, 0.25)
-                        stop_video.wait(wait)
+                    else:
+                        fast_streak = 0
+                    target_gap = VIDEO_TIERS[tier][3]
+                    wait = max(0.01, target_gap - elapsed)
+                    if elapsed > 0.50:
+                        wait = max(wait, 0.25)
+                    stop_workers.wait(wait)
             finally:
                 vhttp.close()
 
@@ -291,15 +536,22 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
         with ExitStack() as stack:
             active = False
             split_supported = True
-            legacy_cv2, legacy_cam, legacy_desktop = None, None, False
             legacy_last_video = 0.0
             if direct:
                 open_audio(stack, captured, speaker, lock)
                 active = True
-                if mode == 'V':
-                    start_video_worker(True)
+                start_media_workers(mode == 'V')
             next_tick = time.monotonic()
             while True:
+                if active and webrtc_active.is_set():
+                    # WebRTC carries all audio & video directly; only send lightweight keep-alive heartbeat.
+                    data = post('audio', b'\x00\x00', allow_404=True)
+                    if data == b'W':
+                        if direct:
+                            raise SessionEnded()
+                    stop_workers.wait(1.5)
+                    next_tick = time.monotonic()
+                    continue
                 with lock:
                     chunk = bytes(captured[:16000])
                     del captured[:len(chunk)]
@@ -308,24 +560,16 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                     now_t = time.monotonic()
                     if now_t - legacy_last_video >= 0.35:
                         legacy_last_video = now_t
-                        if legacy_desktop:
+                        if source == 'desktop':
                             jpg = desktop_frame(2)
-                        elif legacy_cam is not None:
-                            jpg = camera_frame(legacy_cv2, legacy_cam, 2)
+                        elif feed.ensure_started():
+                            f, _ = feed.latest()
+                            jpg = encode_frame(feed.cv2, f, 2)
                 started = time.monotonic()
                 if split_supported:
                     data = post('audio', struct.pack('>H', len(chunk)) + chunk, allow_404=True)
                     if data is None:
                         split_supported = False
-                        stop_video.set()
-                        if active and mode == 'V':
-                            if source == 'desktop':
-                                legacy_desktop = True
-                            else:
-                                try:
-                                    legacy_cv2, legacy_cam = open_camera(stack)
-                                except Exception:
-                                    legacy_cv2, legacy_cam = None, None
                         data = post('media', struct.pack('>H', len(chunk)) + chunk)
                 else:
                     data = post('media', struct.pack('>H', len(chunk)) + chunk + jpg)
@@ -348,16 +592,10 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                     open_audio(stack, captured, speaker, lock)
                     active = True
                     want_video = data[:1] == b'V'
-                    if want_video:
-                        if split_supported:
-                            start_video_worker(True)
-                        elif source == 'desktop':
-                            legacy_desktop = True
-                        else:
-                            try:
-                                legacy_cv2, legacy_cam = open_camera(stack)
-                            except Exception:
-                                legacy_cv2, legacy_cam = None, None
+                    if split_supported:
+                        start_media_workers(want_video)
+                    elif want_video:
+                        feed.ensure_started()
                 n = int.from_bytes(data[1:3], 'big')
                 if n and 3 + n <= len(data):
                     with lock:
@@ -369,9 +607,12 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                 if sleep_for > 0.005:
                     time.sleep(sleep_for)
     finally:
-        stop_video.set()
+        stop_workers.set()
         if video_thread is not None:
             video_thread.join(timeout=1.5)
+        if rtc_thread is not None:
+            rtc_thread.join(timeout=2.0)
+        feed.close()
         try:
             post('end', b'')
         except Exception:
