@@ -1,6 +1,8 @@
 /* Claim each item durably before displaying it, so a crash cannot replay a notice. */
 static U missedThrough;
+static void remote_input_tick(void);
 static void tick_queue(void){
+    remote_input_tick();
     if(noticeDevice){if(noticeHeader.flags&1)finish_notice();else return;}
     if(clockEnd)paint_clock();
     check_receipt();

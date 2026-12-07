@@ -175,6 +175,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let reply = String(decoding: data, as: UTF8.self)
         switch (response as? HTTPURLResponse)?.statusCode {
         case 200: return reply
+        case 403 where reply == "remote-stopped":
+            throw BoardError("白板端已停止远程桌面操控。")
         case 403:
             if !observing && action != "pair" { rooms.removeAll { $0.base == board.base }; _ = StoredBoard.save(rooms, removed: removed, aliases: aliases); if connection?.base == board.base { choose(nil); address = board.base.absoluteString } }
             if board.base.scheme == "https" { throw BoardError("登录失效或教室授权已撤销，请重新登录。") }
@@ -1255,17 +1257,99 @@ private struct CameraScanner: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: BoardCameraController, context: Context) {}
 }
 
+private enum RemotePacket {
+    static func mouse(_ op: UInt8, _ x: UInt16, _ y: UInt16) -> Data {
+        Data([77, op, UInt8(x & 255), UInt8(x >> 8), UInt8(y & 255), UInt8(y >> 8)])
+    }
+    static func drag(_ x1: UInt16, _ y1: UInt16, _ x2: UInt16, _ y2: UInt16) -> Data {
+        Data([77, 71, UInt8(x1 & 255), UInt8(x1 >> 8), UInt8(y1 & 255), UInt8(y1 >> 8),
+              UInt8(x2 & 255), UInt8(x2 >> 8), UInt8(y2 & 255), UInt8(y2 >> 8)])
+    }
+    static func wheel(_ x: UInt16, _ y: UInt16, _ delta: Int16) -> Data {
+        let d = Int16(max(-1200, min(1200, Int(delta))))
+        return Data([77, 87, UInt8(x & 255), UInt8(x >> 8), UInt8(y & 255), UInt8(y >> 8),
+                     UInt8(truncatingIfNeeded: d), UInt8(truncatingIfNeeded: d >> 8)])
+    }
+    static func key(_ vk: UInt8, _ mods: UInt8 = 0) -> Data {
+        Data([77, 75, vk, mods & 7])
+    }
+    static func text(_ raw: String) -> Data? {
+        let clean = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        var utf = Data()
+        for ch in clean {
+            let scalars = ch.unicodeScalars
+            if scalars.contains(where: { $0.value < 32 && $0.value != 10 }) { continue }
+            let piece = Data(String(ch).utf8)
+            if utf.count + piece.count > 400 { break }
+            utf.append(piece)
+        }
+        guard !utf.isEmpty else { return nil }
+        return Data([77, 84]) + utf
+    }
+}
+
+@MainActor private struct RemoteDeckBar: View {
+    @Binding var clickMode: UInt8
+    let send: (Data) -> Void
+    let onText: () -> Void
+    private let modes: [(String, UInt8)] = [("左键", 76), ("双击", 68), ("右键", 82), ("拖拽", 71)]
+    private let keys: [(String, UInt8)] = [("← 上页", 37), ("→ 下页", 39), ("空格", 32), ("回车", 13), ("Esc", 27), ("F5", 116)]
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(modes, id: \.1) { item in
+                    Button(item.0) { clickMode = item.1 }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(clickMode == item.1 ? Color.blue : Color(white: 0.24), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                ForEach(keys, id: \.1) { item in
+                    Button(item.0) { send(RemotePacket.key(item.1)) }
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Color(white: 0.24), in: Capsule())
+                        .foregroundStyle(.white)
+                }
+                Button("↑ 滚") { send(RemotePacket.wheel(32768, 32768, 240)) }
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Color(white: 0.24), in: Capsule())
+                    .foregroundStyle(.white)
+                Button("↓ 滚") { send(RemotePacket.wheel(32768, 32768, -240)) }
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Color(white: 0.24), in: Capsule())
+                    .foregroundStyle(.white)
+                Button("输入文字") { onText() }
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Color.blue.opacity(0.85), in: Capsule())
+                    .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+        }
+        .background(.ultraThinMaterial, in: Capsule())
+    }
+}
+
 @MainActor private struct HDCanvas: View {
     @ObservedObject var board: BoardControl
     let room: Connection
     var interactive = false
     var rotated = false
+    var remoteControl = false
+    var clickMode: UInt8 = 76
+    var onRemoteSend: ((Data) -> Void)? = nil
     @State private var image: UIImage?
     @State private var note = "正在连接教室…"
     @Environment(\.scenePhase) private var phase
     @State private var last = CGSize.zero
     @State private var pending = CGSize.zero
     @State private var sending = false
+    @State private var lastTapTime: Date = .distantPast
+    @State private var lastTapPos: CGPoint = .zero
+    @State private var ripplePos: CGPoint? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -1273,11 +1357,24 @@ private struct CameraScanner: UIViewControllerRepresentable {
                 Color.black
                 if let image { Image(uiImage:image).resizable().scaledToFit() }
                 else { Text(note).foregroundColor(.white).multilineTextAlignment(.center) }
+                if let ripplePos {
+                    Circle()
+                        .stroke(Color.blue, lineWidth: 2.5)
+                        .background(Circle().fill(Color.blue.opacity(0.25)))
+                        .frame(width: 28, height: 28)
+                        .position(ripplePos)
+                        .allowsHitTesting(false)
+                }
             }.contentShape(Rectangle())
-            .simultaneousGesture(DragGesture(minimumDistance:3).onChanged { v in
+            .simultaneousGesture(DragGesture(minimumDistance: remoteControl ? 0 : 3).onChanged { v in
+                if remoteControl { return }
                 guard interactive, image != nil else {return}
                 move(v.translation,size:geo.size)
             }.onEnded { v in
+                if remoteControl {
+                    handleRemoteGesture(v, size: geo.size)
+                    return
+                }
                 if interactive, image != nil {move(v.translation,size:geo.size)}
                 last = .zero
             })
@@ -1292,10 +1389,46 @@ private struct CameraScanner: UIViewControllerRepresentable {
                     guard r.hasPrefix(room.base.scheme=="https" ? "F2|/9j/":"F1|/9j/"),r.utf8.count<=2097155,
                           let data=Data(base64Encoded:String(r.dropFirst(3))),let img=UIImage(data:data)
                     else { throw BoardError("请更新白板程序和服务端。") }
-                    image=img;try await Task.sleep(nanoseconds:650_000_000)
+                    image=img;try await Task.sleep(nanoseconds: remoteControl ? 300_000_000 : 650_000_000)
                 } catch {if !Task.isCancelled {image=nil;note=error.localizedDescription};return}
             }
-        }.onDisappear { image=nil;pending = .zero }
+        }.onDisappear { image=nil;pending = .zero;ripplePos = nil }
+    }
+    private func mapPoint(_ pt: CGPoint, size: CGSize) -> (UInt16, UInt16)? {
+        guard let image, image.size.width > 0, image.size.height > 0, size.width > 0, size.height > 0 else { return nil }
+        let scale = min(size.width / image.size.width, size.height / image.size.height)
+        let dw = image.size.width * scale, dh = image.size.height * scale
+        let ox = (size.width - dw) / 2, oy = (size.height - dh) / 2
+        let nx = (pt.x - ox) / dw, ny = (pt.y - oy) / dh
+        guard nx >= 0, nx <= 1, ny >= 0, ny <= 1 else { return nil }
+        let ax = UInt16(max(0, min(65535, Int((nx * 65535).rounded()))))
+        let ay = UInt16(max(0, min(65535, Int((ny * 65535).rounded()))))
+        return (ax, ay)
+    }
+    private func showRipple(_ pt: CGPoint) {
+        ripplePos = pt
+        Task {
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            if ripplePos == pt { ripplePos = nil }
+        }
+    }
+    private func handleRemoteGesture(_ v: DragGesture.Value, size: CGSize) {
+        guard let start = mapPoint(v.startLocation, size: size) else { return }
+        let end = mapPoint(v.location, size: size) ?? start
+        showRipple(v.location)
+        let dist = hypot(v.translation.width, v.translation.height)
+        if clickMode == 71 || (clickMode == 76 && dist > 12) {
+            onRemoteSend?(RemotePacket.drag(start.0, start.1, end.0, end.1))
+            return
+        }
+        let now = Date()
+        if clickMode == 76 && now.timeIntervalSince(lastTapTime) < 0.34 && hypot(v.location.x - lastTapPos.x, v.location.y - lastTapPos.y) < 24 {
+            lastTapTime = .distantPast
+            onRemoteSend?(RemotePacket.mouse(68, end.0, end.1))
+            return
+        }
+        lastTapTime = now; lastTapPos = v.location
+        onRemoteSend?(RemotePacket.mouse(clickMode, end.0, end.1))
     }
     private func move(_ total:CGSize,size:CGSize){
         guard let image, image.size.width>0,image.size.height>0 else{return}
@@ -1331,32 +1464,79 @@ private struct CameraScanner: UIViewControllerRepresentable {
     var desktop=false
     let room:Connection
     @State private var showBar=true
+    @State private var remoteControl=false
+    @State private var clickMode: UInt8 = 76
+    @State private var remoteStatus = ""
+    @State private var showTextAlert = false
+    @State private var textDraft = ""
     @Environment(\.dismiss) private var dismiss
+    private var canRemote: Bool { room.base.scheme == "https" }
+    private func sendRemote(_ data: Data) {
+        Task {
+            do {
+                _ = try await board.call(room, "scene", payload: data)
+                if remoteStatus.contains("已停止") { remoteStatus = "" }
+            } catch {
+                let msg = error.localizedDescription
+                remoteStatus = msg
+                if msg.contains("已停止远程桌面操控") { remoteControl = false }
+            }
+        }
+    }
     var body:some View {
         GeometryReader { g in
             let portrait=g.size.height>g.size.width
             ZStack(alignment:.bottom) {
                 Color.black.ignoresSafeArea()
-                HDCanvas(board:board,room:room,interactive:true)
-                    .onTapGesture { withAnimation(.easeInOut(duration:0.2)) { showBar.toggle() } }
-                if showBar {
-                    HStack(spacing:12) {
-                        Label("轻点隐藏控制条 · 拖动移动图片",systemImage:"hand.draw")
-                            .font(.caption).foregroundStyle(.white.opacity(0.85))
-                        Spacer()
-                        Button { dismiss() } label: {
-                            Label("结束预览",systemImage:"xmark.circle.fill")
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        .buttonStyle(.borderedProminent).tint(.red).controlSize(.small)
+                HDCanvas(board:board,room:room,interactive:true,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendRemote)
+                    .onTapGesture {
+                        if !remoteControl { withAnimation(.easeInOut(duration:0.2)) { showBar.toggle() } }
                     }
-                    .padding(.horizontal,14).padding(.vertical,8)
-                    .background(.ultraThinMaterial,in:Capsule())
-                    .padding(.horizontal,14).padding(.bottom,10)
+                if showBar || remoteControl {
+                    VStack(spacing: 8) {
+                        if remoteControl {
+                            RemoteDeckBar(clickMode: $clickMode, send: sendRemote, onText: { showTextAlert = true })
+                                .padding(.horizontal, 12)
+                        }
+                        HStack(spacing:10) {
+                            Label(remoteStatus.isEmpty ? (remoteControl ? "桌面操控中 · 点击画面操作白板" : "轻点隐藏控制条 · 拖动移动图片") : remoteStatus,
+                                  systemImage: remoteControl ? "cursorarrow.click.2" : "hand.draw")
+                                .font(.caption).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
+                            Spacer()
+                            if canRemote {
+                                Button {
+                                    remoteControl.toggle()
+                                    if remoteControl { remoteStatus = "" }
+                                } label: {
+                                    Text(remoteControl ? "操控：开" : "桌面操控")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(remoteControl ? .green : .blue)
+                                .controlSize(.small)
+                            }
+                            Button { dismiss() } label: {
+                                Label("结束预览",systemImage:"xmark.circle.fill")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .buttonStyle(.borderedProminent).tint(.red).controlSize(.small)
+                        }
+                        .padding(.horizontal,14).padding(.vertical,8)
+                        .background(.ultraThinMaterial,in:Capsule())
+                        .padding(.horizontal,14).padding(.bottom,10)
+                    }
                 }
             }.frame(width:portrait ? g.size.height:g.size.width,height:portrait ? g.size.width:g.size.height)
             .rotationEffect(.degrees(portrait ? 90:0)).position(x:g.size.width/2,y:g.size.height/2)
         }.background(Color.black.ignoresSafeArea())
+        .alert("发送到白板输入框", isPresented: $showTextAlert) {
+            TextField("输入文字", text: $textDraft)
+            Button("发送") {
+                if let pkt = RemotePacket.text(textDraft) { sendRemote(pkt) }
+                textDraft = ""
+            }
+            Button("取消", role: .cancel) { textDraft = "" }
+        }
     }
 }
 
@@ -1497,7 +1677,25 @@ private struct CameraScanner: UIViewControllerRepresentable {
     @State private var group = false
     @State private var photo: Data?
     @State private var sound: Data?
+    @State private var remoteControl = false
+    @State private var clickMode: UInt8 = 76
+    @State private var remoteStatus = ""
+    @State private var showRemoteText = false
+    @State private var remoteTextDraft = ""
     @FocusState private var writing: Bool
+
+    private func sendBoardRemote(_ data: Data) {
+        Task {
+            do {
+                _ = try await board.call(room, "scene", payload: data)
+                if remoteStatus.contains("已停止") { remoteStatus = "" }
+            } catch {
+                let msg = error.localizedDescription
+                remoteStatus = msg
+                if msg.contains("已停止远程桌面操控") { remoteControl = false }
+            }
+        }
+    }
 
     var body: some View {
         VStack(spacing:0) {
@@ -1536,25 +1734,47 @@ private struct CameraScanner: UIViewControllerRepresentable {
                     .tabItem { Label("课堂",systemImage:"slider.horizontal.3") }.tag(3)
             }
         }
-        .onChange(of:tab) { _ in writing = false }
+        .onChange(of:tab) { _ in writing = false; if tab != 1 { remoteControl = false } }
         .fullScreenCover(isPresented:$viewport) { BoardViewport(board:board,desktop:desktopPreview,room:room) }
         .sheet(isPresented:$group) { GroupPanel(board:board) }
+        .alert("发送到白板输入框", isPresented: $showRemoteText) {
+            TextField("输入文字", text: $remoteTextDraft)
+            Button("发送") {
+                if let pkt = RemotePacket.text(remoteTextDraft) { sendBoardRemote(pkt) }
+                remoteTextDraft = ""
+            }
+            Button("取消", role: .cancel) { remoteTextDraft = "" }
+        }
     }
 
     private var boardScreen: some View {
         VStack(spacing:10) {
-            HDCanvas(board:board,room:room,interactive:true)
+            HDCanvas(board:board,room:room,interactive:true,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendBoardRemote)
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
                 .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
                 .padding(.horizontal,8).padding(.top,8)
+            if remoteControl {
+                RemoteDeckBar(clickMode: $clickMode, send: sendBoardRemote, onText: { showRemoteText = true })
+                    .padding(.horizontal, 10)
+            }
             VStack(spacing:10) {
                 HStack {
-                    Text(feedback).font(.footnote).foregroundStyle(.secondary)
+                    Text(remoteStatus.isEmpty ? (remoteControl ? "桌面操控已开启 · 点击画面操作白板" : feedback) : remoteStatus)
+                        .font(.footnote).foregroundStyle(.secondary)
                     Spacer()
                 }
                 HStack(spacing:10) {
+                    if room.base.scheme == "https" {
+                        Button {
+                            remoteControl.toggle()
+                            if remoteControl { remoteStatus = "" }
+                        } label: {
+                            Text(remoteControl ? "操控：开" : "桌面操控")
+                                .font(.subheadline.weight(.semibold)).frame(minHeight:34)
+                        }.buttonStyle(.borderedProminent).tint(remoteControl ? .green : .secondary)
+                    }
                     Button { preview(true) } label: {
-                        Label("横屏全屏看白板",systemImage:"arrow.up.left.and.arrow.down.right")
+                        Label("横屏全屏",systemImage:"arrow.up.left.and.arrow.down.right")
                             .font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity,minHeight:34)
                     }.buttonStyle(.borderedProminent)
                     Button(role:.destructive) { board.stop() } label: {
