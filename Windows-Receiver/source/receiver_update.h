@@ -206,3 +206,121 @@ static void check_release(void){
     _snwprintf(args,100,L"--receiver-update %u",GetCurrentProcessId());
     if((IP)ShellExecuteW(home,L"open",helper,args,installDir,1)<=32)MessageBoxW(home,L"无法打开白板更新窗口。",L"白板更新",0x30);
 }
+static volatile L asrDownloading;
+static const W *unpack_asr_zip(const unsigned char *zip,U size,const W *asrDir){
+    const W *bad=L"语音模型压缩包格式无效。";
+    if(size<22)return bad;
+    const unsigned char *end=zip+size-22;
+    U off=le32(end+16),cd=le32(end+12);
+    if(le32(end)!=0x06054b50||le32(end+4)||z16(end+8)!=z16(end+10)||z16(end+20)||off>size-22||cd!=size-22-off)return bad;
+    U pos=off;int gotTok=0,gotMdl=0;
+    for(U i=0;i<z16(end+10);i++){
+        if(size-22-pos<46)return bad;
+        const unsigned char *h=zip+pos;if(le32(h)!=0x02014b50)return bad;
+        U fn=z16(h+28),extra=z16(h+30),comment=z16(h+32),next=46+fn+extra+comment;
+        if(next>size-22-pos)return bad;
+        pos+=next;
+        char entry[512];if(!fn||fn>=sizeof entry)continue;
+        memcpy(entry,h+46,fn);entry[fn]=0;
+        const char *base=entry;for(const char *q=entry;*q;q++)if(*q=='/'||*q=='\\')base=q+1;
+        const W *destName=0;
+        if(!strcmp(base,"tokens.txt")){destName=L"tokens.txt";gotTok=1;}
+        else if(!strcmp(base,"sensevoice.onnx")||!strcmp(base,"model.int8.onnx")||!strcmp(base,"model.onnx")){destName=L"sensevoice.onnx";gotMdl=1;}
+        else if(!strcmp(base,"paraformer.onnx")){destName=L"paraformer.onnx";gotMdl=1;}
+        if(!destName)continue;
+        U loc=le32(h+42),compressed=le32(h+20),actual=le32(h+24),meth=z16(h+10);
+        if(actual>320u*1024*1024||loc>off||off-loc<30||le32(zip+loc)!=0x04034b50||
+           (z16(h+8)&1)||z16(zip+loc+8)!=meth||z16(zip+loc+26)!=fn)return bad;
+        U start=loc+30+fn+z16(zip+loc+28);
+        if(start>off||compressed>off-start||memcmp(zip+loc+30,h+46,fn))return bad;
+        unsigned char *data=malloc(actual?actual:1);if(!data)return L"内存不足，无法解压语音模型。";
+        int ok=0;
+        if(!meth&&compressed==actual){memcpy(data,zip+start,actual);ok=1;}
+        if(meth==8)ok=inflate_raw(zip+start,compressed,data,actual);
+        if(!ok){free(data);return bad;}
+        W tmpPath[1024],dstPath[1024];
+        _snwprintf(tmpPath,1024,L"%ls\\%ls.tmp",asrDir,destName);
+        _snwprintf(dstPath,1024,L"%ls\\%ls",asrDir,destName);
+        DeleteFileW(tmpPath);
+        ok=write_new(tmpPath,data,actual)&&MoveFileExW(tmpPath,dstPath,1|8);
+        free(data);
+        if(!ok){DeleteFileW(tmpPath);return L"无法写入语音模型文件，请检查安装目录权限和磁盘空间。";}
+    }
+    return (gotTok&&gotMdl)?0:bad;
+}
+static U asr_download_worker(void *unused){
+    (void)unused;
+    const W *result=0;
+    unsigned char *package=0;
+    W dir[1024],voicesDir[1024],asrDir[1024],hashPath[1024];
+    U nlen=GetModuleFileNameW(0,dir,820);
+    if(!nlen||nlen>=800){result=L"无法定位白板安装目录。";goto finish;}
+    while(nlen&&dir[nlen-1]!=92)nlen--;
+    if(!nlen){result=L"无法定位白板安装目录。";goto finish;}
+    dir[nlen]=0;
+    _snwprintf(voicesDir,1024,L"%lsVoices",dir);
+    _snwprintf(asrDir,1024,L"%lsVoices\\ASR",dir);
+    _snwprintf(hashPath,1024,L"%lsVoices\\ASR\\asr.sha256",dir);
+    CloudClient cfg={0};
+    if(!config(&cfg)){result=L"未找到学校服务器配置（ClassBoard-server.ini），无法从服务器下载模型。";goto finish;}
+    cfg.session=WinHttpOpen(L"ClassBoard ASR",4,0,0,0);
+    if(cfg.session){WinHttpSetTimeouts(cfg.session,6000,6000,15000,45000);cfg.connection=WinHttpConnect(cfg.session,cfg.whost,cfg.port,0);}
+    if(!cfg.connection){if(cfg.session)WinHttpCloseHandle(cfg.session);result=L"无法连接学校服务器。";goto finish;}
+    unsigned char *meta=0;int n=0,code=cloud_call(&cfg,"asrrelease","",99,&meta,&n);
+    if(code==404){result=L"学校服务器尚未上传语音转文字模型。请在管理后台「语音转文字模型」槽位上传。";}
+    else if(code==403){result=L"服务器拒绝了本教室设备凭据。";}
+    else if(code!=200){result=L"无法读取语音模型信息，请检查网络与服务器版本。";}
+    else{
+        int len=0;
+        if(n<66||meta[64]!='|'||!decimal((char*)meta+65,&len)||len<22||len>335544320){result=L"服务器返回的模型信息无效。";}
+        else{
+            meta[64]=0;char hash[65];memcpy(hash,meta,65);
+            if(!ishexstr(hash,64)){result=L"服务器返回的模型校验码无效。";}
+            else if(asr_find_model()&&same_file(hashPath,(const unsigned char *)hash,64)){
+                result=L"当前白板已安装服务器最新语音转文字模型，无需重复下载。";
+            }else{
+                package=malloc((size_t)len);
+                if(!package){result=L"内存不足，无法下载语音模型。";}
+                else{
+                    int ok=1;
+                    for(int at=0;at<len;){
+                        int pct=(int)(100ull*at/len);
+                        PostMessageW(home,APP_ASR_UI,(UP)pct,0);
+                        unsigned char *chunk=0;int want=len-at;if(want>1048576)want=1048576;
+                        cfg.updateOffset=at;
+                        code=cloud_call(&cfg,"asrdownload",hash,want,&chunk,&n);
+                        if(code!=200||n!=want){free(chunk);result=code==409?L"下载期间服务器更新了模型，请重试。":L"语音模型下载中断，请检查网络后重试。";ok=0;break;}
+                        memcpy(package+at,chunk,(size_t)n);free(chunk);at+=n;
+                    }
+                    if(ok){
+                        PostMessageW(home,APP_ASR_UI,101,0);
+                        char got[65];
+                        if(!sha_bytes(package,(U)len,got)||strcmp(hash,got)){result=L"语音模型未通过完整性校验，请重试。";}
+                        else if(!safe_directory(voicesDir)||!safe_directory(asrDir)){result=L"无法创建 Voices\\ASR 目录，请检查目录权限。";}
+                        else{
+                            result=unpack_asr_zip(package,(U)len,asrDir);
+                            if(!result){
+                                DeleteFileW(hashPath);
+                                write_new(hashPath,hash,64);
+                                result=L"语音转文字模型已下载并安装完成，发送语音时将自动同步展示文字。";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    free(meta);free(package);
+    WinHttpCloseHandle(cfg.connection);WinHttpCloseHandle(cfg.session);
+finish:
+    __atomic_store_n(&asrDownloading,0,__ATOMIC_SEQ_CST);
+    PostMessageW(home,APP_ASR_UI,1000,(IP)result);
+    return 0;
+}
+static void start_asr_download(void){
+    if(__atomic_exchange_n(&asrDownloading,1,__ATOMIC_SEQ_CST)!=0)return;
+    PostMessageW(home,APP_ASR_UI,0,0);
+    H th=CreateThread(0,0,asr_download_worker,0,0,0);
+    if(!th){__atomic_store_n(&asrDownloading,0,__ATOMIC_SEQ_CST);PostMessageW(home,APP_ASR_UI,1000,(IP)L"无法启动模型下载线程。");return;}
+    CloseHandle(th);
+}

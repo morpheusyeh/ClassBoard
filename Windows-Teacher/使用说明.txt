@@ -1,4 +1,4 @@
-Windows 教师端 3.5.1（x64 完整自更新版）
+Windows 教师端 3.5.2（x64 完整自更新版）
 
 1. 将 ClassBoardTeacher.exe 解压到当前用户可写入的目录（例如桌面或 D:\ClassBoardTeacher\）后直接双击运行，需要 Windows .NET Framework 4.8。
 2. 登录后在「播放设置」中点击「检查教师端更新」，即可从学校服务器在线自动更新并重启（本发行版已内置外层自更新启动器与全部运行库）。

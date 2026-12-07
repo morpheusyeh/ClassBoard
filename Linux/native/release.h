@@ -3,14 +3,15 @@
 #include <unistd.h>
 #define UPDATE_CHUNK (1024u*1024u)
 #define UPDATE_LIMIT (128u*UPDATE_CHUNK)
+#define ASR_LIMIT (320u*UPDATE_CHUNK)
 static pthread_mutex_t release_lock=PTHREAD_MUTEX_INITIALIZER;
 typedef struct { char id[33]; size_t bytes; } ReleaseUpload;
-static ReleaseUpload receiver_upload, server_upload, teacher_upload;
+static ReleaseUpload receiver_upload, server_upload, teacher_upload, asr_upload;
 static unsigned short zip16(const unsigned char *p){return p[0]|p[1]<<8;}
 static unsigned zip32(const unsigned char *p){return zip16(p)|((unsigned)zip16(p+2)<<16);}
 static int full_zip(FILE *f,long size,int server){
     /* The first 64 bytes of our storage file hold its SHA-256. */
-    unsigned char end[22],head[46];char name[512];int exe=0;
+    unsigned char end[22],head[46];char name[512];int exe=0,asr_tok=0,asr_mdl=0;
     if(size<22||fseek(f,64+size-22,SEEK_SET)||fread(end,1,22,f)!=22||
        memcmp(end,"PK\5\6",4)||zip32(end+4)||zip16(end+20)||
        zip16(end+8)!=zip16(end+10)||zip16(end+10)>2048||
@@ -21,16 +22,21 @@ static int full_zip(FILE *f,long size,int server){
         unsigned n=zip16(head+28);
         if(!n||n>=sizeof name||fread(name,1,n,f)!=n||memchr(name,0,n))return 0;
         name[n]=0;
-        if(server==2 ? !strcmp(name,"ClassBoardTeacher.exe") : server==1 ? !strcmp(name,"Linux/deploy.sh") :
+        if(server==3){
+            const char *base=strrchr(name,'/');base=base?base+1:name;
+            if(!strcmp(base,"tokens.txt"))asr_tok++;
+            if(!strcmp(base,"sensevoice.onnx")||!strcmp(base,"model.int8.onnx")||!strcmp(base,"model.onnx")||!strcmp(base,"paraformer.onnx"))asr_mdl++;
+        }else if(server==2 ? !strcmp(name,"ClassBoardTeacher.exe") : server==1 ? !strcmp(name,"Linux/deploy.sh") :
            (!strcmp(name,"白板端/ClassBoard.exe")||!strcmp(name,"ClassBoard.exe")))exe++;
         if(fseek(f,zip16(head+30)+zip16(head+32),SEEK_CUR))return 0;
     }
-    return exe==1&&ftell(f)==64+size-22;
+    return (server==3?(asr_tok>=1&&asr_mdl>=1):exe==1)&&ftell(f)==64+size-22;
 }
 static Reply upload_release(Request *r,const char *op,int server){
-    ReleaseUpload *upload=server==2?&teacher_upload:server?&server_upload:&receiver_upload;
-    const char *tmp=server==2?"state/db/teacher.part":server?"state/db/server.part":"state/db/receiver.part";
-    const char *live=server==2?"state/db/teacher.release":server?"state/db/server.release":"state/db/receiver.release";
+    ReleaseUpload *upload=server==3?&asr_upload:server==2?&teacher_upload:server?&server_upload:&receiver_upload;
+    const char *tmp=server==3?"state/db/asr.part":server==2?"state/db/teacher.part":server?"state/db/server.part":"state/db/receiver.part";
+    const char *live=server==3?"state/db/asr.release":server==2?"state/db/teacher.release":server?"state/db/server.release":"state/db/receiver.release";
+    size_t limit=server==3?ASR_LIMIT:UPDATE_LIMIT;
     if(!strcmp(op,"begin")){
         FILE *f=fopen(tmp,"wb");if(!f)return message(500,"storage");
         char blank[64]={0};int ok=fwrite(blank,1,64,f)==64;if(fclose(f)||!ok)return message(500,"storage");
@@ -39,7 +45,7 @@ static Reply upload_release(Request *r,const char *op,int server){
     if(!is_hex(r->epoch,32)||!constant_equal(r->epoch,upload->id))return message(409,"upload-replaced");
     if(!strcmp(op,"chunk")){
         char pos[32];snprintf(pos,sizeof pos,"%zu",upload->bytes);
-        if(strcmp(pos,r->rev)||!r->length||r->length>UPDATE_CHUNK||upload->bytes+r->length>UPDATE_LIMIT)return message(409,"offset");
+        if(strcmp(pos,r->rev)||!r->length||r->length>UPDATE_CHUNK||upload->bytes+r->length>limit)return message(409,"offset");
         FILE *f=fopen(tmp,"rb+");if(!f)return message(500,"storage");
         int ok=!fseek(f,64+upload->bytes,SEEK_SET)&&fwrite(r->body,1,r->length,f)==r->length;
         if(fclose(f)||!ok)return message(500,"storage");
@@ -57,8 +63,9 @@ static Reply upload_release(Request *r,const char *op,int server){
     rewind(f);ok=fwrite(hex,1,64,f)==64&&!fflush(f)&&!fsync(fileno(f));if(fclose(f)||!ok||rename(tmp,live))return message(500,"storage");
     upload->id[0]=0;return message(200,hex);
 }
-static Reply read_release(Request *r,int meta,int teacher){
-    FILE *f=fopen(teacher?"state/db/teacher.release":"state/db/receiver.release","rb");if(!f)return message(404,"no-release");
+static Reply read_release(Request *r,int meta,int slot){
+    const char *path=slot==2?"state/db/asr.release":slot==1?"state/db/teacher.release":"state/db/receiver.release";
+    FILE *f=fopen(path,"rb");if(!f)return message(404,"no-release");
     char hash[65]={0};long size;
     if(fread(hash,1,64,f)!=64||fseek(f,0,SEEK_END)||(size=ftell(f)-64)<=0){fclose(f);return message(500,"storage");}
     if(meta){char line[96];snprintf(line,sizeof line,"%s|%ld",hash,size);fclose(f);return message(200,line);}

@@ -67,7 +67,7 @@ static int parts(const char *path,char room[32],char channel[10],char action[20]
     return sscanf(path,"/b/%31[a-z0-9-]/%9[a-z]/%19[a-z]%c",room,channel,action,&end)==3&&room_id(room);
 }
 int allowed_large(Request *r){
-    if(!strcmp(r->path,"/admin/release-chunk")||!strcmp(r->path,"/admin/teacher-chunk")||!strcmp(r->path,"/admin/server-chunk"))return r->length<=UPDATE_CHUNK&&release_admin(r);
+    if(!strcmp(r->path,"/admin/release-chunk")||!strcmp(r->path,"/admin/teacher-chunk")||!strcmp(r->path,"/admin/server-chunk")||!strcmp(r->path,"/admin/asr-chunk"))return r->length<=UPDATE_CHUNK&&release_admin(r);
     char room[32],channel[10],action[20];
     if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&!strcmp(action,"ack")&&r->length<=2097216){
         char key[65];return room_key(room,key)&&constant_equal(key,r->device);
@@ -99,10 +99,15 @@ static int release_admin(Request *r){
 }
 static Reply admin_api(Request *r,const char *action){
     if(!safe_admin_request(r))return message(403,"origin");
-    int server=!strncmp(action,"teacher-",8)?2:!strncmp(action,"server-",7);
-    if(server||!strncmp(action,"release-",8)){
+    if(!strcmp(action,"asr-info")){
         if(!release_admin(r))return message(401,"login");
-        pthread_mutex_lock(&release_lock);Reply result=upload_release(r,action+(server==1?7:8),server);pthread_mutex_unlock(&release_lock);return result;
+        return read_release(r,1,2);
+    }
+    int slot=!strncmp(action,"asr-",4)?3:!strncmp(action,"teacher-",8)?2:!strncmp(action,"server-",7)?1:!strncmp(action,"release-",8)?0:-1;
+    if(slot>=0){
+        if(!release_admin(r))return message(401,"login");
+        int prefix_len=slot==3?4:slot==1?7:8;
+        pthread_mutex_lock(&release_lock);Reply result=upload_release(r,action+prefix_len,slot);pthread_mutex_unlock(&release_lock);return result;
     }
     Form f={0};if(!parse_form(r,&f))return message(400,"form");
     if(!strcmp(action,"login"))return login(r,&f,1);
@@ -180,9 +185,11 @@ Reply dispatch(Request *r){
         return list_reply(room_list(user));
     }
     char room[32],channel[10],action[20];
-    if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&(!strcmp(action,"release")||!strcmp(action,"download"))){
+    if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&(!strcmp(action,"release")||!strcmp(action,"download")||!strcmp(action,"asrrelease")||!strcmp(action,"asrdownload"))){
         char key[65];if(!room_key(room,key)||!constant_equal(key,r->device))return message(403,"denied");
-        return read_release(r,!strcmp(action,"release"),0);
+        int is_asr=!strncmp(action,"asr",3);
+        int is_meta=!strcmp(action,"release")||!strcmp(action,"asrrelease");
+        return read_release(r,is_meta,is_asr?2:0);
     }
     if(parts(r->path,room,channel,action)&&(!strcmp(channel,"station")||!strcmp(channel,"call")))return call_request(r,room,channel,action);
     if(parts(r->path,room,channel,action))return room_request(r,room,channel,action);

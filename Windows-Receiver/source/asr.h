@@ -94,6 +94,13 @@ static void unload_asr(void){
     if(asrOwnLibrary)FreeLibrary(asrOwnLibrary);
     asrOwnLibrary=0;
 }
+static void asr_reload(void){
+    if(__atomic_load_n(&asrInFlight,__ATOMIC_SEQ_CST))return;
+    unload_asr();
+    asrChecked=0;asrReady=0;asrIsParaformer=0;
+    asrModelUtf8[0]=0;asrTokensUtf8[0]=0;
+    asr_find_model();
+}
 static float *asr_parse_wav(const unsigned char *wav,int size,int *outRate,int *outSamples){
     if(size<44||!asr_tag_eq(wav,"RIFF")||!asr_tag_eq(wav+8,"WAVE"))return 0;
     int fmt=0,ch=0,rate=0,bits=0;

@@ -8,9 +8,10 @@ static int net_recv(Socket s,char *p,int n){return recv(s,p,n,0);}
 
 #define PORT 18765
 #define APP_CMD 0x8041
-#define APP_ASR 0x8042
+#define APP_ASR 0x8043
+#define APP_ASR_UI 0x8044
 #define INVALID_SOCKET_VALUE ((UP)-1)
-static H instance,home,overlay,passwordButton,nextButton,remoteButton,displayFont;
+static H instance,home,overlay,passwordButton,nextButton,remoteButton,asrButton,displayFont;
 static volatile U cloudGeneration;
 static char cloudAddress[92];
 static UP gdiToken;static int comReady,scaleDpi=96;
@@ -438,6 +439,20 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         if(txt)free(txt);
         return 0;
     }
+    if(msg==APP_ASR_UI){
+        if(wp==1000){
+            asr_reload();
+            if(asrButton)SetWindowTextW(asrButton,asr_find_model()?L"更新语音转文字模型（已就绪）":L"一键下载语音转文字模型");
+            const W *tip=(const W *)lp;
+            if(tip)MessageBoxW(home,tip,L"语音转文字模型",0x40);
+        }else if(wp==101){
+            if(asrButton)SetWindowTextW(asrButton,L"正在校验并安装语音模型…");
+        }else{
+            W buf[64];_snwprintf(buf,64,L"正在下载语音模型　%u%%",(U)wp);
+            if(asrButton)SetWindowTextW(asrButton,buf);
+        }
+        return 0;
+    }
     if(msg==0x113&&hwnd==home&&wp==PLAN_TIMER){if(updateExit&&!handlingCommand&&WaitForSingleObject(updateExit,0)==0){DestroyWindow(home);return 0;}if(!handlingCommand&&timedRev==revision&&expiresAt&&GetTickCount64()>=expiresAt){expiresAt=0;hide_message();}if(!handlingCommand)task_tick();if(showing!=A_HIDE&&lastCallTop!=call_strip_top())pop();return 0;}
     if(msg==CLOUD_UPDATE){if((U)wp==cloudGeneration){cloudStatus=(int)lp;InvalidateRect(home,0,0);}return 0;}
     if(msg==15){
@@ -471,6 +486,7 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
             return 0;
         }
 
+        if((wp&65535)==111){start_asr_download();return 0;}
         if((wp&65535)==110){check_release();return 0;}
         if((wp&65535)==107){call_panel();return 0;}
         if((wp&65535)==106){
@@ -551,7 +567,7 @@ void entry(void){
     int lanReady=start_network();
     CloudClient configured={0};int hasCloud=config(&configured);
     if(!lanReady&&!hasCloud)fail(L"本地接收端无法启动。请检查端口 18765，或放入本教室的服务器配置文件。");
-    home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(590),0,0,instance,0);
+    home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(640),0,0,instance,0);
     overlay=CreateWindowExW(0x08000088,cls.name,L"课堂白板 · 消息",0x80000000,0,0,1,1,0,0,instance,0);
     if(!home||!overlay)fail(L"无法创建白板窗口。");
     tray_init(cls.icon);
@@ -587,6 +603,8 @@ void entry(void){
         if(savedVoice[0]&&!lstrcmpiW(savedVoice,chineseVoices[i].id))chosenVoice=i;
     }
     SendMessageW(voiceBox,0x14e,chosenVoice+1,0);
+    asrButton=CreateWindowExW(0,L"BUTTON",asr_find_model()?L"更新语音转文字模型（已就绪）":L"一键下载语音转文字模型",0x50010000,dp(25),dp(536),dp(579),dp(40),home,(H)(UP)111,instance,0);
+    SendMessageW(asrButton,0x30,(UP)displayFont,1);
     SendMessageW(callButton,0x30,(UP)displayFont,1);
     SendMessageW(speechButton,0x30,(UP)displayFont,1);
     SendMessageW(startupButton,0x30,(UP)displayFont,1);set_startup_caption();
