@@ -54,10 +54,10 @@ def load_config(root=ROOT):
 
 
 VIDEO_TIERS = (
-    (1280, 76, 140000, 0.18),
-    (960, 70, 85000, 0.22),
-    (768, 62, 50000, 0.32),
-    (480, 52, 28000, 0.50),
+    (1280, 70, 95000, 0.085),
+    (854, 68, 55000, 0.095),
+    (640, 62, 35000, 0.14),
+    (480, 52, 22000, 0.24),
 )
 AUDIO_BUF_LIMIT = 32000
 AUDIO_PRIME_BYTES = 2560  # 80ms @ 16kHz mono PCM16
@@ -88,12 +88,15 @@ def open_camera(stack):
     stack.callback(cam.release)
     cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
     cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+    try:
+        cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    except Exception:
+        pass
     return cv2, cam
 
 
-def camera_frame(cv2, cam, tier=1):
-    ok, frame = cam.read()
-    if not ok:
+def encode_frame(cv2, frame, tier=1):
+    if frame is None:
         return b''
     for limit, quality, max_bytes, _ in VIDEO_TIERS[tier:]:
         scale = min(1.0, limit / max(frame.shape[:2]))
@@ -106,6 +109,13 @@ def camera_frame(cv2, cam, tier=1):
         if ok and len(encoded) <= max_bytes:
             return encoded.tobytes()
     return b''
+
+
+def camera_frame(cv2, cam, tier=1):
+    ok, frame = cam.read()
+    if not ok:
+        return b''
+    return encode_frame(cv2, frame, tier)
 
 
 def open_audio(stack, captured, speaker, lock):
@@ -199,6 +209,10 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                 with ExitStack() as vstack:
                     cv2_mod, cam_dev = None, None
                     use_desktop = source == 'desktop'
+                    latest = {'frame': None, 'seq': 0}
+                    flock = threading.Lock()
+                    grab_stop = threading.Event()
+                    grab_thread = None
                     if not use_desktop:
                         try:
                             cv2_mod, cam_dev = open_camera(vstack)
@@ -206,39 +220,66 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                             cv2_mod, cam_dev = None, None
                         if cam_dev is None:
                             return
+
+                        def grabber():
+                            while not grab_stop.is_set() and not stop_video.is_set():
+                                ok, f = cam_dev.read()
+                                if ok and f is not None:
+                                    with flock:
+                                        latest['frame'] = f
+                                        latest['seq'] += 1
+                                else:
+                                    grab_stop.wait(0.03)
+
+                        grab_thread = threading.Thread(target=grabber, daemon=True)
+                        grab_thread.start()
+                        vstack.callback(grab_stop.set)
+                        vstack.callback(lambda: grab_thread.join(timeout=1.0))
+
+                    last_seq = 0
                     while not stop_video.is_set():
                         started = time.monotonic()
                         try:
-                            jpg = desktop_frame(tier) if use_desktop else camera_frame(cv2_mod, cam_dev, tier)
+                            if use_desktop:
+                                jpg = desktop_frame(tier)
+                            else:
+                                with flock:
+                                    f = latest['frame']
+                                    seq = latest['seq']
+                                if f is None or seq == last_seq:
+                                    stop_video.wait(0.02)
+                                    continue
+                                last_seq = seq
+                                jpg = encode_frame(cv2_mod, f, tier)
                         except Exception:
                             jpg = b''
                         if not jpg:
-                            stop_video.wait(0.25)
+                            stop_video.wait(0.15)
                             continue
                         try:
                             r = vhttp.post(base + 'video', data=jpg, timeout=(2, 4), allow_redirects=False)
                         except Exception:
                             tier = min(len(VIDEO_TIERS) - 1, tier + 1)
                             fast_streak = 0
-                            stop_video.wait(0.45)
+                            stop_video.wait(0.35)
                             continue
                         if r.status_code in (403, 404, 410) or r.content in (b'A', b'W'):
                             return
                         elapsed = time.monotonic() - started
-                        if elapsed > 0.32:
+                        if elapsed > 0.22:
                             tier = min(len(VIDEO_TIERS) - 1, tier + 1)
                             fast_streak = 0
-                        elif elapsed < 0.14:
+                        elif elapsed < 0.08:
                             fast_streak += 1
-                            if fast_streak >= 4 and tier > 0:
+                            if fast_streak >= 6 and tier > 0:
                                 tier -= 1
                                 fast_streak = 0
                         else:
                             fast_streak = 0
                         target_gap = VIDEO_TIERS[tier][3]
-                        wait = max(0.03, target_gap - elapsed)
-                        if elapsed > 0.65:
-                            wait = max(wait, 0.35)
+                        wait = max(0.01, target_gap - elapsed)
+                        if elapsed > 0.50:
+                            wait = max(wait, 0.25)
                         stop_video.wait(wait)
             finally:
                 vhttp.close()

@@ -95,15 +95,28 @@ static Reply exchange_audio(Call *c,Request *r,int station){
     pop_audio(out,buf+3);
     return (Reply){.code=200,.type="application/octet-stream",.data=buf,.length=length};
 }
-static Reply exchange_video(Call *c,Request *r,int station){
+static Reply exchange_video(Call *c,Request *r,const char *room,int station){
     MediaBuf *m=c->media;
     if(station){
         if(!c->video)return message(200,"A");
         if(r->length>JPEG)return message(400,"image");
-        if(r->length){memcpy(m->image,r->body,r->length);m->image_size=r->length;}
+        if(r->length){
+            memcpy(m->image,r->body,r->length);m->image_size=r->length;
+            pthread_cond_broadcast(&call_changed);
+        }
         return message(200,"V");
     }
-    if(!c->video||!m->image_size)return (Reply){.code=204,.type="image/jpeg",.data=NULL,.length=0};
+    if(!c->video)return (Reply){.code=204,.type="image/jpeg",.data=NULL,.length=0};
+    if(!m->image_size){
+        double until=now()+1.0;
+        while(now()<until&&c->room[0]&&!strcmp(c->room,room)&&constant_equal(r->epoch,c->id)&&c->video&&c->media&&!c->media->image_size){
+            wait_call(until);
+        }
+        if(!c->room[0]||strcmp(c->room,room)||!constant_equal(r->epoch,c->id))return message(410,"not-ready");
+        c->teacher_seen=now();
+        m=c->media;
+        if(!c->video||!m||!m->image_size)return (Reply){.code=204,.type="image/jpeg",.data=NULL,.length=0};
+    }
     Reply res=bytes(200,"image/jpeg",m->image,m->image_size);
     if(res.code==200)m->image_size=0;
     return res;
@@ -212,7 +225,7 @@ static Reply action_locked(Request *r,const char *room,const char *channel,const
     if(!permitted(c->teacher,c->room,0,NULL)){clear_call(c);pthread_cond_broadcast(&call_changed);return message(403,"revoked");}
     if(!c->media&&!(c->media=calloc(1,sizeof *c->media)))return message(503,"busy");
     if(is_audio)return exchange_audio(c,r,station);
-    if(is_video)return exchange_video(c,r,station);
+    if(is_video)return exchange_video(c,r,room,station);
     return exchange(c,r,station);
 }
 Reply call_request(Request *r,const char *room,const char *channel,const char *action){

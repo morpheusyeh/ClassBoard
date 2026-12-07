@@ -155,7 +155,7 @@ sealed partial class Teacher {
         return deck;
     }
     void AddBoardHomePage(){
-        var tab=new TabPage("看白板画面"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
+        var tab=new TabPage("白板画面"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
         tabs.TabPages.Add(tab);
         var image=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black};
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=IosCard,Padding=new Padding(12,8,12,8),Margin=Padding.Empty};

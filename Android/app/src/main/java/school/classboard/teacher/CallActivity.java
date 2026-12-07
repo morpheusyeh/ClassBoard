@@ -416,9 +416,7 @@ public final class CallActivity extends Activity {
                             }else if(lastFrame[0]>0&&SystemClock.elapsedRealtime()-lastFrame[0]>3000){
                                 runOnUiThread(()->{if(running&&foreground){screen.setImageDrawable(null);status.setText("等待白板共享画面…"+(micEnabled?"":"（手机静音）"));}});
                             }
-                            long dt=SystemClock.elapsedRealtime()-t0;
-                            long wait=jpg.length>0?Math.max(80,Math.min(500,(long)(dt*1.2))):140;
-                            Thread.sleep(wait);
+                            Thread.sleep(20);
                         }catch(BoardApi.Failure f){
                             if(f.code==404){split[0]=false;break;}
                             if(!running)break;

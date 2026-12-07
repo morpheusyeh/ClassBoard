@@ -11,7 +11,16 @@ using System.Security.Cryptography;
 using System.Net.Http;
 
 sealed partial class Teacher {
-    readonly ListBox nav=new ListBox{Dock=DockStyle.Fill,IntegralHeight=false,ItemHeight=32,DrawMode=DrawMode.OwnerDrawFixed};
+    sealed class NavEntry {
+        public string Title, Icon;
+        public Color Accent;
+        public bool IsGroup;
+        public int TabIndex;
+        public override string ToString(){return Title;}
+    }
+    readonly ListBox nav=new ListBox{Dock=DockStyle.Fill,IntegralHeight=false,DrawMode=DrawMode.OwnerDrawVariable,BorderStyle=BorderStyle.None};
+    int hoverNav=-1, lastValidNav=-1;
+    bool syncingNav;
     Control stopPanel;
     readonly CheckBox keep=new CheckBox{Text="在本机记住登录",AutoSize=true};
     readonly ComboBox ttl=Choice(),mode=Choice(),cycle=Choice(),groups=Choice(),templates=Choice();
@@ -28,7 +37,7 @@ sealed partial class Teacher {
     string loginOwner="",requestedRoom="";
     static DateTimePicker Clock(int h,int m){return new DateTimePicker{Value=DateTime.Today.AddHours(h).AddMinutes(m),Format=DateTimePickerFormat.Custom,CustomFormat="HH:mm",ShowUpDown=true,Width=85};}
     static void Choices(ComboBox box,params string[] names){box.Items.AddRange(names);box.SelectedIndex=0;}
-    void EnsureRoom(){if(key==""||origin==null||rooms.SelectedItem==null)throw new InvalidOperationException("请先在「账号与连接」登录并选择教室。");}
+    void EnsureRoom(){if(key==""||origin==null||rooms.SelectedItem==null)throw new InvalidOperationException("请先在「账号连接」登录并选择教室。");}
     string SessionFile{get{return saved+".session";}}
     void StoreSession(){
         loginOwner=user.Text.Trim();
@@ -52,24 +61,186 @@ sealed partial class Teacher {
         p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);p.AddArc(r.X,r.Bottom-d,d,d,90,90);
         p.CloseFigure();return p;
     }
-    void AddWorkspacePages(FlowLayoutPanel plan,FlowLayoutPanel account){
-        nav.BorderStyle=BorderStyle.None;nav.BackColor=IosBg;nav.ItemHeight=40;
-        nav.DrawItem+=(s,e)=>{
-            if(e.Index<0)return;
-            bool selected=(e.State&DrawItemState.Selected)!=0;
-            using(var bg=new SolidBrush(IosBg))e.Graphics.FillRectangle(bg,e.Bounds);
+    static void DrawNavIcon(Graphics g,Rectangle box,string kind,Color fg){
+        using(var pen=new Pen(fg,1.65f){StartCap=System.Drawing.Drawing2D.LineCap.Round,EndCap=System.Drawing.Drawing2D.LineCap.Round,LineJoin=System.Drawing.Drawing2D.LineJoin.Round})
+        using(var brush=new SolidBrush(fg)){
+            float x=box.X,y=box.Y,w=box.Width,h=box.Height,cx=x+w/2f,cy=y+h/2f;
+            if(kind=="board"){
+                g.DrawRectangle(pen,x+5,y+6,w-10,h-14);
+                g.DrawLine(pen,cx-3.5f,y+h-6,cx+3.5f,y+h-6);
+                g.DrawLine(pen,cx,y+h-8,cx,y+h-6);
+                g.FillEllipse(brush,x+8,y+9,3,3);
+            }else if(kind=="call"){
+                g.DrawRectangle(pen,x+5,y+8,w-14,h-16);
+                g.DrawPolygon(pen,new[]{new PointF(x+w-9,y+10.5f),new PointF(x+w-5,y+8),new PointF(x+w-5,y+h-8),new PointF(x+w-9,y+h-10.5f)});
+            }else if(kind=="text"){
+                g.DrawRectangle(pen,x+5.5f,y+6,w-11,h-13.5f);
+                g.DrawLine(pen,x+8.5f,y+10,x+w-8.5f,y+10);
+                g.DrawLine(pen,x+8.5f,y+14,x+w-10.5f,y+14);
+                g.DrawLine(pen,x+9,y+h-7.5f,x+7,y+h-5);
+            }else if(kind=="pic"){
+                g.DrawRectangle(pen,x+5,y+6,w-10,h-12);
+                g.FillEllipse(brush,x+8,y+9,3.2f,3.2f);
+                g.DrawLines(pen,new[]{new PointF(x+6.5f,y+h-7.5f),new PointF(cx-1,y+12.5f),new PointF(cx+2,y+15.5f),new PointF(x+w-8.5f,y+11.5f),new PointF(x+w-6.5f,y+h-7.5f)});
+            }else if(kind=="voice"){
+                g.DrawLine(pen,cx-6,cy-2,cx-6,cy+2);
+                g.DrawLine(pen,cx-3,cy-5,cx-3,cy+5);
+                g.DrawLine(pen,cx,cy-7,cx,cy+7);
+                g.DrawLine(pen,cx+3,cy-5,cx+3,cy+5);
+                g.DrawLine(pen,cx+6,cy-2,cx+6,cy+2);
+            }else if(kind=="multi"){
+                g.DrawRectangle(pen,x+5,y+9,w-13,h-15);
+                g.DrawLine(pen,x+8.5f,y+6.5f,x+w-5.5f,y+6.5f);
+                g.DrawLine(pen,x+w-5.5f,y+6.5f,x+w-5.5f,y+h-9.5f);
+            }else if(kind=="plan"){
+                g.DrawEllipse(pen,x+5.5f,y+5.5f,w-11,h-11);
+                g.DrawLine(pen,cx,cy,cx,cy-4.2f);
+                g.DrawLine(pen,cx,cy,cx+3.6f,cy+1.8f);
+            }else if(kind=="tools"){
+                g.DrawLine(pen,x+6,y+9,x+w-6,y+9);
+                g.DrawLine(pen,x+6,y+h-9,x+w-6,y+h-9);
+                g.FillEllipse(brush,x+9,y+6.5f,5,5);
+                g.FillEllipse(brush,x+w-14,y+h-11.5f,5,5);
+            }else if(kind=="shelf"){
+                g.DrawPolygon(pen,new[]{new PointF(x+5,y+8),new PointF(x+11,y+8),new PointF(x+13,y+10),new PointF(x+w-5,y+10),new PointF(x+w-5,y+h-6.5f),new PointF(x+5,y+h-6.5f)});
+            }else if(kind=="logs"){
+                g.DrawLine(pen,x+9.5f,y+8.5f,x+w-6,y+8.5f);
+                g.DrawLine(pen,x+9.5f,cy,x+w-6,cy);
+                g.DrawLine(pen,x+9.5f,y+h-8.5f,x+w-6,y+h-8.5f);
+                g.FillEllipse(brush,x+5.5f,y+7.2f,2.6f,2.6f);
+                g.FillEllipse(brush,x+5.5f,cy-1.3f,2.6f,2.6f);
+                g.FillEllipse(brush,x+5.5f,y+h-9.8f,2.6f,2.6f);
+            }else if(kind=="settings"){
+                g.DrawEllipse(pen,cx-3.2f,cy-3.2f,6.4f,6.4f);
+                for(int i=0;i<8;i++){
+                    double a=i*Math.PI/4.0;
+                    g.DrawLine(pen,(float)(cx+Math.Cos(a)*4.8),(float)(cy+Math.Sin(a)*4.8),(float)(cx+Math.Cos(a)*7.2),(float)(cy+Math.Sin(a)*7.2));
+                }
+            }else{
+                g.DrawEllipse(pen,cx-3.2f,y+6,6.4f,6.4f);
+                g.DrawArc(pen,cx-6.2f,y+13.5f,12.4f,9,190,160);
+            }
+        }
+    }
+    void SelectPage(string tabTitle){
+        for(int i=0;i<nav.Items.Count;i++){
+            var item=nav.Items[i] as NavEntry;
+            if(item!=null&&!item.IsGroup&&item.Title==tabTitle){
+                syncingNav=true;
+                try{nav.SelectedIndex=i;lastValidNav=i;if(item.TabIndex>=0&&item.TabIndex<tabs.TabPages.Count)tabs.SelectedIndex=item.TabIndex;}
+                finally{syncingNav=false;}
+                return;
+            }
+        }
+    }
+    Panel BuildSidebar(){
+        var sideBg=Color.FromArgb(246,247,250);
+        var sidebar=new Panel{Dock=DockStyle.Fill,BackColor=sideBg,Margin=new Padding(0,0,1,0)};
+        var brand=new Panel{Dock=DockStyle.Top,Height=62,BackColor=sideBg,Padding=new Padding(14,12,12,8)};
+        brand.Paint+=(s,e)=>{
             e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var badge=new Rectangle(14,15,32,32);
+            using(var p=PillPath(badge,9))using(var b=new SolidBrush(IosBlue))e.Graphics.FillPath(b,p);
+            DrawNavIcon(e.Graphics,new Rectangle(badge.X+3,badge.Y+3,26,26),"board",Color.White);
+            using(var ft=new Font("Microsoft YaHei UI",10.8f,FontStyle.Bold))
+            using(var fs=new Font("Microsoft YaHei UI",8.2f,FontStyle.Regular)){
+                TextRenderer.DrawText(e.Graphics,"ClassBoard",ft,new Rectangle(54,13,150,20),IosInk,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(e.Graphics,"教师控制工作台",fs,new Rectangle(54,32,150,16),IosMuted,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+            }
+            using(var pen=new Pen(IosLine))e.Graphics.DrawLine(pen,14,brand.Height-1,brand.Width-14,brand.Height-1);
+        };
+        nav.BackColor=sideBg;
+        nav.MeasureItem+=(s,e)=>{
+            if(e.Index<0||e.Index>=nav.Items.Count)return;
+            var item=nav.Items[e.Index] as NavEntry;
+            e.ItemHeight=(item!=null&&item.IsGroup)?30:44;
+        };
+        nav.DrawItem+=(s,e)=>{
+            if(e.Index<0||e.Index>=nav.Items.Count)return;
+            var item=nav.Items[e.Index] as NavEntry;
+            using(var bg=new SolidBrush(sideBg))e.Graphics.FillRectangle(bg,e.Bounds);
+            if(item==null)return;
+            e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            if(item.IsGroup){
+                using(var fg=new Font("Microsoft YaHei UI",8.2f,FontStyle.Bold)){
+                    var r=new Rectangle(e.Bounds.X+16,e.Bounds.Y+8,e.Bounds.Width-24,e.Bounds.Height-10);
+                    TextRenderer.DrawText(e.Graphics,item.Title,fg,r,Color.FromArgb(142,142,147),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+                }
+                return;
+            }
+            bool selected=(e.State&DrawItemState.Selected)!=0;
+            bool hovered=!selected&&e.Index==hoverNav;
             var pill=new Rectangle(e.Bounds.X+10,e.Bounds.Y+3,e.Bounds.Width-20,e.Bounds.Height-6);
             if(selected){
-                using(var path=PillPath(pill,9))using(var fill=new SolidBrush(IosBlue))e.Graphics.FillPath(fill,path);
+                using(var path=PillPath(pill,10))using(var fill=new SolidBrush(IosBlue))e.Graphics.FillPath(fill,path);
+            }else if(hovered){
+                using(var path=PillPath(pill,10))using(var fill=new SolidBrush(Color.FromArgb(232,236,244)))e.Graphics.FillPath(fill,path);
             }
-            var textRect=new Rectangle(pill.X+12,pill.Y,pill.Width-16,pill.Height);
-            using(var f=new Font(nav.Font,selected?FontStyle.Bold:FontStyle.Regular)){
-                TextRenderer.DrawText(e.Graphics,nav.Items[e.Index].ToString(),f,textRect,selected?Color.White:IosInk,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+            var iconBox=new Rectangle(pill.X+10,pill.Y+(pill.Height-26)/2,26,26);
+            using(var ip=PillPath(iconBox,7))using(var ib=new SolidBrush(selected?Color.FromArgb(56,255,255,255):item.Accent))e.Graphics.FillPath(ib,ip);
+            DrawNavIcon(e.Graphics,iconBox,item.Icon,Color.White);
+            var textRect=new Rectangle(iconBox.Right+11,pill.Y,pill.Right-iconBox.Right-16,pill.Height);
+            using(var f=new Font("Microsoft YaHei UI",9.75f,selected?FontStyle.Bold:FontStyle.Regular)){
+                TextRenderer.DrawText(e.Graphics,item.Title,f,textRect,selected?Color.White:IosInk,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
             }
         };
+        nav.MouseMove+=(s,e)=>{
+            int idx=nav.IndexFromPoint(e.Location);
+            var item=(idx>=0&&idx<nav.Items.Count)?nav.Items[idx] as NavEntry:null;
+            int next=(item!=null&&!item.IsGroup)?idx:-1;
+            nav.Cursor=next>=0?Cursors.Hand:Cursors.Default;
+            if(next!=hoverNav){hoverNav=next;nav.Invalidate();}
+        };
+        nav.MouseLeave+=(s,e)=>{if(hoverNav!=-1){hoverNav=-1;nav.Invalidate();}nav.Cursor=Cursors.Default;};
+        nav.SelectedIndexChanged+=(s,e)=>{
+            if(syncingNav||nav.SelectedIndex<0)return;
+            var item=nav.Items[nav.SelectedIndex] as NavEntry;
+            if(item==null||item.IsGroup){
+                if(lastValidNav>=0&&lastValidNav<nav.Items.Count){syncingNav=true;try{nav.SelectedIndex=lastValidNav;}finally{syncingNav=false;}}
+                return;
+            }
+            lastValidNav=nav.SelectedIndex;
+            if(item.TabIndex>=0&&item.TabIndex<tabs.TabPages.Count)tabs.SelectedIndex=item.TabIndex;
+        };
+        tabs.SelectedIndexChanged+=(s,e)=>{
+            if(syncingNav||tabs.SelectedIndex<0)return;
+            for(int i=0;i<nav.Items.Count;i++){
+                var item=nav.Items[i] as NavEntry;
+                if(item!=null&&!item.IsGroup&&item.TabIndex==tabs.SelectedIndex){
+                    syncingNav=true;try{nav.SelectedIndex=i;lastValidNav=i;}finally{syncingNav=false;}
+                    break;
+                }
+            }
+        };
+        var specs=new[]{
+            Tuple.Create("课堂控制","",Color.Empty,true),
+            Tuple.Create("白板画面","board",IosBlue,false),
+            Tuple.Create("实时通话","call",IosGreen,false),
+            Tuple.Create("文字通知","text",Color.FromArgb(88,86,214),false),
+            Tuple.Create("图片展示","pic",Color.FromArgb(255,149,0),false),
+            Tuple.Create("语音播报","voice",Color.FromArgb(255,45,85),false),
+            Tuple.Create("教学管理","",Color.Empty,true),
+            Tuple.Create("多班群发","multi",Color.FromArgb(50,173,230),false),
+            Tuple.Create("定时播报","plan",Color.FromArgb(175,82,222),false),
+            Tuple.Create("课堂工具","tools",Color.FromArgb(0,199,190),false),
+            Tuple.Create("模板分组","shelf",Color.FromArgb(229,164,0),false),
+            Tuple.Create("系统与记录","",Color.Empty,true),
+            Tuple.Create("播报记录","logs",Color.FromArgb(100,116,139),false),
+            Tuple.Create("白板设置","settings",Color.FromArgb(99,99,102),false),
+            Tuple.Create("账号连接","account",Color.FromArgb(10,132,255),false)
+        };
+        foreach(var sp in specs){
+            if(sp.Item4){nav.Items.Add(new NavEntry{Title=sp.Item1,IsGroup=true,TabIndex=-1});continue;}
+            int tabIdx=tabs.TabPages.Cast<TabPage>().ToList().FindIndex(x=>x.Text==sp.Item1);
+            if(tabIdx>=0)nav.Items.Add(new NavEntry{Title=sp.Item1,Icon=sp.Item2,Accent=sp.Item3,IsGroup=false,TabIndex=tabIdx});
+        }
+        sidebar.Controls.Add(nav);
+        sidebar.Controls.Add(brand);
+        return sidebar;
+    }
+    void AddWorkspacePages(FlowLayoutPanel plan,FlowLayoutPanel account){
         account.Controls.Add(keep);var scanBtn=ActionButton(account,"扫描白板二维码",()=>Camera(true));StyleTint(scanBtn);
-        var multi=Page("教室与群发","一次向多间授权教室发送通知、图片或语音");
+        var multi=Page("多班群发","一次向多间授权教室发送通知、图片或语音");
         var multiRooms=Card(multi,"选择目标教室");
         Add(multiRooms,"筛选教室（名称或编号）",search);multiRooms.Controls.Add(targets);
         var roomBtns=Row();multiRooms.Controls.Add(roomBtns);
@@ -85,7 +256,7 @@ sealed partial class Teacher {
         var sendAll=ActionButton(multiAct,"预览并群发",()=>Broadcast("send"));StylePrimary(sendAll);
         var stopAll=ActionButton(multiAct,"停止所选白板",()=>Broadcast("hide"));StyleDanger(stopAll);
         ActionButton(multiAct,"应用选中音色到所选教室",()=>Broadcast("voice"));
-        var shelf=Page("模板与分组","在本机保存常用教室分组与通知模板");
+        var shelf=Page("模板分组","在本机保存常用教室分组与通知模板");
         var shelfCard=Card(shelf);
         Add(shelfCard,"名称（保存时填写）",shelfName);
         ShelfButtons(shelfCard,"教室分组",groups,true);ShelfButtons(shelfCard,"通知模板",templates,false);
@@ -150,7 +321,7 @@ sealed partial class Teacher {
                     var bytes=rd.ReadBytes(length);if(bytes.Length!=length)throw new Exception("模板文件不完整。");mode.SelectedIndex=k;count.Value=c;
                     if(k==2){using(var stream=new MemoryStream(bytes))using(var im=Image.FromStream(stream)){ResetImage();preview.Image=new Bitmap(im);}photo=bytes;}
                     else if(k==3){StopPreview();audio=bytes;fileLabel.Text=n;}else message.Text=Encoding.UTF8.GetString(bytes);}
-                nav.SelectedIndex=tabs.TabPages.Cast<TabPage>().ToList().FindIndex(x=>x.Text=="教室与群发");
+                SelectPage("多班群发");
             }
             LoadShelves();return Task.CompletedTask;
         });

@@ -8,6 +8,7 @@ static int net_recv(Socket s,char *p,int n){return recv(s,p,n,0);}
 
 #define PORT 18765
 #define APP_CMD 0x8041
+#define APP_ASR 0x8042
 #define INVALID_SOCKET_VALUE ((UP)-1)
 static H instance,home,overlay,passwordButton,nextButton,remoteButton,displayFont;
 static volatile U cloudGeneration;
@@ -63,6 +64,7 @@ static void update_address(void){
 static H rateBox,voiceBox;
 static int speech_rate(void);
 #include "speech.h"
+#include "asr.h"
 #include "playlist.h"
 static int speech_rate(void){return ((int)plan.rateIndex-2)*2;}
 #include "scene.h"
@@ -214,6 +216,7 @@ static int handle_request(Command *c){
             sound=newSound;
             if(!start_playback()){receipt_start(c,R_FAILED);hide_message();speechProblem=L"Windows 未能播放音频。请在系统声音设置中选择白板扬声器或 HDMI 音频输出。";sprintf(c->result,"sound");return 503;}
             remaining=repeats;receipt_start(c,R_PLAYING);
+            if(showing==A_AUDIO)asr_start_async(c->data,c->size,revision);
         }
         if(showing==A_TEXT||showing==A_READ){
             int i=0;do{message[i]=newText[i];}while(newText[i++]!=0);
@@ -329,8 +332,14 @@ static void draw_overlay(H dc,Rect r){
             }
         }
     }else if(showing==A_AUDIO){
-        label(dc,L"课堂语音",rect(0,h/2-dp(78),w,h/2+dp(15)),dp(62),650,RGB(245,245,247),1|4|32);
-        label(dc,L"点击“退出全屏”返回课件",rect(0,h/2+dp(19),w,h/2+dp(64)),dp(20),400,RGB(174,174,178),1|4|32);
+        if(audioCaptionState==2&&message[0]){
+            label(dc,L"课堂语音 · 同步转写",rect(margin,top,w-margin,top+dp(36)),dp(20),600,RGB(10,132,255),1|4|32);
+            Rect capBody=rect(margin,top+dp(46),w-margin,h-dp(42));
+            if(capBody.bottom>capBody.top)paint_message(dc,capBody);
+        }else{
+            label(dc,L"课堂语音",rect(0,h/2-dp(78),w,h/2+dp(15)),dp(62),650,RGB(245,245,247),1|4|32);
+            label(dc,audioCaptionState==1?L"正在语音转文字…":L"点击“退出全屏”返回课件",rect(0,h/2+dp(19),w,h/2+dp(64)),dp(20),400,RGB(174,174,178),1|4|32);
+        }
     }
 }
 #include "lessonpreview.h"
@@ -419,6 +428,16 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         return 0;
     }
     if(msg==APP_CMD)return handle((Command *)lp);
+    if(msg==APP_ASR){
+        W *txt=(W *)lp;
+        if(showing==A_AUDIO&&(int)wp==revision){
+            if(txt&&txt[0]){int i=0;do{message[i]=txt[i];}while(txt[i++]!=0&&i<602);message[602]=0;audioCaptionState=2;}
+            else audioCaptionState=0;
+            InvalidateRect(overlay,0,1);
+        }
+        if(txt)free(txt);
+        return 0;
+    }
     if(msg==0x113&&hwnd==home&&wp==PLAN_TIMER){if(updateExit&&!handlingCommand&&WaitForSingleObject(updateExit,0)==0){DestroyWindow(home);return 0;}if(!handlingCommand&&timedRev==revision&&expiresAt&&GetTickCount64()>=expiresAt){expiresAt=0;hide_message();}if(!handlingCommand)task_tick();if(showing!=A_HIDE&&lastCallTop!=call_strip_top())pop();return 0;}
     if(msg==CLOUD_UPDATE){if((U)wp==cloudGeneration){cloudStatus=(int)lp;InvalidateRect(home,0,0);}return 0;}
     if(msg==15){
@@ -584,6 +603,7 @@ void entry(void){
     Msg msg;while(GetMessageW(&msg,0,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
     closesocket(listener);stop_media();
     for(int i=0;i<voiceCount;i++)release_object(chineseVoices[i].token);
+    unload_asr();
     unload_pack();
     if(comReady)CoUninitialize();
     GdiplusShutdown(gdiToken);DeleteObject(displayFont);WSACleanup();ExitProcess(0);

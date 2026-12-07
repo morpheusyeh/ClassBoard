@@ -21,7 +21,7 @@ sealed partial class Teacher {
     Panel callStageHost;
     Form callPopout;
     void AddCalls(){
-        var tab=new TabPage("实时讲话与通话"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
+        var tab=new TabPage("实时通话"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
         tabs.TabPages.Add(tab);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=IosCard,Padding=new Padding(12,8,12,8),Margin=Padding.Empty};
         bar.Paint+=(s,e)=>{using(var pen=new Pen(IosLine))e.Graphics.DrawRectangle(pen,0,0,bar.Width-1,bar.Height-1);};
@@ -122,9 +122,7 @@ sealed partial class Teacher {
                         if(jpg.Length>0)applyFrame(jpg,0,jpg.Length);
                         else if((DateTime.UtcNow-frameTime).TotalSeconds>3&&!IsDisposed)
                             BeginInvoke((Action)(()=>{if(!stop.IsCancellationRequested){ClearFrame();connectionNote.Text="正在等待白板共享画面。"+(callMic.Checked?"":"（教师端静音）");}}));
-                        var dt=(int)(DateTime.UtcNow-t0).TotalMilliseconds;
-                        int wait=jpg.Length>0?Math.Max(80,Math.Min(500,(int)(dt*1.2))):140;
-                        await Task.Delay(wait,stop.Token);
+                        await Task.Delay(20,stop.Token);
                     }catch(OperationCanceledException){break;}
                     catch{try{await Task.Delay(400,stop.Token);}catch{break;}}
                 }

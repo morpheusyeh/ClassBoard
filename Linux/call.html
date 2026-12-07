@@ -225,9 +225,7 @@ async function videoLoop(s){
       if(buf===null){s.split=false;return}
       const bytes=new Uint8Array(buf);
       if(bytes.length>0)showFrame(s,bytes);
-      const dt=performance.now()-t0;
-      const wait=bytes.length>0?Math.max(80,Math.min(500,dt*1.2)):140;
-      await new Promise(resolve=>setTimeout(resolve,wait));
+      await new Promise(resolve=>setTimeout(resolve,20));
     }catch(_){
       if(current!==s||!s.split)return;
       await new Promise(resolve=>setTimeout(resolve,400));

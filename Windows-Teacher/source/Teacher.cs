@@ -67,20 +67,16 @@ sealed partial class Teacher : Form {
         login.Dock=DockStyle.None;login.AutoSize=true;login.Padding=new Padding(0);
         host.Width=360;user.Width=password.Width=260;
         try { if(File.Exists(saved))host.Text=File.ReadAllText(saved); }catch(IOException){}
-        top.BackColor=Color.White;top.WrapContents=false;top.Height=58;top.Padding=new Padding(14,10,14,8);top.Dock=DockStyle.Top;
+        top.BackColor=Color.White;top.WrapContents=false;top.Height=56;top.Padding=new Padding(16,10,16,8);top.Dock=DockStyle.Top;
         rooms.Width=220;Add(top,"当前教室",rooms);
-        var topBoard=ActionButton(top,"看白板画面",LessonView);StylePrimary(topBoard);
+        var topBoard=ActionButton(top,"全屏看白板",LessonView);StylePrimary(topBoard);
+        var topCall=new Button{Text="实时通话",AutoSize=true};StyleGreen(topCall);topCall.Click+=(s,e)=>SelectPage("实时通话");top.Controls.Add(topCall);
         var topState=ActionButton(top,"刷新状态",async()=>{status.Text=State(await Api("status"));});StyleTint(topState);
         var topOut=ActionButton(top,"退出账号",()=>{ForgetSession();localRoom=false;online.Text="";checkedIds.Clear();StopPreview();key="";rooms.Items.Clear();message.Clear();audio=photo=null;ResetImage();fileLabel.Text="尚未选择音频"; targets.Items.Clear();groups.Items.Clear();templates.Items.Clear();ShowLogin(true);return Task.CompletedTask;});StyleDanger(topOut);
         rooms.SelectedIndexChanged+=(s,e)=>{online.Text="";feedbackLine.Text="等待教室反馈";version="";tasks.Items.Clear();voices.Items.Clear();history.Items.Clear();status.Text="";};
 
-        var account=Page("账号与连接","登录学校 HTTPS 服务器或使用局域网配对码直连教室");
-        var loginCard=Card(account,"学校服务器账号登录");
-        loginCard.Controls.Add(login);
-        Add(login,"学校 HTTPS 地址（含端口）",host);Add(login,"教师账号",user);Add(login,"密码",password);
-        var loginBtn=ActionButton(login,"登录并读取教室",Login);StylePrimary(loginBtn);
-
         AddBoardHomePage();
+        AddCalls();
 
         var text=Page("文字通知","向白板发送全屏文字通知、语音朗读或互动回应");
         var composeCard=Card(text,"编辑通知");
@@ -111,10 +107,10 @@ sealed partial class Teacher : Form {
         fbCard.Controls.Add(feedbackLine);
         var views=Row();fbCard.Controls.Add(views);
         ActionButton(views,"刷新回应",async()=>{EnsureRoom();await ReadFeedback(Selected(rooms));});
-        var textBoard=ActionButton(views,"看白板画面",LessonView);StyleTint(textBoard);
+        var textBoard=ActionButton(views,"全屏看白板",LessonView);StyleTint(textBoard);
         AddDesktop(text,false);
 
-        var pic=Page("图片","发送高清图片、拍照展示或制作多图拼图");
+        var pic=Page("图片展示","发送高清图片、拍照展示或制作多图拼图");
         var picCard=Card(pic,"单图发送与缩放");
         picCard.Controls.Add(preview);
         var imageRow=Row();picCard.Controls.Add(imageRow);
@@ -127,7 +123,7 @@ sealed partial class Teacher : Form {
         AddDesktop(pic,true);
         LessonPictures(Card(pic,"多图展示组（最多 9 张）"));
 
-        var voice=Page("语音","录制或选择本地音频发送到白板，支持配图讲解");
+        var voice=Page("语音播报","录制或选择本地音频发送到白板，播放时自动转写文字展示");
         var voiceCard=Card(voice,"录音与音频文件");
         voiceCard.Controls.Add(fileLabel);
         var tools=Row();voiceCard.Controls.Add(tools);
@@ -139,14 +135,12 @@ sealed partial class Teacher : Form {
         ActionButton(tools,"保存 WAV",SaveAudio);
         voiceCard.Controls.Add(closeImage);
         var vSendRow=Row();voiceCard.Controls.Add(vSendRow);
-        var sendVoice=ActionButton(vSendRow,"发送语音",()=>Send("audio",Require(audio,"请先录音或选文件")));StylePrimary(sendVoice);
+        var sendVoice=ActionButton(vSendRow,"发送语音（含同步字幕）",()=>Send("audio",Require(audio,"请先录音或选文件")));StylePrimary(sendVoice);
         ActionButton(vSendRow,"配图播放",()=>Send("scene",Utf(closeImage.Checked?"V1":"V0").Concat(Require(audio,"请先录音或选文件")).ToArray()));
         var stopVoice=ActionButton(vSendRow,"只停止声音",()=>Scene("S"));StyleDanger(stopVoice);
         AddDesktop(voice,false);
 
-        AddCalls();
-
-        var plan=Page("定时任务","安排定时文字朗读、图片或音频播报队列");
+        var plan=Page("定时播报","安排定时文字朗读、图片或音频播报队列");
         var planCard=Card(plan,"新建定时任务");
         taskKind.Items.AddRange(new object[]{"朗读文字","展示文字","所选图片","所选语音"});taskKind.SelectedIndex=0;
         Add(planCard,"任务内容（取自文字、图片或语音页）",taskKind);Add(planCard,"开始时间",due);
@@ -157,7 +151,7 @@ sealed partial class Teacher : Form {
         ActionButton(queue,"刷新队列",RefreshPlan);ActionButton(queue,"上移",()=>ChangeTask("up"));ActionButton(queue,"下移",()=>ChangeTask("down"));
         var dropBtn=ActionButton(queue,"取消所选任务",()=>ChangeTask("drop"));StyleDanger(dropBtn);
 
-        var settings=Page("播放设置","管理白板字号、字体、颜色、音量、音色与教师端更新");
+        var settings=Page("白板设置","管理白板字号、字体、颜色、音量、音色与教师端更新");
         var updateCard=Card(settings,"软件更新与配置读取");
         var uRow=Row();updateCard.Controls.Add(uRow);
         var upBtn=ActionButton(uRow,"检查教师端更新",UpdateTeacher);StylePrimary(upBtn);
@@ -174,10 +168,16 @@ sealed partial class Teacher : Form {
         ActionButton(vs,"读取音色",()=>VoiceList("voices"));
         var applyVoiceBtn=ActionButton(vs,"应用音色",()=>VoiceList("voice|"+Selected(voices).Id));StylePrimary(applyVoiceBtn);
 
-        var logs=Page("播放回执","查看白板端最近的播报与执行记录");
+        var logs=Page("播报记录","查看白板端最近的播报与执行记录");
         var logCard=Card(logs);
         var logBtn=ActionButton(logCard,"读取最近播放记录",Receipts);StyleTint(logBtn);
         logCard.Controls.Add(history);
+
+        var account=Page("账号连接","登录学校 HTTPS 服务器或使用局域网配对码直连教室");
+        var loginCard=Card(account,"学校服务器账号登录");
+        loginCard.Controls.Add(login);
+        Add(login,"学校 HTTPS 地址（含端口）",host);Add(login,"教师账号",user);Add(login,"密码",password);
+        var loginBtn=ActionButton(login,"登录并读取教室",Login);StylePrimary(loginBtn);
 
         AddWorkspacePages(plan,loginCard);
         var localCard=Card(account,"局域网配对直连");
@@ -185,16 +185,15 @@ sealed partial class Teacher : Form {
 
         var bottom=Row();bottom.BackColor=Color.White;bottom.Dock=DockStyle.Bottom;bottom.Height=50;bottom.Padding=new Padding(16,7,16,7);
         var stopShowBtn=ActionButton(bottom,"停止播放并退出展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});StyleDanger(stopShowBtn);
+        var sidebar=BuildSidebar();
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,BackColor=IosLine,Margin=Padding.Empty,Padding=Padding.Empty};
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,172));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,216));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        top.Margin=new Padding(0,0,0,1);nav.Margin=new Padding(0,0,1,0);tabs.Margin=Padding.Empty;bottom.Margin=new Padding(0,1,0,0);status.Margin=new Padding(0,1,0,0);
-        layout.Controls.Add(top,0,0);layout.SetColumnSpan(top,2);layout.Controls.Add(nav,0,1);layout.Controls.Add(tabs,1,1);
+        top.Margin=new Padding(0,0,0,1);tabs.Margin=Padding.Empty;bottom.Margin=new Padding(0,1,0,0);status.Margin=new Padding(0,1,0,0);
+        layout.Controls.Add(sidebar,0,0);layout.SetRowSpan(sidebar,3);
+        layout.Controls.Add(top,1,0);layout.Controls.Add(tabs,1,1);
         tabs.Appearance=TabAppearance.FlatButtons;tabs.SizeMode=TabSizeMode.Fixed;tabs.ItemSize=new Size(1,1);
         layout.Controls.Add(bottom,1,2);layout.Controls.Add(status,0,3);layout.SetColumnSpan(status,2);Controls.Add(layout);stopPanel=bottom;
-        foreach(TabPage page in tabs.TabPages)nav.Items.Add(page.Text);
-        nav.SelectedIndexChanged+=(s,e)=>{if(nav.SelectedIndex>=0)tabs.SelectedIndex=nav.SelectedIndex;};
-        tabs.SelectedIndexChanged+=(s,e)=>{nav.SelectedIndex=tabs.SelectedIndex;};
         Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized)CancelStream();};
         FormClosing+=(s,e)=>{if(streaming){e.Cancel=true;closeAfterCall=true;CancelStream();}};
         Shown+=async(s,e)=>{await ResumeLogin();};
@@ -230,9 +229,8 @@ sealed partial class Teacher : Form {
     }
     void ShowLogin(bool v){
         top.Visible=stopPanel.Visible=!v;
-        int homeIdx=tabs.TabPages.Cast<TabPage>().ToList().FindIndex(x=>x.Text=="文字通知");
-        nav.SelectedIndex=v?0:(homeIdx>=0?homeIdx:1);
-        status.Text=v?"可从左侧查看全部功能；发送前请先登录。":"已登录，可点击顶部或左侧「看白板画面」实时预览。";
+        SelectPage(v?"账号连接":"白板画面");
+        status.Text=v?"请先在「账号连接」登录学校服务器或局域网配对。":"已登录，可直接查看「白板画面」或从左侧切换功能。";
         if(!v){RefreshTargets();LoadShelves();}
     }
     Button ActionButton(Control parent,string name,Func<Task> action){
