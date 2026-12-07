@@ -18,8 +18,8 @@ import java.util.Arrays;
 /** A foreground-only teacher endpoint for an attended classroom session. */
 public final class CallActivity extends Activity {
     private final Object devices = new Object();
-    private volatile boolean running, micEnabled = true;
-    private boolean foreground, pendingVideo, working;
+    private volatile boolean running, micEnabled = false;
+    private boolean foreground, pendingVideo, working, landscape;
     private AudioRecord recorder;
     private AudioTrack speaker;
     private BoardApi api;
@@ -27,37 +27,72 @@ public final class CallActivity extends Activity {
     private ImageView screen;
     private TextView status;
     private CheckBox micToggle;
-    private Button video,audio,end;
+    private Button video,audio,end,rotateBtn;
     private boolean previewOnly,autoStart;
 
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private android.graphics.drawable.GradientDrawable pill(int color,int rad){
+        android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
+        d.setColor(color);d.setCornerRadius(dp(rad));return d;
+    }
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
-        previewOnly=getIntent().getBooleanExtra("previewOnly",false); autoStart=previewOnly;if(previewOnly)setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        previewOnly=getIntent().getBooleanExtra("previewOnly",false); autoStart=previewOnly;
+        landscape=previewOnly;
+        if(previewOnly)setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         room=getIntent().getStringExtra("room");
         SharedPreferences p=getSharedPreferences("teacher",MODE_PRIVATE);
         api=new BoardApi(p.getString("origin",""),p.getString("session",""));
-        LinearLayout layout=new LinearLayout(this);
-        layout.setPadding(24,20,24,16);layout.setOrientation(LinearLayout.VERTICAL);setContentView(layout);
-        TextView title=new TextView(this); title.setTextSize(23);
-        title.setText(getIntent().getStringExtra("label")+(previewOnly?" · 白板实时画面":" · 实时通话"));layout.addView(title);
-        screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(0xff122421);
-        if(previewOnly)new PhotoDrag(screen,api,room,cmd->new Thread(cmd,"PhotoDrag").start(),msg->status.setText(msg));screen.setContentDescription("白板现场共享画面");layout.addView(screen,new LinearLayout.LayoutParams(-1,0,1));
-        status=new TextView(this);status.setText(previewOnly?"正在连接白板画面…":"点击下方按钮即可直接通话，无需白板端确认。");layout.addView(status);
+        getWindow().setStatusBarColor(0xff000000);getWindow().setNavigationBarColor(0xff000000);
+        LinearLayout layout=new LinearLayout(this);layout.setBackgroundColor(0xff000000);
+        layout.setPadding(dp(6),dp(4),dp(6),dp(6));layout.setOrientation(LinearLayout.VERTICAL);setContentView(layout);
+        LinearLayout topBar=new LinearLayout(this);topBar.setOrientation(LinearLayout.HORIZONTAL);topBar.setPadding(dp(6),dp(2),dp(6),dp(4));
+        TextView title=new TextView(this); title.setTextSize(15);title.setTextColor(0xfff5f5f7);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+        title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setText(getIntent().getStringExtra("label")+(previewOnly?" · 白板画面":" · 实时通话"));
+        topBar.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        status=new TextView(this);status.setTextColor(0xffaeaeb2);status.setTextSize(12);status.setSingleLine(true);status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        status.setText(previewOnly?"正在连接白板画面…":"默认关闭麦克风");
+        topBar.addView(status);
+        layout.addView(topBar,new LinearLayout.LayoutParams(-1,-2));
+        screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(0xff000000);
+        if(previewOnly)new PhotoDrag(screen,api,room,cmd->new Thread(cmd,"PhotoDrag").start(),msg->status.setText(msg));
+        screen.setContentDescription("白板现场共享画面");
+        layout.addView(screen,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout bottom=new LinearLayout(this);bottom.setOrientation(LinearLayout.VERTICAL);bottom.setPadding(dp(4),dp(4),dp(4),0);
         if(!previewOnly){
-            micToggle=new CheckBox(this);micToggle.setText("开启手机麦克风");micToggle.setChecked(true);
+            LinearLayout optRow=new LinearLayout(this);optRow.setOrientation(LinearLayout.HORIZONTAL);
+            micToggle=new CheckBox(this);micToggle.setText("开启手机麦克风");micToggle.setTextColor(0xfff5f5f7);micToggle.setTextSize(13);micToggle.setChecked(false);
             micToggle.setOnCheckedChangeListener((v,checked)->onMicToggle(checked));
-            layout.addView(micToggle);
+            optRow.addView(micToggle,new LinearLayout.LayoutParams(0,-2,1));
+            rotateBtn=new Button(this);rotateBtn.setText("横屏观看");rotateBtn.setTextColor(0xfff5f5f7);rotateBtn.setTextSize(12);rotateBtn.setAllCaps(false);
+            rotateBtn.setStateListAnimator(null);rotateBtn.setBackground(pill(0xff2c2c2e,10));
+            rotateBtn.setPadding(dp(12),dp(4),dp(12),dp(4));rotateBtn.setMinHeight(dp(32));rotateBtn.setMinimumHeight(dp(32));
+            rotateBtn.setOnClickListener(v->{
+                landscape=!landscape;
+                setRequestedOrientation(landscape?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                rotateBtn.setText(landscape?"竖屏观看":"横屏观看");
+            });
+            optRow.addView(rotateBtn);
+            bottom.addView(optRow,new LinearLayout.LayoutParams(-1,-2));
         }
-        video=button(layout,previewOnly?"重新连接":"视频通话",()->{if(previewOnly)start(true);else ask(true);});audio=button(layout,"仅语音通话",()->ask(false));
+        LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);bottom.addView(bar,new LinearLayout.LayoutParams(-1,-2));
+        video=button(bar,previewOnly?"重新连接":"高清视频通话",0xff007aff,()->{if(previewOnly)start(true);else ask(true);});
+        audio=button(bar,"仅语音",0xff34c759,()->ask(false));
         if(previewOnly)audio.setVisibility(android.view.View.GONE);
-        end=button(layout,previewOnly?"结束预览":"挂断",()->{hangup();if(previewOnly)finish();});end.setEnabled(false);
+        end=button(bar,previewOnly?"结束预览":"挂断",0xffff3b30,()->{hangup();if(previewOnly)finish();});end.setEnabled(false);
+        layout.addView(bottom,new LinearLayout.LayoutParams(-1,-2));
     }
-    private Button button(LinearLayout layout,String label,Runnable action){
-        Button b=new Button(this);b.setText(label);layout.addView(b);b.setOnClickListener(v->action.run());return b;
+    private Button button(LinearLayout layout,String label,int bg,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setTextColor(0xffffffff);b.setTextSize(14);b.setAllCaps(false);
+        b.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);b.setStateListAnimator(null);
+        b.setBackground(pill(bg,10));b.setMinHeight(dp(40));b.setMinimumHeight(dp(40));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(4),dp(4),dp(4),0);
+        layout.addView(b,lp);b.setOnClickListener(v->action.run());return b;
     }
     private void ask(boolean wantVideo){
         if(working)return;
-        boolean wantMic=micToggle==null||micToggle.isChecked();
+        boolean wantMic=micToggle!=null&&micToggle.isChecked();
         micEnabled=wantMic;
         if(wantMic&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
             pendingVideo=wantVideo;requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},13);return;

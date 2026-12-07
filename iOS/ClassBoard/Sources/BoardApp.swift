@@ -1330,16 +1330,33 @@ private struct CameraScanner: UIViewControllerRepresentable {
     @ObservedObject var board:BoardControl
     var desktop=false
     let room:Connection
+    @State private var showBar=true
     @Environment(\.dismiss) private var dismiss
     var body:some View {
         GeometryReader { g in
             let portrait=g.size.height>g.size.width
-            VStack(spacing:4) {
+            ZStack(alignment:.bottom) {
+                Color.black.ignoresSafeArea()
                 HDCanvas(board:board,room:room,interactive:true)
-                Button("结束预览") { dismiss() }
+                    .onTapGesture { withAnimation(.easeInOut(duration:0.2)) { showBar.toggle() } }
+                if showBar {
+                    HStack(spacing:12) {
+                        Label("轻点隐藏控制条 · 拖动移动图片",systemImage:"hand.draw")
+                            .font(.caption).foregroundStyle(.white.opacity(0.85))
+                        Spacer()
+                        Button { dismiss() } label: {
+                            Label("结束预览",systemImage:"xmark.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .buttonStyle(.borderedProminent).tint(.red).controlSize(.small)
+                    }
+                    .padding(.horizontal,14).padding(.vertical,8)
+                    .background(.ultraThinMaterial,in:Capsule())
+                    .padding(.horizontal,14).padding(.bottom,10)
+                }
             }.frame(width:portrait ? g.size.height:g.size.width,height:portrait ? g.size.width:g.size.height)
             .rotationEffect(.degrees(portrait ? 90:0)).position(x:g.size.width/2,y:g.size.height/2)
-        }
+        }.background(Color.black.ignoresSafeArea())
     }
 }
 
@@ -1442,7 +1459,7 @@ private struct CameraScanner: UIViewControllerRepresentable {
                 }
             }
 
-        }.tint(.teal)
+        }.tint(.blue)
     }
     private var roomMenu: some View {
         Menu {
@@ -1484,33 +1501,72 @@ private struct CameraScanner: UIViewControllerRepresentable {
 
     var body: some View {
         VStack(spacing:0) {
-            VStack(alignment:.leading,spacing:4) {
-                Text(room.label).font(.title3.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
-                RoomPresence(room:room,board:board,feedback:$feedback).font(.footnote)
-                    .foregroundStyle(.secondary)
+            HStack(alignment:.center,spacing:12) {
+                VStack(alignment:.leading,spacing:3) {
+                    Text(room.label).font(.headline).fixedSize(horizontal:false,vertical:true)
+                    RoomPresence(room:room,board:board,feedback:$feedback).font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { preview(true) } label: {
+                    Label("看白板",systemImage:"display")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.small)
+                .disabled(board.busy)
             }
-            .padding(.horizontal,20).padding(.vertical,8)
+            .padding(.horizontal,16).padding(.vertical,10)
             .frame(maxWidth:.infinity,alignment:.leading)
             .background(Color(uiColor:.secondarySystemGroupedBackground))
             if board.busy || !board.status.isEmpty {
-                HStack {
+                HStack(spacing:8) {
                     if board.busy { ProgressView().controlSize(.small) }
                     Text(board.busy ? "正在联系白板…" : board.status)
-                        .font(.footnote).fixedSize(horizontal:false,vertical:true)
-                }.padding(.horizontal).padding(.vertical,4).frame(maxWidth:.infinity,alignment:.leading)
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                }.padding(.horizontal,16).padding(.vertical,6).frame(maxWidth:.infinity,alignment:.leading)
+                    .background(Color(uiColor:.systemGroupedBackground))
             }
             Divider()
             TabView(selection:$tab) {
-                notice.tabItem { Label("文字",systemImage:"text.bubble") }.tag(0)
+                notice.tabItem { Label("文字",systemImage:"text.bubble.fill") }.tag(0)
+                boardScreen.tabItem { Label("白板画面",systemImage:"display") }.tag(1)
                 MediaPanel(board:board,room:room,photo:$photo,sound:$sound)
-                    .tabItem { Label("图片与语音",systemImage:"photo.on.rectangle") }.tag(1)
+                    .tabItem { Label("图片与语音",systemImage:"photo.on.rectangle") }.tag(2)
                 Form { NativePlanner(board:board,room:room,photo:photo,sound:sound,pane:$pane,message:$taskDraft) }
-                    .tabItem { Label("课堂",systemImage:"slider.horizontal.3") }.tag(2)
+                    .tabItem { Label("课堂",systemImage:"slider.horizontal.3") }.tag(3)
             }
         }
         .onChange(of:tab) { _ in writing = false }
         .fullScreenCover(isPresented:$viewport) { BoardViewport(board:board,desktop:desktopPreview,room:room) }
         .sheet(isPresented:$group) { GroupPanel(board:board) }
+    }
+
+    private var boardScreen: some View {
+        VStack(spacing:10) {
+            HDCanvas(board:board,room:room,interactive:true)
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+                .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
+                .padding(.horizontal,8).padding(.top,8)
+            VStack(spacing:10) {
+                HStack {
+                    Text(feedback).font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                }
+                HStack(spacing:10) {
+                    Button { preview(true) } label: {
+                        Label("横屏全屏看白板",systemImage:"arrow.up.left.and.arrow.down.right")
+                            .font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity,minHeight:34)
+                    }.buttonStyle(.borderedProminent)
+                    Button(role:.destructive) { board.stop() } label: {
+                        Text("退出展示").font(.subheadline.weight(.semibold)).frame(minHeight:34)
+                    }.buttonStyle(.bordered)
+                }.disabled(board.busy)
+            }
+            .padding(14)
+            .background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:16,style:.continuous))
+            .padding(.horizontal,10).padding(.bottom,10)
+        }
+        .background(Color(uiColor:.systemGroupedBackground))
     }
 
     private var plain: Bool { hold == 0 && !ask }
@@ -1551,9 +1607,7 @@ private struct CameraScanner: UIViewControllerRepresentable {
                 if plain && room.base.scheme == "https" { ExpiryPicker(value:$board.expiry) }
             }
             Section("课堂反馈") {
-                if room.base.scheme=="https" { InlineBoard(board:board,room:room) }
                 Text(feedback).font(.callout)
-                Button { preview(false) } label: { Label("横屏看白板",systemImage:"display") }
                 Button("停止播放并退出展示",role:.destructive) { board.stop() }
             }.disabled(board.busy)
             textTools
@@ -1573,13 +1627,12 @@ private struct CameraScanner: UIViewControllerRepresentable {
     private var textTools: some View {
         Section("文字工具") {
             LocalShelf(kind:"文字",current:{ Data(board.text.utf8) },choose:{ board.text=String(decoding:$0,as:UTF8.self) })
-            Button("字体、音量与音色") { pane = 0;tab = 2 }
-            Button("用这段文字安排任务") { taskDraft = board.text;pane = 1;tab = 2 }
+            Button("字体、音量与音色") { pane = 0;tab = 3 }
+            Button("用这段文字安排任务") { taskDraft = board.text;pane = 1;tab = 3 }
             if board.rooms.count > 1 { Button("多班级发送") { writing=false;group=true } }
-            DisclosureGroup("插播与共享画面") {
+            DisclosureGroup("更多播报方式") {
                 Button("保留当前画面并朗读") { writing=false;board.send(read:true,scene:"T0") }
                 Button("插播朗读，结束后恢复") { writing=false;board.send(read:true,scene:"I") }
-                if room.base.scheme == "https" { Button("横屏看白板") { preview(true) } }
             }
         }.disabled(board.busy)
     }

@@ -12,12 +12,63 @@ using System.Windows.Forms;
 using System.Text.RegularExpressions;
 
 sealed partial class Teacher {
+    void AddBoardHomePage(){
+        var tab=new TabPage("看白板画面"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
+        tabs.TabPages.Add(tab);
+        var image=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black};
+        var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=IosCard,Padding=new Padding(12,8,12,8),Margin=Padding.Empty};
+        bar.Paint+=(s,e)=>{using(var pen=new Pen(IosLine))e.Graphics.DrawRectangle(pen,0,0,bar.Width-1,bar.Height-1);};
+        var live=new Button{Text="开始查看实时画面",AutoSize=true};StylePrimary(live);bar.Controls.Add(live);
+        var pop=ActionButton(bar,"独立大窗 / 全屏",LessonView);StyleTint(pop);
+        ActionButton(bar,"适应画面",()=>Scene("="));
+        var hideBtn=ActionButton(bar,"退出白板展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});StyleDanger(hideBtn);
+        var hint=new Label{Dock=DockStyle.Bottom,Height=30,ForeColor=IosMuted,BackColor=IosBg,TextAlign=ContentAlignment.MiddleLeft,Text="点击「开始查看实时画面」预览白板主屏幕；按住画面拖动可移动白板图片，缩放窗口可自适应放大。"};
+        var stageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
+        stageHost.Controls.Add(image);
+        tab.Controls.Add(stageHost);tab.Controls.Add(bar);tab.Controls.Add(hint);
+        var timer=new Timer{Interval=650};bool fetching=false;int generation=0;bool active=false;
+        Action close=()=>{generation++;active=false;timer.Stop();var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="开始查看实时画面";StylePrimary(live);};
+        Action open=()=>{
+            if(rooms.SelectedItem==null||key.Length==0){status.Text="请先登录并选择教室。";return;}
+            active=true;live.Text="停止实时预览";StyleDanger(live);hint.Text="正在连接白板画面…";timer.Start();
+        };
+        live.Click+=(s,e)=>{if(active)close();else open();};
+        rooms.SelectedIndexChanged+=(s,e)=>close();
+        tabs.SelectedIndexChanged+=(s,e)=>{if(active&&tabs.SelectedTab!=null&&tabs.SelectedTab.Text!="看白板画面")close();};
+        timer.Tick+=async(s,e)=>{
+            if(fetching||!active||rooms.SelectedItem==null)return;
+            fetching=true;int seq=generation;
+            try{
+                Bitmap bitmap;
+                if(localRoom){
+                    var lesson=await Api("plan",Utf("display"),room:Selected(rooms));
+                    if(seq!=generation||!active)return;
+                    if(lesson=="F1|idle"){var old0=image.Image;image.Image=null;if(old0!=null)old0.Dispose();hint.Text="当前白板待机，无全屏展示内容";return;}
+                    if(!lesson.StartsWith("F1|/9j/"))throw new IOException("未收到课堂展示图像。");
+                    using(var m=new MemoryStream(Convert.FromBase64String(lesson.Substring(3))))using(var i=Image.FromStream(m))bitmap=new Bitmap(i);
+                }else{
+                    bitmap=await ReadDesktop(Selected(rooms));
+                }
+                if(seq!=generation||!active){bitmap.Dispose();return;}
+                var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();
+                hint.Text=localRoom?"课堂展示实时画面（局域网模式）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片";
+            }catch(Exception ex){
+                if(seq==generation){close();hint.Text=ex.GetBaseException().Message;status.Text=ex.GetBaseException().Message;}
+            }finally{fetching=false;}
+        };
+        BindDrag(image);
+        FormClosed+=(s,e)=>{close();timer.Dispose();};
+    }
     void AddDesktop(Control page,bool drag){
-        var live=new Button{Text="显示白板实时画面",AutoSize=true};page.Controls.Add(live);
-        var image=new PictureBox{Width=560,Height=315,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black,Visible=false};page.Controls.Add(image);
+        var card=Card(page,"白板实时画面");
+        var topRow=Row();card.Controls.Add(topRow);
+        var live=new Button{Text="展开实时预览",AutoSize=true};StyleTint(live);topRow.Controls.Add(live);
+        var pop=ActionButton(topRow,"独立大窗 / 全屏",LessonView);
+        var image=new PictureBox{Width=820,Height=460,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black,Visible=false,Margin=new Padding(0,8,0,0)};
+        card.Controls.Add(image);
         var timer=new Timer{Interval=700};bool fetching=false;int generation=0;
-        Action close=()=>{generation++;timer.Stop();image.Visible=false;var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="显示白板实时画面";};
-        live.Click+=(s,e)=>{if(image.Visible){close();return;}if(localRoom){status.Text="请用学校服务器账号查看主屏幕。";return;}image.Visible=true;live.Text="收起实时画面";timer.Start();};
+        Action close=()=>{generation++;timer.Stop();image.Visible=false;var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="展开实时预览";};
+        live.Click+=(s,e)=>{if(image.Visible){close();return;}if(localRoom){status.Text="请用学校服务器账号查看主屏幕。";return;}image.Visible=true;live.Text="收起实时预览";timer.Start();};
         image.VisibleChanged+=(s,e)=>{if(!image.Visible&&timer.Enabled)close();};rooms.SelectedIndexChanged+=(s,e)=>close();
         timer.Tick+=async(s,e)=>{if(fetching||!image.Visible||rooms.SelectedItem==null)return;fetching=true;int seq=generation;
             try{var bitmap=await ReadDesktop(Selected(rooms));if(seq!=generation||!image.Visible){bitmap.Dispose();return;}var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();}

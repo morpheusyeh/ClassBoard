@@ -103,9 +103,16 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libssl-dev libsqlite3-dev
-      - name: Build Linux native server binary
-        run: make -C Linux/native
+          sudo apt-get install -y build-essential libssl-dev libsqlite3-dev zlib1g-dev
+      - name: Build static Linux native server binary
+        run: |
+          make -C Linux/native LDFLAGS="-static" LDLIBS="-lsqlite3 -lssl -lcrypto -lz -lm -ldl -pthread"
+          strip Linux/native/classboard
+          file Linux/native/classboard
+          if ldd Linux/native/classboard 2>/dev/null; then
+            echo "ERROR: classboard binary must be statically linked" >&2
+            exit 1
+          fi
       - name: Create ClassBoard-Linux-Server.zip
         run: |
           python3 - <<'PY'
@@ -145,13 +152,35 @@ jobs:
           sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
       - name: Build ClassBoard.exe
         run: python3 Windows-Receiver/source/build.py --output ClassBoard.exe
-      - name: Create ClassBoard-Windows-Receiver.zip
+      - name: Fetch Sherpa-ONNX v1.12.23 DLLs and offline Mandarin voice model
+        run: |
+          mkdir -p voices-stage
+          curl -fL --retry 3 -o voices-stage/sherpa.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.23/sherpa-onnx-v1.12.23-win-x64-shared-MT-Release.tar.bz2
+          curl -fL --retry 3 -o voices-stage/model.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-icefall-zh-aishell3.tar.bz2
+          tar -xjf voices-stage/sherpa.tar.bz2 -C voices-stage \
+            sherpa-onnx-v1.12.23-win-x64-shared-MT-Release/lib/sherpa-onnx-c-api.dll \
+            sherpa-onnx-v1.12.23-win-x64-shared-MT-Release/lib/onnxruntime.dll \
+            sherpa-onnx-v1.12.23-win-x64-shared-MT-Release/lib/onnxruntime_providers_shared.dll
+          tar -xjf voices-stage/model.tar.bz2 -C voices-stage \
+            vits-icefall-zh-aishell3/model.onnx \
+            vits-icefall-zh-aishell3/tokens.txt \
+            vits-icefall-zh-aishell3/lexicon.txt \
+            vits-icefall-zh-aishell3/phone.fst \
+            vits-icefall-zh-aishell3/date.fst \
+            vits-icefall-zh-aishell3/number.fst \
+            vits-icefall-zh-aishell3/speakers.txt
+      - name: Create full ClassBoard-Windows-Receiver.zip
         run: |
           python3 - <<'PY'
           import hashlib, zipfile
           from pathlib import Path
 
+          ver = Path("VERSION").read_text(encoding="utf-8").strip() if Path("VERSION").exists() else "3.3.0"
           out = Path("ClassBoard-Windows-Receiver.zip")
+          dll_root = Path("voices-stage/sherpa-onnx-v1.12.23-win-x64-shared-MT-Release/lib")
+          model_root = Path("voices-stage/vits-icefall-zh-aishell3")
           files = [
               (Path("ClassBoard.exe"), "ClassBoard.exe"),
               (Path("Windows-Receiver/ClassBoardCall.py"), "ClassBoardCall.py"),
@@ -159,12 +188,40 @@ jobs:
               (Path("Windows-Receiver/EnableRecovery.cmd"), "EnableRecovery.cmd"),
               (Path("Windows-Receiver/DisableRecovery.cmd"), "DisableRecovery.cmd"),
               (Path("Windows-Receiver/ReceiverRecovery.ps1"), "ReceiverRecovery.ps1"),
+              (dll_root / "sherpa-onnx-c-api.dll", "Voices/sherpa-onnx-c-api.dll"),
+              (dll_root / "onnxruntime.dll", "Voices/onnxruntime.dll"),
+              (dll_root / "onnxruntime_providers_shared.dll", "Voices/onnxruntime_providers_shared.dll"),
+              (model_root / "model.onnx", "Voices/model.onnx"),
+              (model_root / "tokens.txt", "Voices/tokens.txt"),
+              (model_root / "lexicon.txt", "Voices/lexicon.txt"),
+              (model_root / "phone.fst", "Voices/phone.fst"),
+              (model_root / "date.fst", "Voices/date.fst"),
+              (model_root / "number.fst", "Voices/number.fst"),
+              (model_root / "speakers.txt", "Voices/speakers.txt"),
           ]
+          readme = (
+              f"ClassBoard 课堂白板 Windows x64 完整版 v{ver}\r\n\r\n"
+              "1. 将本压缩包解压到固定目录（例如 D:\\ClassBoard\\）。\r\n"
+              "2. 从学校服务器管理后台下载本教室配置，命名为 ClassBoard-server.ini 放到 ClassBoard.exe 同级目录。\r\n"
+              "3. 双击运行 ClassBoard.exe，点击“连接我的服务器”并按需开启“启用开机自启”。\r\n"
+              "4. 首次使用摄像头和麦克风实时通话前，需先安装 64 位 Python 3.12（勾选 py 启动器），再运行一次 StartCall.cmd 初始化 .call-env 环境。\r\n"
+              "5. 本包已内置 Voices/ 离线普通话语音包，无需单独下载。如需开启异常退出自动恢复，可运行 EnableRecovery.cmd。\r\n"
+          )
+          notice = (
+              "Offline Mandarin TTS runtime & model attribution:\r\n"
+              "- sherpa-onnx v1.12.23 (Apache-2.0): https://github.com/k2-fsa/sherpa-onnx\r\n"
+              "- ONNX Runtime (MIT): https://github.com/microsoft/onnxruntime\r\n"
+              "- vits-icefall-zh-aishell3 model (k2-fsa/sherpa-onnx tts-models)\r\n"
+          )
           with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
               for src, arcname in files:
                   zf.write(src, arcname)
+              zf.writestr("使用说明.txt", readme.encode("utf-8-sig"))
+              zf.writestr("Voices/来源与许可.txt", notice.encode("utf-8-sig"))
+          size = out.stat().st_size
+          assert size <= 128 * 1024 * 1024, f"ZIP exceeds 128 MB limit: {size}"
           sha = hashlib.sha256(out.read_bytes()).hexdigest()
-          print(f"Created {out} ({out.stat().st_size} bytes) SHA256={sha}")
+          print(f"Created {out} ({size} bytes) SHA256={sha}")
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -181,18 +238,18 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - name: Build ClassBoardTeacher.exe
+      - name: Build WinForms ClassBoardTeacher.exe
         shell: powershell
         run: ./Windows-Teacher/source/build.ps1
-      - name: Create ClassBoard-Windows-Teacher.zip
+      - name: Wrap launcher and create full ClassBoard-Windows-Teacher.zip
         shell: powershell
-        run: python -c "import hashlib, zipfile, pathlib; out=pathlib.Path('ClassBoard-Windows-Teacher.zip'); zf=zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED); zf.write('Windows-Teacher/source/ClassBoardTeacher.exe','ClassBoardTeacher.exe'); zf.close(); print(out, out.stat().st_size, 'SHA256='+hashlib.sha256(out.read_bytes()).hexdigest())"
+        run: python Windows-Teacher/launcher/build_launcher.py --app Windows-Teacher/source/ClassBoardTeacher.exe --output ClassBoardTeacher.exe --zip ClassBoard-Windows-Teacher.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ClassBoard-Windows-Teacher
           path: |
             ClassBoard-Windows-Teacher.zip
-            Windows-Teacher/source/ClassBoardTeacher.exe
+            ClassBoardTeacher.exe
           if-no-files-found: error
 
   android:
@@ -259,18 +316,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: raw-artifacts
-      - name: Prepare release assets
+      - name: Prepare full release assets
         run: |
           mkdir -p release-assets
           cp raw-artifacts/ClassBoard-Linux-Server/ClassBoard-Linux-Server.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard.exe release-assets/
           cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release-assets/
-          cp raw-artifacts/ClassBoard-Windows-Teacher/Windows-Teacher/source/ClassBoardTeacher.exe release-assets/
+          cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoardTeacher.exe release-assets/
           cp raw-artifacts/ClassBoard-Android-APK/app-debug.apk release-assets/ClassBoardTeacher-android.apk
           cp raw-artifacts/ClassBoard-iOS-and-Scriptable/iOS/ClassBoardTeacher.ipa release-assets/ClassBoardTeacher-ios.ipa
           cp raw-artifacts/ClassBoard-iOS-and-Scriptable/Scriptable/ClassBoard-iPhone-HD.scriptable release-assets/
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets/
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -283,8 +341,23 @@ jobs:
           else
             TAG="v${VER}"
           fi
+          NOTES=$(cat <<EOF
+          ClassBoard ${TAG} 全平台完整发行包（由 GitHub Actions run ${GITHUB_RUN_ID} 构建，commit \`${GITHUB_SHA}\`）。
+
+          ### 包含文件
+          - \`ClassBoard-Linux-Server.zip\`：Linux x86_64 服务端完整包（含静态链接 \`classboard-x86_64\`、部署与自动更新脚本、网页端）
+          - \`ClassBoard-Windows-Receiver.zip\`：Windows x64 白板接收端完整包（含 \`ClassBoard.exe\`、\`Voices/\` 离线普通话语音包、通话与守护脚本、使用说明）
+          - \`ClassBoard.exe\`：Windows x64 白板接收端单程序
+          - \`ClassBoard-Windows-Teacher.zip\`：Windows x64 教师端完整包（含外层自更新启动器 \`ClassBoardTeacher.exe\`、内置全部依赖库、使用说明与开源许可）
+          - \`ClassBoardTeacher.exe\`：Windows x64 教师端完整自更新单程序
+          - \`ClassBoardTeacher-android.apk\`：Android 教师端安装包
+          - \`ClassBoardTeacher-ios.ipa\`：iOS 教师端个人签安装包
+          - \`ClassBoard-iPhone-HD.scriptable\`：iPhone Scriptable 快捷脚本
+          - \`SHA256SUMS.txt\`：所有文件 SHA-256 校验值
+          EOF
+          )
           gh release delete "$TAG" --repo "${{ github.repository }}" --yes 2>/dev/null || true
           gh release create "$TAG" release-assets/* \
             --repo "${{ github.repository }}" \
             --title "ClassBoard $TAG" \
-            --notes "Built by GitHub Actions run ${GITHUB_RUN_ID} (${GITHUB_SHA})."
+            --notes "$NOTES"

@@ -15,16 +15,47 @@ using AForge.Video.DirectShow;
 sealed partial class Teacher {
     bool streaming,closeAfterCall;
     CancellationTokenSource streamStop;
-    readonly PictureBox classroom=new PictureBox{SizeMode=PictureBoxSizeMode.Zoom,Width=475,Height=235,BackColor=Color.FromArgb(20,35,33)};
-    readonly Label connectionNote=new Label{AutoSize=true,MaximumSize=new Size(500,0)};
-    readonly CheckBox callMic=new CheckBox{Text="开启教师端麦克风",Checked=true,AutoSize=true};
+    readonly PictureBox classroom=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black};
+    readonly Label connectionNote=new Label{Dock=DockStyle.Bottom,Height=30,ForeColor=Color.FromArgb(108,108,112),TextAlign=ContentAlignment.MiddleLeft};
+    readonly CheckBox callMic=new CheckBox{Text="开启教师端麦克风（默认关闭）",Checked=false,AutoSize=true,Margin=new Padding(6,8,8,4)};
+    Panel callStageHost;
+    Form callPopout;
     void AddCalls(){
-        var page=Page("实时讲话与通话");page.Controls.Add(classroom);page.Controls.Add(connectionNote);page.Controls.Add(callMic);
-        ActionButton(page,"实时讲话到白板（单向）",()=>Live(0));
-        ActionButton(page,"双向语音通话",()=>Live(1));
-        ActionButton(page,"查看白板实时画面（桌面 / 摄像头）",()=>Live(2));
-        var end=new Button{Text="结束讲话 / 挂断",AutoSize=true};end.Click+=(s,e)=>CancelStream();page.Controls.Add(end);
-        connectionNote.Text="可直接发起双向语音或摄像头音视频通话，无需白板端确认；取消勾选“开启教师端麦克风”可仅收听或查看画面。";
+        var tab=new TabPage("实时讲话与通话"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
+        tabs.TabPages.Add(tab);
+        var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=IosCard,Padding=new Padding(12,8,12,8),Margin=Padding.Empty};
+        bar.Paint+=(s,e)=>{using(var pen=new Pen(IosLine))e.Graphics.DrawRectangle(pen,0,0,bar.Width-1,bar.Height-1);};
+        var camBtn=ActionButton(bar,"高清摄像头 + 语音",()=>Live(2));StylePrimary(camBtn);
+        var voiceBtn=ActionButton(bar,"双向语音通话",()=>Live(1));StyleGreen(voiceBtn);
+        ActionButton(bar,"单向实时讲话",()=>Live(0));
+        var popBtn=new Button{Text="大窗 / 全屏画面",AutoSize=true};StyleTint(popBtn);popBtn.Click+=(s,e)=>ToggleCallPopout();bar.Controls.Add(popBtn);
+        var end=new Button{Text="结束讲话 / 挂断",AutoSize=true};StyleDanger(end);end.Click+=(s,e)=>CancelStream();bar.Controls.Add(end);
+        bar.Controls.Add(callMic);
+        callStageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
+        callStageHost.Controls.Add(classroom);
+        connectionNote.BackColor=IosBg;
+        connectionNote.Text="默认关闭教师端麦克风（仅收听/看高清画面），需要发言时勾选「开启教师端麦克风」即可。";
+        tab.Controls.Add(callStageHost);tab.Controls.Add(bar);tab.Controls.Add(connectionNote);
+        FormClosed+=(s,e)=>{if(callPopout!=null&&!callPopout.IsDisposed)callPopout.Close();};
+    }
+    void ToggleCallPopout(){
+        if(callPopout!=null&&!callPopout.IsDisposed){callPopout.Close();return;}
+        var pop=new Form{Text="实时通话画面 · 大窗预览",ClientSize=new Size(1280,740),StartPosition=FormStartPosition.CenterParent,BackColor=Color.Black};
+        var bar=new Panel{Dock=DockStyle.Bottom,Height=42,BackColor=Color.FromArgb(28,28,30),Padding=new Padding(12,6,12,6)};
+        var fs=new Button{Text="全屏切换",AutoSize=true,Dock=DockStyle.Right};StyleTint(fs);
+        var back=new Button{Text="返回主窗口",AutoSize=true,Dock=DockStyle.Right};StyleNeutral(back);
+        bool isFs=false;
+        fs.Click+=(s,e)=>{isFs=!isFs;pop.FormBorderStyle=isFs?FormBorderStyle.None:FormBorderStyle.Sizable;pop.WindowState=isFs?FormWindowState.Maximized:FormWindowState.Normal;fs.Text=isFs?"退出全屏":"全屏切换";};
+        back.Click+=(s,e)=>pop.Close();
+        bar.Controls.Add(back);bar.Controls.Add(fs);
+        callStageHost.Controls.Remove(classroom);
+        pop.Controls.Add(classroom);pop.Controls.Add(bar);
+        pop.FormClosed+=(s,e)=>{
+            pop.Controls.Remove(classroom);
+            if(!IsDisposed&&!callStageHost.IsDisposed)callStageHost.Controls.Add(classroom);
+            callPopout=null;
+        };
+        callPopout=pop;pop.Show(this);
     }
     void CancelStream(){if(streamStop!=null)streamStop.Cancel();}
     async Task<byte[]> Call(Item room,string action,string id,byte[] data,CancellationToken token){
