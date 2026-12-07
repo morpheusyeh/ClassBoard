@@ -152,13 +152,35 @@ jobs:
           sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
       - name: Build ClassBoard.exe
         run: python3 Windows-Receiver/source/build.py --output ClassBoard.exe
-      - name: Create ClassBoard-Windows-Receiver.zip
+      - name: Fetch Sherpa-ONNX v1.12.23 DLLs and offline Mandarin voice model
+        run: |
+          mkdir -p voices-stage
+          curl -fL --retry 3 -o voices-stage/sherpa.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.23/sherpa-onnx-v1.12.23-win-x64-shared-MT-Release.tar.bz2
+          curl -fL --retry 3 -o voices-stage/model.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-icefall-zh-aishell3.tar.bz2
+          tar -xjf voices-stage/sherpa.tar.bz2 -C voices-stage \
+            sherpa-onnx-v1.12.23-win-x64-shared-MT-Release/lib/sherpa-onnx-c-api.dll \
+            sherpa-onnx-v1.12.23-win-x64-shared-MT-Release/lib/onnxruntime.dll \
+            sherpa-onnx-v1.12.23-win-x64-shared-MT-Release/lib/onnxruntime_providers_shared.dll
+          tar -xjf voices-stage/model.tar.bz2 -C voices-stage \
+            vits-icefall-zh-aishell3/model.onnx \
+            vits-icefall-zh-aishell3/tokens.txt \
+            vits-icefall-zh-aishell3/lexicon.txt \
+            vits-icefall-zh-aishell3/phone.fst \
+            vits-icefall-zh-aishell3/date.fst \
+            vits-icefall-zh-aishell3/number.fst \
+            vits-icefall-zh-aishell3/speakers.txt
+      - name: Create full ClassBoard-Windows-Receiver.zip
         run: |
           python3 - <<'PY'
           import hashlib, zipfile
           from pathlib import Path
 
+          ver = Path("VERSION").read_text(encoding="utf-8").strip() if Path("VERSION").exists() else "3.3.0"
           out = Path("ClassBoard-Windows-Receiver.zip")
+          dll_root = Path("voices-stage/sherpa-onnx-v1.12.23-win-x64-shared-MT-Release/lib")
+          model_root = Path("voices-stage/vits-icefall-zh-aishell3")
           files = [
               (Path("ClassBoard.exe"), "ClassBoard.exe"),
               (Path("Windows-Receiver/ClassBoardCall.py"), "ClassBoardCall.py"),
@@ -166,12 +188,40 @@ jobs:
               (Path("Windows-Receiver/EnableRecovery.cmd"), "EnableRecovery.cmd"),
               (Path("Windows-Receiver/DisableRecovery.cmd"), "DisableRecovery.cmd"),
               (Path("Windows-Receiver/ReceiverRecovery.ps1"), "ReceiverRecovery.ps1"),
+              (dll_root / "sherpa-onnx-c-api.dll", "Voices/sherpa-onnx-c-api.dll"),
+              (dll_root / "onnxruntime.dll", "Voices/onnxruntime.dll"),
+              (dll_root / "onnxruntime_providers_shared.dll", "Voices/onnxruntime_providers_shared.dll"),
+              (model_root / "model.onnx", "Voices/model.onnx"),
+              (model_root / "tokens.txt", "Voices/tokens.txt"),
+              (model_root / "lexicon.txt", "Voices/lexicon.txt"),
+              (model_root / "phone.fst", "Voices/phone.fst"),
+              (model_root / "date.fst", "Voices/date.fst"),
+              (model_root / "number.fst", "Voices/number.fst"),
+              (model_root / "speakers.txt", "Voices/speakers.txt"),
           ]
+          readme = (
+              f"ClassBoard 课堂白板 Windows x64 完整版 v{ver}\r\n\r\n"
+              "1. 将本压缩包解压到固定目录（例如 D:\\ClassBoard\\）。\r\n"
+              "2. 从学校服务器管理后台下载本教室配置，命名为 ClassBoard-server.ini 放到 ClassBoard.exe 同级目录。\r\n"
+              "3. 双击运行 ClassBoard.exe，点击“连接我的服务器”并按需开启“启用开机自启”。\r\n"
+              "4. 首次使用摄像头和麦克风实时通话前，需先安装 64 位 Python 3.12（勾选 py 启动器），再运行一次 StartCall.cmd 初始化 .call-env 环境。\r\n"
+              "5. 本包已内置 Voices/ 离线普通话语音包，无需单独下载。如需开启异常退出自动恢复，可运行 EnableRecovery.cmd。\r\n"
+          )
+          notice = (
+              "Offline Mandarin TTS runtime & model attribution:\r\n"
+              "- sherpa-onnx v1.12.23 (Apache-2.0): https://github.com/k2-fsa/sherpa-onnx\r\n"
+              "- ONNX Runtime (MIT): https://github.com/microsoft/onnxruntime\r\n"
+              "- vits-icefall-zh-aishell3 model (k2-fsa/sherpa-onnx tts-models)\r\n"
+          )
           with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
               for src, arcname in files:
                   zf.write(src, arcname)
+              zf.writestr("使用说明.txt", readme.encode("utf-8-sig"))
+              zf.writestr("Voices/来源与许可.txt", notice.encode("utf-8-sig"))
+          size = out.stat().st_size
+          assert size <= 128 * 1024 * 1024, f"ZIP exceeds 128 MB limit: {size}"
           sha = hashlib.sha256(out.read_bytes()).hexdigest()
-          print(f"Created {out} ({out.stat().st_size} bytes) SHA256={sha}")
+          print(f"Created {out} ({size} bytes) SHA256={sha}")
           PY
       - uses: actions/upload-artifact@v4
         with:
