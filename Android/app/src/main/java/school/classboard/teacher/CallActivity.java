@@ -407,10 +407,11 @@ public final class CallActivity extends Activity {
                                 BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
                                 BitmapFactory.decodeByteArray(jpg,0,jpg.length,bounds);
                                 if(bounds.outWidth>0&&bounds.outHeight>0&&bounds.outWidth<=2048&&bounds.outHeight<=2048){
-                                    final Bitmap frame=BitmapFactory.decodeByteArray(jpg,0,jpg.length);
+                                    BitmapFactory.Options dec=new BitmapFactory.Options();dec.inPreferredConfig=Bitmap.Config.RGB_565;
+                                    final Bitmap frame=BitmapFactory.decodeByteArray(jpg,0,jpg.length,dec);
                                     if(frame!=null){
                                         lastFrame[0]=SystemClock.elapsedRealtime();
-                                        runOnUiThread(()->{if(running&&foreground){screen.setImageBitmap(frame);status.setText("视频通话中"+(micEnabled?"":"（手机静音）"));}});
+                                        runOnUiThread(()->{if(running&&foreground){screen.setImageBitmap(frame);status.setText("高清视频通话中"+(micEnabled?"":"（手机静音）"));}});
                                     }
                                 }
                             }else if(lastFrame[0]>0&&SystemClock.elapsedRealtime()-lastFrame[0]>3000){

@@ -63,10 +63,10 @@ def load_config(root=ROOT):
 
 
 VIDEO_TIERS = (
-    (1280, 70, 95000, 0.085),
-    (854, 68, 55000, 0.095),
-    (640, 62, 35000, 0.14),
-    (480, 52, 22000, 0.24),
+    (1920, 80, 220000, 0.16),
+    (1280, 78, 140000, 0.13),
+    (960, 74, 90000, 0.18),
+    (854, 70, 65000, 0.26),
 )
 AUDIO_BUF_LIMIT = 32000
 AUDIO_PRIME_BYTES = 2560  # 80ms @ 16kHz mono PCM16
@@ -99,8 +99,11 @@ def open_camera(stack):
         cam.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
     except Exception:
         pass
-    cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-    cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+    cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
+    cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+    if cam.get(cv2.CAP_PROP_FRAME_WIDTH) < 1280:
+        cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
     try:
         cam.set(cv2.CAP_PROP_FPS, 30)
         cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)
@@ -330,11 +333,35 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                                     arr = np.zeros((360, 640, 3), dtype=np.uint8)
                                     vframe = av.VideoFrame.from_ndarray(arr, format='bgr24')
                                 else:
+                                    if feed.cv2 is not None and max(img.shape[:2]) > 1280:
+                                        scale = 1280.0 / max(img.shape[:2])
+                                        img = feed.cv2.resize(
+                                            img,
+                                            (max(2, round(img.shape[1] * scale) & ~1), max(2, round(img.shape[0] * scale) & ~1)),
+                                            interpolation=feed.cv2.INTER_AREA,
+                                        )
                                     vframe = av.VideoFrame.from_ndarray(img, format='bgr24')
                             vframe.pts = self.pts
                             vframe.time_base = Fraction(1, 25)
                             self.pts += 1
                             return vframe
+
+                def boost_sdp_bitrate(sdp, kbps=2500):
+                    lines = []
+                    in_video = False
+                    has_b = False
+                    for ln in sdp.splitlines():
+                        if ln.startswith('m='):
+                            in_video = ln.startswith('m=video')
+                            has_b = False
+                        elif in_video and ln.startswith('b=AS:'):
+                            ln = f'b=AS:{kbps}'
+                            has_b = True
+                        lines.append(ln)
+                        if in_video and ln.startswith('c=IN') and not has_b:
+                            lines.append(f'b=AS:{kbps}')
+                            has_b = True
+                    return '\r\n'.join(lines) + '\r\n'
 
                 async def handle_offer(sdp_text):
                     nonlocal pc
@@ -379,13 +406,13 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                     if want_video and feed.ensure_started():
                         pc.addTrack(BoardVideoTrack())
 
-                    await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp_text, type='offer'))
+                    await pc.setRemoteDescription(RTCSessionDescription(sdp=boost_sdp_bitrate(sdp_text), type='offer'))
                     answer = await pc.createAnswer()
                     await pc.setLocalDescription(answer)
                     gather_deadline = time.monotonic() + 2.0
                     while pc.iceGatheringState != 'complete' and time.monotonic() < gather_deadline and not stop_event.is_set():
                         await asyncio.sleep(0.05)
-                    await asyncio.to_thread(send_sig, {'type': pc.localDescription.type, 'sdp': pc.localDescription.sdp})
+                    await asyncio.to_thread(send_sig, {'type': pc.localDescription.type, 'sdp': boost_sdp_bitrate(pc.localDescription.sdp)})
 
                 def poll_sig():
                     r = shttp.post(base + 'signal', data=b'', timeout=(2, 4), allow_redirects=False)
@@ -511,19 +538,19 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                     if r.status_code in (403, 404, 410) or r.content in (b'A', b'W'):
                         return
                     elapsed = time.monotonic() - started
-                    if elapsed > 0.22:
+                    if elapsed > 0.65:
                         tier = min(len(VIDEO_TIERS) - 1, tier + 1)
                         fast_streak = 0
-                    elif elapsed < 0.08:
+                    elif elapsed < 0.28:
                         fast_streak += 1
-                        if fast_streak >= 6 and tier > 0:
+                        if fast_streak >= 4 and tier > 0:
                             tier -= 1
                             fast_streak = 0
                     else:
                         fast_streak = 0
                     target_gap = VIDEO_TIERS[tier][3]
-                    wait = max(0.01, target_gap - elapsed)
-                    if elapsed > 0.50:
+                    wait = max(0.015, target_gap - elapsed)
+                    if elapsed > 1.1:
                         wait = max(wait, 0.25)
                     stop_workers.wait(wait)
             finally:
