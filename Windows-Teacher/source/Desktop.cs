@@ -13,17 +13,19 @@ using System.Text.RegularExpressions;
 
 sealed partial class Teacher {
     void AddBoardHomePage(){
-        var page=Page("看白板画面","实时查看当前教室白板主屏幕，支持在画面上直接拖动移动白板图片");
-        var stageCard=Card(page);
-        var image=new PictureBox{Width=720,Height=405,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.FromArgb(20,20,22),Margin=new Padding(0,0,0,10)};
-        stageCard.Controls.Add(image);
-        var hint=new Label{AutoSize=true,ForeColor=IosMuted,Text="点击下方「开始查看实时画面」即可实时预览白板主屏幕；在画面上按住拖动可移动白板图片。",Margin=new Padding(0,0,0,8)};
-        stageCard.Controls.Add(hint);
-        var controls=Row();stageCard.Controls.Add(controls);
-        var live=new Button{Text="开始查看实时画面",AutoSize=true};StylePrimary(live);controls.Controls.Add(live);
-        var pop=ActionButton(controls,"独立大窗查看",LessonView);StyleTint(pop);
-        ActionButton(controls,"适应画面",()=>Scene("="));
-        var hideBtn=ActionButton(controls,"退出白板展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});StyleDanger(hideBtn);
+        var tab=new TabPage("看白板画面"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
+        tabs.TabPages.Add(tab);
+        var image=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black};
+        var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=IosCard,Padding=new Padding(12,8,12,8),Margin=Padding.Empty};
+        bar.Paint+=(s,e)=>{using(var pen=new Pen(IosLine))e.Graphics.DrawRectangle(pen,0,0,bar.Width-1,bar.Height-1);};
+        var live=new Button{Text="开始查看实时画面",AutoSize=true};StylePrimary(live);bar.Controls.Add(live);
+        var pop=ActionButton(bar,"独立大窗 / 全屏",LessonView);StyleTint(pop);
+        ActionButton(bar,"适应画面",()=>Scene("="));
+        var hideBtn=ActionButton(bar,"退出白板展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});StyleDanger(hideBtn);
+        var hint=new Label{Dock=DockStyle.Bottom,Height=30,ForeColor=IosMuted,BackColor=IosBg,TextAlign=ContentAlignment.MiddleLeft,Text="点击「开始查看实时画面」预览白板主屏幕；按住画面拖动可移动白板图片，缩放窗口可自适应放大。"};
+        var stageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
+        stageHost.Controls.Add(image);
+        tab.Controls.Add(stageHost);tab.Controls.Add(bar);tab.Controls.Add(hint);
         var timer=new Timer{Interval=650};bool fetching=false;int generation=0;bool active=false;
         Action close=()=>{generation++;active=false;timer.Stop();var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="开始查看实时画面";StylePrimary(live);};
         Action open=()=>{
@@ -61,8 +63,8 @@ sealed partial class Teacher {
         var card=Card(page,"白板实时画面");
         var topRow=Row();card.Controls.Add(topRow);
         var live=new Button{Text="展开实时预览",AutoSize=true};StyleTint(live);topRow.Controls.Add(live);
-        var pop=ActionButton(topRow,"独立大窗查看",LessonView);
-        var image=new PictureBox{Width=580,Height=326,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.FromArgb(20,20,22),Visible=false,Margin=new Padding(0,8,0,0)};
+        var pop=ActionButton(topRow,"独立大窗 / 全屏",LessonView);
+        var image=new PictureBox{Width=820,Height=460,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black,Visible=false,Margin=new Padding(0,8,0,0)};
         card.Controls.Add(image);
         var timer=new Timer{Interval=700};bool fetching=false;int generation=0;
         Action close=()=>{generation++;timer.Stop();image.Visible=false;var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="展开实时预览";};

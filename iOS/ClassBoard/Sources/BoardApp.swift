@@ -1330,6 +1330,7 @@ private struct CameraScanner: UIViewControllerRepresentable {
     @ObservedObject var board:BoardControl
     var desktop=false
     let room:Connection
+    @State private var showBar=true
     @Environment(\.dismiss) private var dismiss
     var body:some View {
         GeometryReader { g in
@@ -1337,19 +1338,22 @@ private struct CameraScanner: UIViewControllerRepresentable {
             ZStack(alignment:.bottom) {
                 Color.black.ignoresSafeArea()
                 HDCanvas(board:board,room:room,interactive:true)
-                HStack(spacing:12) {
-                    Label("按住拖动可移动白板图片",systemImage:"hand.draw")
-                        .font(.caption).foregroundStyle(.white.opacity(0.85))
-                    Spacer()
-                    Button { dismiss() } label: {
-                        Label("结束预览",systemImage:"xmark.circle.fill")
-                            .font(.subheadline.weight(.semibold))
+                    .onTapGesture { withAnimation(.easeInOut(duration:0.2)) { showBar.toggle() } }
+                if showBar {
+                    HStack(spacing:12) {
+                        Label("轻点隐藏控制条 · 拖动移动图片",systemImage:"hand.draw")
+                            .font(.caption).foregroundStyle(.white.opacity(0.85))
+                        Spacer()
+                        Button { dismiss() } label: {
+                            Label("结束预览",systemImage:"xmark.circle.fill")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .buttonStyle(.borderedProminent).tint(.red).controlSize(.small)
                     }
-                    .buttonStyle(.borderedProminent).tint(.red).controlSize(.small)
+                    .padding(.horizontal,14).padding(.vertical,8)
+                    .background(.ultraThinMaterial,in:Capsule())
+                    .padding(.horizontal,14).padding(.bottom,10)
                 }
-                .padding(.horizontal,16).padding(.vertical,10)
-                .background(.ultraThinMaterial,in:Capsule())
-                .padding(.horizontal,18).padding(.bottom,14)
             }.frame(width:portrait ? g.size.height:g.size.width,height:portrait ? g.size.width:g.size.height)
             .rotationEffect(.degrees(portrait ? 90:0)).position(x:g.size.width/2,y:g.size.height/2)
         }.background(Color.black.ignoresSafeArea())
@@ -1538,22 +1542,31 @@ private struct CameraScanner: UIViewControllerRepresentable {
     }
 
     private var boardScreen: some View {
-        Form {
-            Section("白板实时画面") {
-                HDCanvas(board:board,room:room,interactive:true)
-                    .aspectRatio(16/9,contentMode:.fit)
-                    .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
-                    .listRowInsets(EdgeInsets(top:10,leading:10,bottom:10,trailing:10))
-                Button { preview(true) } label: {
-                    Label("横屏全屏看白板",systemImage:"arrow.up.left.and.arrow.down.right")
-                        .font(.headline).frame(maxWidth:.infinity,minHeight:32)
-                }.buttonStyle(.borderedProminent)
+        VStack(spacing:10) {
+            HDCanvas(board:board,room:room,interactive:true)
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+                .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
+                .padding(.horizontal,8).padding(.top,8)
+            VStack(spacing:10) {
+                HStack {
+                    Text(feedback).font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                }
+                HStack(spacing:10) {
+                    Button { preview(true) } label: {
+                        Label("横屏全屏看白板",systemImage:"arrow.up.left.and.arrow.down.right")
+                            .font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity,minHeight:34)
+                    }.buttonStyle(.borderedProminent)
+                    Button(role:.destructive) { board.stop() } label: {
+                        Text("退出展示").font(.subheadline.weight(.semibold)).frame(minHeight:34)
+                    }.buttonStyle(.bordered)
+                }.disabled(board.busy)
             }
-            Section("课堂反馈与控制") {
-                Text(feedback).font(.callout)
-                Button("停止播放并退出展示",role:.destructive) { board.stop() }
-            }.disabled(board.busy)
+            .padding(14)
+            .background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:16,style:.continuous))
+            .padding(.horizontal,10).padding(.bottom,10)
         }
+        .background(Color(uiColor:.systemGroupedBackground))
     }
 
     private var plain: Bool { hold == 0 && !ask }

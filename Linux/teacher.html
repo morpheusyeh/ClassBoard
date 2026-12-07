@@ -383,8 +383,9 @@ el('boardImg').onpointermove=e=>{
  panDy+=Math.round(10000*(rot?panX-e.clientX:e.clientY-panY)/(s*img.naturalHeight));
  panX=e.clientX;panY=e.clientY;flushBoardPan();
 };
+el('boardImg').ondblclick=()=>{const b=document.querySelector('#boardModal .board-bar');b.hidden=!b.hidden;el('boardHint').hidden=b.hidden};
 el('boardRotate').onclick=()=>{boardRotated=!boardRotated;layoutBoardModal()};
-el('boardClose').onclick=closeBoardModal;
+el('boardClose').onclick=()=>{document.querySelector('#boardModal .board-bar').hidden=false;el('boardHint').hidden=false;closeBoardModal()};
 window.addEventListener('resize',()=>{if(!el('boardModal').hidden)layoutBoardModal()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&!el('boardModal').hidden)closeBoardModal()});
 

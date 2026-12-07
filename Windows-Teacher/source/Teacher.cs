@@ -309,11 +309,21 @@ sealed partial class Teacher : Form {
     }
     Task LessonView(){
         EnsureRoom();var room=Selected(rooms);
-        using(var form=new Form{Text=room.Name+" · 白板实时画面",ClientSize=new Size(1120,656),StartPosition=FormStartPosition.CenterParent,BackColor=Color.FromArgb(20,20,22)})
+        var area=Screen.FromControl(this).WorkingArea;
+        int w=Math.Min(1360,Math.Max(960,area.Width-80)),h=Math.Min(820,Math.Max(580,area.Height-80));
+        using(var form=new Form{Text=room.Name+" · 白板实时画面",ClientSize=new Size(w,h),StartPosition=FormStartPosition.CenterParent,BackColor=Color.Black})
         using(var frame=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black})
-        using(var bar=new Panel{Dock=DockStyle.Bottom,Height=42,BackColor=Color.FromArgb(28,28,30),Padding=new Padding(14,8,14,8)})
+        using(var bar=new Panel{Dock=DockStyle.Bottom,Height=44,BackColor=Color.FromArgb(28,28,30),Padding=new Padding(14,6,14,6)})
         using(var label=new Label{Dock=DockStyle.Fill,ForeColor=Color.FromArgb(235,235,245),TextAlign=ContentAlignment.MiddleLeft,Text="正在连接白板画面…"}){
-            bool open=true;form.FormClosed+=(s,e)=>open=false;bar.Controls.Add(label);form.Controls.Add(frame);form.Controls.Add(bar);
+            var fs=new Button{Text="全屏切换",AutoSize=true,Dock=DockStyle.Right};StyleTint(fs);
+            var closeBtn=new Button{Text="关闭",AutoSize=true,Dock=DockStyle.Right};StyleDanger(closeBtn);
+            bool open=true,isFs=false;
+            fs.Click+=(s,e)=>{isFs=!isFs;form.FormBorderStyle=isFs?FormBorderStyle.None:FormBorderStyle.Sizable;form.WindowState=isFs?FormWindowState.Maximized:FormWindowState.Normal;fs.Text=isFs?"退出全屏":"全屏切换";};
+            closeBtn.Click+=(s,e)=>form.Close();
+            form.KeyPreview=true;form.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape){if(isFs)fs.PerformClick();else form.Close();}};
+            form.FormClosed+=(s,e)=>open=false;
+            bar.Controls.Add(label);bar.Controls.Add(fs);bar.Controls.Add(closeBtn);
+            form.Controls.Add(frame);form.Controls.Add(bar);
             BindDrag(frame);form.Shown+=async(s,e)=>{
                 while(open){
                     int delay=650;
@@ -327,7 +337,7 @@ sealed partial class Teacher : Form {
                             using(var mem=new MemoryStream(Convert.FromBase64String(lesson.Substring(3))))using(var src=Image.FromStream(mem))bmp=new Bitmap(src);
                         }else bmp=await ReadDesktop(room);
                         if(!open){bmp.Dispose();return;}
-                        var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();label.Text=localRoom?"当前课堂展示（局域网模式）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片";
+                        var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();label.Text=localRoom?"当前课堂展示（局域网模式）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片 · Esc 退出";
                     }catch(Exception ex){if(ex.Message=="白板端已结束预览。"){if(open)form.Close();return;}if(open){var old=frame.Image;frame.Image=null;if(old!=null)old.Dispose();label.Text=ex.GetBaseException().Message+" · 3 秒后重试";delay=3000;}}
                     if(open)await Task.Delay(delay);
                 }

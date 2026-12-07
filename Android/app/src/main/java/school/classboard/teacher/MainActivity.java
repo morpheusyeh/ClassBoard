@@ -262,9 +262,11 @@ public class MainActivity extends Activity {
     }
     void boardPanel(){
         LinearLayout box=card("白板实时画面");
+        box.setPadding(dp(8),dp(10),dp(8),dp(12));
         ImageView img=new ImageView(this);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        img.setBackground(rounded(0xff141416,12));img.setClipToOutline(true);
-        box.addView(img,-1,dp(230));
+        img.setBackground(rounded(0xff000000,12));img.setClipToOutline(true);
+        int stageH=Math.max(dp(280),(int)(getResources().getDisplayMetrics().heightPixels*0.44f));
+        box.addView(img,-1,stageH);
         TextView hint=text(box,"正在连接白板画面…（拖动画面可移动白板图片）",13,MUTED);
         final BoardApi client=api;final String id=room;
         final boolean[] playing={true};
@@ -297,9 +299,11 @@ public class MainActivity extends Activity {
         handler.post(refresh);
     }
     void desktopPanel(){
-        LinearLayout box=card("白板实时画面");ImageView img=new ImageView(this);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        img.setBackground(rounded(0xff141416,12));img.setClipToOutline(true);
-        box.addView(img,-1,dp(190));img.setVisibility(View.GONE);
+        LinearLayout box=card("白板实时画面");
+        box.setPadding(dp(8),dp(10),dp(8),dp(12));
+        ImageView img=new ImageView(this);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setBackground(rounded(0xff000000,12));img.setClipToOutline(true);
+        box.addView(img,-1,dp(260));img.setVisibility(View.GONE);
         final BoardApi client=api;final String id=room;
         final Runnable refresh=new Runnable(){public void run(){
             if(!active||!img.isShown()||api!=client||!room.equals(id))return;
