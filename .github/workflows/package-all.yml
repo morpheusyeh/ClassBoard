@@ -19,19 +19,23 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential libssl-dev libsqlite3-dev
-      - name: Verify Linux native server build
-        run: |
-          make -C Linux/native
-          make -C Linux/native clean
+      - name: Build Linux native server binary
+        run: make -C Linux/native
       - name: Create ClassBoard-Linux-Server.zip
         run: |
           python3 - <<'PY'
-          import hashlib, os, zipfile
+          import hashlib, zipfile
           from pathlib import Path
 
           out = Path("ClassBoard-Linux-Server.zip")
+          bin_path = Path("Linux/native/classboard")
           with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              zi = zipfile.ZipInfo("Linux/bin/classboard-x86_64")
+              zi.external_attr = 0o755 << 16
+              zf.writestr(zi, bin_path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
               for path in sorted(Path("Linux").rglob("*")):
+                  if path == bin_path:
+                      continue
                   if path.is_file() and not path.is_symlink():
                       zf.write(path, path.as_posix())
           sha = hashlib.sha256(out.read_bytes()).hexdigest()
