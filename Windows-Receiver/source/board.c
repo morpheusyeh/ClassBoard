@@ -381,22 +381,6 @@ static void call_panel(void){
 }
 #include "tray.h"
 static IP window_proc(H hwnd,U msg,UP wp,IP lp){
-    if(hwnd==desktopBadge&&hwnd){
-        if(msg==15){
-            Paint ps;Rect r;H dc=BeginPaint(hwnd,&ps);GetClientRect(hwnd,&r);
-            solid(dc,&r,0x544523);label(dc,L"主屏幕共享中 · 点此停止",r,dp(13),500,0xffffff,1|4|32);
-            EndPaint(hwnd,&ps);return 0;
-        }
-        if(msg==0x202||msg==0x10){
-            desktopStopped=GetTickCount64()+5000;
-            ShowWindow(hwnd,0);return 0;
-        }
-        if(msg==0x113){
-            if(GetTickCount64()>=desktopUntil){KillTimer(hwnd,1);ShowWindow(hwnd,0);}
-            return 0;
-        }
-        return DefWindowProcW(hwnd,msg,wp,lp);
-    }
     if(hwnd==home&&home){
         if(classroomLocked){
             if(msg==TRAY_OPEN){management(RESTORE_WINDOW);return 0;}
