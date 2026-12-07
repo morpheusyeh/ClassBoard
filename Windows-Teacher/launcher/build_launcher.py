@@ -130,7 +130,7 @@ def main():
             str(launcher_dir / "wrap_launcher.c"), str(payload_o), str(res_o),
             "-Wl,-e,entry", "-Wl,--subsystem,windows",
             "-Wl,--nxcompat,--dynamicbase,--high-entropy-va", "-Wl,--stack,2097152",
-            "-lshell32", "-luser32", "-lmsvcrt", "-lgcc", "-lkernel32",
+            "-lshell32", "-luser32", "-lkernel32",
             "-o", str(output),
         ]
         subprocess.run(cmd, env=env, check=True)
