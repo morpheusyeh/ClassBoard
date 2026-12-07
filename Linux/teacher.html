@@ -1,23 +1,301 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f2f2f7">
 <title>课堂白板 · 教师工作台</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f3f5ef;color:#20382f;font:16px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}main{margin:auto;max-width:920px;padding:48px 24px}header{display:flex;align-items:center;justify-content:space-between;gap:16px}h1{font-size:30px;margin:0}h2{font-size:20px;margin:0 0 16px}form,section{background:#fff;border:1px solid #cbd6ce;padding:24px;border-radius:12px;margin-top:24px}form{max-width:460px}label{display:block;margin:12px 0}input,textarea{padding:10px;font:inherit;border:1px solid #9cac9f;border-radius:6px;width:100%}button{font:inherit;border:1px solid #9eafa4;border-radius:6px;background:white;color:#204f39;padding:8px 15px;cursor:pointer}button:disabled{opacity:.55}button.primary{background:#20573f;color:white}ul{list-style:none;padding:0;margin:0}li{display:flex;align-items:center;gap:16px;padding:8px 0;border-bottom:1px solid #e2e8df}li label{flex:1}input[type=checkbox]{width:auto;margin-right:10px}#msg{white-space:pre-line}small{color:#526558}[hidden]{display:none!important}
-@media(max-width:600px){main{padding:20px 14px}h1{font-size:24px}section,form{padding:15px}li{gap:7px;flex-wrap:wrap}li label{min-width:100px}button{min-height:44px}}#remember{width:auto}
-:root{--ink:#172f38;--sea:#115f64;--line:#d4e2df;--canvas:#eff5f4}body{background:var(--canvas);color:var(--ink);font-family:system-ui,"Microsoft YaHei",sans-serif}main{max-width:1080px;padding:32px 22px}header{border-radius:18px;background:#133f47;color:#fff;padding:20px 26px}header h1{font-size:clamp(22px,4vw,30px);letter-spacing:.02em}#desk:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:16px;align-items:start}section,form,.sheet{background:white;border:1px solid var(--line);box-shadow:0 3px 14px #16464b09;border-radius:16px}h2{font-size:21px}button,select,.pick{border:1px solid #a9bfbe;border-radius:9px;background:white;color:var(--ink);padding:8px 12px;font:inherit;min-height:42px;cursor:pointer}button:hover,.pick:hover{background:#eef8f6}button.primary{background:var(--sea);color:white;border-color:var(--sea)}input,textarea,select{border-color:#b4c8c6}textarea{resize:vertical}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #278784}.toolbar{display:flex;align-items:end;gap:7px;flex-wrap:wrap}.toolbar label{margin:0}.toolbar select,label>select{display:block;max-width:100%}.pick{position:relative;overflow:hidden}.pick input{position:absolute;inset:0;opacity:0;cursor:pointer}#rooms{padding:0}#rooms li{border-bottom:1px solid var(--line);gap:7px;flex-wrap:wrap}#rooms label{min-width:42%}#rooms input{width:auto;accent-color:var(--sea)}#rooms small{font-size:13px}#msg{white-space:pre-line}#review{position:fixed;inset:0;background:#142c3670;display:grid;place-items:center;padding:14px;z-index:5}.sheet{padding:24px;width:min(540px,100%);max-height:90vh;overflow:auto}#sample{background:#17382e;color:#f8faf0;padding:20px;text-align:center;white-space:pre-wrap;border-radius:10px;margin:14px 0;overflow-wrap:anywhere}#sample img,#sample audio{max-width:100%;max-height:40vh}#attachment:empty{display:none}[hidden]{display:none!important}@media(max-width:760px){main{padding:14px}#desk:not([hidden]){display:block}header{padding:14px 18px}section{margin-top:12px;padding:16px}}
-.selection{margin:8px 0;color:#436664;font-size:14px}.search{margin-top:18px}.search input{margin-top:4px}#rooms li[hidden]{display:none!important}.manage{position:relative}.manage summary{cursor:pointer;padding:9px 4px;color:#315d62}.manage[open]>div{position:absolute;right:0;top:100%;z-index:2;background:white;min-width:128px;padding:6px;border:1px solid var(--line);border-radius:10px;box-shadow:0 4px 12px #17383b18}.manage button{width:100%;margin:2px 0}</style><main><header><h1>课堂白板 · 教师工作台</h1><button id="out" hidden>退出账号</button></header>
-<button id="install" hidden>安装到主屏幕</button><form id="login"><h2>教师登录</h2><label>账号<input id="user" autocomplete="username" required></label><label>密码<input id="pw" type="password" autocomplete="current-password" required></label><label id="keep" hidden><input id="remember" type="checkbox"> 在此安卓设备记住登录</label><button class="primary">登录</button></form>
-<div id="desk" hidden><section><h2>我的教室</h2><div class="toolbar"><label>教室分组<select id="groups"><option value="">选择分组</option></select></label><button id="useGroup">勾选</button><details class="manage"><summary>管理分组</summary><div><button id="saveGroup">保存分组</button><button id="delGroup">删除分组</button></div></details></div><label class="search">查找教室<input type="search" id="findRoom" placeholder="教室名称或编号"></label><p class="selection" id="selection"></p><ul id="rooms"></ul><p id="empty" hidden>账号尚未分配教室，请联系管理员。</p><button id="refresh">刷新教室</button><details><summary>设置所选教室的播报音色</summary><div class="toolbar"><label>中文音色<select id="deskVoice"><option value="auto">自动选择</option><option value="p1">离线普通话 01</option><option value="p2">离线普通话 02</option><option value="p3">离线普通话 03</option><option value="p4">离线普通话 04</option><option value="p5">离线普通话 05</option><option value="p6">离线普通话 06</option></select></label><button id="applyDeskVoice">应用音色到所选教室</button></div><p id="deskVoiceResult" role="status" style="white-space:pre-line"></p></details></section>
-<section id="groupBox"><h2>准备通知</h2>
-<div class="toolbar"><label>常用模板<select id="templates"><option value="">选择模板</option></select></label><button id="useTemplate">载入</button><details class="manage"><summary>管理模板</summary><div><button id="saveTemplate">保存模板</button><button id="delTemplate">删除模板</button></div></details></div>
-<label>发送内容<select id="kind"><option value="read">显示并朗读</option><option value="text">只显示文字</option><option value="interrupt">插播朗读，结束后恢复</option><option value="photo">图片</option><option value="audio">音频</option></select></label>
-<label id="messageCountRow">本条朗读次数<select id="messageCount"><option value="0">沿用教室默认</option><option value="1">1 遍</option><option value="2">2 遍</option><option value="3">3 遍</option><option value="4">4 遍</option><option value="5">5 遍</option><option value="6">6 遍</option><option value="7">7 遍</option><option value="8">8 遍</option><option value="9">9 遍</option><option value="10">10 遍</option></select></label><label id="wordRow">通知文字<textarea id="words" rows="3" maxlength="600" placeholder="请输入通知，可在模板中用 __ 留出填写位置"></textarea></label>
-<div id="imageRow" class="toolbar" hidden><label class="pick">拍照<input type="file" accept="image/*" capture="environment"></label><label class="pick">从相册选<input type="file" accept="image/*"></label><label class="pick">从文件选图片<input type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif"></label></div>
-<label id="soundRow" hidden>本地音频<input id="groupAudio" type="file" accept="audio/*"></label>
-<p id="attachment"></p>
-<label>消息有效期<select id="expiry"><option value="0">仅现在发送</option><option value="60">1 分钟内可补送</option><option value="600">10 分钟内可补送</option><option value="3600">1 小时内可补送</option><option value="86400">24 小时内可补送</option></select></label>
-<div class="toolbar"><button id="read" class="primary">预览并发送</button><button id="stop">停止所选教室</button></div>
-</section>
-<div id="review" hidden role="dialog" aria-modal="true" aria-labelledby="reviewHeading"><div class="sheet"><h2 id="reviewHeading">发送预览</h2><p id="destinations"></p><p id="reviewMode"></p><div id="sample"></div><div class="toolbar"><button id="confirmSend" class="primary">确认发送</button><button id="dismiss">返回修改</button></div></div></div>
-</div><p id="msg" role="status"></p></main><script>
+:root{
+  color-scheme:light;
+  --bg:#f2f2f7;
+  --surface:#ffffff;
+  --surface-muted:#f5f5f7;
+  --fill:rgba(118,118,128,.12);
+  --fill-hover:rgba(118,118,128,.18);
+  --ink:#1c1c1e;
+  --muted:#6c6c70;
+  --subtle:#8e8e93;
+  --line:rgba(60,60,67,.12);
+  --blue:#007aff;
+  --blue-hover:#0066d6;
+  --blue-soft:rgba(0,122,255,.11);
+  --green:#34c759;
+  --green-soft:rgba(52,199,89,.13);
+  --red:#ff3b30;
+  --red-soft:rgba(255,59,48,.11);
+  --shadow:0 1px 3px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.035);
+  --radius:18px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--ink);
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Segoe UI",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+main{margin:auto;max-width:1120px;padding:18px 20px 56px}
+header{
+  position:sticky;top:12px;z-index:20;
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  padding:14px 20px;border-radius:18px;
+  background:rgba(255,255,255,.84);
+  backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);
+  border:1px solid rgba(255,255,255,.7);
+  box-shadow:0 2px 14px rgba(0,0,0,.05),0 0 0 .5px var(--line);
+}
+.brand{display:flex;align-items:center;gap:12px}
+.mark{
+  width:36px;height:36px;border-radius:11px;flex:none;
+  background:linear-gradient(145deg,#1d8eff,#0066e6);
+  box-shadow:0 4px 12px rgba(0,122,255,.28);
+  display:grid;place-items:center;
+}
+.mark:after{content:"";display:block;width:18px;height:12px;border:2px solid #fff;border-bottom-width:3px;border-radius:3px}
+header h1{font-size:clamp(19px,3vw,23px);font-weight:700;letter-spacing:-.02em;margin:0;color:var(--ink)}
+.header-sub{display:block;font-size:12px;font-weight:500;color:var(--muted);margin-top:1px}
+h2{font-size:19px;font-weight:700;letter-spacing:-.015em;margin:0 0 14px;color:var(--ink)}
+#desk:not([hidden]){display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,.98fr);gap:18px;align-items:start;margin-top:20px}
+section,form,.sheet{
+  background:var(--surface);
+  border:1px solid rgba(60,60,67,.08);
+  box-shadow:var(--shadow);
+  border-radius:var(--radius);
+  padding:22px;
+}
+form#login{max-width:420px;margin:48px auto 0;padding:28px}
+form#login h2{font-size:24px;margin-bottom:6px}
+.login-hint{margin:0 0 20px;color:var(--muted);font-size:14px}
+label{display:block;margin:12px 0;font-size:13px;font-weight:600;color:var(--muted)}
+input,textarea,select{
+  display:block;width:100%;margin-top:6px;
+  padding:11px 13px;font:15px/1.4 inherit;color:var(--ink);
+  background:var(--surface-muted);
+  border:1px solid transparent;border-radius:12px;
+  transition:background .15s,border-color .15s,box-shadow .15s;
+}
+input:focus,textarea:focus,select:focus{
+  background:#fff;border-color:var(--blue);
+  box-shadow:0 0 0 3.5px rgba(0,122,255,.16);outline:none;
+}
+textarea{resize:vertical;min-height:96px}
+input[type=checkbox]{display:inline-block;width:18px;height:18px;margin:0 8px 0 0;vertical-align:middle;accent-color:var(--blue)}
+button,.pick{
+  font:14px/1.2 inherit;font-weight:600;
+  border:0;border-radius:11px;
+  background:var(--fill);color:var(--ink);
+  padding:10px 14px;min-height:40px;cursor:pointer;
+  transition:background .15s,transform .1s,opacity .15s;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+}
+button:hover,.pick:hover{background:var(--fill-hover)}
+button:active,.pick:active{transform:scale(.98)}
+button:disabled{opacity:.48;cursor:not-allowed;transform:none}
+button:focus-visible,.pick:focus-within{outline:3px solid rgba(0,122,255,.45);outline-offset:2px}
+button.primary{background:var(--blue);color:#fff;box-shadow:0 2px 8px rgba(0,122,255,.24)}
+button.primary:hover{background:var(--blue-hover)}
+button.tint{background:var(--blue-soft);color:var(--blue)}
+button.tint:hover{background:rgba(0,122,255,.18)}
+button.call-btn{background:var(--green-soft);color:#1f8a3c}
+button.call-btn:hover{background:rgba(52,199,89,.22)}
+button.danger{background:var(--red-soft);color:var(--red)}
+button.danger:hover{background:rgba(255,59,48,.18)}
+.toolbar{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
+.toolbar label{margin:0;flex:1;min-width:150px}
+.pick{position:relative;overflow:hidden}
+.pick input{position:absolute;inset:0;opacity:0;cursor:pointer;margin:0}
+#rooms{list-style:none;padding:0;margin:10px 0 14px;display:flex;flex-direction:column;gap:10px}
+#rooms li{
+  display:flex;flex-direction:column;gap:10px;
+  padding:13px 14px;border-radius:14px;
+  background:var(--surface-muted);
+  border:1px solid rgba(60,60,67,.06);
+  transition:background .15s,border-color .15s;
+}
+#rooms li:hover{background:#efeff4}
+#rooms li[hidden]{display:none!important}
+.room-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#rooms label{
+  display:flex;align-items:center;margin:0;flex:1;min-width:0;
+  font-size:16px;font-weight:600;color:var(--ink);cursor:pointer;
+}
+#rooms label span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge{
+  display:inline-flex;align-items:center;gap:6px;flex:none;
+  padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;
+  background:rgba(142,142,147,.14);color:var(--muted);
+}
+.badge:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--subtle)}
+.badge.online{background:var(--green-soft);color:#1a7f37}
+.badge.online:before{background:var(--green)}
+.badge.offline{background:var(--red-soft);color:#c92a22}
+.badge.offline:before{background:var(--red)}
+.room-actions{display:flex;gap:8px;flex-wrap:wrap}
+.room-actions button{flex:1;min-width:92px;min-height:36px;padding:8px 10px;font-size:13px}
+.selection{margin:10px 0 2px;color:var(--muted);font-size:13px;font-weight:500}
+.search{margin:14px 0 6px}
+.manage{position:relative}
+.manage summary{
+  list-style:none;cursor:pointer;
+  padding:10px 12px;border-radius:11px;min-height:40px;
+  background:var(--fill);color:var(--ink);font-size:14px;font-weight:600;
+  display:inline-flex;align-items:center;
+}
+.manage summary::-webkit-details-marker{display:none}
+.manage[open]>div{
+  position:absolute;right:0;top:calc(100% + 6px);z-index:10;
+  background:rgba(255,255,255,.96);backdrop-filter:blur(16px);
+  min-width:140px;padding:6px;border:1px solid var(--line);
+  border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,.12);
+}
+.manage button{width:100%;margin:2px 0;justify-content:flex-start;background:transparent}
+.manage button:hover{background:var(--fill)}
+details.fold{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:14px;padding:4px 0}
+#msg{
+  white-space:pre-line;margin:16px 0 0;padding:12px 16px;border-radius:14px;
+  background:var(--surface);border:1px solid var(--line);color:var(--ink);font-size:14px;
+}
+#msg:empty{display:none}
+#attachment{margin:8px 0;font-size:13px;color:var(--blue);font-weight:500}
+#attachment:empty{display:none}
+#install{margin:14px 0 0;width:100%}
+#review,#boardModal{
+  position:fixed;inset:0;z-index:50;
+  background:rgba(0,0,0,.45);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  display:grid;place-items:center;padding:16px;
+}
+.sheet{padding:24px;width:min(540px,100%);max-height:90vh;overflow:auto;border-radius:22px}
+#sample{background:#1c1c1e;color:#f5f5f7;padding:20px;text-align:center;white-space:pre-wrap;border-radius:14px;margin:14px 0;overflow-wrap:anywhere}
+#sample img,#sample audio{max-width:100%;max-height:40vh;border-radius:10px}
+/* Fullscreen iOS-style whiteboard viewer modal */
+#boardModal{background:#000;padding:0;display:flex;flex-direction:column}
+#boardModal.rotated{
+  position:fixed;top:50%;left:50%;right:auto;bottom:auto;
+  width:100dvh;height:100vw;transform:translate(-50%,-50%) rotate(90deg);
+}
+.board-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 16px;background:rgba(28,28,30,.86);backdrop-filter:blur(20px);
+  border-bottom:.5px solid rgba(255,255,255,.12);color:#fff;flex:none;
+}
+.board-title{font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board-sub{font-size:12px;color:rgba(235,235,245,.68);margin-left:8px}
+.board-stage{flex:1;min-height:0;display:grid;place-items:center;background:#000;position:relative;overflow:hidden}
+#boardImg{width:100%;height:100%;object-fit:contain;touch-action:none;display:block}
+.board-bar button{background:rgba(255,255,255,.16);color:#fff;min-height:34px;padding:6px 13px;border-radius:999px;font-size:13px}
+.board-bar button:hover{background:rgba(255,255,255,.26)}
+.board-bar button.close-btn{background:var(--red);color:#fff}
+.board-bar button.close-btn:hover{background:#e02d23}
+.board-hint{
+  position:absolute;bottom:14px;left:50%;transform:translateX(-50%);
+  background:rgba(28,28,30,.78);backdrop-filter:blur(12px);
+  color:#f5f5f7;font-size:12px;padding:6px 14px;border-radius:999px;
+  pointer-events:none;white-space:nowrap;
+}
+.board-hint:empty{display:none}
+#remember{width:auto}
+[hidden]{display:none!important}
+@media(max-width:820px){
+  main{padding:12px 14px 40px}
+  header{top:8px;padding:12px 14px;border-radius:16px}
+  #desk:not([hidden]){display:flex;flex-direction:column;gap:14px;margin-top:14px}
+  section,form{padding:18px}
+  .room-actions button{min-height:40px}
+}
+</style>
+<main>
+<header>
+  <div class="brand">
+    <span class="mark" aria-hidden="true"></span>
+    <div><h1>课堂白板 · 教师工作台</h1><span class="header-sub">主菜单直达白板画面、实时通话与多班群发</span></div>
+  </div>
+  <button id="out" class="danger" hidden>退出账号</button>
+</header>
+<button id="install" class="tint" hidden>安装到主屏幕</button>
+<form id="login">
+  <h2>教师登录</h2>
+  <p class="login-hint">登录学校服务器账号以管理授权教室</p>
+  <label>账号<input id="user" autocomplete="username" placeholder="请输入教师账号" required></label>
+  <label>密码<input id="pw" type="password" autocomplete="current-password" placeholder="请输入密码" required></label>
+  <label id="keep" hidden><input id="remember" type="checkbox"> 在此安卓设备记住登录</label>
+  <button class="primary" style="width:100%;margin-top:16px;min-height:46px">登录工作台</button>
+</form>
+
+<div id="desk" hidden>
+  <section>
+    <h2>我的教室</h2>
+    <div class="toolbar">
+      <label>教室分组<select id="groups"><option value="">选择分组</option></select></label>
+      <button id="useGroup">勾选</button>
+      <details class="manage"><summary>管理分组</summary><div><button id="saveGroup">保存分组</button><button id="delGroup">删除分组</button></div></details>
+    </div>
+    <label class="search">查找教室<input type="search" id="findRoom" placeholder="输入教室名称或编号筛选"></label>
+    <p class="selection" id="selection"></p>
+    <ul id="rooms"></ul>
+    <p id="empty" hidden style="color:var(--muted)">账号尚未分配教室，请联系管理员。</p>
+    <div class="toolbar"><button id="refresh" class="tint">刷新教室状态</button></div>
+    <details class="fold">
+      <summary>批量设置所选教室的播报音色</summary>
+      <div class="toolbar" style="margin-top:10px">
+        <label>中文音色<select id="deskVoice"><option value="auto">自动选择</option><option value="p1">离线普通话 01</option><option value="p2">离线普通话 02</option><option value="p3">离线普通话 03</option><option value="p4">离线普通话 04</option><option value="p5">离线普通话 05</option><option value="p6">离线普通话 06</option></select></label>
+        <button id="applyDeskVoice" class="primary">应用到所选教室</button>
+      </div>
+      <p id="deskVoiceResult" role="status" style="white-space:pre-line;font-size:13px;color:var(--muted);margin:8px 0 0"></p>
+    </details>
+  </section>
+
+  <section id="groupBox">
+    <h2>准备通知与群发</h2>
+    <div class="toolbar">
+      <label>常用模板<select id="templates"><option value="">选择模板</option></select></label>
+      <button id="useTemplate">载入</button>
+      <details class="manage"><summary>管理模板</summary><div><button id="saveTemplate">保存模板</button><button id="delTemplate">删除模板</button></div></details>
+    </div>
+    <label>发送内容<select id="kind"><option value="read">显示并朗读</option><option value="text">只显示文字</option><option value="interrupt">插播朗读，结束后恢复</option><option value="photo">图片</option><option value="audio">音频</option></select></label>
+    <label id="messageCountRow">本条朗读次数<select id="messageCount"><option value="0">沿用教室默认</option><option value="1">1 遍</option><option value="2">2 遍</option><option value="3">3 遍</option><option value="4">4 遍</option><option value="5">5 遍</option><option value="6">6 遍</option><option value="7">7 遍</option><option value="8">8 遍</option><option value="9">9 遍</option><option value="10">10 遍</option></select></label>
+    <label id="wordRow">通知文字<textarea id="words" rows="4" maxlength="600" placeholder="请输入通知内容，可在模板中用 __ 留出填写位置"></textarea></label>
+    <div id="imageRow" class="toolbar" hidden>
+      <label class="pick">拍照<input type="file" accept="image/*" capture="environment"></label>
+      <label class="pick">从相册选<input type="file" accept="image/*"></label>
+      <label class="pick">从文件选图片<input type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.heic,.heif"></label>
+    </div>
+    <label id="soundRow" hidden>本地音频<input id="groupAudio" type="file" accept="audio/*"></label>
+    <p id="attachment"></p>
+    <label>消息有效期<select id="expiry"><option value="0">仅现在发送</option><option value="60">1 分钟内可补送</option><option value="600">10 分钟内可补送</option><option value="3600">1 小时内可补送</option><option value="86400">24 小时内可补送</option></select></label>
+    <div class="toolbar" style="margin-top:16px">
+      <button id="read" class="primary" style="flex:1;min-height:44px">预览并发送</button>
+      <button id="stop" class="danger" style="min-height:44px">停止所选教室</button>
+    </div>
+  </section>
+
+  <div id="review" hidden role="dialog" aria-modal="true" aria-labelledby="reviewHeading">
+    <div class="sheet">
+      <h2 id="reviewHeading">发送预览</h2>
+      <p id="destinations" style="font-size:14px;color:var(--muted);margin:0 0 6px"></p>
+      <p id="reviewMode" style="font-size:13px;color:var(--blue);font-weight:600;margin:0"></p>
+      <div id="sample"></div>
+      <div class="toolbar"><button id="confirmSend" class="primary" style="flex:1">确认发送</button><button id="dismiss">返回修改</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="boardModal" hidden role="dialog" aria-modal="true" aria-label="白板实时画面">
+  <div class="board-bar">
+    <div style="min-width:0;display:flex;align-items:baseline">
+      <span class="board-title" id="boardTitle">白板画面</span>
+      <span class="board-sub" id="boardStatus">正在连接…</span>
+    </div>
+    <div style="display:flex;gap:8px;flex:none">
+      <button type="button" id="boardRotate">横屏</button>
+      <button type="button" id="boardClose" class="close-btn">结束预览</button>
+    </div>
+  </div>
+  <div class="board-stage">
+    <img id="boardImg" alt="白板实时画面">
+    <div class="board-hint" id="boardHint">拖动画面可移动白板图片</div>
+  </div>
+</div>
+
+<p id="msg" role="status"></p>
+</main>
+<script>
 'use strict';
 const el=id=>document.getElementById(id),slot='classboard.teacher.session';
 const android=location.pathname.replace(/\/$/,'')==='/android',mobileSlot='classboard.android.session';
@@ -27,14 +305,14 @@ if(android){
  document.querySelector('h1').textContent='课堂白板 · 教师端';
  el('keep').hidden=false;
  const link=document.createElement('link');link.rel='manifest';link.href='/android.webmanifest';document.head.append(link);
- const theme=document.createElement('meta');theme.name='theme-color';theme.content='#20573f';document.head.append(theme);
+ const theme=document.createElement('meta');theme.name='theme-color';theme.content='#f2f2f7';document.head.append(theme);
  if('serviceWorker' in navigator)navigator.serviceWorker.register('/android-worker.js').catch(()=>{});
  if(token)sessionStorage.setItem(mobileSlot,token);
  let prompt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt=e;el('install').hidden=false});
  el('install').onclick=async()=>{if(!prompt)return;const p=prompt;prompt=null;el('install').hidden=true;await p.prompt()};
 }
 function signed(yes){el('desk').hidden=el('out').hidden=!yes;el('login').hidden=yes}
-function logout(){el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
+function logout(){closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
 async function post(path,body='',rev=null){
  const headers={'X-Board-Client':'1'};if(token)headers['X-Board-Key']=token;if(rev!==null)headers['X-Board-Revision']=rev;
  const r=await fetch(path,{method:'POST',headers,body,redirect:'error',cache:'no-store'}),s=await r.text();
@@ -43,23 +321,97 @@ async function post(path,body='',rev=null){
 const endpoint=(id,action)=>'/b/'+id+'/api/'+action;
 async function state(room){
  const [kind,rev]=(await post(endpoint(room.id,'status'))).split('|');if(!/^\d+$/.test(rev))throw Error('白板状态无效。');
- room.status.textContent=({offline:'离线',idle:'在线 · 待机',read:'在线 · 朗读页',audio:'在线 · 录音页',photo:'在线 · 图片页',text:'在线 · 文字页'})[kind]||'未知';
+ room.status.textContent=({offline:'离线',idle:'在线 · 待机',read:'在线 · 朗读中',audio:'在线 · 语音中',photo:'在线 · 图片展示',text:'在线 · 文字展示'})[kind]||'未知';
+ room.status.className='badge '+(kind==='offline'?'offline':kind in {idle:1,read:1,audio:1,photo:1,text:1}?'online':'');
  return {kind,rev};
 }
+/* Live HD whiteboard preview directly from the main workbench menu */
+let boardSeq=0,boardRoom=null,boardRotated=false,panDx=0,panDy=0,panSending=false,panX=0,panY=0;
+function layoutBoardModal(){
+ const m=el('boardModal');
+ const rot=boardRotated&&innerHeight>innerWidth;
+ m.classList.toggle('rotated',rot);
+ el('boardRotate').textContent=boardRotated?'竖屏':'横屏';
+}
+function closeBoardModal(){
+ boardSeq++;boardRoom=null;panDx=panDy=0;boardRotated=false;
+ el('boardModal').hidden=true;el('boardModal').classList.remove('rotated');
+ el('boardImg').removeAttribute('src');
+}
+async function openBoardModal(room){
+ closeBoardModal();
+ boardRoom=room;
+ boardRotated=innerHeight>innerWidth;
+ el('boardTitle').textContent=room.name+' · 白板画面';
+ el('boardStatus').textContent='正在连接…';
+ el('boardHint').textContent='拖动画面可移动白板图片';
+ el('boardModal').hidden=false;
+ layoutBoardModal();
+ const seq=++boardSeq;
+ while(seq===boardSeq&&!el('boardModal').hidden&&!document.hidden){
+  try{
+   const r=await post(endpoint(room.id,'plan'),'hdframe');
+   if(seq!==boardSeq||el('boardModal').hidden)break;
+   if(!r.startsWith('F2|/9j/'))throw Error(r==='F2|stopped'?'白板端已停止预览':'请更新白板端和服务端');
+   el('boardImg').src='data:image/jpeg;base64,'+r.slice(3);
+   el('boardStatus').textContent='高清实时画面';
+  }catch(e){
+   if(seq===boardSeq){el('boardImg').removeAttribute('src');el('boardStatus').textContent=e.message;el('boardHint').textContent='';}
+   break;
+  }
+  await new Promise(r=>setTimeout(r,650));
+ }
+}
+async function flushBoardPan(){
+ if(panSending||!boardRoom)return;panSending=true;const seq=boardSeq,room=boardRoom;
+ try{
+  while(seq===boardSeq&&!el('boardModal').hidden&&(panDx||panDy)){
+   const p=new Uint8Array(5),v=new DataView(p.buffer);p[0]=80;
+   v.setInt16(1,Math.max(-10000,Math.min(10000,panDx)),true);v.setInt16(3,Math.max(-10000,Math.min(10000,panDy)),true);panDx=panDy=0;
+   const st=await post(endpoint(room.id,'status'));const rev=st.split('|')[1];
+   await post(endpoint(room.id,'scene'),p,rev);
+  }
+ }catch(e){if(seq===boardSeq)el('boardStatus').textContent=e.message}
+ finally{panSending=false}
+}
+el('boardImg').onpointerdown=e=>{el('boardImg').setPointerCapture(e.pointerId);panX=e.clientX;panY=e.clientY};
+el('boardImg').onpointermove=e=>{
+ const img=el('boardImg');
+ if(!img.hasPointerCapture(e.pointerId)||!img.naturalWidth)return;
+ const rot=boardRotated&&innerHeight>innerWidth,s=Math.min(img.clientWidth/img.naturalWidth,img.clientHeight/img.naturalHeight);
+ panDx+=Math.round(10000*(rot?e.clientY-panY:e.clientX-panX)/(s*img.naturalWidth));
+ panDy+=Math.round(10000*(rot?panX-e.clientX:e.clientY-panY)/(s*img.naturalHeight));
+ panX=e.clientX;panY=e.clientY;flushBoardPan();
+};
+el('boardRotate').onclick=()=>{boardRotated=!boardRotated;layoutBoardModal()};
+el('boardClose').onclick=closeBoardModal;
+window.addEventListener('resize',()=>{if(!el('boardModal').hidden)layoutBoardModal()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&!el('boardModal').hidden)closeBoardModal()});
+
 async function load(){
  owner=await post('/account/who');await Promise.all([options('Group','groups'),options('Template','templates')]);
  const data=await post('/account/rooms'),list=el('rooms'),selected=new Set(rooms.filter(r=>r.check.checked).map(r=>r.id));list.textContent='';rooms=[];
  for(const line of data.split('\n').filter(Boolean)){
   const [id,name]=line.split('\t');if(!/^[a-z0-9][a-z0-9-]{0,30}$/.test(id))continue;
-  const li=document.createElement('li'),label=document.createElement('label'),check=document.createElement('input'),status=document.createElement('small'),open=document.createElement('button');
-  check.type='checkbox';check.checked=selected.has(id);label.append(check,name||id);status.textContent='查询中';open.textContent='进入控制';
-  open.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,name||id]));location.href='/b/'+id+(android?'/#android':'/#teacher')};const call=document.createElement("button");call.textContent="实时通话";call.onclick=()=>{location.href="/call#"+id+(android?"/android":"")};li.append(label,status,open,call);list.append(li);rooms.push({id,name:name||id,check,status});
+  const labelText=name||id;
+  const li=document.createElement('li'),topRow=document.createElement('div'),label=document.createElement('label'),check=document.createElement('input'),titleSpan=document.createElement('span'),status=document.createElement('small'),actions=document.createElement('div');
+  topRow.className='room-top';actions.className='room-actions';
+  check.type='checkbox';check.checked=selected.has(id);titleSpan.textContent=labelText;label.append(check,titleSpan);
+  status.className='badge';status.textContent='查询中';
+  const roomObj={id,name:labelText,check,status};
+  const view=document.createElement('button');view.type='button';view.className='tint';view.textContent='看白板画面';
+  view.onclick=()=>openBoardModal(roomObj);
+  const call=document.createElement('button');call.type='button';call.className='call-btn';call.textContent='实时通话';
+  call.onclick=()=>{location.href='/call#'+id+(android?'/android':'')};
+  const open=document.createElement('button');open.type='button';open.textContent='进入控制';
+  open.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,labelText]));location.href='/b/'+id+(android?'/#android':'/#teacher')};
+  topRow.append(label,status);actions.append(view,call,open);li.append(topRow,actions);list.append(li);rooms.push(roomObj);
  }
  el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;signed(true);
- syncSelection();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知'}}
+ syncSelection();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
 }
-async function run(fn){if(busy)return;busy=true;el('msg').textContent='';for(const b of document.querySelectorAll('button'))b.disabled=true;
- try{await fn()}catch(e){el('msg').textContent=e.message}finally{busy=false;for(const b of document.querySelectorAll('button'))b.disabled=false}}
+async function run(fn){if(busy)return;busy=true;el('msg').textContent='';for(const b of document.querySelectorAll('main button'))b.disabled=true;
+ try{await fn()}catch(e){el('msg').textContent=e.message}finally{busy=false;for(const b of document.querySelectorAll('main button'))b.disabled=false}}
 async function group(stop){
  const selected=rooms.filter(r=>r.check.checked),text=el('words').value.trim(),result=[];
  if(!selected.length)throw Error('请先勾选教室。');if(!stop&&(!text||text.split(/\r\n|\n|\r/).length>16))throw Error('请输入朗读文字，最多 16 行。');
@@ -127,7 +479,7 @@ function bindShelf(type,id,getValue,apply){
 function syncSelection(){
  const q=el('findRoom').value.trim().toLowerCase();
  for(const r of rooms)r.check.closest('li').hidden=!((r.name+' '+r.id).toLowerCase().includes(q));
- el('selection').textContent='已选 '+rooms.filter(r=>r.check.checked).length+' / '+rooms.length+' 间教室';
+ el('selection').textContent='已勾选 '+rooms.filter(r=>r.check.checked).length+' / '+rooms.length+' 间教室';
 }
 el('rooms').onchange=el('findRoom').oninput=syncSelection;
 const selected=()=>rooms.filter(r=>r.check.checked);
@@ -183,7 +535,7 @@ el('review').addEventListener('keydown',e=>{
  if(e.key!=='Tab')return;const focusable=[...el('review').querySelectorAll('button,audio[controls]')];
  if(e.shiftKey&&document.activeElement===focusable[0]){e.preventDefault();focusable[focusable.length-1].focus()}
  else if(!e.shiftKey&&document.activeElement===focusable[focusable.length-1]){e.preventDefault();focusable[0].focus()}
-});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!busy)clearPreview()});
+});document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!el('boardModal').hidden)closeBoardModal();else if(!busy)clearPreview()}});
 el('confirmSend').onclick=()=>run(async()=>{
  const p=prepared;if(!p)return;clearPreview();const result=[];
  for(const room of p.targets){

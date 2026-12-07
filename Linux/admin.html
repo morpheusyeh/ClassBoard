@@ -1,9 +1,82 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>课堂白板 · 管理后台</title>
 <style>
-:root{color-scheme:light;--ink:#183a32;--green:#176754;--edge:#cedbd3;--pale:#f3f7f3}*{box-sizing:border-box}body{margin:0;background:#f5f7f2;color:var(--ink);font:16px/1.55 "Source Sans 3","Microsoft YaHei",system-ui,sans-serif}header{background:#183e35;color:white;padding:16px max(5vw,20px);display:flex;align-items:center;justify-content:space-between}header strong{font-size:22px}main{width:min(1040px,92%);margin:32px auto 70px}h1{margin:0 0 20px;font-size:30px}h2{margin:0 0 14px;font-size:21px}.card{background:#fff;border:1px solid var(--edge);border-radius:16px;padding:clamp(16px,3vw,30px);margin-bottom:18px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.login{max-width:440px;margin:7vh auto}.tabs,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.tabs{margin-bottom:18px}button,input,select{font:inherit}button{background:#fff;color:var(--ink);cursor:pointer;border:1px solid #b4c8bc;border-radius:8px;padding:8px 14px}button.primary,.tabs button[aria-pressed=true]{background:var(--green);color:#fff;border-color:var(--green)}button:disabled{opacity:.6}label{display:block;margin:10px 0 14px}input:not([type=checkbox]),select{display:block;width:100%;margin-top:4px;padding:9px;border:1px solid #9bb3a6;border-radius:7px;background:white;color:var(--ink)}fieldset{margin:12px 0;border:1px solid var(--edge);border-radius:8px}fieldset label{margin:5px 0}ul{list-style:none;padding:0;margin:0}li{padding:10px 0;border-bottom:1px solid #e3ebe4;display:flex;align-items:center;justify-content:space-between;gap:10px}small{display:block;color:#466458}#note{position:sticky;top:8px;background:#e7f3eb;border-radius:8px;padding:8px 14px}#note:empty{padding:0}.error{color:#932c18}a{color:#176754;font-weight:600}[hidden]{display:none!important}@media(max-width:740px){.grid{grid-template-columns:1fr}main{margin-top:18px}li{align-items:flex-start;flex-wrap:wrap}}
+:root{
+  color-scheme:light;
+  --bg:#f2f2f7;--surface:#ffffff;--surface-muted:#f5f5f7;
+  --ink:#1c1c1e;--muted:#6c6c70;--line:rgba(60,60,67,.12);
+  --blue:#007aff;--blue-hover:#0066d6;--blue-soft:rgba(0,122,255,.11);
+  --red:#ff3b30;--red-soft:rgba(255,59,48,.11);
+  --shadow:0 1px 3px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.035);
+}
+*{box-sizing:border-box}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+header{
+  position:sticky;top:0;z-index:20;
+  background:rgba(255,255,255,.85);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);
+  border-bottom:.5px solid var(--line);
+  padding:14px max(5vw,20px);display:flex;align-items:center;justify-content:space-between;gap:12px;
+}
+header strong{font-size:19px;font-weight:700;letter-spacing:-.02em;display:flex;align-items:center;gap:10px}
+#serverVer{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;background:var(--blue-soft);color:var(--blue);font-size:12px;font-weight:600}
+#serverVer:empty{display:none}
+main{width:min(1060px,94%);margin:24px auto 70px}
+h1{margin:0 0 18px;font-size:28px;font-weight:700;letter-spacing:-.02em}
+h2{margin:0 0 14px;font-size:19px;font-weight:700;letter-spacing:-.015em}
+.card{background:var(--surface);border:1px solid rgba(60,60,67,.08);box-shadow:var(--shadow);border-radius:18px;padding:clamp(18px,3vw,26px);margin-bottom:18px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.login{max-width:420px;margin:7vh auto}
+.tabs{
+  display:flex;gap:4px;flex-wrap:wrap;padding:4px;margin-bottom:20px;
+  background:rgba(118,118,128,.12);border-radius:14px;
+}
+.tabs button{
+  flex:1;min-width:96px;border:0;background:transparent;color:var(--muted);
+  border-radius:10px;padding:9px 12px;font-weight:600;
+}
+.tabs button[aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,input,select{font:inherit}
+button{
+  background:rgba(118,118,128,.12);color:var(--ink);cursor:pointer;
+  border:0;border-radius:11px;padding:9px 14px;font-weight:600;min-height:38px;
+  transition:background .15s,transform .1s;
+}
+button:hover{background:rgba(118,118,128,.18)}
+button:active{transform:scale(.98)}
+button.primary{background:var(--blue);color:#fff;box-shadow:0 2px 8px rgba(0,122,255,.24)}
+button.primary:hover{background:var(--blue-hover)}
+#signout{background:var(--red-soft);color:var(--red)}
+#signout:hover{background:rgba(255,59,48,.18)}
+button:disabled{opacity:.5;cursor:not-allowed}
+label{display:block;margin:12px 0;font-size:13px;font-weight:600;color:var(--muted)}
+input:not([type=checkbox]),select{
+  display:block;width:100%;margin-top:6px;padding:11px 13px;
+  border:1px solid transparent;border-radius:12px;background:var(--surface-muted);color:var(--ink);font-size:15px;
+  transition:background .15s,border-color .15s,box-shadow .15s;
+}
+input:not([type=checkbox]):focus,select:focus{background:#fff;border-color:var(--blue);box-shadow:0 0 0 3.5px rgba(0,122,255,.16);outline:none}
+input[type=checkbox]{accent-color:var(--blue);width:17px;height:17px;vertical-align:middle}
+fieldset{margin:14px 0;border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--surface-muted)}
+fieldset legend{font-size:13px;font-weight:600;color:var(--muted);padding:0 6px}
+fieldset label{margin:7px 0;color:var(--ink);font-size:14px;font-weight:500}
+ul{list-style:none;padding:0;margin:0}
+li{padding:12px 0;border-bottom:.5px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}
+li:last-child{border-bottom:0}
+small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+#note{position:sticky;top:68px;z-index:15;background:rgba(255,255,255,.94);backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:13px;padding:10px 16px;box-shadow:0 4px 16px rgba(0,0,0,.06);font-weight:500}
+#note:empty{display:none}
+.error{color:var(--red);background:#fff2f2!important;border-color:rgba(255,59,48,.22)!important}
+a{color:var(--blue);font-weight:600;text-decoration:none}
+a:hover{text-decoration:underline}
+[hidden]{display:none!important}
+@media(max-width:740px){.grid{grid-template-columns:1fr}main{margin-top:16px}li{align-items:flex-start;flex-wrap:wrap}}
 </style>
-<header><strong>课堂白板 <small id="serverVer" style="display:inline;color:#cbe0d6;font-weight:400"></small></strong><button id="signout" hidden>退出登录</button></header>
+<header><strong>课堂白板 <small id="serverVer"></small></strong><button id="signout" hidden>退出登录</button></header>
 <main><p id="note" role="status" aria-live="polite"></p>
 <section id="login" class="card login"><h1>管理员登录</h1><form id="loginForm"><label>管理员账号<input name="user" value="admin" required autocomplete="username"></label><label>密码<input type="password" name="password" required autocomplete="current-password"></label><button class="primary">登录后台</button></form></section>
 <section id="panel" hidden><h1>白板管理后台</h1><nav class="tabs" aria-label="管理分类"><button data-tab="room" aria-pressed="true">教室</button><button data-tab="account" aria-pressed="false">手机账号</button><button data-tab="net" aria-pressed="false">网络设置</button><button data-tab="updates" aria-pressed="false">白板更新</button><button data-tab="teacherUpdate" aria-pressed="false">教师端更新</button><button data-tab="serverUpdate" aria-pressed="false">服务端更新</button></nav>

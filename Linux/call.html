@@ -1,7 +1,107 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f2f2f7">
 <title>教室实时通话</title><style>
-body{font:17px/1.55 system-ui,sans-serif;color:#18392f;background:#f4f6f2;margin:0}main{max-width:640px;margin:auto;padding:24px}button,a{font:inherit;padding:10px;margin:4px}button{border:1px solid #77968a;border-radius:8px;background:white;color:#18392f}#start{background:#20573f;color:white}img{display:block;width:100%;height:auto}img[hidden]{display:none}
-</style><main><a id="back" href="/teacher">返回教师工作台</a><h1>教室实时通话</h1><p id="room"></p><p><label><input type="checkbox" id="mic" checked> 开启控制端麦克风</label></p><p><label><input type="checkbox" id="camera"> 同时查看白板摄像头</label></p><p><button id="start">开始通话</button><button disabled id="end">结束通话</button></p><p role="status" id="status">等待发起</p><img hidden id="picture" alt="教室实时画面"></main><script>
+:root{
+  color-scheme:light;
+  --bg:#f2f2f7;--surface:#ffffff;--surface-muted:#f5f5f7;
+  --ink:#1c1c1e;--muted:#6c6c70;--line:rgba(60,60,67,.12);
+  --blue:#007aff;--green:#34c759;--green-hover:#28b34b;
+  --red:#ff3b30;--red-soft:rgba(255,59,48,.12);
+  --shadow:0 1px 3px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.04);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC","Microsoft YaHei UI",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+main{max-width:720px;margin:auto;padding:18px 16px 40px}
+.topbar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px 16px;border-radius:16px;margin-bottom:16px;
+  background:rgba(255,255,255,.85);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);
+  box-shadow:0 2px 12px rgba(0,0,0,.04),0 0 0 .5px var(--line);
+}
+#back{
+  text-decoration:none;color:var(--blue);font-weight:600;font-size:15px;
+  padding:6px 12px;border-radius:999px;background:rgba(0,122,255,.1);
+}
+#back:hover{background:rgba(0,122,255,.16)}
+#room{margin:0;font-size:14px;font-weight:600;color:var(--muted)}
+.card{
+  background:var(--surface);border-radius:20px;padding:20px;
+  border:1px solid rgba(60,60,67,.08);box-shadow:var(--shadow);
+}
+h1{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:0 0 14px}
+.stage{
+  width:100%;aspect-ratio:16/9;border-radius:16px;overflow:hidden;
+  background:#141416;display:grid;place-items:center;margin-bottom:16px;
+  position:relative;
+}
+.stage-placeholder{color:rgba(235,235,245,.55);font-size:14px;text-align:center;padding:16px}
+img#picture{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:block}
+img#picture[hidden]{display:none}
+.toggles{
+  background:var(--surface-muted);border-radius:14px;overflow:hidden;margin-bottom:16px;
+  border:1px solid rgba(60,60,67,.06);
+}
+.toggle-row{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:13px 16px;cursor:pointer;font-size:15px;font-weight:500;margin:0;
+}
+.toggle-row + .toggle-row{border-top:.5px solid var(--line)}
+.toggle-row input[type=checkbox]{
+  appearance:none;-webkit-appearance:none;width:50px;height:30px;border-radius:999px;
+  background:#d1d1d6;position:relative;cursor:pointer;transition:background .2s;flex:none;margin:0;
+}
+.toggle-row input[type=checkbox]:after{
+  content:"";position:absolute;top:2px;left:2px;width:26px;height:26px;border-radius:50%;
+  background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.22);transition:transform .2s;
+}
+.toggle-row input[type=checkbox]:checked{background:var(--green)}
+.toggle-row input[type=checkbox]:checked:after{transform:translateX(20px)}
+.toggle-row input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
+.actions{display:flex;gap:10px}
+button{
+  flex:1;font:15px/1.2 inherit;font-weight:600;border:0;border-radius:13px;
+  min-height:48px;padding:12px 16px;cursor:pointer;
+  transition:background .15s,transform .1s,opacity .15s;
+}
+button:active{transform:scale(.98)}
+button:disabled{opacity:.45;cursor:not-allowed;transform:none}
+#start{background:var(--green);color:#fff;box-shadow:0 4px 12px rgba(52,199,89,.26)}
+#start:hover:not(:disabled){background:var(--green-hover)}
+#end{background:var(--red-soft);color:var(--red)}
+#end:hover:not(:disabled){background:rgba(255,59,48,.2)}
+#status{
+  margin:14px 0 0;padding:10px 14px;border-radius:12px;
+  background:var(--surface-muted);color:var(--muted);font-size:14px;font-weight:500;
+  text-align:center;
+}
+</style>
+<main>
+  <div class="topbar">
+    <a id="back" href="/teacher">‹ 返回工作台</a>
+    <p id="room"></p>
+  </div>
+  <div class="card">
+    <h1>教室实时通话</h1>
+    <div class="stage">
+      <span class="stage-placeholder">勾选“同时查看白板摄像头”并点击开始通话，高清画面将显示在此处</span>
+      <img hidden id="picture" alt="教室实时画面">
+    </div>
+    <div class="toggles">
+      <label class="toggle-row"><span>开启控制端麦克风</span><input type="checkbox" id="mic" checked></label>
+      <label class="toggle-row"><span>同时查看白板摄像头（1080p）</span><input type="checkbox" id="camera"></label>
+    </div>
+    <div class="actions">
+      <button id="start">开始通话</button>
+      <button disabled id="end">结束通话</button>
+    </div>
+    <p role="status" id="status">等待发起</p>
+  </div>
+</main>
+<script>
 'use strict';
 const el=id=>document.getElementById(id);
 const [room,source]=location.hash.slice(1).split('/');

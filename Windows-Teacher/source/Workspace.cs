@@ -46,44 +46,72 @@ sealed partial class Teacher {
             origin=new Uri(f[0]);host.Text=f[0];loginOwner=user.Text=f[1];key=f[2];keep.Checked=true;await ReadRooms();ShowLogin(false);
         }catch{key="";status.Text="自动登录未完成，请核对网络或重新登录。";}finally{busy=false;}
     }
+    static System.Drawing.Drawing2D.GraphicsPath PillPath(Rectangle r,int radius){
+        int d=radius*2;var p=new System.Drawing.Drawing2D.GraphicsPath();
+        p.AddArc(r.X,r.Y,d,d,180,90);p.AddArc(r.Right-d,r.Y,d,d,270,90);
+        p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);p.AddArc(r.X,r.Bottom-d,d,d,90,90);
+        p.CloseFigure();return p;
+    }
     void AddWorkspacePages(FlowLayoutPanel plan,FlowLayoutPanel account){
-        nav.BorderStyle=BorderStyle.None;nav.BackColor=Color.FromArgb(27,51,56);nav.ItemHeight=38;
+        nav.BorderStyle=BorderStyle.None;nav.BackColor=IosBg;nav.ItemHeight=40;
         nav.DrawItem+=(s,e)=>{
             if(e.Index<0)return;
             bool selected=(e.State&DrawItemState.Selected)!=0;
-            using(var fill=new SolidBrush(selected?Color.FromArgb(32,104,94):nav.BackColor))e.Graphics.FillRectangle(fill,e.Bounds);
-            var bounds=e.Bounds;bounds.X+=12;bounds.Width-=12;
-            TextRenderer.DrawText(e.Graphics,nav.Items[e.Index].ToString(),nav.Font,bounds,Color.White,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
-            e.DrawFocusRectangle();
+            using(var bg=new SolidBrush(IosBg))e.Graphics.FillRectangle(bg,e.Bounds);
+            e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var pill=new Rectangle(e.Bounds.X+10,e.Bounds.Y+3,e.Bounds.Width-20,e.Bounds.Height-6);
+            if(selected){
+                using(var path=PillPath(pill,9))using(var fill=new SolidBrush(IosBlue))e.Graphics.FillPath(fill,path);
+            }
+            var textRect=new Rectangle(pill.X+12,pill.Y,pill.Width-16,pill.Height);
+            using(var f=new Font(nav.Font,selected?FontStyle.Bold:FontStyle.Regular)){
+                TextRenderer.DrawText(e.Graphics,nav.Items[e.Index].ToString(),f,textRect,selected?Color.White:IosInk,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+            }
         };
-        account.Controls.Add(keep);ActionButton(account,"扫描白板二维码",()=>Camera(true));
-        var multi=Page("教室与群发");
-        Add(multi,"筛选教室（名称或编号）",search);multi.Controls.Add(targets);
-        ActionButton(multi,"刷新授权教室",ReadRooms);ActionButton(multi,"修改当前教室本机名称",RenameRoom);ActionButton(multi,"从本机移除当前教室",()=>HideRoom(false));ActionButton(multi,"恢复已移除教室",()=>HideRoom(true));
+        account.Controls.Add(keep);var scanBtn=ActionButton(account,"扫描白板二维码",()=>Camera(true));StyleTint(scanBtn);
+        var multi=Page("教室与群发","一次向多间授权教室发送通知、图片或语音");
+        var multiRooms=Card(multi,"选择目标教室");
+        Add(multiRooms,"筛选教室（名称或编号）",search);multiRooms.Controls.Add(targets);
+        var roomBtns=Row();multiRooms.Controls.Add(roomBtns);
+        ActionButton(roomBtns,"刷新教室",ReadRooms);ActionButton(roomBtns,"修改备注",RenameRoom);ActionButton(roomBtns,"本机隐藏",()=>HideRoom(false));ActionButton(roomBtns,"恢复已隐藏",()=>HideRoom(true));
         search.TextChanged+=(s,e)=>RefreshTargets();
         targets.ItemCheck+=(s,e)=>{if(!filling){var id=((Item)targets.Items[e.Index]).Id;if(e.NewValue==CheckState.Checked)checkedIds.Add(id);else checkedIds.Remove(id);}};
-        Add(multi,"消息类型（内容取自文字、图片或语音页）",mode);
+        var multiSend=Card(multi,"群发内容与操作");
+        Add(multiSend,"消息类型（内容取自文字、图片或语音页）",mode);
         Choices(mode,"朗读文字","展示文字","图片","语音","插播后恢复");
-        Add(multi,"消息有效期（用于单班和群发）",ttl);
+        Add(multiSend,"消息有效期（用于单班和群发）",ttl);
         Choices(ttl,"立即发送","1 分钟","10 分钟","1 小时","24 小时");
-        ActionButton(multi,"预览并向所选教室发送",()=>Broadcast("send"));
-        ActionButton(multi,"停止所选白板展示",()=>Broadcast("hide"));
-        ActionButton(multi,"将播放设置页选中的音色应用到所选教室",()=>Broadcast("voice"));
-        var shelf=Page("模板与分组");Add(shelf,"名称（保存时填写）",shelfName);
-        ShelfButtons(shelf,"教室分组",groups,true);ShelfButtons(shelf,"通知模板",templates,false);
-        var tools=Page("课堂工具");Add(tools,"倒计时分钟数",minutes);tools.Controls.Add(bell);
-        var r=Row();tools.Controls.Add(r);ActionButton(r,"开始倒计时",()=>Scene("K"+(bell.Checked?"1":"0")+((int)minutes.Value*60)));ActionButton(r,"暂停 / 继续",()=>Scene("KP"));ActionButton(r,"加一分钟",()=>Scene("KA"));
-        ActionButton(tools,"声音设备自检",async()=>{var v=(await Plan("diag")).Split('|');if(v.Length<7||v[0]!="D1")throw new Exception("白板未提供自检结果。");MessageBox.Show(this,"输出设备："+v[5]+"（"+v[1]+" 个）\n中文朗读："+(v[2]=="1"?"正常":"不可用")+"\n播报音量："+v[3]+"%\n系统音量："+v[4]+"%\n系统静音："+(v[6]=="1"?"是":v[6]=="0"?"否":"未知"),"声音设备自检");});
-        ActionButton(tools,"试播一句中文",()=>Scene("I同学们好，这是课堂白板中文试音。"));
-        Add(tools,"每日免打扰开始时间",quietFrom);Add(tools,"结束时间",quietTo);
-        ActionButton(tools,"查看免打扰",async()=>{var v=(await Api("quiet")).Split('|');int a=int.Parse(v[0]),b=int.Parse(v[1]);quietFrom.Value=DateTime.Today.AddMinutes(a);quietTo.Value=DateTime.Today.AddMinutes(b);status.Text=a==b?"免打扰已关闭。":"免打扰 "+quietFrom.Text+" 至 "+quietTo.Text+"，UTC 偏移 "+v[2]+" 分钟。";});
-        ActionButton(tools,"保存免打扰",async()=>{var a=quietFrom.Value.Hour*60+quietFrom.Value.Minute;var b=quietTo.Value.Hour*60+quietTo.Value.Minute;if(a==b)throw new Exception("起止时间须不同。");await Api("quiet",Utf(a+"|"+b+"|"+(int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes));});
-        ActionButton(tools,"关闭免打扰",async()=>{await Api("quiet",Utf("0|0|0"));});
-        Add(plan,"至少展示秒数",hold);Add(plan,"重复方式",cycle);Choices(cycle,"仅一次","每周","单周","双周");
+        var multiAct=Row();multiSend.Controls.Add(multiAct);
+        var sendAll=ActionButton(multiAct,"预览并群发",()=>Broadcast("send"));StylePrimary(sendAll);
+        var stopAll=ActionButton(multiAct,"停止所选白板",()=>Broadcast("hide"));StyleDanger(stopAll);
+        ActionButton(multiAct,"应用选中音色到所选教室",()=>Broadcast("voice"));
+        var shelf=Page("模板与分组","在本机保存常用教室分组与通知模板");
+        var shelfCard=Card(shelf);
+        Add(shelfCard,"名称（保存时填写）",shelfName);
+        ShelfButtons(shelfCard,"教室分组",groups,true);ShelfButtons(shelfCard,"通知模板",templates,false);
+        var tools=Page("课堂工具","课堂倒计时、播报声音自检与每日免打扰");
+        var timerCard=Card(tools,"课堂倒计时");
+        var timerRow=Row();timerCard.Controls.Add(timerRow);
+        Add(timerRow,"分钟数",minutes);timerRow.Controls.Add(bell);
+        var r=Row();timerCard.Controls.Add(r);
+        var tStart=ActionButton(r,"开始倒计时",()=>Scene("K"+(bell.Checked?"1":"0")+((int)minutes.Value*60)));StylePrimary(tStart);
+        ActionButton(r,"暂停 / 继续",()=>Scene("KP"));ActionButton(r,"加一分钟",()=>Scene("KA"));
+        var diagCard=Card(tools,"播报自检");
+        var diagRow=Row();diagCard.Controls.Add(diagRow);
+        ActionButton(diagRow,"声音设备自检",async()=>{var v=(await Plan("diag")).Split('|');if(v.Length<7||v[0]!="D1")throw new Exception("白板未提供自检结果。");MessageBox.Show(this,"输出设备："+v[5]+"（"+v[1]+" 个）\n中文朗读："+(v[2]=="1"?"正常":"不可用")+"\n播报音量："+v[3]+"%\n系统音量："+v[4]+"%\n系统静音："+(v[6]=="1"?"是":v[6]=="0"?"否":"未知"),"声音设备自检");});
+        var testBtn=ActionButton(diagRow,"试播一句中文",()=>Scene("I同学们好，这是课堂白板中文试音。"));StyleTint(testBtn);
+        var quietCard=Card(tools,"每日免打扰");
+        var qTime=Row();quietCard.Controls.Add(qTime);
+        Add(qTime,"开始时间",quietFrom);Add(qTime,"结束时间",quietTo);
+        var qBtns=Row();quietCard.Controls.Add(qBtns);
+        ActionButton(qBtns,"查看免打扰",async()=>{var v=(await Api("quiet")).Split('|');int a=int.Parse(v[0]),b=int.Parse(v[1]);quietFrom.Value=DateTime.Today.AddMinutes(a);quietTo.Value=DateTime.Today.AddMinutes(b);status.Text=a==b?"免打扰已关闭。":"免打扰 "+quietFrom.Text+" 至 "+quietTo.Text+"，UTC 偏移 "+v[2]+" 分钟。";});
+        var qSave=ActionButton(qBtns,"保存免打扰",async()=>{var a=quietFrom.Value.Hour*60+quietFrom.Value.Minute;var b=quietTo.Value.Hour*60+quietTo.Value.Minute;if(a==b)throw new Exception("起止时间须不同。");await Api("quiet",Utf(a+"|"+b+"|"+(int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes));});StylePrimary(qSave);
+        var qOff=ActionButton(qBtns,"关闭免打扰",async()=>{await Api("quiet",Utf("0|0|0"));});StyleDanger(qOff);
+        var repeatCard=Card(plan,"循环与高级设置");
+        Add(repeatCard,"至少展示秒数",hold);Add(repeatCard,"重复方式",cycle);Choices(cycle,"仅一次","每周","单周","双周");
         foreach(var name in new[]{"一","二","三","四","五","六","日"})days.Items.Add("周"+name,days.Items.Count<5);
-        Add(plan,"循环星期",days);Add(plan,"循环截止日期",until);Add(plan,"跳过日期（YYYY-MM-DD，空格分隔）",skip);
-        ActionButton(plan,"接在所选任务同一时间",()=>{var it=tasks.SelectedItem as Item;if(it==null)throw new Exception("请先刷新并选择任务。");due.Value=DateTimeOffset.FromUnixTimeSeconds(it.Due).LocalDateTime;cycle.SelectedIndex=0;return Task.CompletedTask;});
-        AddCalls();
+        Add(repeatCard,"循环星期",days);Add(repeatCard,"循环截止日期",until);Add(repeatCard,"跳过日期（YYYY-MM-DD，空格分隔）",skip);
+        ActionButton(repeatCard,"接在所选任务同一时间",()=>{var it=tasks.SelectedItem as Item;if(it==null)throw new Exception("请先刷新并选择任务。");due.Value=DateTimeOffset.FromUnixTimeSeconds(it.Due).LocalDateTime;cycle.SelectedIndex=0;return Task.CompletedTask;});
     }
     void RefreshTargets(){
         filling=true;try{targets.Items.Clear();var q=search.Text.Trim();foreach(Item it in rooms.Items)

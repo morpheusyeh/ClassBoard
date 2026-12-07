@@ -20,7 +20,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity {
-    static final int INK=0xff163732, GREEN=0xff17665b, BG=0xffeff5f2, MUTED=0xff496660;
+    static final int INK=0xff1c1c1e, BLUE=0xff007aff, BLUE_SOFT=0xffe8f2ff, GREEN=0xff34c759, GREEN_SOFT=0xffeaf9ee, RED=0xffff3b30, RED_SOFT=0xffffeceb, BG=0xfff2f2f7, LINE=0xffe5e5ea, MUTED=0xff6c6c70, SUBTLE=0xff8e8e93, FIELD=0xfff2f2f7;
     final ExecutorService executor=Executors.newSingleThreadExecutor();
     final Handler handler=new Handler();final AtomicBoolean recording=new AtomicBoolean();
     final ArrayList<String> ids=new ArrayList<>(),names=new ArrayList<>();
@@ -87,32 +87,53 @@ public class MainActivity extends Activity {
     void note(String s){if(notice!=null){notice.setText(s);notice.setVisibility(s.isEmpty()?View.GONE:View.VISIBLE);}}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     GradientDrawable rounded(int color,int rad){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(rad));return d;}
+    GradientDrawable outlined(int color,int stroke,int rad){GradientDrawable d=rounded(color,rad);d.setStroke(dp(1),stroke);return d;}
     void shell(String title){
         editor=null;holdControl=null;statusView=null;feedback=null;
-        getWindow().setStatusBarColor(0xff174942);getWindow().setNavigationBarColor(0xff174942);
+        getWindow().setStatusBarColor(0xfff9f9fb);getWindow().setNavigationBarColor(Color.WHITE);
+        if(android.os.Build.VERSION.SDK_INT>=23){
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
         heading=new LinearLayout(this);heading.setOrientation(LinearLayout.VERTICAL);
-        heading.setPadding(dp(16),dp(6),dp(16),dp(6));heading.setBackgroundColor(0xff174942);root.addView(heading);
-        if(!title.isEmpty())text(heading,title,22,Color.WHITE).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        notice=text(root,"",14,INK);notice.setPadding(dp(16),dp(4),dp(16),dp(4));notice.setMaxLines(3);
+        heading.setPadding(dp(16),dp(12),dp(16),dp(10));heading.setBackgroundColor(0xfff9f9fb);root.addView(heading);
+        if(!title.isEmpty())text(heading,title,23,INK).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        View sep=new View(this);sep.setBackgroundColor(LINE);root.addView(sep,new LinearLayout.LayoutParams(-1,dp(1)));
+        notice=text(root,"",14,BLUE);notice.setBackgroundColor(BLUE_SOFT);notice.setPadding(dp(16),dp(8),dp(16),dp(8));notice.setMaxLines(3);
         notice.setOnClickListener(v->new AlertDialog.Builder(this).setMessage(notice.getText()).setPositiveButton("关闭",null).show());
         notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);note("");
         scroll=new ScrollView(this);scroll.setFillViewport(true);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(14),0,dp(14),dp(20));
+        page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(14),dp(6),dp(14),dp(22));
         page.setFocusableInTouchMode(true);scroll.addView(page);setContentView(root);
     }
-    TextView text(LinearLayout parent,String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(size);t.setPadding(0,dp(5),0,dp(5));parent.addView(t);return t;}
-    LinearLayout card(String title){LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setBackground(rounded(-1,15));box.setPadding(dp(14),dp(10),dp(14),dp(12));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(10);page.addView(box,lp);if(!title.isEmpty())text(box,title,18,INK).setTypeface(Typeface.DEFAULT,Typeface.BOLD);return box;}
+    TextView text(LinearLayout parent,String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(size);t.setPadding(0,dp(4),0,dp(4));parent.addView(t);return t;}
+    LinearLayout card(String title){
+        LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setBackground(outlined(Color.WHITE,LINE,16));
+        box.setPadding(dp(16),dp(14),dp(16),dp(14));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(12);page.addView(box,lp);
+        if(!title.isEmpty()){TextView h=text(box,title,17,INK);h.setTypeface(Typeface.DEFAULT,Typeface.BOLD);h.setPadding(0,0,0,dp(8));}
+        return box;
+    }
     EditText input(LinearLayout box,String label,String initial,int type){
-        text(box,label,14,MUTED);EditText e=new EditText(this);e.setSingleLine(true);e.setInputType(type);e.setText(initial);e.setTextSize(17);e.setTextColor(INK);box.addView(e);return e;
+        text(box,label,13,MUTED);EditText e=new EditText(this);e.setSingleLine(true);e.setInputType(type);e.setText(initial);e.setTextSize(16);e.setTextColor(INK);e.setHintTextColor(SUBTLE);
+        e.setBackground(rounded(FIELD,11));e.setPadding(dp(12),dp(10),dp(12),dp(10));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(6);
+        box.addView(e,lp);return e;
+    }
+    Button styledButton(LinearLayout box,String label,int bg,int fg,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setTextSize(15);b.setTextColor(fg);b.setAllCaps(false);
+        b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));
+        b.setStateListAnimator(null);b.setBackground(rounded(bg,12));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);
+        if(box.getOrientation()==LinearLayout.HORIZONTAL){lp.width=0;lp.weight=1;lp.setMargins(dp(3),dp(6),dp(3),0);b.setMinWidth(0);b.setPadding(dp(6),dp(8),dp(6),dp(8));}
+        else b.setPadding(dp(14),dp(10),dp(14),dp(10));
+        box.addView(b,lp);b.setOnClickListener(v->action.run());return b;
     }
     void button(LinearLayout box,String label,boolean primary,Runnable action){
-        Button b=new Button(this);b.setText(label);b.setTextSize(15);b.setTextColor(primary?-1:GREEN);b.setAllCaps(false);b.setMinHeight(dp(46));b.setBackground(rounded(primary?GREEN:0xffe8f3ee,9));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(6);if(box.getOrientation()==LinearLayout.HORIZONTAL){lp.width=0;lp.weight=1;lp.setMargins(dp(2),dp(6),dp(2),0);b.setMinWidth(0);b.setPadding(dp(4),dp(6),dp(4),dp(6));}
-        b.setMinimumHeight(dp(48));box.addView(b,lp);b.setOnClickListener(v->action.run());
+        styledButton(box,label,primary?BLUE:BLUE_SOFT,primary?Color.WHITE:BLUE,action);
     }
     Spinner select(LinearLayout box,String label,String[] list,int index){
-        text(box,label,14,MUTED);Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,list);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);if(index>=0&&index<list.length)s.setSelection(index);s.setMinimumHeight(dp(42));box.addView(s);return s;
+        text(box,label,13,MUTED);Spinner s=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,list);a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);s.setAdapter(a);if(index>=0&&index<list.length)s.setSelection(index);s.setMinimumHeight(dp(44));s.setBackground(rounded(FIELD,11));s.setPadding(dp(8),dp(4),dp(8),dp(4));box.addView(s);return s;
     }
     boolean movable(){if(recording.get()||busy){toast(recording.get()?"请先结束录音":"请等当前操作完成");return false;}return true;}
     String message(){return editor!=null?editor.getText().toString():draft;}
@@ -120,7 +141,7 @@ public class MainActivity extends Activity {
         String s=message().trim();if(s.isEmpty()||s.length()>600||s.split("\\r\\n|[\\r\\n]",-1).length>16)throw new IOException("请填写 1 至 600 个字符，最多 16 行。");return s;
     }
     void login(){
-        room="";shell("教师登录");LinearLayout box=card("学校服务器");
+        room="";shell("教师登录");LinearLayout box=card("登录学校服务器");
         EditText host=input(box,"HTTPS 地址",stagedOrigin,17);host.setHint("https://服务器IP:端口");
         EditText user=input(box,"教师账号",stagedUser,1),pw=input(box,"密码","",129);
         button(box,"登录",true,()->{
@@ -145,10 +166,18 @@ public class MainActivity extends Activity {
         roomScreen();
     }
     void roomsScreen(){
-        room="";shell("我的教室");LinearLayout list=card("授权班级");
-        for(int i=0;i<ids.size();i++){final String id=ids.get(i);button(list,names.get(i),false,()->{if(!movable())return;enterRoom(id);});}
-        button(page,"刷新教室",false,this::loadRooms);
-        button(page,"退出账号",false,()->{if(!movable())return;pref.edit().remove("session").apply();ids.clear();names.clear();api=null;draft="";photo=null;clip=null;gallery.clear();visiblePhotos.clear();login();});
+        room="";shell("我的教室");
+        for(int i=0;i<ids.size();i++){
+            final String id=ids.get(i),label=names.get(i);
+            LinearLayout c=card(label);
+            LinearLayout acts=row(c);
+            button(acts,"进入控制",true,()->{if(!movable())return;enterRoom(id);});
+            button(acts,"看白板画面",false,()->{if(!movable())return;room=id;openCall(true);});
+            styledButton(acts,"实时通话",GREEN_SOFT,0xff1a7f37,()->{if(!movable())return;room=id;openCall(false);});
+        }
+        LinearLayout ops=card("");
+        button(ops,"刷新教室列表",false,this::loadRooms);
+        styledButton(ops,"退出账号",RED_SOFT,RED,()->{if(!movable())return;pref.edit().remove("session").apply();ids.clear();names.clear();api=null;draft="";photo=null;clip=null;gallery.clear();visiblePhotos.clear();login();});
     }
     void loadRooms(){loadRooms(false);}
     void loadRooms(boolean resume){work("正在读取教室…",()->api.post("/account/rooms",new byte[0],null),raw->{
@@ -157,7 +186,7 @@ public class MainActivity extends Activity {
         roomsScreen();note(ids.isEmpty()?"该账号尚未分配教室":"请选择要控制的班级");});}
     String stateLabel(String s){
         String v=s.split("\\|")[0];
-        switch(v){case "idle":return "白板在线 · 待机";case "offline":return "白板离线";case "read":return "白板在线 · 正在展示朗读文字";case "text":return "白板在线 · 正在展示文字";case "photo":return "白板在线 · 正在展示图片";case "audio":return "白板在线 · 正在播放音频";default:return "状态待确认";}
+        switch(v){case "idle":return "● 白板在线 · 待机";case "offline":return "● 白板离线";case "read":return "● 白板在线 · 正在朗读";case "text":return "● 白板在线 · 展示文字";case "photo":return "● 白板在线 · 展示图片";case "audio":return "● 白板在线 · 播放音频";default:return "状态待确认";}
     }
     void refreshState(){
         if(!active||checkingPresence||statusView==null||room.isEmpty())return;
@@ -172,6 +201,7 @@ public class MainActivity extends Activity {
                 if(!active||isDestroyed()||isFinishing())return;
                 if(dest==statusView&&id.equals(room)&&client==api){
                     dest.setText(value);
+                    dest.setTextColor(value.contains("在线")?0xff1a7f37:value.contains("离线")?RED:MUTED);
                     if(feedback!=null)feedback.setText(reply.isEmpty()?"暂时无法读取学生回应":reply);
                 }
                 else refreshState();
@@ -194,29 +224,81 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("切换班级")
             .setSingleChoiceItems(names.toArray(new String[0]),ids.indexOf(room),(dialog,i)->{
                 dialog.dismiss();if(!room.equals(ids.get(i)))enterRoom(ids.get(i));
-            }).setNeutralButton("管理班级",(d,w)->roomsScreen()).setNegativeButton("取消",null).show();
+            }).setNeutralButton("教室列表",(d,w)->roomsScreen()).setNegativeButton("取消",null).show();
     }
     void roomScreen(){
         saveComposer();shell("");
         LinearLayout header=row(heading);
-        TextView name=text(header,names.get(ids.indexOf(room)),22,Color.WHITE);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name=text(header,names.get(ids.indexOf(room)),21,INK);
         name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);name.setMaxLines(1);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));name.setOnClickListener(v->switchClass());
-        Button change=new Button(this);change.setText("切换班级");change.setTextColor(Color.WHITE);
-        change.setBackground(rounded(0xff28645b,10));header.addView(change);change.setOnClickListener(v->switchClass());
-        statusView=text(heading,"正在查询白板状态…",14,0xffd7f1e8);refreshState();
-        if(!tab.equals("设置"))desktopPanel();
-        if(tab.equals("文字"))textPanel();else if(tab.equals("图片"))photoPanel();else if(tab.equals("语音"))audioPanel();else settings();
-        LinearLayout nav=row(root);nav.setBackgroundColor(Color.WHITE);nav.setPadding(dp(4),dp(3),dp(4),dp(6));
-        for(String item:new String[]{"文字","图片","语音","设置"}){
+        Button change=new Button(this);change.setText("切换班级");change.setTextSize(13);change.setTextColor(BLUE);change.setAllCaps(false);
+        change.setTypeface(Typeface.DEFAULT,Typeface.BOLD);change.setStateListAnimator(null);change.setMinimumHeight(dp(34));change.setMinHeight(dp(34));
+        change.setPadding(dp(12),dp(4),dp(12),dp(4));change.setBackground(rounded(BLUE_SOFT,18));
+        header.addView(change);change.setOnClickListener(v->switchClass());
+        statusView=text(heading,"正在查询白板状态…",13,MUTED);refreshState();
+        if(tab.equals("文字")){quickBar();textPanel();}
+        else if(tab.equals("看白板"))boardPanel();
+        else if(tab.equals("图片")){desktopPanel();photoPanel();}
+        else if(tab.equals("语音")){quickBar();audioPanel();}
+        else settings();
+        View navSep=new View(this);navSep.setBackgroundColor(LINE);root.addView(navSep,new LinearLayout.LayoutParams(-1,dp(1)));
+        LinearLayout nav=row(root);nav.setBackgroundColor(Color.WHITE);nav.setPadding(dp(6),dp(4),dp(6),dp(8));
+        for(String item:new String[]{"文字","看白板","图片","语音","设置"}){
             boolean selected=tab.equals(item);
-            button(nav,item,selected,()->{if(!selected&&movable()){tab=item;roomScreen();}});
-            nav.getChildAt(nav.getChildCount()-1).setSelected(selected);
+            Button b=styledButton(nav,item,selected?BLUE_SOFT:Color.TRANSPARENT,selected?BLUE:SUBTLE,()->{if(!selected&&movable()){tab=item;roomScreen();}});
+            b.setTextSize(13);b.setMinHeight(dp(40));b.setMinimumHeight(dp(40));
+            b.setSelected(selected);
         }
+    }
+    void quickBar(){
+        LinearLayout bar=card("");
+        bar.setPadding(dp(12),dp(8),dp(12),dp(10));
+        LinearLayout actions=row(bar);
+        button(actions,"看白板画面",true,()->openCall(true));
+        styledButton(actions,"实时通话",GREEN,Color.WHITE,()->openCall(false));
+    }
+    void boardPanel(){
+        LinearLayout box=card("白板实时画面");
+        ImageView img=new ImageView(this);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setBackground(rounded(0xff141416,12));img.setClipToOutline(true);
+        box.addView(img,-1,dp(230));
+        TextView hint=text(box,"正在连接白板画面…（拖动画面可移动白板图片）",13,MUTED);
+        final BoardApi client=api;final String id=room;
+        final boolean[] playing={true};
+        final Runnable refresh=new Runnable(){public void run(){
+            if(!active||!playing[0]||!img.isShown()||api!=client||!room.equals(id))return;
+            executor.execute(()->{try{Bitmap b=client.desktop(id);runOnUiThread(()->{
+                if(active&&playing[0]&&img.isShown()&&api==client&&room.equals(id)){
+                    img.setImageBitmap(b);hint.setText("实时高清主屏幕 · 拖动画面可移动白板图片");handler.postDelayed(this,650);
+                }
+            });}catch(Exception e){runOnUiThread(()->{if(img.isShown()){playing[0]=false;hint.setText(e.getMessage());}});}});
+        }};
+        img.setContentDescription("在预览上拖动以移动白板图片");
+        new PhotoDrag(img,client,id,executor,this::note);
+        LinearLayout acts=row(box);
+        button(acts,"横屏全屏看白板",true,()->openCall(true));
+        styledButton(acts,"实时通话",GREEN,Color.WHITE,()->openCall(false));
+        LinearLayout acts2=row(box);
+        button(acts2,"暂停 / 恢复预览",false,()->{
+            playing[0]=!playing[0];handler.removeCallbacks(refresh);
+            if(playing[0]){hint.setText("正在重新连接白板画面…");refresh.run();}
+            else hint.setText("预览已暂停");
+        });
+        styledButton(acts2,"退出白板展示",RED_SOFT,RED,()->send("hide",new byte[0]));
+        LinearLayout fbBox=card("课堂状态与回应");
+        feedback=text(fbBox,"正在读取学生回应…",15,INK);
+        LinearLayout zoom=row(fbBox);
+        button(zoom,"放大画面",false,()->send("scene",BoardApi.bytes("+")));
+        button(zoom,"适应屏幕",false,()->send("scene",BoardApi.bytes("=")));
+        button(zoom,"缩小画面",false,()->send("scene",BoardApi.bytes("-")));
+        handler.post(refresh);
     }
     void desktopPanel(){
         LinearLayout box=card("白板实时画面");ImageView img=new ImageView(this);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setBackground(rounded(0xff141416,12));img.setClipToOutline(true);
         box.addView(img,-1,dp(190));img.setVisibility(View.GONE);
         final BoardApi client=api;final String id=room;
         final Runnable refresh=new Runnable(){public void run(){
@@ -225,11 +307,11 @@ public class MainActivity extends Activity {
                 if(active&&img.isShown()&&api==client&&room.equals(id)){img.setImageBitmap(b);handler.postDelayed(this,700);}
             });}catch(Exception e){runOnUiThread(()->{if(img.isShown()){img.setVisibility(View.GONE);note(e.getMessage());}});}});
         }};
-        button(box,"显示 / 收起",false,()->{boolean show=img.getVisibility()!=View.VISIBLE;
-            img.setVisibility(show?View.VISIBLE:View.GONE);handler.removeCallbacks(refresh);if(show)refresh.run();});
         LinearLayout actions=row(box);
-        button(actions,"横屏看白板",false,()->openCall(true));
-        button(actions,"实时通话",true,()->openCall(false));
+        button(actions,"展开 / 收起",false,()->{boolean show=img.getVisibility()!=View.VISIBLE;
+            img.setVisibility(show?View.VISIBLE:View.GONE);handler.removeCallbacks(refresh);if(show)refresh.run();});
+        button(actions,"横屏看白板",true,()->openCall(true));
+        styledButton(actions,"实时通话",GREEN,Color.WHITE,()->openCall(false));
         if(tab.equals("图片")){
             img.setContentDescription("在预览上拖动以移动白板图片");
             new PhotoDrag(img,client,id,executor,this::note);
@@ -244,11 +326,13 @@ public class MainActivity extends Activity {
     void send(String action,byte[] data){final String id=room;
         work("正在发送…",()->api.send(id,action,data),s->{statusView.setText(stateLabel(s));note("白板已确认接收");});}
     void textPanel(){
-        LinearLayout box=card("文字通知");editor=new EditText(this);editor.setHint("请输入通知内容");editor.setGravity(51);editor.setMinLines(3);editor.setText(draft);editor.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(600)});box.addView(editor);
+        LinearLayout box=card("文字通知");editor=new EditText(this);editor.setHint("请输入通知内容，支持换行");editor.setGravity(51);editor.setMinLines(3);editor.setText(draft);
+        editor.setTextColor(INK);editor.setHintTextColor(SUBTLE);editor.setTextSize(16);editor.setBackground(rounded(FIELD,12));editor.setPadding(dp(12),dp(10),dp(12),dp(10));
+        editor.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(600)});box.addView(editor);
         String[] counts=new String[11];counts[0]="使用教室默认";for(int i=1;i<=10;i++)counts[i]=i+" 遍";
         editor.setSingleLine(false);editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         Spinner hold=select(box,"展示时长",new String[]{"手动结束","10 秒","30 秒","1 分钟","3 分钟"},holdIndex);
-        CheckBox speak=new CheckBox(this),ask=new CheckBox(this);speak.setText("同时朗读");ask.setText("请学生在白板上回应");speak.setChecked(readChecked);ask.setChecked(askChecked);LinearLayout toggles=row(box);toggles.addView(speak);toggles.addView(ask);
+        CheckBox speak=new CheckBox(this),ask=new CheckBox(this);speak.setText("同时朗读");ask.setText("请学生在白板上回应");speak.setTextColor(INK);ask.setTextColor(INK);speak.setChecked(readChecked);ask.setChecked(askChecked);LinearLayout toggles=row(box);toggles.setPadding(0,dp(6),0,dp(4));toggles.addView(speak);toggles.addView(ask);
         LinearLayout choices=new LinearLayout(this);choices.setOrientation(1);box.addView(choices);
         EditText first=input(choices,"选项一",firstChoice,1),second=input(choices,"选项二",secondChoice,1);
         firstControl=first;secondControl=second;holdControl=hold;speakControl=speak;askControl=ask;
@@ -273,7 +357,7 @@ public class MainActivity extends Activity {
         LinearLayout classroom=card("课堂状态");
         feedback=text(classroom,"正在读取学生回应…",15,INK);
         LinearLayout controls=row(classroom);
-        button(controls,"查看白板",false,()->openCall(true));button(controls,"结束展示",false,()->send("hide",new byte[0]));
+        button(controls,"看白板画面",false,()->{tab="看白板";roomScreen();});styledButton(controls,"结束展示",RED_SOFT,RED,()->send("hide",new byte[0]));
         LinearLayout extra=card("文字工具");
         shelf(extra,false);
 
@@ -444,9 +528,9 @@ public class MainActivity extends Activity {
         button(box,"最近播放记录",false,()->work("正在读取…",()->api.plan(room,"receipts"),this::receipts));
         button(box,"定时任务列表",false,()->work("正在读取…",()->api.plan(room,"list4"),this::tasks));
         LinearLayout classroom=card("课堂控制");
-        button(classroom,"查看白板展示",false,()->openCall(true));
-        button(classroom,"教室实时通话",false,()->openCall(false));
-        button(classroom,"结束展示并停止播放",false,()->send("hide",new byte[0]));
+        button(classroom,"看白板画面（横屏）",true,()->openCall(true));
+        styledButton(classroom,"教室实时通话",GREEN_SOFT,0xff1a7f37,()->openCall(false));
+        styledButton(classroom,"结束展示并停止播放",RED_SOFT,RED,()->send("hide",new byte[0]));
     }
     void voices(String raw){
         String[] rows=raw.trim().split("\n"),head=rows[0].split("\\|");

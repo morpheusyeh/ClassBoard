@@ -58,74 +58,137 @@ sealed partial class Teacher : Form {
     Color ink=Color.White; byte[] photo,audio; WaveInEvent mic; MemoryStream captured;
     SoundPlayer player; MemoryStream playback;
     sealed class Item { public string Id,Name; public long Due; public override string ToString(){return Name;} }
+    static readonly Color IosBg=Color.FromArgb(242,242,247),IosCard=Color.White,IosLine=Color.FromArgb(229,229,234),IosInk=Color.FromArgb(28,28,30),IosMuted=Color.FromArgb(108,108,112),IosBlue=Color.FromArgb(0,122,255),IosBlueSoft=Color.FromArgb(232,242,255),IosGreen=Color.FromArgb(52,199,89),IosRed=Color.FromArgb(255,59,48),IosRedSoft=Color.FromArgb(255,236,235),IosFill=Color.FromArgb(238,238,242);
     public Teacher() {
-        Text="课堂白板 · Windows 教师工作台 3.3.0"; Font=new Font("Microsoft YaHei UI",10); MinimumSize=new Size(760,530); Size=new Size(1080,760); StartPosition=FormStartPosition.CenterScreen;
-        login.Dock=DockStyle.Fill; login.Padding=new Padding(25); host.Width=330;user.Width=password.Width=240;
+        Text="课堂白板 · Windows 教师工作台 3.3.0"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
+        MinimumSize=new Size(860,580); Size=new Size(1160,790); StartPosition=FormStartPosition.CenterScreen;
+        status.BackColor=Color.White;status.ForeColor=IosMuted;status.Height=44;status.Padding=new Padding(16,10,16,8);
+        feedbackLine.BackColor=IosBlueSoft;feedbackLine.ForeColor=IosInk;
+        login.Dock=DockStyle.None;login.AutoSize=true;login.Padding=new Padding(0);
+        host.Width=360;user.Width=password.Width=260;
         try { if(File.Exists(saved))host.Text=File.ReadAllText(saved); }catch(IOException){}
-        Add(login,"学校 HTTPS 地址（含端口）",host);Add(login,"教师账号",user);Add(login,"密码",password);
-        ActionButton(login,"登录并读取教室",Login);
-        top.BackColor=Color.FromArgb(237,245,244);top.Height=52;top.Dock=DockStyle.Top;rooms.Width=230;Add(top,"当前教室",rooms);
-        ActionButton(top,"白板状态",async()=>{status.Text=State(await Api("status"));});
-        ActionButton(top,"退出账号",()=>{ForgetSession();localRoom=false;online.Text="";checkedIds.Clear();StopPreview();key="";rooms.Items.Clear();message.Clear();audio=photo=null;ResetImage();fileLabel.Text="尚未选择音频"; targets.Items.Clear();groups.Items.Clear();templates.Items.Clear();ShowLogin(true);return Task.CompletedTask;});
+        top.BackColor=Color.White;top.WrapContents=false;top.Height=58;top.Padding=new Padding(14,10,14,8);top.Dock=DockStyle.Top;
+        rooms.Width=220;Add(top,"当前教室",rooms);
+        var topBoard=ActionButton(top,"看白板画面",LessonView);StylePrimary(topBoard);
+        var topState=ActionButton(top,"刷新状态",async()=>{status.Text=State(await Api("status"));});StyleTint(topState);
+        var topOut=ActionButton(top,"退出账号",()=>{ForgetSession();localRoom=false;online.Text="";checkedIds.Clear();StopPreview();key="";rooms.Items.Clear();message.Clear();audio=photo=null;ResetImage();fileLabel.Text="尚未选择音频"; targets.Items.Clear();groups.Items.Clear();templates.Items.Clear();ShowLogin(true);return Task.CompletedTask;});StyleDanger(topOut);
         rooms.SelectedIndexChanged+=(s,e)=>{online.Text="";feedbackLine.Text="等待教室反馈";version="";tasks.Items.Clear();voices.Items.Clear();history.Items.Clear();status.Text="";};
-        var account=Page("账号与连接");account.Controls.Add(login);login.Dock=DockStyle.None;login.AutoSize=true;
-        var text=Page("文字通知");Add(text,"通知内容",message);
-        var length=new Label{AutoSize=true,ForeColor=Color.DimGray};text.Controls.Add(length);
-        Action updateLength=()=>length.Text=message.Text.Length+" / 600    ·    "+(message.Text.Count(ch=>ch=='\n')+1)+" / 16 行";
+
+        var account=Page("账号与连接","登录学校 HTTPS 服务器或使用局域网配对码直连教室");
+        var loginCard=Card(account,"学校服务器账号登录");
+        loginCard.Controls.Add(login);
+        Add(login,"学校 HTTPS 地址（含端口）",host);Add(login,"教师账号",user);Add(login,"密码",password);
+        var loginBtn=ActionButton(login,"登录并读取教室",Login);StylePrimary(loginBtn);
+
+        AddBoardHomePage();
+
+        var text=Page("文字通知","向白板发送全屏文字通知、语音朗读或互动回应");
+        var composeCard=Card(text,"编辑通知");
+        Add(composeCard,"通知内容",message);
+        var length=new Label{AutoSize=true,ForeColor=IosMuted,Margin=new Padding(2,4,2,6)};composeCard.Controls.Add(length);
+        Action updateLength=()=>length.Text=message.Text.Length+" / 600  ·  "+(message.Text.Count(ch=>ch=='\n')+1)+" / 16 行";
         message.TextChanged+=(sender,e)=>updateLength();updateLength();
         var duration=Choice();duration.Items.AddRange(new object[]{"手动结束","10 秒","30 秒","1 分钟","3 分钟"});duration.SelectedIndex=0;
-        var ask=new CheckBox{Text="请学生在白板上回应",AutoSize=true};
-        var speak=new CheckBox{Text="同时朗读",AutoSize=true};var quick=Row();text.Controls.Add(quick);
+        var ask=new CheckBox{Text="请学生在白板上回应",AutoSize=true,Margin=new Padding(8,6,4,4)};
+        var speak=new CheckBox{Text="同时朗读",AutoSize=true,Margin=new Padding(8,6,4,4)};var quick=Row();composeCard.Controls.Add(quick);
         Add(quick,"展示时长",duration);quick.Controls.Add(speak);quick.Controls.Add(ask);
         var choices=Row();var first=new TextBox{Text="已收到",MaxLength=16};var second=new TextBox{Text="需要讲解",MaxLength=16};
-        Add(choices,"选项一",first);Add(choices,"选项二",second);text.Controls.Add(choices);choices.Visible=false;ask.CheckedChanged+=(sender,e)=>choices.Visible=ask.Checked;
-        var send=ActionButton(text,"发送到当前班级",()=>{string a=first.Text.Trim(),b=second.Text.Trim();
+        Add(choices,"选项一",first);Add(choices,"选项二",second);composeCard.Controls.Add(choices);choices.Visible=false;ask.CheckedChanged+=(sender,e)=>choices.Visible=ask.Checked;
+        var sendRow=Row();composeCard.Controls.Add(sendRow);
+        var send=ActionButton(sendRow,"发送到当前班级   Ctrl+Enter",()=>{string a=first.Text.Trim(),b=second.Text.Trim();
             if(ask.Checked&&(a.Length==0||b.Length==0||a==b||a.Any(char.IsControl)||b.Any(char.IsControl)))throw new Exception("请填写两个不同的单行选项，每项最多 16 字。");
             return Scene("Q"+duration.SelectedIndex+(ask.Checked?"2":"0")+(speak.Checked?"1":"0")+(ask.Checked?a+"\n"+b+"\n":"")+TextValue());});
-        send.BackColor=Color.FromArgb(18,102,91);send.ForeColor=Color.White;
+        StylePrimary(send);
         message.KeyDown+=(sender,e)=>{if(e.Control&&e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;send.PerformClick();}};
-        send.Text="发送到当前班级   Ctrl+Enter";
-        var advanced=new Button{Text="更多播报方式",AutoSize=true};text.Controls.Add(advanced);
-        var actions=Row();actions.Visible=false;text.Controls.Add(actions);Add(actions,"朗读次数",count);
+        ActionButton(sendRow,"保留画面并朗读",()=>Scene("T0"+TextValue()));
+        var advanced=new Button{Text="更多播报方式 ▾",AutoSize=true};StyleNeutral(advanced);sendRow.Controls.Add(advanced);
+        var actions=Row();actions.Visible=false;composeCard.Controls.Add(actions);Add(actions,"朗读次数",count);
         advanced.Click+=(s,e)=>actions.Visible=!actions.Visible;
         ActionButton(actions,"显示并朗读",()=>Send(count.Value==0?"read":"readn",Utf((count.Value==0?"":(count.Value-1).ToString())+TextValue())));
         ActionButton(actions,"仅显示",()=>Send("text",Utf(TextValue())));
         ActionButton(actions,"插播并恢复",()=>Send("scene",Utf("I"+TextValue())));
-        ActionButton(text,"保留画面并朗读",()=>Scene("T0"+TextValue()));
-        Add(text,"学生回应",feedbackLine);
-        var views=Row();text.Controls.Add(views);
+        var fbCard=Card(text,"课堂反馈与快速查看");
+        fbCard.Controls.Add(feedbackLine);
+        var views=Row();fbCard.Controls.Add(views);
         ActionButton(views,"刷新回应",async()=>{EnsureRoom();await ReadFeedback(Selected(rooms));});
-        ActionButton(views,"看白板 · 横屏",LessonView);AddDesktop(text,false);
-        var pic=Page("图片");ActionButton(pic,"用教师电脑摄像头拍照",()=>Camera(false));pic.Controls.Add(preview);var imageRow=Row();pic.Controls.Add(imageRow);
-        ActionButton(imageRow,"选择图片",ChoosePhoto);ActionButton(imageRow,"发送图片",()=>Send("photo",Require(photo,"请先选图")));
-        ActionButton(imageRow,"放大",()=>Scene("+"));ActionButton(imageRow,"缩小",()=>Scene("-"));ActionButton(imageRow,"适应",()=>Scene("="));ActionButton(pic,"退出图片，保留声音",()=>Scene("D"));
-        AddDesktop(pic,true);LessonPictures(pic);ActionButton(pic,"查看白板课堂展示",LessonView);
-        var voice=Page("语音");voice.Controls.Add(fileLabel); var tools=Row();voice.Controls.Add(tools);tools.Controls.Add(record);tools.Controls.Add(end);
+        var textBoard=ActionButton(views,"看白板画面",LessonView);StyleTint(textBoard);
+        AddDesktop(text,false);
+
+        var pic=Page("图片","发送高清图片、拍照展示或制作多图拼图");
+        var picCard=Card(pic,"单图发送与缩放");
+        picCard.Controls.Add(preview);
+        var imageRow=Row();picCard.Controls.Add(imageRow);
+        var pickBtn=ActionButton(imageRow,"选择图片",ChoosePhoto);StyleTint(pickBtn);
+        ActionButton(imageRow,"摄像头拍照",()=>Camera(false));
+        var sendPic=ActionButton(imageRow,"发送到白板",()=>Send("photo",Require(photo,"请先选图")));StylePrimary(sendPic);
+        var zoomRow=Row();picCard.Controls.Add(zoomRow);
+        ActionButton(zoomRow,"放大",()=>Scene("+"));ActionButton(zoomRow,"缩小",()=>Scene("-"));ActionButton(zoomRow,"适应屏幕",()=>Scene("="));
+        ActionButton(zoomRow,"退出图片保留声音",()=>Scene("D"));
+        AddDesktop(pic,true);
+        LessonPictures(Card(pic,"多图展示组（最多 9 张）"));
+
+        var voice=Page("语音","录制或选择本地音频发送到白板，支持配图讲解");
+        var voiceCard=Card(voice,"录音与音频文件");
+        voiceCard.Controls.Add(fileLabel);
+        var tools=Row();voiceCard.Controls.Add(tools);
+        StyleTint(record);StyleDanger(end);tools.Controls.Add(record);tools.Controls.Add(end);
         record.Click+=(s,e)=>{try{StartRecord();}catch(Exception ex){status.Text=ex.Message;CleanupMic();}};
         end.Click+=(s,e)=>StopRecord();recordLimit.Tick+=(s,e)=>StopRecord();
         ActionButton(tools,"选择音频文件",ChooseAudio);
-        ActionButton(voice,"本机试听 / 停止",()=>{if(player!=null)StopPreview();else{playback=new MemoryStream(Require(audio,"请先录音或选文件"));player=new SoundPlayer(playback);player.Play();}return Task.CompletedTask;});
-        ActionButton(voice,"保存 WAV",SaveAudio);voice.Controls.Add(closeImage);
-        ActionButton(voice,"发送语音",()=>Send("audio",Require(audio,"请先录音或选文件")));
-        ActionButton(voice,"配图播放",()=>Send("scene",Utf(closeImage.Checked?"V1":"V0").Concat(Require(audio,"请先录音或选文件")).ToArray()));
-        ActionButton(voice,"只停止声音",()=>Scene("S"));
-        AddDesktop(voice,false);var plan=Page("定时任务");taskKind.Items.AddRange(new object[]{"朗读文字","展示文字","所选图片","所选语音"});taskKind.SelectedIndex=0;
-        Add(plan,"任务内容（取自文字、图片或语音页）",taskKind);Add(plan,"开始时间",due);ActionButton(plan,"保存任务",AddTask);plan.Controls.Add(tasks);
-        var queue=Row();plan.Controls.Add(queue);ActionButton(queue,"刷新队列",RefreshPlan);
-        ActionButton(queue,"上移",()=>ChangeTask("up"));ActionButton(queue,"下移",()=>ChangeTask("down"));ActionButton(queue,"取消所选任务",()=>ChangeTask("drop"));
-        var settings=Page("播放设置");ActionButton(settings,"检查教师端更新",UpdateTeacher); ActionButton(settings,"读取当前教室设置",RefreshPlan);
+        ActionButton(tools,"本机试听 / 停止",()=>{if(player!=null)StopPreview();else{playback=new MemoryStream(Require(audio,"请先录音或选文件"));player=new SoundPlayer(playback);player.Play();}return Task.CompletedTask;});
+        ActionButton(tools,"保存 WAV",SaveAudio);
+        voiceCard.Controls.Add(closeImage);
+        var vSendRow=Row();voiceCard.Controls.Add(vSendRow);
+        var sendVoice=ActionButton(vSendRow,"发送语音",()=>Send("audio",Require(audio,"请先录音或选文件")));StylePrimary(sendVoice);
+        ActionButton(vSendRow,"配图播放",()=>Send("scene",Utf(closeImage.Checked?"V1":"V0").Concat(Require(audio,"请先录音或选文件")).ToArray()));
+        var stopVoice=ActionButton(vSendRow,"只停止声音",()=>Scene("S"));StyleDanger(stopVoice);
+        AddDesktop(voice,false);
+
+        AddCalls();
+
+        var plan=Page("定时任务","安排定时文字朗读、图片或音频播报队列");
+        var planCard=Card(plan,"新建定时任务");
+        taskKind.Items.AddRange(new object[]{"朗读文字","展示文字","所选图片","所选语音"});taskKind.SelectedIndex=0;
+        Add(planCard,"任务内容（取自文字、图片或语音页）",taskKind);Add(planCard,"开始时间",due);
+        var saveTask=ActionButton(planCard,"保存定时任务",AddTask);StylePrimary(saveTask);
+        var queueCard=Card(plan,"待执行队列");
+        queueCard.Controls.Add(tasks);
+        var queue=Row();queueCard.Controls.Add(queue);
+        ActionButton(queue,"刷新队列",RefreshPlan);ActionButton(queue,"上移",()=>ChangeTask("up"));ActionButton(queue,"下移",()=>ChangeTask("down"));
+        var dropBtn=ActionButton(queue,"取消所选任务",()=>ChangeTask("drop"));StyleDanger(dropBtn);
+
+        var settings=Page("播放设置","管理白板字号、字体、颜色、音量、音色与教师端更新");
+        var updateCard=Card(settings,"软件更新与配置读取");
+        var uRow=Row();updateCard.Controls.Add(uRow);
+        var upBtn=ActionButton(uRow,"检查教师端更新",UpdateTeacher);StylePrimary(upBtn);
+        var readSetBtn=ActionButton(uRow,"读取当前教室设置",RefreshPlan);StyleTint(readSetBtn);
+        var prefCard=Card(settings,"白板显示与朗读参数");
         face.Items.AddRange(fontNames);speed.Items.AddRange(speedNames);face.SelectedIndex=0;speed.SelectedIndex=2;
-        var row=Row();settings.Controls.Add(row);Add(row,"字号（0 自动）",size);Add(row,"音量 %",volume);Add(row,"次数",repeat);
-        Add(settings,"字体",face);Add(settings,"语速",speed);settings.Controls.Add(color);
+        var row=Row();prefCard.Controls.Add(row);Add(row,"字号（0 自动）",size);Add(row,"音量 %",volume);Add(row,"次数",repeat);
+        var row2=Row();prefCard.Controls.Add(row2);Add(row2,"字体",face);Add(row2,"语速",speed);
+        StyleNeutral(color);prefCard.Controls.Add(color);
         color.Click+=(s,e)=>{using(var d=new ColorDialog{Color=ink})if(d.ShowDialog(this)==DialogResult.OK){ink=d.Color;color.BackColor=ink;}};
-        ActionButton(settings,"保存设置",SavePrefs);Add(settings,"白板音色",voices);var vs=Row();settings.Controls.Add(vs);
-        ActionButton(vs,"读取音色",()=>VoiceList("voices"));ActionButton(vs,"应用音色",()=>VoiceList("voice|"+Selected(voices).Id));
-        var logs=Page("播放回执");ActionButton(logs,"读取最近播放记录",Receipts);logs.Controls.Add(history);
-        AddWorkspacePages(plan,login);InitConnections(login);
-        var bottom=Row();bottom.Dock=DockStyle.Bottom;bottom.Height=43;ActionButton(bottom,"停止播放并退出展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});
-        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=4};
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,145));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        var savePrefBtn=ActionButton(prefCard,"保存播放设置",SavePrefs);StylePrimary(savePrefBtn);
+        var voicePrefCard=Card(settings,"白板中文音色");
+        Add(voicePrefCard,"可用音色",voices);var vs=Row();voicePrefCard.Controls.Add(vs);
+        ActionButton(vs,"读取音色",()=>VoiceList("voices"));
+        var applyVoiceBtn=ActionButton(vs,"应用音色",()=>VoiceList("voice|"+Selected(voices).Id));StylePrimary(applyVoiceBtn);
+
+        var logs=Page("播放回执","查看白板端最近的播报与执行记录");
+        var logCard=Card(logs);
+        var logBtn=ActionButton(logCard,"读取最近播放记录",Receipts);StyleTint(logBtn);
+        logCard.Controls.Add(history);
+
+        AddWorkspacePages(plan,loginCard);
+        var localCard=Card(account,"局域网配对直连");
+        InitConnections(localCard);
+
+        var bottom=Row();bottom.BackColor=Color.White;bottom.Dock=DockStyle.Bottom;bottom.Height=50;bottom.Padding=new Padding(16,7,16,7);
+        var stopShowBtn=ActionButton(bottom,"停止播放并退出展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});StyleDanger(stopShowBtn);
+        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,BackColor=IosLine,Margin=Padding.Empty,Padding=Padding.Empty};
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,172));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        top.Margin=new Padding(0,0,0,1);nav.Margin=new Padding(0,0,1,0);tabs.Margin=Padding.Empty;bottom.Margin=new Padding(0,1,0,0);status.Margin=new Padding(0,1,0,0);
         layout.Controls.Add(top,0,0);layout.SetColumnSpan(top,2);layout.Controls.Add(nav,0,1);layout.Controls.Add(tabs,1,1);
         tabs.Appearance=TabAppearance.FlatButtons;tabs.SizeMode=TabSizeMode.Fixed;tabs.ItemSize=new Size(1,1);
         layout.Controls.Add(bottom,1,2);layout.Controls.Add(status,0,3);layout.SetColumnSpan(status,2);Controls.Add(layout);stopPanel=bottom;
@@ -137,21 +200,43 @@ sealed partial class Teacher : Form {
         Shown+=async(s,e)=>{await ResumeLogin();};
         ShowLogin(true);
     }
-    static FlowLayoutPanel Column(){return new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(10)};}
-    static FlowLayoutPanel Row(){return new FlowLayoutPanel{AutoSize=true,WrapContents=false,Padding=new Padding(3)};}
-    static NumericUpDown Number(int low,int high,int value){return new NumericUpDown{Minimum=low,Maximum=high,Value=value,Width=65};}
-    static ComboBox Choice(){return new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=160};}
-    static void Add(Control p,string label,Control c){p.Controls.Add(new Label{Text=label,AutoSize=true,Margin=new Padding(3,8,3,3)});p.Controls.Add(c);}
-    FlowLayoutPanel Page(string label){var t=new TabPage(label);tabs.TabPages.Add(t);var p=Column();p.Dock=DockStyle.Fill;p.BackColor=Color.White;p.Padding=new Padding(16,12,10,12);
-        p.Controls.Add(new Label{AutoSize=true,Text=label,Font=new Font(Font.FontFamily,15,FontStyle.Bold),ForeColor=Color.FromArgb(22,73,68),Margin=new Padding(2,0,0,8)});
-        t.Controls.Add(p);return p;}
+    static FlowLayoutPanel Column(){return new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(16)};}
+    static FlowLayoutPanel Row(){return new FlowLayoutPanel{AutoSize=true,WrapContents=true,Padding=new Padding(0,4,0,4),Margin=new Padding(0,2,0,2)};}
+    static FlowLayoutPanel Card(Control parent,string heading=null){
+        var c=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,MinimumSize=new Size(680,0),BackColor=IosCard,Padding=new Padding(18,14,18,16),Margin=new Padding(0,0,0,14)};
+        c.Paint+=(s,e)=>{using(var pen=new Pen(IosLine))e.Graphics.DrawRectangle(pen,0,0,c.Width-1,c.Height-1);};
+        if(!string.IsNullOrEmpty(heading))c.Controls.Add(new Label{AutoSize=true,Text=heading,Font=new Font("Microsoft YaHei UI",11.5f,FontStyle.Bold),ForeColor=IosInk,Margin=new Padding(0,0,0,8)});
+        parent.Controls.Add(c);return c;
+    }
+    static void StyleBase(Button b,Color bg,Color fg,Color hover){
+        b.FlatStyle=FlatStyle.Flat;b.BackColor=bg;b.ForeColor=fg;b.UseVisualStyleBackColor=false;
+        b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=hover;
+        b.Padding=new Padding(12,6,12,6);b.Margin=new Padding(0,3,8,3);b.Cursor=Cursors.Hand;
+    }
+    static void StyleNeutral(Button b){StyleBase(b,IosFill,IosInk,Color.FromArgb(225,225,232));}
+    static void StylePrimary(Button b){StyleBase(b,IosBlue,Color.White,Color.FromArgb(0,102,214));}
+    static void StyleTint(Button b){StyleBase(b,IosBlueSoft,IosBlue,Color.FromArgb(212,232,255));}
+    static void StyleGreen(Button b){StyleBase(b,IosGreen,Color.White,Color.FromArgb(40,179,75));}
+    static void StyleDanger(Button b){StyleBase(b,IosRedSoft,IosRed,Color.FromArgb(255,219,217));}
+    static NumericUpDown Number(int low,int high,int value){return new NumericUpDown{Minimum=low,Maximum=high,Value=value,Width=72};}
+    static ComboBox Choice(){return new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=168};}
+    static void Add(Control p,string label,Control c){p.Controls.Add(new Label{Text=label,AutoSize=true,ForeColor=IosMuted,Margin=new Padding(2,8,6,3)});p.Controls.Add(c);}
+    FlowLayoutPanel Page(string label,string subtitle=null){
+        var t=new TabPage(label){BackColor=IosBg};tabs.TabPages.Add(t);
+        var p=Column();p.Dock=DockStyle.Fill;p.BackColor=IosBg;p.Padding=new Padding(24,18,20,20);
+        p.Controls.Add(new Label{AutoSize=true,Text=label,Font=new Font(Font.FontFamily,17,FontStyle.Bold),ForeColor=IosInk,Margin=new Padding(2,0,0,string.IsNullOrEmpty(subtitle)?12:2)});
+        if(!string.IsNullOrEmpty(subtitle))p.Controls.Add(new Label{AutoSize=true,Text=subtitle,Font=new Font(Font.FontFamily,9.5f),ForeColor=IosMuted,Margin=new Padding(2,0,0,12)});
+        t.Controls.Add(p);return p;
+    }
     void ShowLogin(bool v){
-        top.Visible=stopPanel.Visible=!v;nav.SelectedIndex=v?0:1;
-        status.Text=v?"可从左侧查看全部功能；发送前请先登录。":"请选择教室。";
+        top.Visible=stopPanel.Visible=!v;
+        int homeIdx=tabs.TabPages.Cast<TabPage>().ToList().FindIndex(x=>x.Text=="文字通知");
+        nav.SelectedIndex=v?0:(homeIdx>=0?homeIdx:1);
+        status.Text=v?"可从左侧查看全部功能；发送前请先登录。":"已登录，可点击顶部或左侧「看白板画面」实时预览。";
         if(!v){RefreshTargets();LoadShelves();}
     }
     Button ActionButton(Control parent,string name,Func<Task> action){
-        var b=new Button{Text=name,AutoSize=true,Padding=new Padding(8,4,8,4),FlatStyle=FlatStyle.Flat,BackColor=Color.White,ForeColor=Color.FromArgb(29,59,64),UseVisualStyleBackColor=false};b.FlatAppearance.BorderColor=Color.FromArgb(188,205,202);parent.Controls.Add(b);
+        var b=new Button{Text=name,AutoSize=true};StyleNeutral(b);parent.Controls.Add(b);
         b.Click+=async(s,e)=>{if(busy||mic!=null||streaming){status.Text="请先结束录音或等待当前操作完成。";return;}
             busy=true;rooms.Enabled=false;status.Text="处理中…";
             try {await action();if(status.Text=="处理中…")status.Text="操作完成。";}catch(Exception ex){status.Text=ex.GetBaseException().Message;}
@@ -196,16 +281,17 @@ sealed partial class Teacher : Form {
         }
         var fields=(await Api("status",room:room)).Split('|');if(fields.Length!=2||fields[0]=="offline")throw new Exception("白板离线或状态无效。");await Api(action,body,fields[1],room);status.Text="白板已确认接收。";}
     Task Scene(string code){return Send("scene",Utf(code));}
-    static string State(string raw){var k=raw.Split('|')[0];return k=="offline"?"白板离线":k=="idle"?"白板在线，当前待机":k=="read"?"白板正在朗读":k=="photo"?"正在展示图片":k=="audio"?"正在播放录音":"白板状态："+k;}
+    static string State(string raw){var k=raw.Split('|')[0];return k=="offline"?"白板离线":k=="idle"?"白板在线 · 待机":k=="read"?"白板正在朗读":k=="photo"?"正在展示图片":k=="audio"?"正在播放录音":"白板状态："+k;}
     void ResetImage(){var old=preview.Image;preview.Image=null;if(old!=null)old.Dispose();}
     void LessonPictures(Control page){
-        var images=new List<byte[]>();var list=new CheckedListBox{Width=350,Height=100,CheckOnClick=true};page.Controls.Add(list);
-        ActionButton(page,"把当前图片加入展示组",()=>{
+        var images=new List<byte[]>();var list=new CheckedListBox{Width=420,Height=108,CheckOnClick=true,BorderStyle=BorderStyle.FixedSingle};page.Controls.Add(list);
+        var btns=Row();page.Controls.Add(btns);
+        ActionButton(btns,"加入展示组",()=>{
             if(images.Count==9)throw new Exception("每组最多 9 张。");
             images.Add(Require(photo,"请先选图"));list.Items.Add("图片 "+images.Count,true);return Task.CompletedTask;
         });
-        ActionButton(page,"逐张发送，白板可点编号选图",async()=>{var set=list.CheckedIndices.Cast<int>().Select(i=>images[i]).ToArray();if(set.Length==0)throw new IOException("请先勾选图片。");foreach(var img in set)await Send("photo",img);});
-        ActionButton(page,"拼图展示",async()=>{
+        ActionButton(btns,"逐张发送（可点编号选图）",async()=>{var set=list.CheckedIndices.Cast<int>().Select(i=>images[i]).ToArray();if(set.Length==0)throw new IOException("请先勾选图片。");foreach(var img in set)await Send("photo",img);});
+        var collage=ActionButton(btns,"拼图展示",async()=>{
             var selected=list.CheckedIndices.Cast<int>().Select(i=>images[i]).ToArray();
             if(selected.Length==0){await Send("hide",new byte[0]);return;}
             int cols=(int)Math.Ceiling(Math.Sqrt(selected.Length)),rows=(selected.Length+cols-1)/cols;
@@ -218,15 +304,16 @@ sealed partial class Teacher : Form {
                 }
                 bmp.Save(output,ImageFormat.Jpeg);await Send("photo",output.ToArray());
             }
-        });
-        ActionButton(page,"清空本机图片组",()=>{images.Clear();list.Items.Clear();return Task.CompletedTask;});
+        });StylePrimary(collage);
+        var clear=ActionButton(btns,"清空图片组",()=>{images.Clear();list.Items.Clear();return Task.CompletedTask;});StyleDanger(clear);
     }
     Task LessonView(){
         EnsureRoom();var room=Selected(rooms);
-        using(var form=new Form{Text=room.Name+" · 白板主屏幕",ClientSize=new Size(1080,608),StartPosition=FormStartPosition.CenterParent})
-        using(var frame=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom})
-        using(var label=new Label{Dock=DockStyle.Bottom,Height=32,Text="正在读取…"}){
-            bool open=true;form.FormClosed+=(s,e)=>open=false;form.Controls.Add(frame);form.Controls.Add(label);
+        using(var form=new Form{Text=room.Name+" · 白板实时画面",ClientSize=new Size(1120,656),StartPosition=FormStartPosition.CenterParent,BackColor=Color.FromArgb(20,20,22)})
+        using(var frame=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black})
+        using(var bar=new Panel{Dock=DockStyle.Bottom,Height=42,BackColor=Color.FromArgb(28,28,30),Padding=new Padding(14,8,14,8)})
+        using(var label=new Label{Dock=DockStyle.Fill,ForeColor=Color.FromArgb(235,235,245),TextAlign=ContentAlignment.MiddleLeft,Text="正在连接白板画面…"}){
+            bool open=true;form.FormClosed+=(s,e)=>open=false;bar.Controls.Add(label);form.Controls.Add(frame);form.Controls.Add(bar);
             BindDrag(frame);form.Shown+=async(s,e)=>{
                 while(open){
                     int delay=650;
@@ -240,7 +327,7 @@ sealed partial class Teacher : Form {
                             using(var mem=new MemoryStream(Convert.FromBase64String(lesson.Substring(3))))using(var src=Image.FromStream(mem))bmp=new Bitmap(src);
                         }else bmp=await ReadDesktop(room);
                         if(!open){bmp.Dispose();return;}
-                        var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();label.Text=localRoom?"当前课堂展示":"Windows 主屏幕";
+                        var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();label.Text=localRoom?"当前课堂展示（局域网模式）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片";
                     }catch(Exception ex){if(ex.Message=="白板端已结束预览。"){if(open)form.Close();return;}if(open){var old=frame.Image;frame.Image=null;if(old!=null)old.Dispose();label.Text=ex.GetBaseException().Message+" · 3 秒后重试";delay=3000;}}
                     if(open)await Task.Delay(delay);
                 }

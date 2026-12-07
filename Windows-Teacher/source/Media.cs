@@ -15,16 +15,19 @@ using AForge.Video.DirectShow;
 sealed partial class Teacher {
     bool streaming,closeAfterCall;
     CancellationTokenSource streamStop;
-    readonly PictureBox classroom=new PictureBox{SizeMode=PictureBoxSizeMode.Zoom,Width=475,Height=235,BackColor=Color.FromArgb(20,35,33)};
-    readonly Label connectionNote=new Label{AutoSize=true,MaximumSize=new Size(500,0)};
-    readonly CheckBox callMic=new CheckBox{Text="开启教师端麦克风",Checked=true,AutoSize=true};
+    readonly PictureBox classroom=new PictureBox{SizeMode=PictureBoxSizeMode.Zoom,Width=640,Height=360,BackColor=Color.FromArgb(20,20,22),Margin=new Padding(0,0,0,10)};
+    readonly Label connectionNote=new Label{AutoSize=true,MaximumSize=new Size(640,0),ForeColor=Color.FromArgb(108,108,112),Margin=new Padding(0,0,0,8)};
+    readonly CheckBox callMic=new CheckBox{Text="开启教师端麦克风（取消勾选可仅收听/看画面）",Checked=true,AutoSize=true,Margin=new Padding(2,4,2,10)};
     void AddCalls(){
-        var page=Page("实时讲话与通话");page.Controls.Add(classroom);page.Controls.Add(connectionNote);page.Controls.Add(callMic);
-        ActionButton(page,"实时讲话到白板（单向）",()=>Live(0));
-        ActionButton(page,"双向语音通话",()=>Live(1));
-        ActionButton(page,"查看白板实时画面（桌面 / 摄像头）",()=>Live(2));
-        var end=new Button{Text="结束讲话 / 挂断",AutoSize=true};end.Click+=(s,e)=>CancelStream();page.Controls.Add(end);
-        connectionNote.Text="可直接发起双向语音或摄像头音视频通话，无需白板端确认；取消勾选“开启教师端麦克风”可仅收听或查看画面。";
+        var page=Page("实时讲话与通话","免白板确认直连教室麦克风与 1080p 高清摄像头");
+        var box=Card(page);
+        box.Controls.Add(classroom);box.Controls.Add(connectionNote);box.Controls.Add(callMic);
+        var btns=Row();box.Controls.Add(btns);
+        var camBtn=ActionButton(btns,"高清摄像头 + 语音通话",()=>Live(2));StylePrimary(camBtn);
+        var voiceBtn=ActionButton(btns,"双向语音通话",()=>Live(1));StyleGreen(voiceBtn);
+        ActionButton(btns,"单向实时讲话",()=>Live(0));
+        var end=new Button{Text="结束讲话 / 挂断",AutoSize=true};StyleDanger(end);end.Click+=(s,e)=>CancelStream();btns.Controls.Add(end);
+        connectionNote.Text="点击按钮即可直接发起通话，无需白板端现场确认；通话中可随时开关教师端麦克风。";
     }
     void CancelStream(){if(streamStop!=null)streamStop.Cancel();}
     async Task<byte[]> Call(Item room,string action,string id,byte[] data,CancellationToken token){

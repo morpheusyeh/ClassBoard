@@ -30,30 +30,43 @@ public final class CallActivity extends Activity {
     private Button video,audio,end;
     private boolean previewOnly,autoStart;
 
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private android.graphics.drawable.GradientDrawable pill(int color,int rad){
+        android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
+        d.setColor(color);d.setCornerRadius(dp(rad));return d;
+    }
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
         previewOnly=getIntent().getBooleanExtra("previewOnly",false); autoStart=previewOnly;if(previewOnly)setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         room=getIntent().getStringExtra("room");
         SharedPreferences p=getSharedPreferences("teacher",MODE_PRIVATE);
         api=new BoardApi(p.getString("origin",""),p.getString("session",""));
-        LinearLayout layout=new LinearLayout(this);
-        layout.setPadding(24,20,24,16);layout.setOrientation(LinearLayout.VERTICAL);setContentView(layout);
-        TextView title=new TextView(this); title.setTextSize(23);
-        title.setText(getIntent().getStringExtra("label")+(previewOnly?" · 白板实时画面":" · 实时通话"));layout.addView(title);
-        screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(0xff122421);
+        getWindow().setStatusBarColor(0xff141416);getWindow().setNavigationBarColor(0xff141416);
+        LinearLayout layout=new LinearLayout(this);layout.setBackgroundColor(0xff141416);
+        layout.setPadding(dp(16),dp(12),dp(16),dp(14));layout.setOrientation(LinearLayout.VERTICAL);setContentView(layout);
+        TextView title=new TextView(this); title.setTextSize(19);title.setTextColor(0xfff5f5f7);title.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+        title.setText(getIntent().getStringExtra("label")+(previewOnly?" · 白板实时画面":" · 实时通话"));title.setPadding(dp(2),0,dp(2),dp(8));layout.addView(title);
+        screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackground(pill(0xff000000,14));screen.setClipToOutline(true);
         if(previewOnly)new PhotoDrag(screen,api,room,cmd->new Thread(cmd,"PhotoDrag").start(),msg->status.setText(msg));screen.setContentDescription("白板现场共享画面");layout.addView(screen,new LinearLayout.LayoutParams(-1,0,1));
-        status=new TextView(this);status.setText(previewOnly?"正在连接白板画面…":"点击下方按钮即可直接通话，无需白板端确认。");layout.addView(status);
+        status=new TextView(this);status.setTextColor(0xffaeaeb2);status.setTextSize(13);status.setPadding(dp(4),dp(8),dp(4),dp(6));
+        status.setText(previewOnly?"正在连接白板画面…（拖动画面可移动白板图片）":"点击下方按钮即可直接通话，无需白板端确认。");layout.addView(status);
         if(!previewOnly){
-            micToggle=new CheckBox(this);micToggle.setText("开启手机麦克风");micToggle.setChecked(true);
+            micToggle=new CheckBox(this);micToggle.setText("开启手机麦克风");micToggle.setTextColor(0xfff5f5f7);micToggle.setChecked(true);
             micToggle.setOnCheckedChangeListener((v,checked)->onMicToggle(checked));
             layout.addView(micToggle);
         }
-        video=button(layout,previewOnly?"重新连接":"视频通话",()->{if(previewOnly)start(true);else ask(true);});audio=button(layout,"仅语音通话",()->ask(false));
+        LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);layout.addView(bar,new LinearLayout.LayoutParams(-1,-2));
+        video=button(bar,previewOnly?"重新连接":"高清视频通话",0xff007aff,()->{if(previewOnly)start(true);else ask(true);});
+        audio=button(bar,"双向语音",0xff34c759,()->ask(false));
         if(previewOnly)audio.setVisibility(android.view.View.GONE);
-        end=button(layout,previewOnly?"结束预览":"挂断",()->{hangup();if(previewOnly)finish();});end.setEnabled(false);
+        end=button(bar,previewOnly?"结束预览":"挂断",0xffff3b30,()->{hangup();if(previewOnly)finish();});end.setEnabled(false);
     }
-    private Button button(LinearLayout layout,String label,Runnable action){
-        Button b=new Button(this);b.setText(label);layout.addView(b);b.setOnClickListener(v->action.run());return b;
+    private Button button(LinearLayout layout,String label,int bg,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setTextColor(0xffffffff);b.setTextSize(14);b.setAllCaps(false);
+        b.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);b.setStateListAnimator(null);
+        b.setBackground(pill(bg,12));b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(4),dp(6),dp(4),0);
+        layout.addView(b,lp);b.setOnClickListener(v->action.run());return b;
     }
     private void ask(boolean wantVideo){
         if(working)return;
