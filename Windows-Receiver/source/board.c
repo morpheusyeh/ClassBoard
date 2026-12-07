@@ -423,8 +423,7 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     if(msg==CLOUD_UPDATE){if((U)wp==cloudGeneration){cloudStatus=(int)lp;InvalidateRect(home,0,0);}return 0;}
     if(msg==15){
         Paint ps;H dc=BeginPaint(hwnd,&ps);Rect r;GetClientRect(hwnd,&r);
-        if(hwnd==remoteBar)draw_remote_bar(dc,r);
-        else if(hwnd==overlay){
+        if(hwnd==overlay){
             Rect body=photo_body(r);
             if(showing==A_PHOTO&&picture&&ps.area.left>=body.left&&ps.area.top>=body.top&&
                ps.area.right<=body.right&&ps.area.bottom<=body.bottom)paint_photo(dc,body);
@@ -434,7 +433,6 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     }
     if(msg==20)return 1;
     if(msg==0x111&&hwnd==home){
-        if((wp&65535)==111){toggle_remote_control();return 0;}
         if((wp&65535)==109&&(wp>>16)==1){
             IP index=SendMessageW(voiceBox,0x147,0,0);
             if(index>=0&&index<=voiceCount){
@@ -483,8 +481,6 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         if((wp&65535)==102&&ipCount){ipIndex=(ipIndex+1)%ipCount;update_address();InvalidateRect(home,0,0);}
         return 0;
     }
-    if(hwnd==remoteBar&&msg==0x202){stop_remote_control();return 0;}
-    if(hwnd==remoteBar&&msg==0x21)return 3;
     if(hwnd==overlay&&showing==A_PHOTO&&msg==0x119&&picture_gesture(hwnd,(H)lp))return 0;
     if(hwnd==overlay&&showing==A_PHOTO){
         if(gestureKind&&(msg==0x200||msg==0x201||msg==0x202))return 0;
@@ -509,7 +505,7 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         if((msg==0x100&&wp==27)||(msg==0x202&&x>=closeArea.left&&x<closeArea.right&&y>=closeArea.top&&y<closeArea.bottom)){hide_message();return 0;}
     }
     if(hwnd==overlay&&msg==0x21)return 3; /* MA_NOACTIVATE: keep the lesson window in focus. */
-    if(msg==0x10){if(hwnd==overlay)hide_message();else if(hwnd==remoteBar)stop_remote_control();else DestroyWindow(hwnd);return 0;}
+    if(msg==0x10){if(hwnd==overlay)hide_message();else DestroyWindow(hwnd);return 0;}
     if(msg==2&&hwnd==home){if(trayHidden)Shell_NotifyIconW(2,&tray);PostQuitMessage(0);return 0;}
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
@@ -536,10 +532,9 @@ void entry(void){
     int lanReady=start_network();
     CloudClient configured={0};int hasCloud=config(&configured);
     if(!lanReady&&!hasCloud)fail(L"本地接收端无法启动。请检查端口 18765，或放入本教室的服务器配置文件。");
-    home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(642),0,0,instance,0);
+    home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(590),0,0,instance,0);
     overlay=CreateWindowExW(0x08000088,cls.name,L"课堂白板 · 消息",0x80000000,0,0,1,1,0,0,instance,0);
-    remoteBar=CreateWindowExW(0x08000088,cls.name,L"课堂白板 · 远程操控",0x80000000,0,0,1,1,0,0,instance,0);
-    if(!home||!overlay||!remoteBar)fail(L"无法创建白板窗口。");
+    if(!home||!overlay)fail(L"无法创建白板窗口。");
     tray_init(cls.icon);
     enable_photo_gestures(overlay);
     plan_open(hasCloud?configured.host:"",hasCloud?configured.room:"");
@@ -564,8 +559,6 @@ void entry(void){
     voiceBox=CreateWindowExW(0,L"COMBOBOX",L"",0x50010003,dp(160),dp(485),dp(444),dp(220),home,(H)(UP)109,instance,0);
     SendMessageW(voiceBox,0x30,(UP)displayFont,1);
     SendMessageW(voiceBox,0x143,0,(IP)L"自动选择");
-    remoteControlButton=CreateWindowExW(0,L"BUTTON",L"",0x50010000,dp(25),dp(538),dp(579),dp(40),home,(H)(UP)111,instance,0);
-    SendMessageW(remoteControlButton,0x30,(UP)displayFont,1);update_remote_button();
     load_voice_choices();
     W savedVoice[512]={0};
     if(!planReady||read_file("voice.dat",savedVoice,sizeof savedVoice)!=1)savedVoice[0]=0;
