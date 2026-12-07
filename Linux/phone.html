@@ -231,7 +231,7 @@ async function api(path,body='',rev=null,signal=null){
  try{
   const headers={'X-Board-Client':'1'};if(key)headers['X-Board-Key']=key;if(rev!==null)headers['X-Board-Revision']=String(rev);
   const res=await fetch(apiBase+path,{method:'POST',headers,body,signal:ctrl.signal,cache:'no-store'});const data=await res.text();
-  if(res.status===403){if(path!=='pair'){saveKey('');revision=0;showPanel(false)}throw Error(path==='pair'?'配对码有误，请核对电脑上的 8 位数字。':cloudMode?'登录失效或未获本教室授权，请联系管理员。':'配对已失效，请重新扫码或输入配对码。')}
+  if(res.status===403){if(data==='remote-stopped')throw Error('白板端已停止远程桌面操控。');if(path!=='pair'){saveKey('');revision=0;showPanel(false)}throw Error(path==='pair'?'配对码有误，请核对电脑上的 8 位数字。':cloudMode?'登录失效或未获本教室授权，请联系管理员。':'配对已失效，请重新扫码或输入配对码。')}
   if(!res.ok&&(path==='plan'||path==='addtask')){
    const reasons={'upgrade-board':'请更新此教室的 Windows 白板程序。','plan-changed':'其他操作已改变队列，已重新读取，请核对后再操作。','past':'该时间已过，请另选开始时间。','queue-full':'队列最多 24 项，总大小最多 48 MB。','storage':'白板无法读写定时任务，请检查 Windows 账户的本地存储。','volume-playback':'已保存设置，但当前音频未能调整。','offline':'白板离线，无法读取或保存任务。','unconfirmed':'尚未收到确认，请先刷新队列再决定是否重试。'};
    const e=Error((res.status===400&&path==='plan'&&body==='list3'?'请更新 Windows 白板接收端后重试。':'')||reasons[data]||(res.status===404?'请更新服务器与白板程序。':'白板未完成操作，请刷新队列并核对内容。'));e.oldVoice=res.status===400&&body==='voices';e.oldPrefs=res.status===400&&body==='list4';e.planConflict=data==='plan-changed';throw e;
@@ -698,10 +698,78 @@ if(location.protocol==='https:'){
  let closeCurrent=()=>{};
  function screenPanel(parent,drag){
   const box=document.createElement('details'),toggle=document.createElement('summary'),img=new Image(),msg=document.createElement('small'),full=document.createElement('button');
+  const ctrlBtn=document.createElement('button'),deck=document.createElement('div');
   toggle.textContent='白板实时画面';full.textContent='横屏看白板';full.type='button';
+  ctrlBtn.textContent='桌面操控：关';ctrlBtn.type='button';
+  deck.hidden=true;deck.style.cssText='display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px';
   img.style.cssText='display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#111;touch-action:none';
-  box.append(toggle,img,msg,full);parent.append(box);
-  let seq=0,wide=false,dx=0,dy=0,sending=false,x=0,y=0;
+  box.append(toggle,img,msg,full,ctrlBtn,deck);parent.append(box);
+  let seq=0,wide=false,dx=0,dy=0,sending=false,x=0,y=0,ctrl=false,clickMode=76,wake=null;
+  let downPt=null,downX=0,downY=0,moved=false,wheelSum=0,wheelPt=null,wheelQueued=false;
+  const modeBtns=[];
+  function poke(){if(wake){const w=wake;wake=null;w()}}
+  function styleCtrl(){
+   ctrlBtn.textContent=ctrl?'桌面操控：开':'桌面操控：关';
+   ctrlBtn.style.background=ctrl?'#34c759':'';ctrlBtn.style.color=ctrl?'#fff':'';
+   deck.hidden=!ctrl;
+   img.style.cursor=ctrl?'crosshair':'';
+   for(const [b,m] of modeBtns){b.style.background=m===clickMode?'#007aff':'';b.style.color=m===clickMode?'#fff':''}
+  }
+  function mkBtn(label,fn,modeVal){
+   const b=document.createElement('button');b.type='button';b.textContent=label;
+   b.style.cssText='min-height:32px;padding:5px 10px;font-size:13px;border-radius:9px';
+   b.onclick=fn;deck.append(b);
+   if(modeVal)modeBtns.push([b,modeVal]);
+   return b;
+  }
+  async function sendInput(bytes){
+   try{await api('scene',bytes);poke();}
+   catch(e){
+    msg.textContent=e.message;
+    if(e.message&&e.message.includes('白板端已停止远程桌面操控')){ctrl=false;styleCtrl();}
+   }
+  }
+  function mousePkt(op,ax,ay){
+   const p=new Uint8Array(6);p[0]=77;p[1]=op;p[2]=ax&255;p[3]=(ax>>8)&255;p[4]=ay&255;p[5]=(ay>>8)&255;return p;
+  }
+  function dragPkt(x1,y1,x2,y2){
+   const p=new Uint8Array(10);p[0]=77;p[1]=71;
+   p[2]=x1&255;p[3]=(x1>>8)&255;p[4]=y1&255;p[5]=(y1>>8)&255;
+   p[6]=x2&255;p[7]=(x2>>8)&255;p[8]=y2&255;p[9]=(y2>>8)&255;return p;
+  }
+  function wheelPkt(ax,ay,delta){
+   const p=new Uint8Array(8),v=new DataView(p.buffer);p[0]=77;p[1]=87;
+   v.setUint16(2,ax,true);v.setUint16(4,ay,true);v.setInt16(6,Math.max(-1200,Math.min(1200,delta)),true);return p;
+  }
+  function keyPkt(vk,mods=0){return new Uint8Array([77,75,vk&255,mods&7])}
+  for(const [label,m] of [['左键',76],['双击',68],['右键',82],['拖拽',71]])mkBtn(label,()=>{clickMode=m;styleCtrl()},m);
+  for(const [label,vk] of [['← 上页',37],['→ 下页',39],['空格',32],['回车',13],['Esc',27],['F5',116]])mkBtn(label,()=>sendInput(keyPkt(vk,0)));
+  mkBtn('↑ 滚',()=>sendInput(wheelPkt(32768,32768,240)));
+  mkBtn('↓ 滚',()=>sendInput(wheelPkt(32768,32768,-240)));
+  const txt=document.createElement('input');txt.type='text';txt.placeholder='输入文字发送到白板';txt.maxLength=120;
+  txt.style.cssText='width:150px;min-height:32px;padding:5px 10px;margin:0;font-size:13px;border-radius:9px';
+  deck.append(txt);
+  mkBtn('发送文字',()=>{
+   const s=txt.value;if(!s)return;
+   const enc=new TextEncoder().encode(s.replace(/\r\n?/g,'\n')).slice(0,400);
+   if(!enc.length)return;
+   const p=new Uint8Array(2+enc.length);p[0]=77;p[1]=84;p.set(enc,2);
+   txt.value='';sendInput(p);
+  });
+  ctrlBtn.onclick=()=>{ctrl=!ctrl;downPt=null;styleCtrl();if(ctrl)poke();msg.textContent=ctrl?'桌面操控已开启 · 点击画面操作白板':'';};
+  function mapPoint(e){
+   if(!img.naturalWidth||!img.naturalHeight||typeof img.getBoundingClientRect!=='function')return null;
+   const r=img.getBoundingClientRect(),rotated=wide&&innerHeight>innerWidth;
+   const cw=img.clientWidth||r.width,ch=img.clientHeight||r.height;
+   if(cw<1||ch<1)return null;
+   const lx=rotated?(e.clientY-r.top):(e.clientX-r.left);
+   const ly=rotated?(r.right-e.clientX):(e.clientY-r.top);
+   const s=Math.min(cw/img.naturalWidth,ch/img.naturalHeight);
+   const dw=img.naturalWidth*s,dh=img.naturalHeight*s,ox=(cw-dw)/2,oy=(ch-dh)/2;
+   const nx=(lx-ox)/dw,ny=(ly-oy)/dh;
+   if(nx<0||nx>1||ny<0||ny>1)return null;
+   return {x:Math.max(0,Math.min(65535,Math.round(nx*65535))),y:Math.max(0,Math.min(65535,Math.round(ny*65535)))};
+  }
   function layout(){
    const rotated=wide&&innerHeight>innerWidth;
    box.style.cssText=wide?'position:fixed;inset:0;margin:auto;background:#000;color:white;z-index:1000;width:'+(rotated?'100dvh':'100vw')+';height:'+(rotated?'100vw':'100dvh')+';transform:'+(rotated?'rotate(90deg)':'none')+';display:flex;flex-direction:column':'';
@@ -709,7 +777,7 @@ if(location.protocol==='https:'){
    full.textContent=wide?'返回':'横屏看白板';return rotated;
   }
   full.onclick=()=>{wide=!wide;layout()};window.addEventListener('resize',layout);
-  function stop(){seq++;dx=dy=0;wide=false;layout();img.removeAttribute('src');box.open=false}
+  function stop(){seq++;dx=dy=0;wide=false;ctrl=false;downPt=null;styleCtrl();layout();img.removeAttribute('src');box.open=false}
   box.ontoggle=async()=>{
    if(!box.open){stop();return}if(closeCurrent!==stop)closeCurrent();closeCurrent=stop;
    const id=++seq;
@@ -718,9 +786,9 @@ if(location.protocol==='https:'){
     try{
      const r=await api('plan','hdframe');if(seq!==id||!box.open)break;
      if(!r.startsWith('F2|/9j/'))throw Error(r==='F2|stopped'?'白板已停止预览':'请更新白板端和服务端');
-     img.src='data:image/jpeg;base64,'+r.slice(3);msg.textContent=drag?'拖动预览可移动白板图片':'';
+     img.src='data:image/jpeg;base64,'+r.slice(3);msg.textContent=ctrl?'桌面操控中 · 点击画面操作白板':drag?'拖动预览可移动白板图片':'';
     }catch(e){if(seq===id){img.removeAttribute('src');msg.textContent=e.message}break}
-    await new Promise(r=>setTimeout(r,650));
+    await new Promise(r=>{wake=r;setTimeout(()=>{if(wake===r)wake=null;r()},ctrl?280:650)});
    }
   };
   async function flush(){
@@ -731,16 +799,41 @@ if(location.protocol==='https:'){
     await sceneControl(p);
    }}catch(e){msg.textContent=e.message}finally{sending=false}
   }
-  if(drag){
-   img.onpointerdown=e=>{img.setPointerCapture(e.pointerId);x=e.clientX;y=e.clientY};
-   img.onpointermove=e=>{
-    if(!img.hasPointerCapture(e.pointerId)||!img.naturalWidth)return;
-    const rotate=wide&&innerHeight>innerWidth,s=Math.min(img.clientWidth/img.naturalWidth,img.clientHeight/img.naturalHeight);
-    dx+=Math.round(10000*(rotate?e.clientY-y:e.clientX-x)/(s*img.naturalWidth));
-    dy+=Math.round(10000*(rotate?x-e.clientX:e.clientY-y)/(s*img.naturalHeight));
-    x=e.clientX;y=e.clientY;flush();
-   };
-  }
+  img.onpointerdown=e=>{
+   if(ctrl){
+    if(e.button===2)return;
+    downPt=mapPoint(e);downX=e.clientX;downY=e.clientY;moved=false;
+    if(downPt)img.setPointerCapture(e.pointerId);
+    return;
+   }
+   if(!drag)return;
+   img.setPointerCapture(e.pointerId);x=e.clientX;y=e.clientY;
+  };
+  img.onpointermove=e=>{
+   if(ctrl){
+    if(downPt&&Math.hypot(e.clientX-downX,e.clientY-downY)>12)moved=true;
+    return;
+   }
+   if(!drag||!img.hasPointerCapture(e.pointerId)||!img.naturalWidth)return;
+   const rotate=wide&&innerHeight>innerWidth,s=Math.min(img.clientWidth/img.naturalWidth,img.clientHeight/img.naturalHeight);
+   dx+=Math.round(10000*(rotate?e.clientY-y:e.clientX-x)/(s*img.naturalWidth));
+   dy+=Math.round(10000*(rotate?x-e.clientX:e.clientY-y)/(s*img.naturalHeight));
+   x=e.clientX;y=e.clientY;flush();
+  };
+  img.onpointerup=e=>{
+   if(!ctrl||!downPt)return;
+   const start=downPt;downPt=null;
+   const end=mapPoint(e)||start;
+   if(clickMode===71||(clickMode===76&&moved)){sendInput(dragPkt(start.x,start.y,end.x,end.y));return}
+   sendInput(mousePkt(clickMode,end.x,end.y));
+  };
+  img.oncontextmenu=e=>{if(!ctrl)return;e.preventDefault();const p=mapPoint(e);if(p)sendInput(mousePkt(82,p.x,p.y))};
+  if(img.addEventListener)img.addEventListener('wheel',e=>{
+   if(!ctrl)return;
+   const p=mapPoint(e);if(!p)return;e.preventDefault();
+   wheelPt=p;wheelSum+=e.deltaY>0?-120:120;
+   if(!wheelQueued){wheelQueued=true;setTimeout(()=>{wheelQueued=false;const d=wheelSum;wheelSum=0;if(d&&wheelPt)sendInput(wheelPkt(wheelPt.x,wheelPt.y,d))},70)}
+  },{passive:false});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
  }
  for(const id of ['textbox','photobox','audiobox'])screenPanel($(id),id==='photobox');

@@ -60,7 +60,7 @@ sealed partial class Teacher : Form {
     sealed class Item { public string Id,Name; public long Due; public override string ToString(){return Name;} }
     static readonly Color IosBg=Color.FromArgb(242,242,247),IosCard=Color.White,IosLine=Color.FromArgb(229,229,234),IosInk=Color.FromArgb(28,28,30),IosMuted=Color.FromArgb(108,108,112),IosBlue=Color.FromArgb(0,122,255),IosBlueSoft=Color.FromArgb(232,242,255),IosGreen=Color.FromArgb(52,199,89),IosRed=Color.FromArgb(255,59,48),IosRedSoft=Color.FromArgb(255,236,235),IosFill=Color.FromArgb(238,238,242);
     public Teacher() {
-        Text="课堂白板 · Windows 教师工作台 3.4.0"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
+        Text="课堂白板 · Windows 教师工作台 3.5.0"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
         MinimumSize=new Size(860,580); Size=new Size(1160,790); StartPosition=FormStartPosition.CenterScreen;
         status.BackColor=Color.White;status.ForeColor=IosMuted;status.Height=44;status.Padding=new Padding(16,10,16,8);
         feedbackLine.BackColor=IosBlueSoft;feedbackLine.ForeColor=IosInk;
@@ -251,7 +251,7 @@ sealed partial class Teacher : Form {
         using(var req=new HttpRequestMessage(HttpMethod.Post,new Uri(origin,path))){req.Content=data;req.Headers.Add("X-Board-Client","1");
             if(key.Length>0)req.Headers.Add("X-Board-Key",key);if(rev!=null)req.Headers.Add("X-Board-Revision",rev);
             using(var r=await http.SendAsync(req)){var body=await r.Content.ReadAsStringAsync();if(r.StatusCode!=HttpStatusCode.OK)
-                throw new Exception(body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");return body;}
+                throw new Exception(body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");return body;}
         }
     }
     async Task Login(){
@@ -315,18 +315,47 @@ sealed partial class Teacher : Form {
         using(var frame=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black})
         using(var bar=new Panel{Dock=DockStyle.Bottom,Height=44,BackColor=Color.FromArgb(28,28,30),Padding=new Padding(14,6,14,6)})
         using(var label=new Label{Dock=DockStyle.Fill,ForeColor=Color.FromArgb(235,235,245),TextAlign=ContentAlignment.MiddleLeft,Text="正在连接白板画面…"}){
+            var ctrlBtn=new Button{Text="桌面操控：关",AutoSize=true,Dock=DockStyle.Right,Visible=!localRoom};StyleNeutral(ctrlBtn);
             var fs=new Button{Text="全屏切换",AutoSize=true,Dock=DockStyle.Right};StyleTint(fs);
             var closeBtn=new Button{Text="关闭",AutoSize=true,Dock=DockStyle.Right};StyleDanger(closeBtn);
-            bool open=true,isFs=false;
+            bool open=true,isFs=false,remoteCtrl=false;
+            System.Threading.CancellationTokenSource wake=null;
+            Action poke=()=>{var cts=wake;if(cts!=null)try{cts.Cancel();}catch{}};
+            FlowLayoutPanel deck=null;TextBox typeBox=null;Func<byte> getMode=null;
+            Action<bool> setCtrl=on=>{
+                remoteCtrl=on&&!localRoom;
+                ctrlBtn.Text=remoteCtrl?"桌面操控：开":"桌面操控：关";
+                if(remoteCtrl)StyleGreen(ctrlBtn);else StyleNeutral(ctrlBtn);
+                if(deck!=null)deck.Visible=remoteCtrl;
+                frame.Cursor=remoteCtrl?Cursors.Cross:Cursors.Default;
+                if(remoteCtrl){label.Text="远程桌面操控已开启 · 左键/双击/右键/拖拽/滚轮直接操作白板";poke();}
+            };
+            Action<string> onErr=err=>{
+                label.Text=err;
+                if(err.Contains("已停止远程桌面操控"))setCtrl(false);
+            };
+            deck=BuildRemoteDeck(()=>room,poke,onErr,out typeBox,out getMode,true);
+            deck.Dock=DockStyle.Bottom;deck.Visible=false;
+            ctrlBtn.Click+=(s,e)=>setCtrl(!remoteCtrl);
             fs.Click+=(s,e)=>{isFs=!isFs;form.FormBorderStyle=isFs?FormBorderStyle.None:FormBorderStyle.Sizable;form.WindowState=isFs?FormWindowState.Maximized:FormWindowState.Normal;fs.Text=isFs?"退出全屏":"全屏切换";};
             closeBtn.Click+=(s,e)=>form.Close();
-            form.KeyPreview=true;form.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Escape){if(isFs)fs.PerformClick();else form.Close();}};
-            form.FormClosed+=(s,e)=>open=false;
-            bar.Controls.Add(label);bar.Controls.Add(fs);bar.Controls.Add(closeBtn);
-            form.Controls.Add(frame);form.Controls.Add(bar);
-            BindDrag(frame);form.Shown+=async(s,e)=>{
+            form.KeyPreview=true;form.KeyDown+=(s,e)=>{
+                if(e.KeyCode==Keys.Escape){if(isFs)fs.PerformClick();else form.Close();return;}
+                if(remoteCtrl&&(typeBox==null||!typeBox.Focused)){
+                    byte vk;if(TryMapWinKey(e.KeyCode,out vk)){
+                        byte mods=(byte)((e.Control?1:0)|(e.Alt?2:0)|(e.Shift?4:0));
+                        if((mods&3)!=3){e.Handled=true;e.SuppressKeyPress=true;SendRemoteInput(room,RemoteKeyPacket(vk,mods),poke,onErr);}
+                    }
+                }
+            };
+            form.FormClosed+=(s,e)=>{open=false;poke();};
+            bar.Controls.Add(label);bar.Controls.Add(ctrlBtn);bar.Controls.Add(fs);bar.Controls.Add(closeBtn);
+            form.Controls.Add(frame);form.Controls.Add(deck);form.Controls.Add(bar);
+            BindDrag(frame,()=>remoteCtrl);
+            BindRemoteControl(frame,()=>room,()=>remoteCtrl,getMode,poke,onErr);
+            form.Shown+=async(s,e)=>{
                 while(open){
-                    int delay=650;
+                    int delay=remoteCtrl?280:650;
                     try{
                         Bitmap bmp;
                         if(localRoom){
@@ -337,9 +366,14 @@ sealed partial class Teacher : Form {
                             using(var mem=new MemoryStream(Convert.FromBase64String(lesson.Substring(3))))using(var src=Image.FromStream(mem))bmp=new Bitmap(src);
                         }else bmp=await ReadDesktop(room);
                         if(!open){bmp.Dispose();return;}
-                        var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();label.Text=localRoom?"当前课堂展示（局域网模式）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片 · Esc 退出";
+                        var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();
+                        label.Text=localRoom?"当前课堂展示（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板 · Esc 关闭窗口":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片 · Esc 退出";
                     }catch(Exception ex){if(ex.Message=="白板端已结束预览。"){if(open)form.Close();return;}if(open){var old=frame.Image;frame.Image=null;if(old!=null)old.Dispose();label.Text=ex.GetBaseException().Message+" · 3 秒后重试";delay=3000;}}
-                    if(open)await Task.Delay(delay);
+                    if(open){
+                        using(var cts=new System.Threading.CancellationTokenSource()){
+                            wake=cts;try{await Task.Delay(delay,cts.Token);}catch(TaskCanceledException){}finally{wake=null;}
+                        }
+                    }
                 }
             };
             form.ShowDialog(this);if(frame.Image!=null)frame.Image.Dispose();

@@ -14,7 +14,7 @@ final class PhotoDrag {
         view=v;api=client;room=id;worker=executor;report=errors;
         v.setOnTouchListener((unused,e)->touch(e));
     }
-    private boolean touch(MotionEvent e){
+    boolean touch(MotionEvent e){
         int action=e.getActionMasked();Drawable d=view.getDrawable();
         if(d==null)return false;
         if(action==MotionEvent.ACTION_DOWN){

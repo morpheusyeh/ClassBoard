@@ -100,6 +100,7 @@ static void pop(void){
 #include "countdown.h"
 static int lesson_frame(Command *,int desktop);
 static int launch_call(char mode,const char *sid,Command *cmd);
+static int remote_input_command(Command *c);
 static int handle_request(Command *c){
     if(c->cloudLease&&(c->cloudLease!=cloudGeneration||GetTickCount64()>=c->deadline)){sprintf(c->result,"expired");return 409;}
     if(c->remoteLease&&c->remoteLease!=mesh_state())return 403;
@@ -111,6 +112,11 @@ static int handle_request(Command *c){
         if(!c->cloudLease)return 403;
         char sid[33];memcpy(sid,c->data+7,32);sid[32]=0;
         return launch_call((char)c->data[5],sid,c);
+    }
+    if(c->action==A_SCENE&&c->size&&c->data[0]=='M'){
+        int rc=remote_input_command(c);
+        if(rc==200)sprintf(c->result,"%s|%d",kind_name(),revision);
+        return rc;
     }
     U repeats=plan.extra;
     if(c->action==A_READN){
@@ -328,6 +334,7 @@ static void draw_overlay(H dc,Rect r){
     }
 }
 #include "lessonpreview.h"
+#include "remote_input.h"
 static void draw_home(H dc,Rect r){
     solid(dc,&r,RGB(242,242,247));U ink=RGB(28,28,30),muted=RGB(108,108,112),accent=RGB(0,122,255);int pad=dp(26);
     label(dc,L"课堂白板",rect(pad,dp(16),r.right-pad,dp(65)),dp(33),700,ink,4|32);

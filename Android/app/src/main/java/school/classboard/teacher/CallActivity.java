@@ -2,23 +2,30 @@ package school.classboard.teacher;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.drawable.Drawable;
 import android.media.*;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.*;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /** A foreground-only teacher endpoint for an attended classroom session. */
 public final class CallActivity extends Activity {
     private final Object devices = new Object();
-    private volatile boolean running, micEnabled = false;
+    private volatile boolean running, micEnabled = false, remoteCtrl = false;
+    private volatile Thread pollThread;
     private boolean foreground, pendingVideo, working, landscape;
     private AudioRecord recorder;
     private AudioTrack speaker;
@@ -27,13 +34,162 @@ public final class CallActivity extends Activity {
     private ImageView screen;
     private TextView status;
     private CheckBox micToggle;
-    private Button video,audio,end,rotateBtn;
+    private Button video,audio,end,rotateBtn,ctrlBtn;
+    private HorizontalScrollView remoteDeck;
+    private final Button[] modeBtns = new Button[4];
+    private final int[] modeVals = new int[]{76,68,82,71};
+    private int clickMode = 76;
+    private int[] downPt;
+    private float downX, downY, lastTapX, lastTapY;
+    private long lastTapAt;
+    private boolean dragMoved;
+    private final ExecutorService inputExec = Executors.newSingleThreadExecutor();
     private boolean previewOnly,autoStart;
 
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private android.graphics.drawable.GradientDrawable pill(int color,int rad){
         android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
         d.setColor(color);d.setCornerRadius(dp(rad));return d;
+    }
+    private static byte[] mousePkt(int op,int x,int y){
+        return new byte[]{77,(byte)op,(byte)(x&255),(byte)(x>>8),(byte)(y&255),(byte)(y>>8)};
+    }
+    private static byte[] dragPkt(int x1,int y1,int x2,int y2){
+        return new byte[]{77,71,(byte)(x1&255),(byte)(x1>>8),(byte)(y1&255),(byte)(y1>>8),(byte)(x2&255),(byte)(x2>>8),(byte)(y2&255),(byte)(y2>>8)};
+    }
+    private static byte[] wheelPkt(int x,int y,int delta){
+        int d=Math.max(-1200,Math.min(1200,delta));
+        return new byte[]{77,87,(byte)(x&255),(byte)(x>>8),(byte)(y&255),(byte)(y>>8),(byte)(d&255),(byte)((d>>8)&255)};
+    }
+    private static byte[] keyPkt(int vk,int mods){
+        return new byte[]{77,75,(byte)vk,(byte)(mods&7)};
+    }
+    private static byte[] textPkt(String s){
+        if(s==null||s.isEmpty())return null;
+        String clean=s.replace("\r\n","\n").replace("\r","\n");
+        StringBuilder sb=new StringBuilder();
+        int used=0;
+        for(int i=0;i<clean.length();){
+            int cp=clean.codePointAt(i);
+            i+=Character.charCount(cp);
+            if(cp<32&&cp!='\n')continue;
+            String piece=new String(Character.toChars(cp));
+            int len=piece.getBytes(StandardCharsets.UTF_8).length;
+            if(used+len>400)break;
+            sb.append(piece);used+=len;
+        }
+        if(used==0)return null;
+        byte[] utf=sb.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] out=new byte[2+utf.length];out[0]=77;out[1]=84;System.arraycopy(utf,0,out,2,utf.length);return out;
+    }
+    private void wakePoll(){
+        Thread t=pollThread;
+        if(t!=null)t.interrupt();
+    }
+    private void updateModeButtons(){
+        for(int i=0;i<modeBtns.length;i++){
+            if(modeBtns[i]!=null)modeBtns[i].setBackground(pill(modeVals[i]==clickMode?0xff007aff:0xff2c2c2e,9));
+        }
+    }
+    private void setRemoteCtrl(boolean on){
+        remoteCtrl=on;
+        downPt=null;
+        if(ctrlBtn!=null){
+            ctrlBtn.setText(on?"桌面操控：开":"桌面操控：关");
+            ctrlBtn.setBackground(pill(on?0xff34c759:0xff3a3a3c,10));
+        }
+        if(remoteDeck!=null)remoteDeck.setVisibility(on?View.VISIBLE:View.GONE);
+        if(on){status.setText("桌面操控已开启 · 点击画面操作白板");wakePoll();}
+        else if(running)status.setText("白板主屏幕");
+    }
+    private void sendRemoteInput(byte[] pkt){
+        if(pkt==null||!running)return;
+        inputExec.execute(()->{
+            try{
+                api.room(room,"scene",pkt,null);
+                wakePoll();
+            }catch(Exception ex){
+                final String msg=ex.getMessage()==null?"发送操作失败。":ex.getMessage();
+                runOnUiThread(()->{
+                    if(isDestroyed())return;
+                    status.setText(msg);
+                    if(msg.contains("已停止远程桌面操控"))setRemoteCtrl(false);
+                });
+            }
+        });
+    }
+    private int[] mapScreenPoint(float x,float y){
+        Drawable d=screen.getDrawable();
+        if(d==null)return null;
+        int iw=d.getIntrinsicWidth(),ih=d.getIntrinsicHeight(),vw=screen.getWidth(),vh=screen.getHeight();
+        if(iw<1||ih<1||vw<1||vh<1)return null;
+        double s=Math.min((double)vw/iw,(double)vh/ih);
+        double dw=iw*s,dh=ih*s,ox=(vw-dw)/2.0,oy=(vh-dh)/2.0;
+        double nx=(x-ox)/dw,ny=(y-oy)/dh;
+        if(nx<0||nx>1||ny<0||ny>1)return null;
+        int ax=Math.max(0,Math.min(65535,(int)Math.round(nx*65535.0)));
+        int ay=Math.max(0,Math.min(65535,(int)Math.round(ny*65535.0)));
+        return new int[]{ax,ay};
+    }
+    private boolean handleRemoteTouch(MotionEvent e){
+        int act=e.getActionMasked();
+        if(act==MotionEvent.ACTION_DOWN){
+            downPt=mapScreenPoint(e.getX(),e.getY());
+            downX=e.getX();downY=e.getY();dragMoved=false;
+            if(downPt!=null&&screen.getParent()!=null)screen.getParent().requestDisallowInterceptTouchEvent(true);
+            return downPt!=null;
+        }
+        if(act==MotionEvent.ACTION_MOVE){
+            if(downPt!=null&&Math.hypot(e.getX()-downX,e.getY()-downY)>dp(10))dragMoved=true;
+            return downPt!=null;
+        }
+        if(act==MotionEvent.ACTION_CANCEL){
+            downPt=null;
+            if(screen.getParent()!=null)screen.getParent().requestDisallowInterceptTouchEvent(false);
+            return true;
+        }
+        if(act==MotionEvent.ACTION_UP){
+            if(screen.getParent()!=null)screen.getParent().requestDisallowInterceptTouchEvent(false);
+            if(downPt==null)return false;
+            int[] start=downPt;downPt=null;
+            int[] end=mapScreenPoint(e.getX(),e.getY());
+            if(end==null)end=start;
+            if(clickMode==71||(clickMode==76&&dragMoved)){
+                sendRemoteInput(dragPkt(start[0],start[1],end[0],end[1]));
+                return true;
+            }
+            long now=SystemClock.elapsedRealtime();
+            if(clickMode==76&&now-lastTapAt<340&&Math.hypot(e.getX()-lastTapX,e.getY()-lastTapY)<dp(24)){
+                lastTapAt=0;
+                sendRemoteInput(mousePkt(68,end[0],end[1]));
+                return true;
+            }
+            lastTapAt=now;lastTapX=e.getX();lastTapY=e.getY();
+            sendRemoteInput(mousePkt(clickMode,end[0],end[1]));
+            return true;
+        }
+        return false;
+    }
+    private void promptRemoteText(){
+        EditText input=new EditText(this);
+        input.setHint("输入要发送到白板的文字");
+        input.setMaxLines(4);
+        new AlertDialog.Builder(this)
+            .setTitle("发送到白板输入框")
+            .setView(input)
+            .setPositiveButton("发送",(d,w)->{
+                byte[] pkt=textPkt(input.getText().toString());
+                if(pkt!=null)sendRemoteInput(pkt);
+            })
+            .setNegativeButton("取消",null)
+            .show();
+    }
+    private Button deckPill(LinearLayout row,String label,int bg,Runnable action){
+        Button b=new Button(this);b.setText(label);b.setTextColor(0xffffffff);b.setTextSize(12);b.setAllCaps(false);
+        b.setStateListAnimator(null);b.setBackground(pill(bg,9));
+        b.setPadding(dp(11),dp(4),dp(11),dp(4));b.setMinHeight(dp(32));b.setMinimumHeight(dp(32));b.setMinWidth(0);b.setMinimumWidth(0);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.setMargins(dp(3),dp(2),dp(3),dp(2));
+        row.addView(b,lp);b.setOnClickListener(v->action.run());return b;
     }
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
@@ -56,10 +212,33 @@ public final class CallActivity extends Activity {
         topBar.addView(status);
         layout.addView(topBar,new LinearLayout.LayoutParams(-1,-2));
         screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(0xff000000);
-        if(previewOnly)new PhotoDrag(screen,api,room,cmd->new Thread(cmd,"PhotoDrag").start(),msg->status.setText(msg));
+        if(previewOnly){
+            final PhotoDrag photoDrag=new PhotoDrag(screen,api,room,cmd->new Thread(cmd,"PhotoDrag").start(),msg->status.setText(msg));
+            screen.setOnTouchListener((v,e)->remoteCtrl?handleRemoteTouch(e):photoDrag.touch(e));
+        }
         screen.setContentDescription("白板现场共享画面");
         layout.addView(screen,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout bottom=new LinearLayout(this);bottom.setOrientation(LinearLayout.VERTICAL);bottom.setPadding(dp(4),dp(4),dp(4),0);
+        if(previewOnly){
+            remoteDeck=new HorizontalScrollView(this);remoteDeck.setHorizontalScrollBarEnabled(false);remoteDeck.setVisibility(View.GONE);
+            LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);row.setPadding(0,dp(2),0,dp(4));
+            String[] modeLabels=new String[]{"左键","双击","右键","拖拽"};
+            for(int i=0;i<4;i++){
+                final int m=modeVals[i];
+                modeBtns[i]=deckPill(row,modeLabels[i],m==clickMode?0xff007aff:0xff2c2c2e,()->{clickMode=m;updateModeButtons();});
+            }
+            deckPill(row,"← 上页",0xff2c2c2e,()->sendRemoteInput(keyPkt(37,0)));
+            deckPill(row,"→ 下页",0xff2c2c2e,()->sendRemoteInput(keyPkt(39,0)));
+            deckPill(row,"空格",0xff2c2c2e,()->sendRemoteInput(keyPkt(32,0)));
+            deckPill(row,"回车",0xff2c2c2e,()->sendRemoteInput(keyPkt(13,0)));
+            deckPill(row,"Esc",0xff2c2c2e,()->sendRemoteInput(keyPkt(27,0)));
+            deckPill(row,"F5",0xff2c2c2e,()->sendRemoteInput(keyPkt(116,0)));
+            deckPill(row,"↑ 滚",0xff2c2c2e,()->sendRemoteInput(wheelPkt(32768,32768,240)));
+            deckPill(row,"↓ 滚",0xff2c2c2e,()->sendRemoteInput(wheelPkt(32768,32768,-240)));
+            deckPill(row,"输入文字",0xff0a84ff,this::promptRemoteText);
+            remoteDeck.addView(row);
+            bottom.addView(remoteDeck,new LinearLayout.LayoutParams(-1,-2));
+        }
         if(!previewOnly){
             LinearLayout optRow=new LinearLayout(this);optRow.setOrientation(LinearLayout.HORIZONTAL);
             micToggle=new CheckBox(this);micToggle.setText("开启手机麦克风");micToggle.setTextColor(0xfff5f5f7);micToggle.setTextSize(13);micToggle.setChecked(false);
@@ -78,10 +257,15 @@ public final class CallActivity extends Activity {
         }
         LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);bottom.addView(bar,new LinearLayout.LayoutParams(-1,-2));
         video=button(bar,previewOnly?"重新连接":"高清视频通话",0xff007aff,()->{if(previewOnly)start(true);else ask(true);});
+        if(previewOnly)ctrlBtn=button(bar,"桌面操控：关",0xff3a3a3c,()->setRemoteCtrl(!remoteCtrl));
         audio=button(bar,"仅语音",0xff34c759,()->ask(false));
-        if(previewOnly)audio.setVisibility(android.view.View.GONE);
+        if(previewOnly)audio.setVisibility(View.GONE);
         end=button(bar,previewOnly?"结束预览":"挂断",0xffff3b30,()->{hangup();if(previewOnly)finish();});end.setEnabled(false);
         layout.addView(bottom,new LinearLayout.LayoutParams(-1,-2));
+    }
+    @Override protected void onDestroy(){
+        inputExec.shutdownNow();
+        super.onDestroy();
     }
     private Button button(LinearLayout layout,String label,int bg,Runnable action){
         Button b=new Button(this);b.setText(label);b.setTextColor(0xffffffff);b.setTextSize(14);b.setAllCaps(false);
@@ -184,7 +368,9 @@ public final class CallActivity extends Activity {
         }
     }
     private void hangup(){
-        running=false;closeDevices();screen.setImageDrawable(null);end.setEnabled(false);
+        running=false;remoteCtrl=false;wakePoll();closeDevices();screen.setImageDrawable(null);end.setEnabled(false);
+        if(ctrlBtn!=null){ctrlBtn.setText("桌面操控：关");ctrlBtn.setBackground(pill(0xff3a3a3c,10));}
+        if(remoteDeck!=null)remoteDeck.setVisibility(View.GONE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(working)status.setText("正在结束通话…");
     }
@@ -195,10 +381,11 @@ public final class CallActivity extends Activity {
         try{
             if(!running)return;
             if(previewOnly){
+                pollThread=Thread.currentThread();
                 while(running){
                     final Bitmap frame=api.desktop(room);
-                    runOnUiThread(()->{if(foreground&&running){screen.setImageBitmap(frame);status.setText("白板主屏幕");}});
-                    Thread.sleep(1000);
+                    runOnUiThread(()->{if(foreground&&running){screen.setImageBitmap(frame);status.setText(remoteCtrl?"桌面操控中 · 点击画面操作白板":"白板主屏幕");}});
+                    try{Thread.sleep(remoteCtrl?300:1000);}catch(InterruptedException ignored){}
                 }
                 return;
             }
@@ -240,7 +427,7 @@ public final class CallActivity extends Activity {
             }
         }catch(Exception ex){if(running)message=ex.getMessage()==null?"通话中断。":ex.getMessage();}
         finally{
-            running=false;closeDevices();
+            pollThread=null;running=false;closeDevices();
             final String reason=message;
             runOnUiThread(()->{if(!isDestroyed()){screen.setImageDrawable(null);status.setText(reason);end.setEnabled(false);}});
             if(sid!=null)try{api.call(room,"end",new byte[0],sid);}catch(Exception ignored){}

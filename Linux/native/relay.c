@@ -40,7 +40,7 @@ static Classroom *lookup(const char *id){
 }
 static int plan_action(const char *action){return !strcmp(action,"plan")||!strcmp(action,"addtask");}
 static int known_error(const char *s){
-    const char *errors[]={"sound","voice","expired","plan-changed","volume-playback","storage","queue-full","past"};
+    const char *errors[]={"sound","voice","expired","plan-changed","volume-playback","storage","queue-full","past","remote-stopped"};
     for(size_t i=0;i<sizeof errors/sizeof errors[0];i++)if(!strcmp(s,errors[i]))return 1;
     return 0;
 }
@@ -175,19 +175,22 @@ static Reply phone(Request *r,Classroom *c,const char *action){
     if(!strcmp(action,"status"))return message(200,status);
     int hide=!strcmp(action,"hide"),text=!strcmp(action,"text")||!strcmp(action,"readn")||!strcmp(action,"read");
     int planning=plan_action(action);
-    int scene=!strcmp(action,"scene"),packet=scene&&r->length&&(*r->body=='C'||*r->body=='E');
+    int scene=!strcmp(action,"scene"),packet=scene&&r->length&&(*r->body=='C'||*r->body=='E'||*r->body=='M');
     if(!planning&&!scene&&!hide&&!text&&strcmp(action,"photo")&&strcmp(action,"audio"))return message(404,"route");
     if(!live(c))return message(503,"offline");
     if(planning&&!c->planning)return message(503,"upgrade-board");
     if(!strcmp(action,"plan")&&r->length>100)return message(413,"size");
     if(!strcmp(action,"plan")&&r->length>=5&&!memcmp(r->body,"call|",5))return message(400,"plan");
+    if(scene&&r->length&&*r->body=='M'&&r->length>1024)return message(413,"size");
     if(hide?r->length>0:(!r->length||r->length>(text?4000u:MEDIA_LIMIT)))return message(413,"size");
     if(text&&memchr(r->body,0,r->length))return message(400,"text");
     char expected[16];snprintf(expected,sizeof expected,"%d",c->revision);
     if(!packet&&!planning&&!hide&&strcmp(expected,r->rev))return message(409,"changed");
     Job **tail=&c->jobs;
     for(;*tail;tail=&(*tail)->next){
-        Job *prev=*tail;if(prev->code||planning||plan_action(prev->action))continue;
+        Job *prev=*tail;
+        int prev_pkt=!strcmp(prev->action,"scene")&&prev->length&&(*prev->body=='C'||*prev->body=='E'||*prev->body=='M');
+        if(prev->code||planning||plan_action(prev->action)||(packet&&prev_pkt))continue;
         if(!hide)return message(409,"changed");
         if(!prev->taken)complete(prev,409,"cancelled");
     }

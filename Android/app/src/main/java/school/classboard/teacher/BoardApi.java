@@ -24,7 +24,7 @@ final class BoardApi {
     }
     static class Failure extends IOException {
         final int code;
-        Failure(int c,String body){super(body.equals("offline")?"白板离线":body.equals("quiet")?"教室处于免打扰时段":body.equals("unconfirmed")?"未收到确认，请先查看教室状态":body.equals("voice")?"白板语音不可用":body.equals("plan-changed")?"设置已更新，请重新读取":c==403?"登录失效或教室未授权":c==409?"白板状态已改变，请重试":c==429?"操作频繁，请稍后再试":"服务器未完成操作（"+c+"）");code=c;}
+        Failure(int c,String body){super(body.equals("remote-stopped")?"白板端已停止远程桌面操控。":body.equals("offline")?"白板离线":body.equals("quiet")?"教室处于免打扰时段":body.equals("unconfirmed")?"未收到确认，请先查看教室状态":body.equals("voice")?"白板语音不可用":body.equals("plan-changed")?"设置已更新，请重新读取":c==403?"登录失效或教室未授权":c==409?"白板状态已改变，请重试":c==429?"操作频繁，请稍后再试":"服务器未完成操作（"+c+"）");code=c;}
     }
     String post(String path,byte[] data,String revision)throws Exception {
         return new String(exchange(path,data,revision,null,false),StandardCharsets.UTF_8);
