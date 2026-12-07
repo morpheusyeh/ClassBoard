@@ -29,7 +29,7 @@ sealed partial class Teacher {
     void CancelStream(){if(streamStop!=null)streamStop.Cancel();}
     async Task<byte[]> Call(Item room,string action,string id,byte[] data,CancellationToken token){
         using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
-            timeout.CancelAfter(4500);
+            timeout.CancelAfter(5500);
             using(var req=new HttpRequestMessage(HttpMethod.Post,new Uri(origin,"/b/"+room.Id+"/call/"+action))){
                 req.Content=new ByteArrayContent(data);req.Headers.Add("X-Board-Client","1");req.Headers.Add("X-Board-Key",key);
                 if(id!=null)req.Headers.Add("X-Device-Session",id);
@@ -78,7 +78,7 @@ sealed partial class Teacher {
                 var result=await Call(room,"media",id,packet,stop.Token);stop.Token.ThrowIfCancellationRequested();
                 if(result.Length<3||result[0]!=(type==2?'V':'A'))throw new IOException("收到无效的通话数据。");
                 int n=result[1]*256+result[2],off=3+n;
-                if(n>16000||(n&1)!=0||off>result.Length||result.Length-off>60000)throw new IOException("收到无效的媒体长度。");
+                if(n>16000||(n&1)!=0||off>result.Length||result.Length-off>360000)throw new IOException("收到无效的媒体长度。");
                 if(n>0)buffer.AddSamples(result,3,n);
                 var micState=callMic.Checked?"":"（教师端静音）";
                 if(type==2&&result.Length>off){using(var m=new MemoryStream(result,off,result.Length-off))using(var frame=Image.FromStream(m,true,true)){

@@ -72,7 +72,7 @@ int allowed_large(Request *r){
     if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&!strcmp(action,"ack")&&r->length<=2097216){
         char key[65];return room_key(room,key)&&constant_equal(key,r->device);
     }
-    if(parts(r->path,room,channel,action)&&!strcmp(action,"media")&&r->length<=76002&&call_auth(r,room,channel))return 1;
+    if(parts(r->path,room,channel,action)&&!strcmp(action,"media")&&r->length<=376002&&call_auth(r,room,channel))return 1;
     if(parts(r->path,room,channel,action)&&!strcmp(channel,"later")&&!strcmp(r->client,"1")&&permitted(r->token,room,0,NULL))return 1;
     return parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&
         (!strcmp(action,"scene")||!strcmp(action,"photo")||!strcmp(action,"audio")||!strcmp(action,"addtask"))&&!strcmp(r->client,"1")&&permitted(r->token,room,0,NULL);
@@ -151,6 +151,13 @@ Reply dispatch(Request *r){
         if(!strcmp(r->path,"/call")){Reply page=asset("call.html");page.allow_worklet=1;return page;}
         if(!strcmp(r->path,"/pcm.js")){Reply js=asset("pcm.js");js.type="application/javascript";return js;}
         if(!strcmp(r->path,"/health"))return message(200,"ClassBoard");
+        if(!strcmp(r->path,"/version")){
+#ifdef CB_VERSION
+            return message(200,CB_VERSION);
+#else
+            return message(200,"3.3.0");
+#endif
+        }
         if(!strcmp(r->path,"/")||!strcmp(r->path,"/admin")||!strcmp(r->path,"/admin/"))return asset("admin.html");
         char room[32],rest[3]="";
         int n=sscanf(r->path,"/b/%31[a-z0-9-]%2s",room,rest);

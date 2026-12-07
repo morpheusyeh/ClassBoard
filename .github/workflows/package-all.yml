@@ -190,7 +190,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
-            TAG="release-${GITHUB_RUN_NUMBER}"
+            TAG="v3.3.0-b${GITHUB_RUN_NUMBER}"
           fi
           gh release delete "$TAG" --repo "${{ github.repository }}" --yes 2>/dev/null || true
           gh release create "$TAG" release-assets/* \

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -59,7 +59,7 @@ sealed partial class Teacher : Form {
     SoundPlayer player; MemoryStream playback;
     sealed class Item { public string Id,Name; public long Due; public override string ToString(){return Name;} }
     public Teacher() {
-        Text="课堂白板 · Windows 教师工作台 3.2"; Font=new Font("Microsoft YaHei UI",10); MinimumSize=new Size(760,530); Size=new Size(1080,760); StartPosition=FormStartPosition.CenterScreen;
+        Text="课堂白板 · Windows 教师工作台 3.3.0"; Font=new Font("Microsoft YaHei UI",10); MinimumSize=new Size(760,530); Size=new Size(1080,760); StartPosition=FormStartPosition.CenterScreen;
         login.Dock=DockStyle.Fill; login.Padding=new Padding(25); host.Width=330;user.Width=password.Width=240;
         try { if(File.Exists(saved))host.Text=File.ReadAllText(saved); }catch(IOException){}
         Add(login,"学校 HTTPS 地址（含端口）",host);Add(login,"教师账号",user);Add(login,"密码",password);

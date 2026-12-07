@@ -2,9 +2,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* 16 kHz mono PCM16, up to 0.5 seconds queued per direction, one JPEG. */
+/* 16 kHz mono PCM16, up to 0.5 seconds queued per direction, one HD JPEG. */
 #define PCM 16000
-#define JPEG 60000
+#define JPEG 360000
 #define CALL_SLOTS 128
 typedef struct { unsigned char pcm[PCM]; size_t n; } Audio;
 typedef struct {

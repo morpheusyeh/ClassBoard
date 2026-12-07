@@ -184,7 +184,7 @@ public final class CallActivity extends Activity {
                 if(!running)break;
                 if(result.length<3||result[0]!=(withVideo?'V':'A'))throw new IOException("通话响应无效。");
                 int size=((result[1]&255)<<8)|(result[2]&255),offset=size+3;
-                if((size&1)!=0||size>16000||offset>result.length||result.length-offset>60000)throw new IOException("通话数据无效。");
+                if((size&1)!=0||size>16000||offset>result.length||result.length-offset>360000)throw new IOException("通话数据无效。");
                 synchronized(devices){if(running&&speaker!=null&&size>0&&speaker.write(result,3,size,AudioTrack.WRITE_NON_BLOCKING)<0)throw new IOException("扬声器输出失败。");}
                 Bitmap image=null;
                 if(withVideo&&result.length>offset){
