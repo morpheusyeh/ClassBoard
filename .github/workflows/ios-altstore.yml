@@ -1,10 +1,6 @@
 name: Build ClassBoard IPA for AltStore
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/ios-altstore.yml
 permissions:
   contents: read
 jobs:

@@ -23,9 +23,6 @@ on:
         description: Optional tag name when publishing release (defaults to v<VERSION>)
         default: ''
   push:
-    branches:
-      - feat/direct-call-no-confirm
-      - main
     tags:
       - 'v*'
 

@@ -2,12 +2,6 @@ name: Build ClassBoard for Windows
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/windows.yml
-      - Windows-Receiver/source/**
-      - Windows-Teacher/source/**
 
 permissions:
   contents: read
