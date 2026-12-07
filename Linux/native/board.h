@@ -43,6 +43,8 @@ Reply dispatch(Request *r);
 Reply room_request(Request *r,const char *room,const char *channel,const char *action);
 int call_auth(Request *,const char *,const char *);
 Reply call_request(Request *,const char *,const char *,const char *);
+int room_start_call(const char *,const char *,int);
+void call_abort(const char *,const char *);
 Reply defer_message(Request *,const char *,const char *,int);
 Reply claim_pending(const char *,int);
 int quiet_period(const char *);

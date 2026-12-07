@@ -1,0 +1,199 @@
+name: Package All ClassBoard Clients
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        type: boolean
+        description: Publish a GitHub Release with all packaged artifacts
+        default: false
+  push:
+    branches:
+      - feat/direct-call-no-confirm
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  linux-server:
+    name: Package Linux Server Bundle
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libssl-dev libsqlite3-dev
+      - name: Build Linux native server binary
+        run: make -C Linux/native
+      - name: Create ClassBoard-Linux-Server.zip
+        run: |
+          python3 - <<'PY'
+          import hashlib, zipfile
+          from pathlib import Path
+
+          out = Path("ClassBoard-Linux-Server.zip")
+          bin_path = Path("Linux/native/classboard")
+          with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              zi = zipfile.ZipInfo("Linux/bin/classboard-x86_64")
+              zi.external_attr = 0o755 << 16
+              zf.writestr(zi, bin_path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+              for path in sorted(Path("Linux").rglob("*")):
+                  if path == bin_path:
+                      continue
+                  if path.is_file() and not path.is_symlink():
+                      zf.write(path, path.as_posix())
+          sha = hashlib.sha256(out.read_bytes()).hexdigest()
+          print(f"Created {out} ({out.stat().st_size} bytes) SHA256={sha}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClassBoard-Linux-Server
+          path: ClassBoard-Linux-Server.zip
+          if-no-files-found: error
+
+  windows-receiver:
+    name: Package Windows x64 Receiver Bundle
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+      - name: Build ClassBoard.exe
+        run: python3 Windows-Receiver/source/build.py --output ClassBoard.exe
+      - name: Create ClassBoard-Windows-Receiver.zip
+        run: |
+          python3 - <<'PY'
+          import hashlib, zipfile
+          from pathlib import Path
+
+          out = Path("ClassBoard-Windows-Receiver.zip")
+          files = [
+              (Path("ClassBoard.exe"), "ClassBoard.exe"),
+              (Path("Windows-Receiver/ClassBoardCall.py"), "ClassBoardCall.py"),
+              (Path("Windows-Receiver/StartCall.cmd"), "StartCall.cmd"),
+              (Path("Windows-Receiver/EnableRecovery.cmd"), "EnableRecovery.cmd"),
+              (Path("Windows-Receiver/DisableRecovery.cmd"), "DisableRecovery.cmd"),
+              (Path("Windows-Receiver/ReceiverRecovery.ps1"), "ReceiverRecovery.ps1"),
+          ]
+          with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for src, arcname in files:
+                  zf.write(src, arcname)
+          sha = hashlib.sha256(out.read_bytes()).hexdigest()
+          print(f"Created {out} ({out.stat().st_size} bytes) SHA256={sha}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClassBoard-Windows-Receiver
+          path: |
+            ClassBoard-Windows-Receiver.zip
+            ClassBoard.exe
+          if-no-files-found: error
+
+  windows-teacher:
+    name: Package Windows Teacher App
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ClassBoardTeacher.exe
+        shell: powershell
+        run: ./Windows-Teacher/source/build.ps1
+      - name: Create ClassBoard-Windows-Teacher.zip
+        shell: powershell
+        run: python -c "import hashlib, zipfile, pathlib; out=pathlib.Path('ClassBoard-Windows-Teacher.zip'); zf=zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED); zf.write('Windows-Teacher/source/ClassBoardTeacher.exe','ClassBoardTeacher.exe'); zf.close(); print(out, out.stat().st_size, 'SHA256='+hashlib.sha256(out.read_bytes()).hexdigest())"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClassBoard-Windows-Teacher
+          path: |
+            ClassBoard-Windows-Teacher.zip
+            Windows-Teacher/source/ClassBoardTeacher.exe
+          if-no-files-found: error
+
+  android:
+    name: Package Android Teacher APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK 35 & Build Tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0"
+      - run: gradle --no-daemon :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClassBoard-Android-APK
+          path: Android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  ios-personal:
+    name: Package iOS Personal IPA & Scriptable
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: iOS
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile personal IPA
+        run: |
+          set -eu
+          xcodebuild -project ClassBoard/ClassBoard.xcodeproj -scheme ClassBoard -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir -p Payload
+          ditto build/Build/Products/Release-iphoneos/ClassBoard.app Payload/ClassBoard.app
+          zip -qry ClassBoardTeacher.ipa Payload
+          unzip -tq ClassBoardTeacher.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClassBoard-iOS-and-Scriptable
+          path: |
+            iOS/ClassBoardTeacher.ipa
+            Scriptable/ClassBoard-iPhone-HD.scriptable
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [linux-server, windows-receiver, windows-teacher, android, ios-personal]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: raw-artifacts
+      - name: Prepare release assets
+        run: |
+          mkdir -p release-assets
+          cp raw-artifacts/ClassBoard-Linux-Server/ClassBoard-Linux-Server.zip release-assets/
+          cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver.zip release-assets/
+          cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard.exe release-assets/
+          cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release-assets/
+          cp raw-artifacts/ClassBoard-Windows-Teacher/Windows-Teacher/source/ClassBoardTeacher.exe release-assets/
+          cp raw-artifacts/ClassBoard-Android-APK/app-debug.apk release-assets/ClassBoardTeacher-android.apk
+          cp raw-artifacts/ClassBoard-iOS-and-Scriptable/iOS/ClassBoardTeacher.ipa release-assets/ClassBoardTeacher-ios.ipa
+          cp raw-artifacts/ClassBoard-iOS-and-Scriptable/Scriptable/ClassBoard-iPhone-HD.scriptable release-assets/
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF" != refs/tags/* ]]; then
+            TAG="release-${GITHUB_RUN_NUMBER}"
+          fi
+          gh release delete "$TAG" --repo "${{ github.repository }}" --yes 2>/dev/null || true
+          gh release create "$TAG" release-assets/* \
+            --repo "${{ github.repository }}" \
+            --title "ClassBoard $TAG" \
+            --notes "Built by GitHub Actions run ${GITHUB_RUN_ID} (${GITHUB_SHA})."

@@ -5,18 +5,54 @@
 /* 16 kHz mono PCM16, up to 0.5 seconds queued per direction, one JPEG. */
 #define PCM 16000
 #define JPEG 60000
+#define CALL_SLOTS 128
 typedef struct { unsigned char pcm[PCM]; size_t n; } Audio;
 typedef struct {
-    char room[32], id[33], teacher[33];
-    int video_allowed, video;
-    double board_seen, teacher_seen, deadline;
     Audio from_board, from_teacher;
     unsigned char image[JPEG];
     size_t image_size;
+} MediaBuf;
+typedef struct {
+    char room[32], id[33], teacher[33];
+    int video_allowed, video, station_joined;
+    double board_seen, teacher_seen, deadline;
+    MediaBuf *media;
 } Call;
-static Call calls[32];
+static Call calls[CALL_SLOTS];
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t call_changed;
+static pthread_once_t call_cond_once=PTHREAD_ONCE_INIT;
 
+static void init_call_cond(void){
+    pthread_condattr_t attr;
+    pthread_condattr_init(&attr);
+    pthread_condattr_setclock(&attr,CLOCK_MONOTONIC);
+    pthread_cond_init(&call_changed,&attr);
+    pthread_condattr_destroy(&attr);
+}
+static void clear_call(Call *s){
+    free(s->media);
+    memset(s,0,sizeof *s);
+}
+static void wait_call(double deadline){
+    struct timespec ts;
+    ts.tv_sec=(time_t)deadline;
+    ts.tv_nsec=(long)((deadline-ts.tv_sec)*1e9);
+    pthread_cond_timedwait(&call_changed,&lock,&ts);
+}
+void call_abort(const char *room,const char *sid){
+    pthread_once(&call_cond_once,init_call_cond);
+    pthread_mutex_lock(&lock);
+    for(size_t i=0;i<CALL_SLOTS;i++){
+        Call *s=&calls[i];
+        if(s->room[0]&&!strcmp(s->room,room)&&constant_equal(s->id,sid)&&!s->station_joined){
+            clear_call(s);
+            pthread_cond_broadcast(&call_changed);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
 int call_auth(Request *r,const char *room,const char *channel){
     if(!strcmp(channel,"station")){
         char key[65];
@@ -37,54 +73,114 @@ static Reply exchange(Call *c,Request *r,int station){
     if(n%2||n>PCM||n+2>r->length)return message(400,"pcm");
     size_t img=r->length-2-n;
     if(img>JPEG||(img&&(!station||!c->video)))return message(400,"image");
-    Audio *in=station?&c->from_board:&c->from_teacher;
-    Audio *out=station?&c->from_teacher:&c->from_board;
+    MediaBuf *m=c->media;
+    Audio *in=station?&m->from_board:&m->from_teacher;
+    Audio *out=station?&m->from_teacher:&m->from_board;
     append(in,r->body+2,n);
-    if(img){memcpy(c->image,r->body+2+n,img);c->image_size=img;}
-    size_t deliver=station?0:c->image_size;
+    if(img){memcpy(m->image,r->body+2+n,img);m->image_size=img;}
+    size_t deliver=station?0:m->image_size;
     size_t length=3+out->n+deliver;
     unsigned char *buf=malloc(length);
     if(!buf)return message(503,"busy");
     buf[0]=c->video?'V':'A';buf[1]=out->n>>8;buf[2]=out->n&255;
-    memcpy(buf+3,out->pcm,out->n);memcpy(buf+3+out->n,c->image,deliver);
-    out->n=0;if(!station)c->image_size=0;
+    memcpy(buf+3,out->pcm,out->n);memcpy(buf+3+out->n,m->image,deliver);
+    out->n=0;if(!station)m->image_size=0;
     return (Reply){.code=200,.type="application/octet-stream",.data=buf,.length=length};
 }
-static Reply action_locked(Request *r,const char *room,const char *channel,const char *action){
+static Reply action_locked(Request *r,const char *room,const char *channel,const char *action,char wake_sid[33],int *wake_video){
     Call *c=NULL,*empty=NULL;double t=now();
     int station=!strcmp(channel,"station");
-    for(size_t i=0;i<32;i++){
+    for(size_t i=0;i<CALL_SLOTS;i++){
         Call *s=&calls[i];
-        if(s->room[0]&&(t>s->deadline||t-s->board_seen>6||(s->teacher[0]&&t-s->teacher_seen>6)))memset(s,0,sizeof *s);
+        if(s->room[0]){
+            double board_limit=s->station_joined?6.0:15.0;
+            if(t>s->deadline||t-s->board_seen>board_limit||(s->teacher[0]&&t-s->teacher_seen>6.0)){
+                clear_call(s);
+                pthread_cond_broadcast(&call_changed);
+            }
+        }
         if(!strcmp(s->room,room))c=s;
         if(!empty&&!s->room[0])empty=s;
     }
     if(station&&!strcmp(action,"arm")){
-        if(c||!empty)return message(409,"busy");
         if(r->length!=1||(r->body[0]!='A'&&r->body[0]!='V'))return message(400,"mode");
-        c=empty;strcpy(c->room,room);random_hex(c->id,16);
-        c->board_seen=t;c->deadline=t+300;c->video_allowed=r->body[0]=='V';
+        if(c){
+            if(c->teacher[0]){
+                if(c->station_joined)return message(409,"busy");
+                if(c->video&&r->body[0]!='V')return message(403,"camera-off");
+                c->video_allowed=r->body[0]=='V';
+                c->station_joined=1;c->board_seen=t;
+                pthread_cond_broadcast(&call_changed);
+                return message(200,c->id);
+            }
+            clear_call(c);
+            pthread_cond_broadcast(&call_changed);
+        }else{
+            if(!empty)return message(409,"busy");
+            c=empty;
+        }
+        strcpy(c->room,room);random_hex(c->id,16);
+        c->board_seen=t;c->deadline=t+300;c->video_allowed=r->body[0]=='V';c->station_joined=1;
+        pthread_cond_broadcast(&call_changed);
+        return message(200,c->id);
+    }
+    if(!station&&!strcmp(action,"start")){
+        if(r->length!=1||(r->body[0]!='A'&&r->body[0]!='V'))return message(400,"mode");
+        if(c){
+            if(c->teacher[0])return message(409,"busy");
+            if(r->body[0]=='V'&&!c->video_allowed)return message(403,"camera-off");
+            if(!c->media&&!(c->media=calloc(1,sizeof *c->media)))return message(503,"busy");
+            strcpy(c->teacher,r->token);c->teacher_seen=t;c->deadline=t+3600;c->video=r->body[0]=='V';
+            pthread_cond_broadcast(&call_changed);
+            return message(200,c->id);
+        }
+        if(!empty)return message(409,"busy");
+        MediaBuf *m=calloc(1,sizeof *m);
+        if(!m)return message(503,"busy");
+        c=empty;strcpy(c->room,room);random_hex(c->id,16);strcpy(c->teacher,r->token);
+        c->video_allowed=1;c->video=r->body[0]=='V';c->station_joined=0;
+        c->board_seen=t;c->teacher_seen=t;c->deadline=t+3600;c->media=m;
+        strcpy(wake_sid,c->id);*wake_video=c->video;
+        pthread_cond_broadcast(&call_changed);
         return message(200,c->id);
     }
     if(!c)return message(410,"not-ready");
-    if(!station&&!strcmp(action,"start")){
-        if(c->teacher[0])return message(409,"busy");
-        if(r->length!=1||(r->body[0]!='A'&&r->body[0]!='V'))return message(400,"mode");
-        if(r->body[0]=='V'&&!c->video_allowed)return message(403,"camera-off");
-        strcpy(c->teacher,r->token);c->teacher_seen=t;c->deadline=t+3600;c->video=r->body[0]=='V';
-        return message(200,c->id);
-    }
     if(!constant_equal(r->epoch,c->id)||(!station&&!constant_equal(c->teacher,r->token)))return message(403,"session");
-    if(!strcmp(action,"end")){memset(c,0,sizeof *c);return message(200,"ended");}
+    if(!strcmp(action,"end")){clear_call(c);pthread_cond_broadcast(&call_changed);return message(200,"ended");}
     if(strcmp(action,"media"))return message(404,"route");
-    if(station)c->board_seen=t;else c->teacher_seen=t;
+    if(station){
+        c->station_joined=1;
+        c->board_seen=t;
+        if(!c->teacher[0]){
+            c->deadline=t+300;
+            double until=t+1.2;
+            while(now()<until&&c->room[0]&&!strcmp(c->room,room)&&constant_equal(r->epoch,c->id)&&!c->teacher[0]){
+                wait_call(until);
+            }
+            if(!c->room[0]||strcmp(c->room,room)||!constant_equal(r->epoch,c->id))return message(410,"not-ready");
+            t=now();c->board_seen=t;
+            if(!c->teacher[0]){c->deadline=t+300;return message(200,"W");}
+        }
+    }else{
+        c->teacher_seen=t;
+    }
     if(!c->teacher[0])return message(200,"W");
-    if(!permitted(c->teacher,c->room,0,NULL)){memset(c,0,sizeof *c);return message(403,"revoked");}
+    if(!permitted(c->teacher,c->room,0,NULL)){clear_call(c);pthread_cond_broadcast(&call_changed);return message(403,"revoked");}
+    if(!c->media&&!(c->media=calloc(1,sizeof *c->media)))return message(503,"busy");
     return exchange(c,r,station);
 }
 Reply call_request(Request *r,const char *room,const char *channel,const char *action){
     if(!call_auth(r,room,channel))return message(403,"denied");
+    pthread_once(&call_cond_once,init_call_cond);
+    char wake_sid[33]="";
+    int wake_video=0;
     pthread_mutex_lock(&lock);
-    Reply res=action_locked(r,room,channel,action);
-    pthread_mutex_unlock(&lock);return res;
+    Reply res=action_locked(r,room,channel,action,wake_sid,&wake_video);
+    pthread_mutex_unlock(&lock);
+    if(wake_sid[0]&&!room_start_call(room,wake_sid,wake_video)){
+        call_abort(room,wake_sid);
+        free(res.data);
+        return message(410,"not-ready");
+    }
+    return res;
 }
