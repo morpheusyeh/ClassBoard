@@ -64,7 +64,7 @@
 
 在管理后台上传对应 ZIP 更新包后（单包上限 128 MB）：
 
-- **Linux 服务端（`server` 槽位）**：上传 `ClassBoard-Linux-Server.zip`，`classboard-auto-update.timer` 每 10 分钟自动校验并应用更新；如需立即生效，可在服务器执行：
+- **Linux 服务端（`server` 槽位）**：上传 `ClassBoard-Linux-Server.zip`，`classboard-auto-update.timer` 每 5 分钟自动校验并应用更新；如需立即生效，可在服务器执行：
   ```bash
   sudo systemctl start classboard-auto-update.service
   # 或指定校验值手动全量更新：
