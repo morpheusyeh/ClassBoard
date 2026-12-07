@@ -53,16 +53,26 @@ def load_config(root=ROOT):
     return base, key
 
 
-def desktop_frame():
+VIDEO_TIERS = (
+    (1280, 76, 140000, 0.18),
+    (960, 70, 85000, 0.22),
+    (768, 62, 50000, 0.32),
+    (480, 52, 28000, 0.50),
+)
+AUDIO_BUF_LIMIT = 32000
+AUDIO_PRIME_BYTES = 2560  # 80ms @ 16kHz mono PCM16
+
+
+def desktop_frame(tier=1):
     from PIL import ImageGrab
     frame = ImageGrab.grab(all_screens=False).convert('RGB')
-    frame.thumbnail((1920, 1080))
-    for quality in (82, 68, 50):
+    for limit, quality, max_bytes, _ in VIDEO_TIERS[tier:]:
+        view = frame.copy()
+        view.thumbnail((limit, limit))
         stream = io.BytesIO()
-        frame.save(stream, format='JPEG', quality=quality)
-        if stream.tell() <= 360000:
+        view.save(stream, format='JPEG', quality=quality)
+        if stream.tell() <= max_bytes:
             return stream.getvalue()
-        frame.thumbnail((max(1, frame.width * 3 // 4), max(1, frame.height * 3 // 4)))
     return b''
 
 
@@ -76,16 +86,16 @@ def open_camera(stack):
         cam.release()
         return cv2, None
     stack.callback(cam.release)
-    cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
-    cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+    cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+    cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
     return cv2, cam
 
 
-def camera_frame(cv2, cam):
+def camera_frame(cv2, cam, tier=1):
     ok, frame = cam.read()
     if not ok:
         return b''
-    for limit, quality in ((1920, 82), (1920, 72), (1280, 84), (1280, 72), (960, 70), (640, 68)):
+    for limit, quality, max_bytes, _ in VIDEO_TIERS[tier:]:
         scale = min(1.0, limit / max(frame.shape[:2]))
         view = frame if scale == 1 else cv2.resize(
             frame,
@@ -93,34 +103,44 @@ def camera_frame(cv2, cam):
             interpolation=cv2.INTER_AREA,
         )
         ok, encoded = cv2.imencode('.jpg', view, [cv2.IMWRITE_JPEG_QUALITY, quality])
-        if ok and len(encoded) <= 360000:
+        if ok and len(encoded) <= max_bytes:
             return encoded.tobytes()
     return b''
 
 
 def open_audio(stack, captured, speaker, lock):
     import sounddevice as sd
+    state = {'primed': False}
+
+    def drain_speaker(outdata):
+        if not state['primed']:
+            if len(speaker) < AUDIO_PRIME_BYTES:
+                outdata[:] = bytes(len(outdata))
+                return
+            state['primed'] = True
+        n = min(len(outdata), len(speaker))
+        if n:
+            outdata[:n] = bytes(speaker[:n])
+            del speaker[:n]
+        if n < len(outdata):
+            outdata[n:] = bytes(len(outdata) - n)
+            if not speaker:
+                state['primed'] = False
 
     def duplex(indata, outdata, frames, timing, status):
         with lock:
             captured.extend(indata)
-            del captured[:-16000]
-            n = min(len(outdata), len(speaker))
-            outdata[:n] = bytes(speaker[:n])
-            outdata[n:] = bytes(len(outdata) - n)
-            del speaker[:n]
+            del captured[:-AUDIO_BUF_LIMIT]
+            drain_speaker(outdata)
 
     def input_only(indata, frames, timing, status):
         with lock:
             captured.extend(indata)
-            del captured[:-16000]
+            del captured[:-AUDIO_BUF_LIMIT]
 
     def output_only(outdata, frames, timing, status):
         with lock:
-            n = min(len(outdata), len(speaker))
-            outdata[:n] = bytes(speaker[:n])
-            outdata[n:] = bytes(len(outdata) - n)
-            del speaker[:n]
+            drain_speaker(outdata)
 
     try:
         stack.enter_context(sd.RawStream(samplerate=16000, blocksize=640, channels=1, dtype='int16', callback=duplex))
@@ -143,9 +163,11 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
     http = requests.Session()
     http.headers['X-Device-Key'] = key
 
-    def post(action, data):
+    def post(action, data, allow_404=False):
         r = http.post(base + action, data=data, timeout=(2, 5), allow_redirects=False)
-        if action == 'media' and r.status_code in (403, 410):
+        if allow_404 and r.status_code == 404:
+            return None
+        if action in ('media', 'audio', 'video') and r.status_code in (403, 410):
             raise SessionEnded()
         if r.status_code != 200:
             raise ValueError({403: '教室授权无效', 409: '教室已有会话', 410: '通话已结束'}.get(r.status_code, '连接失败'))
@@ -159,37 +181,113 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
     captured, speaker = bytearray(), bytearray()
     lock = threading.Lock()
     script_path = Path(__file__).resolve()
+    stop_video = threading.Event()
+    video_thread = None
 
-    def activate(stack, video):
-        cv2_mod, cam_dev = None, None
-        use_desktop = video and source == 'desktop'
-        if video and not use_desktop:
+    def start_video_worker(video_mode):
+        nonlocal video_thread
+        if not video_mode or video_thread is not None:
+            return
+
+        def worker():
+            vhttp = requests.Session()
+            vhttp.headers['X-Device-Key'] = key
+            vhttp.headers['X-Device-Session'] = sid
+            tier = 1
+            fast_streak = 0
             try:
-                cv2_mod, cam_dev = open_camera(stack)
-            except Exception:
-                cv2_mod, cam_dev = None, None
-        open_audio(stack, captured, speaker, lock)
-        return cv2_mod, cam_dev, use_desktop
+                with ExitStack() as vstack:
+                    cv2_mod, cam_dev = None, None
+                    use_desktop = source == 'desktop'
+                    if not use_desktop:
+                        try:
+                            cv2_mod, cam_dev = open_camera(vstack)
+                        except Exception:
+                            cv2_mod, cam_dev = None, None
+                        if cam_dev is None:
+                            return
+                    while not stop_video.is_set():
+                        started = time.monotonic()
+                        try:
+                            jpg = desktop_frame(tier) if use_desktop else camera_frame(cv2_mod, cam_dev, tier)
+                        except Exception:
+                            jpg = b''
+                        if not jpg:
+                            stop_video.wait(0.25)
+                            continue
+                        try:
+                            r = vhttp.post(base + 'video', data=jpg, timeout=(2, 4), allow_redirects=False)
+                        except Exception:
+                            tier = min(len(VIDEO_TIERS) - 1, tier + 1)
+                            fast_streak = 0
+                            stop_video.wait(0.45)
+                            continue
+                        if r.status_code in (403, 404, 410) or r.content in (b'A', b'W'):
+                            return
+                        elapsed = time.monotonic() - started
+                        if elapsed > 0.32:
+                            tier = min(len(VIDEO_TIERS) - 1, tier + 1)
+                            fast_streak = 0
+                        elif elapsed < 0.14:
+                            fast_streak += 1
+                            if fast_streak >= 4 and tier > 0:
+                                tier -= 1
+                                fast_streak = 0
+                        else:
+                            fast_streak = 0
+                        target_gap = VIDEO_TIERS[tier][3]
+                        wait = max(0.03, target_gap - elapsed)
+                        if elapsed > 0.65:
+                            wait = max(wait, 0.35)
+                        stop_video.wait(wait)
+            finally:
+                vhttp.close()
+
+        video_thread = threading.Thread(target=worker, daemon=True)
+        video_thread.start()
 
     try:
         with ExitStack() as stack:
             active = False
-            cv2_mod, cam, desktop = None, None, False
+            split_supported = True
+            legacy_cv2, legacy_cam, legacy_desktop = None, None, False
+            legacy_last_video = 0.0
             if direct:
-                cv2_mod, cam, desktop = activate(stack, mode == 'V')
+                open_audio(stack, captured, speaker, lock)
                 active = True
+                if mode == 'V':
+                    start_video_worker(True)
+            next_tick = time.monotonic()
             while True:
                 with lock:
-                    chunk = bytes(captured)
-                    captured.clear()
+                    chunk = bytes(captured[:16000])
+                    del captured[:len(chunk)]
                 jpg = b''
-                if active:
-                    if desktop:
-                        jpg = desktop_frame()
-                    elif cam is not None:
-                        jpg = camera_frame(cv2_mod, cam)
+                if active and not split_supported:
+                    now_t = time.monotonic()
+                    if now_t - legacy_last_video >= 0.35:
+                        legacy_last_video = now_t
+                        if legacy_desktop:
+                            jpg = desktop_frame(2)
+                        elif legacy_cam is not None:
+                            jpg = camera_frame(legacy_cv2, legacy_cam, 2)
                 started = time.monotonic()
-                data = post('media', struct.pack('>H', len(chunk)) + chunk + jpg)
+                if split_supported:
+                    data = post('audio', struct.pack('>H', len(chunk)) + chunk, allow_404=True)
+                    if data is None:
+                        split_supported = False
+                        stop_video.set()
+                        if active and mode == 'V':
+                            if source == 'desktop':
+                                legacy_desktop = True
+                            else:
+                                try:
+                                    legacy_cv2, legacy_cam = open_camera(stack)
+                                except Exception:
+                                    legacy_cv2, legacy_cam = None, None
+                        data = post('media', struct.pack('>H', len(chunk)) + chunk)
+                else:
+                    data = post('media', struct.pack('>H', len(chunk)) + chunk + jpg)
                 elapsed = time.monotonic() - started
                 if data == b'W':
                     if direct:
@@ -201,19 +299,38 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                         except OSError:
                             pass
                     time.sleep(0.25 if elapsed < 0.25 else 0.03)
+                    next_tick = time.monotonic()
                     continue
                 if len(data) < 3 or data[:1] not in (b'A', b'V'):
                     raise ValueError('服务器数据异常')
                 if not active:
-                    cv2_mod, cam, desktop = activate(stack, data[:1] == b'V')
+                    open_audio(stack, captured, speaker, lock)
                     active = True
+                    want_video = data[:1] == b'V'
+                    if want_video:
+                        if split_supported:
+                            start_video_worker(True)
+                        elif source == 'desktop':
+                            legacy_desktop = True
+                        else:
+                            try:
+                                legacy_cv2, legacy_cam = open_camera(stack)
+                            except Exception:
+                                legacy_cv2, legacy_cam = None, None
                 n = int.from_bytes(data[1:3], 'big')
                 if n and 3 + n <= len(data):
                     with lock:
                         speaker.extend(data[3:3 + n])
-                        del speaker[:-16000]
-                time.sleep(0.10)
+                        del speaker[:-AUDIO_BUF_LIMIT]
+                now_t = time.monotonic()
+                next_tick = max(now_t, next_tick + 0.08)
+                sleep_for = next_tick - now_t
+                if sleep_for > 0.005:
+                    time.sleep(sleep_for)
     finally:
+        stop_video.set()
+        if video_thread is not None:
+            video_thread.join(timeout=1.5)
         try:
             post('end', b'')
         except Exception:

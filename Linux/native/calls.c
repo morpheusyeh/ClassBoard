@@ -2,11 +2,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* 16 kHz mono PCM16, up to 0.5 seconds queued per direction, one HD JPEG. */
-#define PCM 16000
+/* 16 kHz mono PCM16, up to 1.0s queued per direction (max 0.5s sent per reply), one JPEG. */
+#define PCM_BUF 32000
+#define PCM_SEND 16000
 #define JPEG 360000
 #define CALL_SLOTS 128
-typedef struct { unsigned char pcm[PCM]; size_t n; } Audio;
+typedef struct { unsigned char pcm[PCM_BUF]; size_t n; } Audio;
 typedef struct {
     Audio from_board, from_teacher;
     unsigned char image[JPEG];
@@ -61,16 +62,56 @@ int call_auth(Request *r,const char *room,const char *channel){
     return !strcmp(channel,"call")&&!strcmp(r->client,"1")&&permitted(r->token,room,0,NULL);
 }
 static void append(Audio *a,const unsigned char *data,size_t n){
-    if(a->n+n>PCM){
-        size_t drop=a->n+n-PCM;
+    if(!n)return;
+    if(n>PCM_BUF){data+=n-PCM_BUF;n=PCM_BUF;}
+    if(a->n+n>PCM_BUF){
+        size_t drop=a->n+n-PCM_BUF;
         memmove(a->pcm,a->pcm+drop,a->n-drop);a->n-=drop;
     }
     memcpy(a->pcm+a->n,data,n);a->n+=n;
 }
+static size_t pop_audio(Audio *a,unsigned char *dst){
+    size_t send_n=a->n>PCM_SEND?PCM_SEND:a->n;
+    if(send_n){
+        memcpy(dst,a->pcm,send_n);
+        a->n-=send_n;
+        if(a->n)memmove(a->pcm,a->pcm+send_n,a->n);
+    }
+    return send_n;
+}
+static Reply exchange_audio(Call *c,Request *r,int station){
+    if(r->length<2)return message(400,"packet");
+    size_t n=(size_t)r->body[0]*256+r->body[1];
+    if(n%2||n>PCM_BUF||n+2!=r->length)return message(400,"pcm");
+    MediaBuf *m=c->media;
+    Audio *in=station?&m->from_board:&m->from_teacher;
+    Audio *out=station?&m->from_teacher:&m->from_board;
+    append(in,r->body+2,n);
+    size_t send_n=out->n>PCM_SEND?PCM_SEND:out->n;
+    size_t length=3+send_n;
+    unsigned char *buf=malloc(length);
+    if(!buf)return message(503,"busy");
+    buf[0]=c->video?'V':'A';buf[1]=send_n>>8;buf[2]=send_n&255;
+    pop_audio(out,buf+3);
+    return (Reply){.code=200,.type="application/octet-stream",.data=buf,.length=length};
+}
+static Reply exchange_video(Call *c,Request *r,int station){
+    MediaBuf *m=c->media;
+    if(station){
+        if(!c->video)return message(200,"A");
+        if(r->length>JPEG)return message(400,"image");
+        if(r->length){memcpy(m->image,r->body,r->length);m->image_size=r->length;}
+        return message(200,"V");
+    }
+    if(!c->video||!m->image_size)return (Reply){.code=204,.type="image/jpeg",.data=NULL,.length=0};
+    Reply res=bytes(200,"image/jpeg",m->image,m->image_size);
+    if(res.code==200)m->image_size=0;
+    return res;
+}
 static Reply exchange(Call *c,Request *r,int station){
     if(r->length<2)return message(400,"packet");
     size_t n=(size_t)r->body[0]*256+r->body[1];
-    if(n%2||n>PCM||n+2>r->length)return message(400,"pcm");
+    if(n%2||n>PCM_BUF||n+2>r->length)return message(400,"pcm");
     size_t img=r->length-2-n;
     if(img>JPEG||(img&&(!station||!c->video)))return message(400,"image");
     MediaBuf *m=c->media;
@@ -78,13 +119,14 @@ static Reply exchange(Call *c,Request *r,int station){
     Audio *out=station?&m->from_teacher:&m->from_board;
     append(in,r->body+2,n);
     if(img){memcpy(m->image,r->body+2+n,img);m->image_size=img;}
+    size_t send_n=out->n>PCM_SEND?PCM_SEND:out->n;
     size_t deliver=station?0:m->image_size;
-    size_t length=3+out->n+deliver;
+    size_t length=3+send_n+deliver;
     unsigned char *buf=malloc(length);
     if(!buf)return message(503,"busy");
-    buf[0]=c->video?'V':'A';buf[1]=out->n>>8;buf[2]=out->n&255;
-    memcpy(buf+3,out->pcm,out->n);memcpy(buf+3+out->n,m->image,deliver);
-    out->n=0;if(!station)m->image_size=0;
+    buf[0]=c->video?'V':'A';buf[1]=send_n>>8;buf[2]=send_n&255;
+    pop_audio(out,buf+3);
+    if(deliver){memcpy(buf+3+send_n,m->image,deliver);m->image_size=0;}
     return (Reply){.code=200,.type="application/octet-stream",.data=buf,.length=length};
 }
 static Reply action_locked(Request *r,const char *room,const char *channel,const char *action,char wake_sid[33],int *wake_video){
@@ -147,12 +189,14 @@ static Reply action_locked(Request *r,const char *room,const char *channel,const
     if(!c)return message(410,"not-ready");
     if(!constant_equal(r->epoch,c->id)||(!station&&!constant_equal(c->teacher,r->token)))return message(403,"session");
     if(!strcmp(action,"end")){clear_call(c);pthread_cond_broadcast(&call_changed);return message(200,"ended");}
-    if(strcmp(action,"media"))return message(404,"route");
+    int is_media=!strcmp(action,"media"),is_audio=!strcmp(action,"audio"),is_video=!strcmp(action,"video");
+    if(!is_media&&!is_audio&&!is_video)return message(404,"route");
     if(station){
         c->station_joined=1;
         c->board_seen=t;
         if(!c->teacher[0]){
             c->deadline=t+300;
+            if(is_video)return message(200,"W");
             double until=t+1.2;
             while(now()<until&&c->room[0]&&!strcmp(c->room,room)&&constant_equal(r->epoch,c->id)&&!c->teacher[0]){
                 wait_call(until);
@@ -167,6 +211,8 @@ static Reply action_locked(Request *r,const char *room,const char *channel,const
     if(!c->teacher[0])return message(200,"W");
     if(!permitted(c->teacher,c->room,0,NULL)){clear_call(c);pthread_cond_broadcast(&call_changed);return message(403,"revoked");}
     if(!c->media&&!(c->media=calloc(1,sizeof *c->media)))return message(503,"busy");
+    if(is_audio)return exchange_audio(c,r,station);
+    if(is_video)return exchange_video(c,r,station);
     return exchange(c,r,station);
 }
 Reply call_request(Request *r,const char *room,const char *channel,const char *action){

@@ -355,7 +355,7 @@ public final class CallActivity extends Activity {
             int rate=16000,format=AudioFormat.ENCODING_PCM_16BIT;
             int out=AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,format);
             if(out<=0)throw new IOException("手机不支持通话音频格式。");
-            speaker=new AudioTrack(AudioManager.STREAM_MUSIC,rate,AudioFormat.CHANNEL_OUT_MONO,format,Math.max(out,16000),AudioTrack.MODE_STREAM);
+            speaker=new AudioTrack(AudioManager.STREAM_MUSIC,rate,AudioFormat.CHANNEL_OUT_MONO,format,Math.max(out,32000),AudioTrack.MODE_STREAM);
             if(speaker.getState()!=AudioTrack.STATE_INITIALIZED)throw new IOException("手机扬声器未就绪。");
             speaker.play();
         }
@@ -392,8 +392,49 @@ public final class CallActivity extends Activity {
             String assigned=new String(api.call(room,"start",BoardApi.bytes(withVideo?"V":"A"),null),StandardCharsets.US_ASCII);
             if(!assigned.matches("[0-9a-f]{32}"))throw new IOException("服务器返回的会话无效。");
             sid=assigned;if(!previewOnly)openDevices();
+            final String callSid=sid;
+            final boolean[] split={true};
+            final long[] lastFrame={0};
+            Thread videoThread=null;
+            if(withVideo){
+                videoThread=new Thread(()->{
+                    while(running&&split[0]){
+                        long t0=SystemClock.elapsedRealtime();
+                        try{
+                            byte[] jpg=api.call(room,"video",new byte[0],callSid);
+                            if(!running||!split[0])break;
+                            if(jpg.length>0){
+                                BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+                                BitmapFactory.decodeByteArray(jpg,0,jpg.length,bounds);
+                                if(bounds.outWidth>0&&bounds.outHeight>0&&bounds.outWidth<=2048&&bounds.outHeight<=2048){
+                                    final Bitmap frame=BitmapFactory.decodeByteArray(jpg,0,jpg.length);
+                                    if(frame!=null){
+                                        lastFrame[0]=SystemClock.elapsedRealtime();
+                                        runOnUiThread(()->{if(running&&foreground){screen.setImageBitmap(frame);status.setText("视频通话中"+(micEnabled?"":"（手机静音）"));}});
+                                    }
+                                }
+                            }else if(lastFrame[0]>0&&SystemClock.elapsedRealtime()-lastFrame[0]>3000){
+                                runOnUiThread(()->{if(running&&foreground){screen.setImageDrawable(null);status.setText("等待白板共享画面…"+(micEnabled?"":"（手机静音）"));}});
+                            }
+                            long dt=SystemClock.elapsedRealtime()-t0;
+                            long wait=jpg.length>0?Math.max(80,Math.min(500,(long)(dt*1.2))):140;
+                            Thread.sleep(wait);
+                        }catch(BoardApi.Failure f){
+                            if(f.code==404){split[0]=false;break;}
+                            if(!running)break;
+                            try{Thread.sleep(350);}catch(InterruptedException ignored){break;}
+                        }catch(InterruptedException ignored){break;}
+                        catch(Exception ignored){
+                            if(!running)break;
+                            try{Thread.sleep(350);}catch(InterruptedException ignored2){break;}
+                        }
+                    }
+                });
+                videoThread.setDaemon(true);
+                videoThread.start();
+            }
             byte[] pcm=new byte[16002];
-            long lastFrame=0;
+            long nextTick=SystemClock.elapsedRealtime();
             while(running){
                 int n=0;
                 if(!previewOnly&&micEnabled)synchronized(devices){
@@ -402,29 +443,48 @@ public final class CallActivity extends Activity {
                 }
                 if(n<0)throw new IOException("手机麦克风已断开。");
                 pcm[0]=(byte)(n>>8);pcm[1]=(byte)n;
-                byte[] result=api.call(room,"media",Arrays.copyOf(pcm,n+2),sid);
+                byte[] payload=Arrays.copyOf(pcm,n+2);
+                byte[] result;
+                if(split[0]){
+                    try{result=api.call(room,"audio",payload,callSid);}
+                    catch(BoardApi.Failure f){
+                        if(f.code==404){split[0]=false;result=api.call(room,"media",payload,callSid);}
+                        else throw f;
+                    }
+                }else{
+                    result=api.call(room,"media",payload,callSid);
+                }
                 if(!running)break;
                 if(result.length<3||result[0]!=(withVideo?'V':'A'))throw new IOException("通话响应无效。");
                 int size=((result[1]&255)<<8)|(result[2]&255),offset=size+3;
                 if((size&1)!=0||size>16000||offset>result.length||result.length-offset>360000)throw new IOException("通话数据无效。");
                 synchronized(devices){if(running&&speaker!=null&&size>0&&speaker.write(result,3,size,AudioTrack.WRITE_NON_BLOCKING)<0)throw new IOException("扬声器输出失败。");}
-                Bitmap image=null;
-                if(withVideo&&result.length>offset){
-                    BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
-                    BitmapFactory.decodeByteArray(result,offset,result.length-offset,bounds);
-                    if(bounds.outWidth<1||bounds.outHeight<1||bounds.outWidth>2048||bounds.outHeight>2048)throw new IOException("共享画面无效。");
-                    image=BitmapFactory.decodeByteArray(result,offset,result.length-offset);
-                    if(image==null)throw new IOException("共享画面解码失败。");
-                    lastFrame=SystemClock.elapsedRealtime();
+                if(!split[0]){
+                    Bitmap image=null;
+                    if(withVideo&&result.length>offset){
+                        BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+                        BitmapFactory.decodeByteArray(result,offset,result.length-offset,bounds);
+                        if(bounds.outWidth<1||bounds.outHeight<1||bounds.outWidth>2048||bounds.outHeight>2048)throw new IOException("共享画面无效。");
+                        image=BitmapFactory.decodeByteArray(result,offset,result.length-offset);
+                        if(image==null)throw new IOException("共享画面解码失败。");
+                        lastFrame[0]=SystemClock.elapsedRealtime();
+                    }
+                    final Bitmap frame=image;final boolean stale=lastFrame[0]==0||SystemClock.elapsedRealtime()-lastFrame[0]>2500;
+                    final String micTag=micEnabled?"":"（手机静音）";
+                    runOnUiThread(()->{if(!running||!foreground)return;
+                        if(frame!=null)screen.setImageBitmap(frame);else if(stale)screen.setImageDrawable(null);
+                        status.setText((!withVideo?"语音通话中":stale?"等待白板共享画面…":previewOnly?"正在预览现场共享画面":"视频通话中")+micTag);
+                    });
+                }else if(!withVideo||lastFrame[0]==0){
+                    final String micTag=micEnabled?"":"（手机静音）";
+                    runOnUiThread(()->{if(running&&foreground)status.setText((!withVideo?"语音通话中":"语音已接通 · 摄像头加载中")+micTag);});
                 }
-                final Bitmap frame=image;final boolean stale=lastFrame==0||SystemClock.elapsedRealtime()-lastFrame>2500;
-                final String micTag=micEnabled?"":"（手机静音）";
-                runOnUiThread(()->{if(!running||!foreground)return;
-                    if(frame!=null)screen.setImageBitmap(frame);else if(stale)screen.setImageDrawable(null);
-                    status.setText((!withVideo?"语音通话中":stale?"等待白板共享画面…":previewOnly?"正在预览现场共享画面":"视频通话中")+micTag);
-                });
-                Thread.sleep(90);
+                long nowT=SystemClock.elapsedRealtime();
+                nextTick=Math.max(nowT,nextTick+80);
+                long wait=nextTick-nowT;
+                if(wait>4)Thread.sleep(wait);
             }
+            if(videoThread!=null)videoThread.interrupt();
         }catch(Exception ex){if(running)message=ex.getMessage()==null?"通话中断。":ex.getMessage();}
         finally{
             pollThread=null;running=false;closeDevices();

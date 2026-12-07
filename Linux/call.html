@@ -114,14 +114,14 @@ button:disabled{opacity:.45;cursor:not-allowed;transform:none}
   </div>
   <div class="card">
     <div class="stage" id="stage">
-      <span class="stage-placeholder">默认静音接入（不占用本机麦克风）。勾选“同时查看白板摄像头”可观看 1080p 高清画面，点右上角可全屏横屏观看。</span>
+      <span class="stage-placeholder">默认静音接入（不占用本机麦克风）。勾选“同时查看白板摄像头”可观看自适应清晰画面（语音优先），点右上角可全屏横屏观看。</span>
       <img hidden id="picture" alt="教室实时画面">
       <button type="button" id="expandBtn">全屏画面</button>
     </div>
     <div class="controls-grid">
       <div class="toggles">
         <label class="toggle-row"><span>开启控制端麦克风</span><input type="checkbox" id="mic"></label>
-        <label class="toggle-row"><span>同时查看白板摄像头（1080p）</span><input type="checkbox" id="camera"></label>
+        <label class="toggle-row"><span>同时查看白板摄像头（语音优先）</span><input type="checkbox" id="camera"></label>
       </div>
       <div class="actions">
         <button id="start">开始通话</button>
@@ -148,17 +148,19 @@ function layoutStage(){
 el('expandBtn').onclick=()=>{fullStage=!fullStage;layoutStage()};
 window.addEventListener('resize',()=>{if(fullStage)layoutStage()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&fullStage){fullStage=false;layoutStage()}});
-async function post(s,action,body){
+async function post(s,action,body,allow404=false){
   const headers={'X-Board-Client':'1','X-Board-Key':token};
   if(s.id)headers['X-Device-Session']=s.id;
   const timeout=new AbortController(),timer=setTimeout(()=>timeout.abort(),4500);
   try{
   const response=await fetch('/b/'+room+'/call/'+action,{method:'POST',headers,body,cache:'no-store',redirect:'error',signal:timeout.signal});
+  if(allow404&&response.status===404)return null;
+  if(action==='video'&&response.status===204)return new Uint8Array(0);
   if(!response.ok){
     const error=await response.text();
     throw Error(({busy:'此教室正在通话。','not-ready':'白板未在线、通话组件未就绪，或通话已结束。','camera-off':'白板当前未启用摄像头。',denied:'请重新登录并检查教室权限。',revoked:'教室权限已变更。'})[error]||'通话已断开。');
   }
-  return action==='media'?await response.arrayBuffer():await response.text();
+  return (action==='media'||action==='audio'||action==='video')?await response.arrayBuffer():await response.text();
   }finally{clearTimeout(timer)}
 }
 function disableMic(s){
@@ -181,7 +183,7 @@ async function enableMic(s){
   s.node=new AudioWorkletNode(s.audio,'call-microphone');
   s.source=s.audio.createMediaStreamSource(stream);
   s.source.connect(s.node);s.node.connect(s.audio.destination);
-  s.node.port.onmessage=e=>{if(el('mic').checked){s.parts.push(new Uint8Array(e.data));if(s.parts.length>5)s.parts.shift()}};
+  s.node.port.onmessage=e=>{if(el('mic').checked){s.parts.push(new Uint8Array(e.data));if(s.parts.length>8)s.parts.shift()}};
 }
 function stop(s,message){
   if(current!==s)return;
@@ -209,9 +211,32 @@ el('mic').onchange=async()=>{
     }
   }
 };
+function showFrame(s,bytes){
+  const url=URL.createObjectURL(new Blob([bytes],{type:'image/jpeg'}));
+  el('picture').src=url;el('picture').hidden=false;if(s.url)URL.revokeObjectURL(s.url);s.url=url;
+  s.hasVideo=true;
+}
+async function videoLoop(s){
+  while(current===s&&s.split){
+    const t0=performance.now();
+    try{
+      const buf=await post(s,'video','',true);
+      if(current!==s||!s.split)return;
+      if(buf===null){s.split=false;return}
+      const bytes=new Uint8Array(buf);
+      if(bytes.length>0)showFrame(s,bytes);
+      const dt=performance.now()-t0;
+      const wait=bytes.length>0?Math.max(80,Math.min(500,dt*1.2)):140;
+      await new Promise(resolve=>setTimeout(resolve,wait));
+    }catch(_){
+      if(current!==s||!s.split)return;
+      await new Promise(resolve=>setTimeout(resolve,400));
+    }
+  }
+}
 async function start(){
   if(current)return;
-  const s={parts:[],next:0};current=s;
+  const s={parts:[],next:0,split:true,hasVideo:false};current=s;
   el('start').disabled=el('camera').disabled=true;el('end').disabled=false;
   try{
     if(!token||!/^[a-z0-9-]{1,31}$/.test(room))throw Error('请从已登录的教师工作台进入。');
@@ -221,15 +246,19 @@ async function start(){
     if(current!==s)return;
     if(el('mic').checked)await enableMic(s);
     if(current!==s)return;
-    s.id=await post(s,'start',el('camera').checked?'V':'A');
+    const wantVideo=el('camera').checked;
+    s.id=await post(s,'start',wantVideo?'V':'A');
     if(current!==s){await post(s,'end','');return}
     el('status').textContent='正在直连白板音视频…';
+    let videoStarted=false,nextTick=performance.now();
     while(current===s){
       const parts=el('mic').checked?s.parts.splice(0):(s.parts.length=0,[]),size=parts.reduce((n,p)=>n+p.length,0);
       const packet=new Uint8Array(2+size);
       new DataView(packet.buffer).setUint16(0,size);
       let pos=2;for(const p of parts){packet.set(p,pos);pos+=p.length}
-      const res=new Uint8Array(await post(s,'media',packet));
+      let raw=s.split?await post(s,'audio',packet,true):await post(s,'media',packet);
+      if(raw===null){s.split=false;raw=await post(s,'media',packet)}
+      const res=new Uint8Array(raw);
       if(current!==s)return;
       if(res.length<3)throw Error('音频数据异常。');
       const n=res[1]*256+res[2];
@@ -237,18 +266,23 @@ async function start(){
         const pcm=new DataView(res.buffer,3,n),audio=s.audio.createBuffer(1,n/2,16000),out=audio.getChannelData(0);
         for(let i=0;i<out.length;i++)out[i]=pcm.getInt16(i*2,true)/32768;
         const node=s.audio.createBufferSource();node.buffer=audio;node.connect(s.audio.destination);
-        if(s.next<s.audio.currentTime||s.next>s.audio.currentTime+0.55)s.next=s.audio.currentTime+0.025;
+        if(s.next<s.audio.currentTime||s.next>s.audio.currentTime+0.65)s.next=s.audio.currentTime+0.08;
         node.start(s.next);s.next+=audio.duration;
       }
+      if(wantVideo&&s.split&&!videoStarted){videoStarted=true;videoLoop(s);}
       const micTag=el('mic').checked?'':'（控制端静音）';
-      if(res.length>3+n){
-        const url=URL.createObjectURL(new Blob([res.subarray(3+n)],{type:'image/jpeg'}));
-        el('picture').src=url;el('picture').hidden=false;if(s.url)URL.revokeObjectURL(s.url);s.url=url;
+      if(!s.split&&res.length>3+n){
+        showFrame(s,res.subarray(3+n));
+      }
+      if(s.hasVideo){
         el('status').textContent='语音和摄像头画面已接通'+micTag;
       }else{
-        el('status').textContent=(res[0]===86?'语音已接通 · 摄像头已请求':'语音已接通')+micTag;
+        el('status').textContent=(res[0]===86?'语音已接通 · 摄像头加载中':'语音已接通')+micTag;
       }
-      await new Promise(resolve=>setTimeout(resolve,125));
+      const nowT=performance.now();
+      nextTick=Math.max(nowT,nextTick+80);
+      const wait=nextTick-nowT;
+      if(wait>4)await new Promise(resolve=>setTimeout(resolve,wait));
     }
   }catch(e){stop(s,e.message)}
 }

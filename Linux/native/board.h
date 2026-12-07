@@ -11,6 +11,7 @@ typedef struct {
     char cookie[1024], admin_header[4], peer[48], host[128], origin[180],features[40];
     unsigned char *body;
     size_t length;
+    int close_conn;
 } Request;
 typedef struct { int code; char *type; unsigned char *data; size_t length; char extra[240]; int allow_worklet; } Reply;
 typedef struct { char ip[16], public_ip[16]; int port; } Network;

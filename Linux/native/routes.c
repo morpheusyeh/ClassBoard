@@ -72,7 +72,9 @@ int allowed_large(Request *r){
     if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&!strcmp(action,"ack")&&r->length<=2097216){
         char key[65];return room_key(room,key)&&constant_equal(key,r->device);
     }
-    if(parts(r->path,room,channel,action)&&!strcmp(action,"media")&&r->length<=376002&&call_auth(r,room,channel))return 1;
+    if(parts(r->path,room,channel,action)&&
+       ((!strcmp(action,"media")&&r->length<=376002)||(!strcmp(action,"audio")&&r->length<=32002)||(!strcmp(action,"video")&&r->length<=360000))&&
+       call_auth(r,room,channel))return 1;
     if(parts(r->path,room,channel,action)&&!strcmp(channel,"later")&&!strcmp(r->client,"1")&&permitted(r->token,room,0,NULL))return 1;
     return parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&
         (!strcmp(action,"scene")||!strcmp(action,"photo")||!strcmp(action,"audio")||!strcmp(action,"addtask"))&&!strcmp(r->client,"1")&&permitted(r->token,room,0,NULL);

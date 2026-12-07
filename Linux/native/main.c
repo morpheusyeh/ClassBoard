@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <poll.h>
@@ -97,16 +98,23 @@ static int send_data(Client *c,const void *buf,size_t n,double deadline){
     while(n&&now()<deadline){int sent=SSL_write(c->ssl,p,(int)n);if(sent>0){p+=sent;n-=sent;}else if(!ready(c,sent,deadline))break;}
     return n==0;
 }
-static void respond(Client *c,Reply *res){
-    char headers[1500];
-    int n=snprintf(headers,sizeof headers,"HTTP/1.1 %d %s\r\nConnection: close\r\nContent-Type: %s\r\n%s"
+static int is_call_path(const char *path){
+    char room[32],channel[10],action[20],end;
+    return sscanf(path,"/b/%31[a-z0-9-]/%9[a-z]/%19[a-z]%c",room,channel,action,&end)==3&&
+           (!strcmp(channel,"station")||!strcmp(channel,"call"))&&
+           (!strcmp(action,"audio")||!strcmp(action,"video")||!strcmp(action,"media"));
+}
+static int respond(Client *c,Reply *res,int keep_alive){
+    char headers[1600];
+    int n=snprintf(headers,sizeof headers,"HTTP/1.1 %d %s\r\nConnection: %s\r\nContent-Type: %s\r\n%s"
         "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n"
         "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'%s; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n%s",
-        res->code,res->code<300?"OK":"Error",res->type,res->extra,res->allow_worklet?" 'self'":"",res->code==204?"\r\n":"");
+        res->code,res->code<300?"OK":"Error",keep_alive?"keep-alive\r\nKeep-Alive: timeout=6":"close",res->type,res->extra,res->allow_worklet?" 'self'":"",res->code==204?"\r\n":"");
     if(res->code!=204)n+=snprintf(headers+n,sizeof headers-n,"Content-Length: %zu\r\n\r\n",res->length);
     double deadline=now()+18;
-    if(send_data(c,headers,n,deadline)&&res->length)send_data(c,res->data,res->length,deadline);
+    int ok=send_data(c,headers,n,deadline)&&(!res->length||send_data(c,res->data,res->length,deadline));
     free(res->data);
+    return ok;
 }
 static int capture(char *to,size_t capacity,const char *v){
     size_t n=strlen(v);if(*to||!n||n>=capacity)return 0;memcpy(to,v,n+1);return 1;
@@ -125,6 +133,7 @@ static int headers(Request *r,char *buf){
         while(*v==' '||*v=='\t')v++;
         char *end=v+strlen(v);while(end>v&&(end[-1]==' '||end[-1]=='\t'))*--end=0;
         if(!strcasecmp(key,"Transfer-Encoding"))return 400;
+        if(!strcasecmp(key,"Connection")){if(strcasestr(v,"close"))r->close_conn=1;continue;}
         if(!strcasecmp(key,"Content-Length")){
             if(has_length++||!*v||strlen(v)>9||strspn(v,"0123456789")!=strlen(v))return 400;
             r->length=strtoul(v,NULL,10);if(r->length>MEDIA_LIMIT)return 413;continue;
@@ -138,36 +147,51 @@ static int headers(Request *r,char *buf){
     if(!*r->host||(!strcmp(r->method,"GET")&&r->length))return 400;
     return 200;
 }
-static Reply handle(Client *c){
-    char head[16385];size_t used=0;char *end=NULL;double deadline=now()+12;
+static int handle(Client *c,int reuse,Reply *out,int *keep_alive){
+    *keep_alive=0;
+    char head[16385];size_t used=0;char *end=NULL;double deadline=now()+(reuse?6:12);
     while(!end&&used<sizeof head-1){
-        int n=receive(c,head+used,(int)(sizeof head-1-used),deadline);if(n<=0)return message(408,"timeout");
+        int n=receive(c,head+used,(int)(sizeof head-1-used),deadline);
+        if(n<=0){
+            if(reuse&&used==0)return 0;
+            *out=message(408,"timeout");return 1;
+        }
         used+=n;head[used]=0;end=memmem(head,used,"\r\n\r\n",4);
     }
-    if(!end||memchr(head,0,(size_t)(end-head)))return message(400,"header");
+    if(!end||memchr(head,0,(size_t)(end-head))){*out=message(400,"header");return 1;}
     size_t offset=(size_t)(end-head)+4;end[2]=0;
     Request r={0};snprintf(r.peer,sizeof r.peer,"%s",c->peer);
-    int status=headers(&r,head);if(status!=200)return message(status,"header");
-    if(r.length>8192&&!allowed_large(&r))return message(403,"denied");
-    size_t got=used-offset;if(got>r.length)return message(400,"length");
+    int status=headers(&r,head);if(status!=200){*out=message(status,"header");return 1;}
+    if(r.length>8192&&!allowed_large(&r)){*out=message(403,"denied");return 1;}
+    size_t got=used-offset;if(got>r.length){*out=message(400,"length");return 1;}
     pthread_mutex_lock(&budget_lock);
-    if(reserved_bytes+r.length>64*1024*1024){pthread_mutex_unlock(&budget_lock);return message(503,"busy");}
+    if(reserved_bytes+r.length>64*1024*1024){pthread_mutex_unlock(&budget_lock);*out=message(503,"busy");return 1;}
     reserved_bytes+=r.length;pthread_mutex_unlock(&budget_lock);
-    r.body=malloc(r.length+1);Reply out;
-    if(!r.body)out=message(503,"busy");
+    r.body=malloc(r.length+1);
+    if(!r.body)*out=message(503,"busy");
     else{
         memcpy(r.body,head+offset,got);deadline=now()+25;
         while(got<r.length){int n=receive(c,r.body+got,(int)(r.length-got),deadline);if(n<=0)break;got+=n;}
-        r.body[r.length]=0;out=got==r.length?dispatch(&r):message(408,"timeout");
+        r.body[r.length]=0;*out=got==r.length?dispatch(&r):message(408,"timeout");
         OPENSSL_cleanse(r.body,r.length);free(r.body);
     }
-    pthread_mutex_lock(&budget_lock);reserved_bytes-=r.length;pthread_mutex_unlock(&budget_lock);return out;
+    pthread_mutex_lock(&budget_lock);reserved_bytes-=r.length;pthread_mutex_unlock(&budget_lock);
+    if(got==r.length&&!r.close_conn&&is_call_path(r.path)&&out->code>=200&&out->code<400)*keep_alive=1;
+    return 1;
 }
 static void *serve(void *arg){
     Client *c=arg;double deadline=now()+7;
     while(now()<deadline){
         int ret=SSL_accept(c->ssl);
-        if(ret==1){Reply r=handle(c);respond(c,&r);SSL_shutdown(c->ssl);break;}
+        if(ret==1){
+            for(int reuse=0;reuse<2000;reuse++){
+                Reply r={0};int keep_alive=0;
+                if(!handle(c,reuse,&r,&keep_alive))break;
+                int sent=respond(c,&r,keep_alive);
+                if(!sent||!keep_alive)break;
+            }
+            SSL_shutdown(c->ssl);break;
+        }
         if(!ready(c,ret,deadline))break;
     }
     SSL_free(c->ssl);close(c->fd);free(c);
@@ -188,6 +212,7 @@ static int run(void){
         struct sockaddr_in peer;socklen_t n=sizeof peer;
         pthread_mutex_lock(&settings_lock);int fd=accept4(listener,(void*)&peer,&n,SOCK_NONBLOCK|SOCK_CLOEXEC);pthread_mutex_unlock(&settings_lock);
         if(fd<0)continue;
+        int nodelay=1;setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&nodelay,sizeof nodelay);
         pthread_mutex_lock(&budget_lock);int full=workers>=192;if(!full)workers++;pthread_mutex_unlock(&budget_lock);
         if(full){close(fd);continue;}
         Client *c=calloc(1,sizeof *c);pthread_t thread;

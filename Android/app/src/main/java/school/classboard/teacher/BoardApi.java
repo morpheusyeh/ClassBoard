@@ -46,6 +46,11 @@ final class BoardApi {
             c.setFixedLengthStreamingMode(data.length);
             try(OutputStream out=c.getOutputStream()){out.write(data);}
             int code=c.getResponseCode();
+            if(live && code==204){
+                try(InputStream in=c.getInputStream()){}catch(Exception ignored){}
+                return new byte[0];
+            }
+            boolean keep=false;
             try(InputStream in=code==200?c.getInputStream():c.getErrorStream()){
                 ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;
                 int limit=path.endsWith("/api/plan")?2097155:live?524288:262144;
@@ -57,9 +62,10 @@ final class BoardApi {
                     if(live && reason.equals("busy"))throw new IOException("其他教师正在通话。");
                     throw new Failure(code,reason);
                 }
+                keep=live;
                 return out.toByteArray();
-            }
-        }finally{c.disconnect();}
+            }finally{if(!keep)c.disconnect();}
+        }catch(Exception e){c.disconnect();throw e;}
     }
     String room(String id,String action,byte[] body,String rev)throws Exception{
         if(!id.matches("[a-z0-9][a-z0-9-]{0,30}"))throw new IOException("教室编号无效");

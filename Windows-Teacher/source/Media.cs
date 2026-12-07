@@ -58,13 +58,15 @@ sealed partial class Teacher {
         callPopout=pop;pop.Show(this);
     }
     void CancelStream(){if(streamStop!=null)streamStop.Cancel();}
-    async Task<byte[]> Call(Item room,string action,string id,byte[] data,CancellationToken token){
+    async Task<byte[]> Call(Item room,string action,string id,byte[] data,CancellationToken token,bool allow404=false){
         using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
             timeout.CancelAfter(5500);
             using(var req=new HttpRequestMessage(HttpMethod.Post,new Uri(origin,"/b/"+room.Id+"/call/"+action))){
                 req.Content=new ByteArrayContent(data);req.Headers.Add("X-Board-Client","1");req.Headers.Add("X-Board-Key",key);
                 if(id!=null)req.Headers.Add("X-Device-Session",id);
                 using(var reply=await http.SendAsync(req,timeout.Token)){
+                    if(allow404&&reply.StatusCode==System.Net.HttpStatusCode.NotFound)return null;
+                    if(action=="video"&&reply.StatusCode==System.Net.HttpStatusCode.NoContent)return new byte[0];
                     if(!reply.IsSuccessStatusCode){var why=await reply.Content.ReadAsStringAsync();
                         throw new IOException(why=="camera-off"?"白板当前未启用摄像头。":why=="not-ready"?"白板未在线、通话组件未就绪，或通话已结束。":why=="busy"?"教室正在通话。":"通话失败，请核对教室权限或网络。");}
                     return await reply.Content.ReadAsByteArrayAsync();
@@ -78,7 +80,7 @@ sealed partial class Teacher {
         var room=Selected(rooms);StopPreview();var stop=new CancellationTokenSource();streamStop=stop;streaming=true;
         var lockAudio=new object();var pcm=new MemoryStream();string id=null;WaveInEvent input=null;WaveOutEvent output=null;
         var audioFormat=new WaveFormat(16000,16,1);
-        var buffer=new BufferedWaveProvider(audioFormat){BufferDuration=TimeSpan.FromMilliseconds(700),DiscardOnBufferOverflow=true};
+        var buffer=new BufferedWaveProvider(audioFormat){BufferDuration=TimeSpan.FromMilliseconds(1200),DiscardOnBufferOverflow=true};
         connectionNote.Text="正在连接 "+room.Name+"…";bool opened=false;Exception micFailure=null;
         Action stopMic=()=>{if(input!=null){try{input.StopRecording();}catch{}input.Dispose();input=null;}lock(lockAudio){pcm.SetLength(0);pcm.Position=0;}};
         Action startMic=()=>{if(input!=null||stop.IsCancellationRequested)return;
@@ -97,26 +99,61 @@ sealed partial class Teacher {
                 if(!System.Text.RegularExpressions.Regex.IsMatch(id,"^[a-f0-9]{32}$"))throw new IOException("会话标识无效。");}
             opened=true;stop.Token.ThrowIfCancellationRequested();
             if(callMic.Checked)startMic();
-            if(type!=0){output=new WaveOutEvent{DesiredLatency=120};output.Init(buffer);output.Play();}
+            if(type!=0){output=new WaveOutEvent{DesiredLatency=140};output.Init(buffer);output.Play();}
             connectionNote.Text=type==0?"正在向 "+room.Name+" 实时讲话":"已接入 "+room.Name+(type==2?" · 等待白板共享画面":callMic.Checked?" · 双向语音":" · 仅收听白板语音");
-            var frameTime=DateTime.UtcNow;
+            var frameTime=DateTime.UtcNow;bool split=true,videoStarted=false;
+            Action<byte[],int,int> applyFrame=(raw,off,len)=>{
+                using(var m=new MemoryStream(raw,off,len))using(var frame=Image.FromStream(m,true,true)){
+                    if(frame.Width>2048||frame.Height>2048)throw new IOException("画面尺寸过大。");
+                    var bmp=new Bitmap(frame);
+                    if(!IsDisposed)BeginInvoke((Action)(()=>{if(stop.IsCancellationRequested){bmp.Dispose();return;}
+                        var old=classroom.Image;classroom.Image=bmp;if(old!=null)old.Dispose();
+                        connectionNote.Text="视频通话中 · "+room.Name+(callMic.Checked?"":"（教师端静音）");}));
+                    else bmp.Dispose();
+                }
+                frameTime=DateTime.UtcNow;
+            };
+            Func<Task> runVideo=async()=>{
+                while(!stop.IsCancellationRequested&&split){
+                    var t0=DateTime.UtcNow;
+                    try{
+                        var jpg=await Call(room,"video",id,new byte[0],stop.Token,true);
+                        if(jpg==null){split=false;break;}
+                        if(jpg.Length>0)applyFrame(jpg,0,jpg.Length);
+                        else if((DateTime.UtcNow-frameTime).TotalSeconds>3&&!IsDisposed)
+                            BeginInvoke((Action)(()=>{if(!stop.IsCancellationRequested){ClearFrame();connectionNote.Text="正在等待白板共享画面。"+(callMic.Checked?"":"（教师端静音）");}}));
+                        var dt=(int)(DateTime.UtcNow-t0).TotalMilliseconds;
+                        int wait=jpg.Length>0?Math.Max(80,Math.Min(500,(int)(dt*1.2))):140;
+                        await Task.Delay(wait,stop.Token);
+                    }catch(OperationCanceledException){break;}
+                    catch{try{await Task.Delay(400,stop.Token);}catch{break;}}
+                }
+            };
+            var nextTick=DateTime.UtcNow;
             while(!stop.IsCancellationRequested){
-                await Task.Delay(type==0?300:95,stop.Token);byte[] bytes;
+                byte[] bytes;
                 if(callMic.Checked){lock(lockAudio){bytes=pcm.ToArray();pcm.SetLength(0);pcm.Position=0;}}
                 else bytes=new byte[0];
-                if(type==0){if(bytes.Length>0)await Api("scene",Utf("C"+id).Concat(bytes).ToArray(),room:room);continue;}
+                if(type==0){
+                    if(bytes.Length>0)await Api("scene",Utf("C"+id).Concat(bytes).ToArray(),room:room);
+                    await Task.Delay(300,stop.Token);continue;
+                }
                 var packet=new byte[2+bytes.Length];packet[0]=(byte)(bytes.Length>>8);packet[1]=(byte)bytes.Length;Buffer.BlockCopy(bytes,0,packet,2,bytes.Length);
-                var result=await Call(room,"media",id,packet,stop.Token);stop.Token.ThrowIfCancellationRequested();
+                var result=split?await Call(room,"audio",id,packet,stop.Token,true):await Call(room,"media",id,packet,stop.Token);
+                if(result==null){split=false;result=await Call(room,"media",id,packet,stop.Token);}
+                stop.Token.ThrowIfCancellationRequested();
                 if(result.Length<3||result[0]!=(type==2?'V':'A'))throw new IOException("收到无效的通话数据。");
                 int n=result[1]*256+result[2],off=3+n;
                 if(n>16000||(n&1)!=0||off>result.Length||result.Length-off>360000)throw new IOException("收到无效的媒体长度。");
                 if(n>0)buffer.AddSamples(result,3,n);
+                if(type==2&&split&&!videoStarted){videoStarted=true;var _=Task.Run(runVideo);}
                 var micState=callMic.Checked?"":"（教师端静音）";
-                if(type==2&&result.Length>off){using(var m=new MemoryStream(result,off,result.Length-off))using(var frame=Image.FromStream(m,true,true)){
-                    if(frame.Width>2048||frame.Height>2048)throw new IOException("画面尺寸过大。");
-                    var old=classroom.Image;classroom.Image=new Bitmap(frame);if(old!=null)old.Dispose();}
-                    connectionNote.Text="视频通话中 · "+room.Name+micState;frameTime=DateTime.UtcNow;
-                }else if(type==2&&(DateTime.UtcNow-frameTime).TotalSeconds>3){ClearFrame();connectionNote.Text="正在等待白板共享画面。"+micState;}
+                if(!split&&type==2&&result.Length>off){applyFrame(result,off,result.Length-off);}
+                else if(!split&&type==2&&(DateTime.UtcNow-frameTime).TotalSeconds>3){ClearFrame();connectionNote.Text="正在等待白板共享画面。"+micState;}
+                var nowT=DateTime.UtcNow;
+                nextTick=nextTick.AddMilliseconds(80);if(nextTick<nowT)nextTick=nowT;
+                var waitMs=(int)(nextTick-nowT).TotalMilliseconds;
+                if(waitMs>4)await Task.Delay(waitMs,stop.Token);
             }
         }catch(OperationCanceledException){if(!stop.IsCancellationRequested)throw new IOException("教室连接超时。");}
         finally{
