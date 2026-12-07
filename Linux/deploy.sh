@@ -52,12 +52,22 @@ cd "$root"
 install -d -o "$account" -g "$account" -m 0700 "$root/state/db"
 arch=$(uname -m)
 prebuilt="$source_dir/bin/classboard-$arch"
+use_prebuilt=0
 if [ -f "$prebuilt" ]; then
+    chmod 0755 "$prebuilt" 2>/dev/null || true
+    rc=0; "$prebuilt" >/dev/null 2>&1 || rc=$?
+    if [ "$rc" -ne 126 ] && [ "$rc" -ne 127 ]; then
+        use_prebuilt=1
+    else
+        echo "预编译程序 $prebuilt 与当前系统运行库不兼容，尝试从源码编译。" >&2
+    fi
+fi
+if [ "$use_prebuilt" = 1 ]; then
     executable="$prebuilt"
 elif [ "$source_dir" = "$root" ] && [ -x "$root/classboard" ]; then
     executable="$root/classboard"
 else
-    for tool in make cc; do command -v "$tool" >/dev/null || die "未提供 $arch 预编译版；源码构建需要 $tool。"; done
+    for tool in make cc; do command -v "$tool" >/dev/null || die "未提供兼容的 $arch 预编译版；源码构建需要 $tool。"; done
     build_dir=$(mktemp -d)
     trap 'rm -rf "$build_dir"' EXIT
     cp "$source_dir"/native/{Makefile,board.h,release.h,main.c,storage.c,relay.c,routes.c,calls.c} "$build_dir/"

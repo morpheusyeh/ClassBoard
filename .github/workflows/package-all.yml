@@ -103,9 +103,16 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libssl-dev libsqlite3-dev
-      - name: Build Linux native server binary
-        run: make -C Linux/native
+          sudo apt-get install -y build-essential libssl-dev libsqlite3-dev zlib1g-dev
+      - name: Build static Linux native server binary
+        run: |
+          make -C Linux/native LDFLAGS="-static" LDLIBS="-lsqlite3 -lssl -lcrypto -lz -lm -ldl -pthread"
+          strip Linux/native/classboard
+          file Linux/native/classboard
+          if ldd Linux/native/classboard 2>/dev/null; then
+            echo "ERROR: classboard binary must be statically linked" >&2
+            exit 1
+          fi
       - name: Create ClassBoard-Linux-Server.zip
         run: |
           python3 - <<'PY'
