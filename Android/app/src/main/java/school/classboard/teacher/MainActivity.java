@@ -227,7 +227,9 @@ public class MainActivity extends Activity {
         }};
         button(box,"显示 / 收起",false,()->{boolean show=img.getVisibility()!=View.VISIBLE;
             img.setVisibility(show?View.VISIBLE:View.GONE);handler.removeCallbacks(refresh);if(show)refresh.run();});
-        button(box,"横屏看白板",false,()->openCall(true));
+        LinearLayout actions=row(box);
+        button(actions,"横屏看白板",false,()->openCall(true));
+        button(actions,"实时通话",true,()->openCall(false));
         if(tab.equals("图片")){
             img.setContentDescription("在预览上拖动以移动白板图片");
             new PhotoDrag(img,client,id,executor,this::note);
