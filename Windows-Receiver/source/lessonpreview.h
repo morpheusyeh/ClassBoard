@@ -6,31 +6,16 @@ extern int GlobalUnlock(H);
 extern UP GlobalSize(H);
 extern int GdipCreateBitmapFromHBITMAP(H,H,H *);
 extern int GdipSaveImageToStream(H,H,const Guid *,void *);
-static H desktopBadge;
-static uint64_t desktopUntil,desktopStopped;
-static int show_desktop_status(int screenWidth){
-    int w=dp(174),h=dp(26);
-    if(!desktopBadge)
-        desktopBadge=CreateWindowExW(0x08000088,L"ClassBoardLocalWindowV1",L"主屏幕共享中",
-            0x80000000,0,0,w,h,0,0,instance,0);
-    if(!desktopBadge||!SetTimer(desktopBadge,1,400,0))return 0;
-    desktopUntil=GetTickCount64()+2400;
-    if(!SetWindowPos(desktopBadge,(H)(IP)-1,screenWidth-w,0,w,h,0x10|0x40))return 0;
-    UpdateWindow(desktopBadge);
-    return 1;
-}
 static int lesson_frame(Command *cmd,int desktop){
     Rect r={0};
     H owner=desktop?0:overlay;
     if(desktop){
-        if(GetTickCount64()<desktopStopped){memcpy(cmd->result,"F2|stopped",11);return 200;}
         r.right=GetSystemMetrics(0);r.bottom=GetSystemMetrics(1);
     }else{
         if(showing==A_HIDE){memcpy(cmd->result,"F1|idle",8);return 200;}
         if(!GetClientRect(owner,&r))return 503;
     }
     if(r.right<1||r.bottom<1||(!desktop&&((uint64_t)r.right*r.bottom)>16000000))return 503;
-    if(desktop&&!show_desktop_status(r.right))return 503;
     H target=GetDC(owner),full=0,small=0,src=0,dst=0,bitmap=0,encoded=0,global=0;
     int limit=desktop==2?1920:800;
     int w=r.right>limit?limit:r.right,h=(int)((uint64_t)w*r.bottom/r.right);

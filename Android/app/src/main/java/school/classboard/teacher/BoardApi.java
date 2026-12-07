@@ -36,7 +36,7 @@ final class BoardApi {
     private byte[] exchange(String path,byte[] data,String revision,String sid,boolean live)throws Exception{
         HttpsURLConnection c=(HttpsURLConnection)new URL(base+path).openConnection();
         try{
-            c.setInstanceFollowRedirects(false);c.setConnectTimeout(live?4000:10000);c.setReadTimeout(live?4000:30000);
+            c.setInstanceFollowRedirects(false);c.setConnectTimeout(live?4000:10000);c.setReadTimeout(live?5500:30000);
             if(sid!=null)c.setRequestProperty("X-Device-Session",sid);
             c.setRequestMethod("POST");c.setDoOutput(true);c.setUseCaches(false);
             c.setRequestProperty("X-Board-Client","1");
@@ -48,7 +48,8 @@ final class BoardApi {
             int code=c.getResponseCode();
             try(InputStream in=code==200?c.getInputStream():c.getErrorStream()){
                 ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;
-                if(in!=null)while((n=in.read(b))!=-1){if(out.size()+n>(path.endsWith("/api/plan")?2097155:262144))throw new IOException("服务器响应过大");out.write(b,0,n);}
+                int limit=path.endsWith("/api/plan")?2097155:live?524288:262144;
+                if(in!=null)while((n=in.read(b))!=-1){if(out.size()+n>limit)throw new IOException("服务器响应过大");out.write(b,0,n);}
                 if(code!=200){
                     String reason=out.toString("UTF-8");
                     if(live && code==410)throw new IOException("白板未在线、通话组件未就绪，或通话已结束。");

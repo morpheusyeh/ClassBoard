@@ -56,11 +56,11 @@ def load_config(root=ROOT):
 def desktop_frame():
     from PIL import ImageGrab
     frame = ImageGrab.grab(all_screens=False).convert('RGB')
-    frame.thumbnail((1280, 800))
-    for quality in (68, 46, 30):
+    frame.thumbnail((1920, 1080))
+    for quality in (82, 68, 50):
         stream = io.BytesIO()
         frame.save(stream, format='JPEG', quality=quality)
-        if stream.tell() <= 60000:
+        if stream.tell() <= 360000:
             return stream.getvalue()
         frame.thumbnail((max(1, frame.width * 3 // 4), max(1, frame.height * 3 // 4)))
     return b''
@@ -76,8 +76,8 @@ def open_camera(stack):
         cam.release()
         return cv2, None
     stack.callback(cam.release)
-    cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-    cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+    cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
+    cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
     return cv2, cam
 
 
@@ -85,7 +85,7 @@ def camera_frame(cv2, cam):
     ok, frame = cam.read()
     if not ok:
         return b''
-    for limit, quality in ((1280, 86), (1280, 72), (960, 70), (640, 68), (480, 55), (320, 48)):
+    for limit, quality in ((1920, 82), (1920, 72), (1280, 84), (1280, 72), (960, 70), (640, 68)):
         scale = min(1.0, limit / max(frame.shape[:2]))
         view = frame if scale == 1 else cv2.resize(
             frame,
@@ -93,7 +93,7 @@ def camera_frame(cv2, cam):
             interpolation=cv2.INTER_AREA,
         )
         ok, encoded = cv2.imencode('.jpg', view, [cv2.IMWRITE_JPEG_QUALITY, quality])
-        if ok and len(encoded) <= 60000:
+        if ok and len(encoded) <= 360000:
             return encoded.tobytes()
     return b''
 
@@ -144,7 +144,7 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
     http.headers['X-Device-Key'] = key
 
     def post(action, data):
-        r = http.post(base + action, data=data, timeout=(2, 4), allow_redirects=False)
+        r = http.post(base + action, data=data, timeout=(2, 5), allow_redirects=False)
         if action == 'media' and r.status_code in (403, 410):
             raise SessionEnded()
         if r.status_code != 200:

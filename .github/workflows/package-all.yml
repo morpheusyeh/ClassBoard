@@ -1,15 +1,31 @@
-name: Package All ClassBoard Clients
+name: Package ClassBoard Clients
 
 on:
   workflow_dispatch:
     inputs:
+      target:
+        type: choice
+        description: Which component to build
+        default: all
+        options:
+          - all
+          - linux
+          - receiver
+          - teacher
+          - android
+          - ios
       publish_release:
         type: boolean
-        description: Publish a GitHub Release with all packaged artifacts
+        description: Publish a GitHub Release (requires all components)
         default: false
+      release_tag:
+        type: string
+        description: Optional tag name when publishing release (defaults to v<VERSION>)
+        default: ''
   push:
     branches:
       - feat/direct-call-no-confirm
+      - main
     tags:
       - 'v*'
 
@@ -17,8 +33,70 @@ permissions:
   contents: write
 
 jobs:
+  detect:
+    name: Detect Changed Components
+    runs-on: ubuntu-24.04
+    outputs:
+      linux: ${{ steps.changes.outputs.linux }}
+      receiver: ${{ steps.changes.outputs.receiver }}
+      teacher: ${{ steps.changes.outputs.teacher }}
+      android: ${{ steps.changes.outputs.android }}
+      ios: ${{ steps.changes.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: changes
+        run: |
+          set -euo pipefail
+          linux=false
+          receiver=false
+          teacher=false
+          android=false
+          ios=false
+
+          if [[ "${{ github.ref }}" == refs/tags/v* ]] || [[ "${{ github.event_name }}" == "workflow_dispatch" && ( "${{ inputs.publish_release }}" == "true" || "${{ inputs.target }}" == "all" ) ]]; then
+            linux=true; receiver=true; teacher=true; android=true; ios=true
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            case "${{ inputs.target }}" in
+              linux) linux=true ;;
+              receiver) receiver=true ;;
+              teacher) teacher=true ;;
+              android) android=true ;;
+              ios) ios=true ;;
+            esac
+          else
+            BEFORE="${{ github.event.before }}"
+            if [[ -n "$BEFORE" && "$BEFORE" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              FILES=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
+            else
+              FILES=$(git diff-tree --no-commit-id --name-only -r "${{ github.sha }}")
+            fi
+            echo "Changed files:"
+            echo "$FILES"
+            while IFS= read -r f; do
+              case "$f" in
+                VERSION) linux=true; receiver=true; teacher=true; android=true; ios=true ;;
+                Linux/*) linux=true ;;
+                Windows-Receiver/*) receiver=true ;;
+                Windows-Teacher/*) teacher=true ;;
+                Android/*) android=true ;;
+                iOS/*|Scriptable/*) ios=true ;;
+              esac
+            done <<< "$FILES"
+          fi
+
+          echo "linux=$linux" >> "$GITHUB_OUTPUT"
+          echo "receiver=$receiver" >> "$GITHUB_OUTPUT"
+          echo "teacher=$teacher" >> "$GITHUB_OUTPUT"
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
+          echo "Build plan: linux=$linux receiver=$receiver teacher=$teacher android=$android ios=$ios"
+
   linux-server:
     name: Package Linux Server Bundle
+    needs: detect
+    if: needs.detect.outputs.linux == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +134,8 @@ jobs:
 
   windows-receiver:
     name: Package Windows x64 Receiver Bundle
+    needs: detect
+    if: needs.detect.outputs.receiver == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -96,6 +176,8 @@ jobs:
 
   windows-teacher:
     name: Package Windows Teacher App
+    needs: detect
+    if: needs.detect.outputs.teacher == 'true'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -115,6 +197,8 @@ jobs:
 
   android:
     name: Package Android Teacher APK
+    needs: detect
+    if: needs.detect.outputs.android == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -141,6 +225,8 @@ jobs:
 
   ios-personal:
     name: Package iOS Personal IPA & Scriptable
+    needs: detect
+    if: needs.detect.outputs.ios == 'true'
     runs-on: macos-15
     defaults:
       run:
@@ -165,10 +251,11 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [linux-server, windows-receiver, windows-teacher, android, ios-personal]
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    needs: [detect, linux-server, windows-receiver, windows-teacher, android, ios-personal]
+    if: ${{ !failure() && !cancelled() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)) }}
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: raw-artifacts
@@ -188,9 +275,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [[ "$GITHUB_REF" != refs/tags/* ]]; then
-            TAG="release-${GITHUB_RUN_NUMBER}"
+          VER=$(tr -d ' \r\n' < VERSION)
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            TAG="${{ inputs.release_tag }}"
+          else
+            TAG="v${VER}"
           fi
           gh release delete "$TAG" --repo "${{ github.repository }}" --yes 2>/dev/null || true
           gh release create "$TAG" release-assets/* \

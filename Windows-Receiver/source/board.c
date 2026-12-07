@@ -331,6 +331,10 @@ static void draw_overlay(H dc,Rect r){
 static void draw_home(H dc,Rect r){
     solid(dc,&r,RGB(246,247,239));U ink=RGB(28,56,41),muted=RGB(72,94,79);int pad=dp(25);
     label(dc,L"课堂白板",rect(pad,dp(16),r.right-pad,dp(65)),dp(33),700,ink,4|32);
+#ifdef CB_VERSION
+    W ver[32];wide("v" CB_VERSION,ver,32);
+    label(dc,ver,rect(pad,dp(24),r.right-pad,dp(56)),dp(15),500,muted,2|4|32);
+#endif
     label(dc,(cloudGeneration&1)?(cloudStatus==1?L"服务器已连接。iPhone 请使用下方地址和老师账号登录。":cloudStatus==3?L"服务器拒绝设备密钥。请核对本教室的配置文件。":cloudStatus==4?L"此教室已有电脑在线。请为每台电脑分配不同的教室。":L"正在连接服务器。请检查网络、HTTPS 证书和配置。"):(U)mesh_state()?L"异地连接已开启。手机连上 Tailscale，扫码或输入下方地址。":L"同一网络可直接扫码。手机在外地时，请先开启异地连接。",rect(pad,dp(65),r.right-pad,dp(97)),dp(16),400,muted,4|32);
     if(!address[0]){label(dc,L"尚未找到局域网地址。可连接 Wi-Fi 后重启，或连接 Tailscale 后点击“开启异地连接”。",rect(pad,dp(120),r.right-pad,dp(265)),dp(20),600,ink,16);return;}
     int cell=dp(5);int left=pad,top=dp(113);Rect white=rect(left,top,left+41*cell,top+41*cell);solid(dc,&white,RGB(255,255,255));
@@ -381,22 +385,6 @@ static void call_panel(void){
 }
 #include "tray.h"
 static IP window_proc(H hwnd,U msg,UP wp,IP lp){
-    if(hwnd==desktopBadge&&hwnd){
-        if(msg==15){
-            Paint ps;Rect r;H dc=BeginPaint(hwnd,&ps);GetClientRect(hwnd,&r);
-            solid(dc,&r,0x544523);label(dc,L"主屏幕共享中 · 点此停止",r,dp(13),500,0xffffff,1|4|32);
-            EndPaint(hwnd,&ps);return 0;
-        }
-        if(msg==0x202||msg==0x10){
-            desktopStopped=GetTickCount64()+5000;
-            ShowWindow(hwnd,0);return 0;
-        }
-        if(msg==0x113){
-            if(GetTickCount64()>=desktopUntil){KillTimer(hwnd,1);ShowWindow(hwnd,0);}
-            return 0;
-        }
-        return DefWindowProcW(hwnd,msg,wp,lp);
-    }
     if(hwnd==home&&home){
         if(classroomLocked){
             if(msg==TRAY_OPEN){management(RESTORE_WINDOW);return 0;}
