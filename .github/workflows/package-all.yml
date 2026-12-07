@@ -192,7 +192,8 @@ jobs:
           if [[ "$GITHUB_REF" != refs/tags/* ]]; then
             TAG="release-${GITHUB_RUN_NUMBER}"
           fi
-          gh release delete "$TAG" --yes 2>/dev/null || true
+          gh release delete "$TAG" --repo "${{ github.repository }}" --yes 2>/dev/null || true
           gh release create "$TAG" release-assets/* \
+            --repo "${{ github.repository }}" \
             --title "ClassBoard $TAG" \
             --notes "Built by GitHub Actions run ${GITHUB_RUN_ID} (${GITHUB_SHA})."
