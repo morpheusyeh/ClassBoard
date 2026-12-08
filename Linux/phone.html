@@ -901,7 +901,7 @@ if(location.protocol==='https:'){
    const p=new Uint8Array(2+enc.length);p[0]=77;p[1]=84;p.set(enc,2);
    txt.value='';sendInput(p);
   });
-  ctrlBtn.onclick=()=>{ctrl=!ctrl;downPt=null;styleCtrl();if(ctrl)poke();msg.textContent=ctrl?'桌面操控已开启 · 点击画面操作白板':'';};
+  ctrlBtn.onclick=()=>{ctrl=!ctrl;downPt=null;styleCtrl();layout();if(ctrl)poke();msg.textContent=ctrl?'桌面操控已开启 · 点击画面操作白板':'';};
   function mapPoint(e){
    if(!img.naturalWidth||!img.naturalHeight||typeof img.getBoundingClientRect!=='function')return null;
    const r=img.getBoundingClientRect(),rotated=wide&&innerHeight>innerWidth;
@@ -917,8 +917,10 @@ if(location.protocol==='https:'){
   }
   function layout(){
    const rotated=wide&&innerHeight>innerWidth;
-   box.style.cssText=wide?'position:fixed;inset:0;margin:auto;background:#000;color:white;z-index:1000;width:'+(rotated?'100dvh':'100vw')+';height:'+(rotated?'100vw':'100dvh')+';transform:'+(rotated?'rotate(90deg)':'none')+';display:flex;flex-direction:column':'';
-   img.style.height=wide?'0':'';img.style.flex=wide?'1':'';img.style.maxHeight='none';img.style.margin=wide?'0':'';img.style.borderRadius=wide?'0':'12px';
+   box.style.cssText=wide?(rotated
+    ?'position:fixed;top:50%;left:50%;width:'+innerHeight+'px;height:'+innerWidth+'px;transform:translate(-50%,-50%) rotate(90deg);background:#000;color:#fff;z-index:1000;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;padding:0'
+    :'position:fixed;inset:0;width:100%;height:100%;background:#000;color:#fff;z-index:1000;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;padding:0'):'';
+   img.style.width='100%';img.style.flex=wide?'1 1 auto':'';img.style.minHeight=wide?'0':'';img.style.height='';img.style.maxHeight=wide?'calc(100% - '+(ctrl?116:64)+'px)':'none';img.style.margin=wide?'0':'';img.style.borderRadius=wide?'0':'12px';
    full.textContent=wide?'返回':'横屏看白板';return rotated;
   }
   full.onclick=()=>{wide=!wide;layout()};window.addEventListener('resize',layout);
