@@ -66,15 +66,33 @@ p{color:var(--muted)}.sub{margin:4px 0 14px;font-size:14px}
 button,.filebtn{
   font:14px/1.25 inherit;font-weight:600;border-radius:11px;padding:10px 14px;
   cursor:pointer;min-height:42px;border:0;background:var(--fill);color:var(--ink);
-  transition:background .15s,transform .1s,opacity .15s;
+  user-select:none;-webkit-user-select:none;touch-action:manipulation;
+  transition:transform .14s cubic-bezier(.2,.8,.2,1),background-color .16s ease,box-shadow .16s ease,filter .14s ease,opacity .15s ease;
 }
-button:hover,.filebtn:hover{background:var(--fill-hover)}
-button:active,.filebtn:active{transform:scale(.98)}
+button:hover:not(:disabled),.filebtn:hover{background:var(--fill-hover)}
+button:active:not(:disabled),.filebtn:active{transform:scale(.955) translateY(1px);filter:brightness(.93)}
 button:disabled{opacity:.48;cursor:wait;transform:none}
 button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid rgba(0,122,255,.45);outline-offset:2px}
 .primary{width:100%;color:#fff;background:var(--blue);margin-top:14px;min-height:46px;font-size:15px;box-shadow:0 3px 10px rgba(0,122,255,.24)}
-.primary:hover{background:var(--blue-hover)}
+.primary:hover:not(:disabled){background:var(--blue-hover);box-shadow:0 5px 14px rgba(0,122,255,.3)}
+.primary:active:not(:disabled){box-shadow:0 1px 4px rgba(0,122,255,.2)}
 .neutral,.filebtn{background:var(--fill);color:var(--ink)}
+@keyframes recPulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.32;transform:scale(.8)}}
+@keyframes recWave{0%,100%{transform:scaleY(.28)}50%{transform:scaleY(1)}}
+@keyframes recGlow{0%,100%{box-shadow:0 0 0 0 rgba(255,59,48,.38)}70%{box-shadow:0 0 0 9px rgba(255,59,48,0)}}
+#record.recording{background:var(--red);color:#fff;animation:recGlow 1.5s infinite}
+#record.recording:hover:not(:disabled){background:#e02d23}
+.rec-banner{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin:10px 0 4px;padding:11px 14px;border-radius:14px;
+  background:rgba(255,59,48,.1);border:1px solid rgba(255,59,48,.28);color:#c92a22;font-weight:700;font-size:14px;
+}
+.rec-left{display:flex;align-items:center;gap:9px}
+.rec-dot{width:10px;height:10px;border-radius:50%;background:var(--red);animation:recPulse 1s ease-in-out infinite;flex:none}
+.rec-bars{display:inline-flex;align-items:center;gap:3px;height:18px}
+.rec-bars i{display:block;width:3.5px;height:16px;border-radius:2px;background:var(--red);transform-origin:center;animation:recWave .85s ease-in-out infinite;transition:transform .08s linear}
+.rec-bars i:nth-child(2){animation-delay:.15s}.rec-bars i:nth-child(3){animation-delay:.3s}.rec-bars i:nth-child(4){animation-delay:.2s}.rec-bars i:nth-child(5){animation-delay:.4s}
+.rec-time{font-variant-numeric:tabular-nums;font-size:14px;color:var(--red)}
 .cardhead{justify-content:space-between;margin-bottom:10px}.meta,.help{font-size:13px;color:var(--muted)}.help{margin:10px 0 0}
 .inline{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:var(--ink)}.inline input{width:18px;height:18px;accent-color:var(--blue)}
 input.pin,textarea,select,input[type=text],input[type=number],input[type=date],input[type=time],input[type=datetime-local],input[type=password]{
@@ -128,7 +146,8 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 <div class="card"><section id="textbox"><div class="cardhead"><label for="message"><b>文字内容</b></label><span class="meta" id="count">0 / 600</span></div>
 <label id="messageCountRow">本条朗读次数<select id="messageCount"><option value="0">沿用教室默认</option><option value="1">1 遍</option><option value="2">2 遍</option><option value="3">3 遍</option><option value="4">4 遍</option><option value="5">5 遍</option><option value="6">6 遍</option><option value="7">7 遍</option><option value="8">8 遍</option><option value="9">9 遍</option><option value="10">10 遍</option></select></label><textarea id="message" maxlength="600" placeholder="例如：请翻到课本第 42 页，两人一组朗读对话。"></textarea><button type="button" class="neutral" id="readOver">保留画面，仅朗读文字</button> <button class="neutral" id="interrupt">插播并恢复</button></section>
 <section id="photobox" hidden><div class="cardhead"><h2>选择图片</h2></div><label class="filebtn">从相册选择<input id="picture" type="file" accept="image/*"></label><label class="filebtn">拍照<input id="cameraPic" type="file" accept="image/*" capture="environment"></label><label class="filebtn">从文件选图片<input id="diskPic" type="file" accept=".jpg,.jpeg,.png,.bmp,.gif,.webp,.heic,.heif"></label><img id="preview" alt="待发送的图片预览" hidden><p class="help">图片在白板上按比例完整显示。</p><div class="row"><button id="zoomOut" class="neutral">缩小白板图片</button><button id="zoomFit" class="neutral">适应屏幕</button><button id="zoomIn" class="neutral">放大白板图片</button></div></section>
-<section id="audiobox" hidden><div class="cardhead"><h2>课堂语音</h2></div><div class="row"><label class="filebtn">选择本地音频文件<input id="audiofile" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.amr,.ogg,.webm,.3gp"></label><button id="record" class="neutral" type="button" hidden>开始录音</button></div>
+<section id="audiobox" hidden><div class="cardhead"><h2>课堂语音</h2></div><div class="row"><label class="filebtn">选择本地音频文件<input id="audiofile" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.amr,.ogg,.webm,.3gp"></label><button id="record" class="neutral" type="button" hidden>● 开始录音</button></div>
+<div id="recBanner" class="rec-banner" hidden role="status" aria-live="polite"><div class="rec-left"><span class="rec-dot"></span><span>正在录音</span><span class="rec-bars" id="recBars"><i></i><i></i><i></i><i></i><i></i></span></div><span class="rec-time" id="recTime">00:00 / 01:55</span></div>
 <p class="help" id="audiohelp">点“开始录音”，结束后可先在手机试听，再点发送。</p>
 <p class="filename" id="audioName"></p><label id="listenLabel" hidden>在手机试听</label><audio controls aria-label="在手机试听" id="listen" hidden></audio>
 <div id="saveClipBox" hidden><label>录音文件名<input id="clipName" maxlength="80" class="clipName" aria-label="录音文件名"></label>
@@ -296,6 +315,14 @@ async function setAudio(blob,name,recorded=false){
 $('audiofile').onchange=()=>{const f=$('audiofile').files[0];if(f)setAudio(f,f.name)};
 if(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder){
  $('record').hidden=false;
+ let recUiTimer=0,recMeterCtx=null;
+ const stopRecUi=(resetText)=>{
+  clearInterval(recUiTimer);recUiTimer=0;
+  if(recMeterCtx){try{recMeterCtx.close()}catch{}_=0;recMeterCtx=null;}
+  $('recBanner').hidden=true;$('record').classList.remove('recording');
+  for(const bar of $('recBars').children)bar.style.transform='';
+  if(resetText)$('record').textContent=resetText;
+ };
  $('record').onclick=async()=>{
   if(micSession){note('请先结束实时讲话。',true);return}
   if(recorder?.state==='recording'){recorder.stop();return}
@@ -304,15 +331,41 @@ if(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder){
    $('record').disabled=true;stream=await navigator.mediaDevices.getUserMedia({audio:true});recorder=new MediaRecorder(stream);const parts=[];
    let failed=false;
    recorder.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};
-   recorder.onerror=()=>{failed=true;stream.getTracks().forEach(t=>t.stop());note('录音中断，请重新录音。',true)};
+   recorder.onerror=()=>{failed=true;stopRecUi('● 重新录音');stream.getTracks().forEach(t=>t.stop());note('录音中断，请重新录音。',true)};
    recorder.onstop=()=>{
-    clearTimeout(recordTimer);stream.getTracks().forEach(t=>t.stop());
+    clearTimeout(recordTimer);stopRecUi('● 重新录音');stream.getTracks().forEach(t=>t.stop());
     if(!failed&&parts.length)setAudio(new Blob(parts,{type:recorder.mimeType}),'刚刚录制的语音',true);
     else note('没有录到音频，请重新录音。',true);
-    recording=false;recorder=null;$('record').textContent='重新录音';$('sendBtn').disabled=false;
+    recording=false;recorder=null;$('sendBtn').disabled=false;
    };
-   recorder.start();recording=true;$('sendBtn').disabled=true;$('record').textContent='结束录音';note('录音中…');recordTimer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop()},115000);
-  }catch{if(stream)stream.getTracks().forEach(t=>t.stop());recording=false;$('sendBtn').disabled=false;note('无法启动麦克风。请允许麦克风权限，并使用教室的 HTTPS 地址重试。',true)}finally{$('record').disabled=false}
+   recorder.start();recording=true;$('sendBtn').disabled=true;
+   $('record').classList.add('recording');$('record').textContent='■ 点击结束录音';
+   $('recTime').textContent='00:00 / 01:55';$('recBanner').hidden=false;
+   const t0=Date.now(),bars=[...$('recBars').children];
+   let analyser=null,freq=null;
+   const AC=window.AudioContext||window.webkitAudioContext;
+   if(AC){
+    try{
+     recMeterCtx=new AC();const src=recMeterCtx.createMediaStreamSource(stream);
+     analyser=recMeterCtx.createAnalyser();analyser.fftSize=64;src.connect(analyser);
+     freq=new Uint8Array(analyser.frequencyBinCount);
+     for(const bar of bars)bar.style.animation='none';
+    }catch{recMeterCtx=null;analyser=null;}
+   }
+   recUiTimer=setInterval(()=>{
+    const sec=Math.min(115,Math.floor((Date.now()-t0)/1000));
+    $('recTime').textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0')+' / 01:55';
+    if(analyser&&freq){
+     analyser.getByteFrequencyData(freq);
+     for(let i=0;i<bars.length;i++){
+      const v=Math.max(.22,Math.min(1,(freq[i*2+1]||0)/180));
+      bars[i].style.transform='scaleY('+v.toFixed(2)+')';
+     }
+    }
+   },120);
+   note('正在录音，点击红色「结束录音」即可试听或发送…');
+   recordTimer=setTimeout(()=>{if(recorder?.state==='recording')recorder.stop()},115000);
+  }catch{stopRecUi('● 开始录音');if(stream)stream.getTracks().forEach(t=>t.stop());recording=false;$('sendBtn').disabled=false;note('无法启动麦克风。请允许麦克风权限，并使用教室的 HTTPS 地址重试。',true)}finally{$('record').disabled=false}
  };
 }
 else{$('audiohelp').textContent='当前页面无法使用麦克风。请使用可信的 HTTPS 教室地址，或使用独立版内置录音。'}

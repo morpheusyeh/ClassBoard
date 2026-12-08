@@ -49,14 +49,19 @@ sealed partial class Teacher : Form {
     readonly ComboBox taskKind=Choice();
     readonly CheckBox closeImage=new CheckBox {Text="讲解结束时退出图片",AutoSize=true};
     readonly Button color=new Button{Text="选择文字颜色",AutoSize=true};
-    readonly Button record=new Button {Text="开始录音",AutoSize=true}, end=new Button {Text="结束录音",AutoSize=true,Enabled=false};
+    readonly Button record=new Button {Text="● 开始录音",AutoSize=true};
+    readonly BannerPanel recBanner=new BannerPanel{Width=610,Height=44,BackColor=Color.FromArgb(255,241,240),Visible=false,Margin=new Padding(0,4,0,6)};
     readonly System.Windows.Forms.Timer recordLimit=new System.Windows.Forms.Timer{Interval=119000};
+    readonly System.Windows.Forms.Timer recUiTimer=new System.Windows.Forms.Timer{Interval=130};
     readonly Label fileLabel=new Label{AutoSize=true,Text="尚未选择音频"};
     readonly string saved=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ClassBoardTeacherServer.txt");
     readonly string[] fontNames={"微软雅黑","宋体","楷体","黑体","Arial"},speedNames={"很慢","较慢","标准","较快","很快"};
     Uri origin; string key="", version=""; bool busy;
     Color ink=Color.White; byte[] photo,audio; WaveInEvent mic; MemoryStream captured;
+    DateTime recordStartedAt; volatile int micPeak; int recTick;
+    readonly int[] recHistory=new int[14];
     SoundPlayer player; MemoryStream playback;
+    sealed class BannerPanel : Panel { public BannerPanel(){DoubleBuffered=true;} }
     sealed class Item { public string Id,Name; public long Due; public override string ToString(){return Name;} }
     static readonly Color IosBg=Color.FromArgb(242,242,247),IosCard=Color.White,IosLine=Color.FromArgb(229,229,234),IosInk=Color.FromArgb(28,28,30),IosMuted=Color.FromArgb(108,108,112),IosBlue=Color.FromArgb(0,122,255),IosBlueSoft=Color.FromArgb(232,242,255),IosGreen=Color.FromArgb(52,199,89),IosRed=Color.FromArgb(255,59,48),IosRedSoft=Color.FromArgb(255,236,235),IosFill=Color.FromArgb(238,238,242);
     public Teacher() {
@@ -126,10 +131,12 @@ sealed partial class Teacher : Form {
         var voice=Page("语音播报","录制或选择本地音频发送到白板，播放时自动转写文字展示");
         var voiceCard=Card(voice,"录音与音频文件");
         voiceCard.Controls.Add(fileLabel);
+        InitRecBanner();
+        voiceCard.Controls.Add(recBanner);
         var tools=Row();voiceCard.Controls.Add(tools);
-        StyleTint(record);StyleDanger(end);tools.Controls.Add(record);tools.Controls.Add(end);
-        record.Click+=(s,e)=>{try{StartRecord();}catch(Exception ex){status.Text=ex.Message;CleanupMic();}};
-        end.Click+=(s,e)=>StopRecord();recordLimit.Tick+=(s,e)=>StopRecord();
+        StyleTint(record);tools.Controls.Add(record);
+        record.Click+=(s,e)=>{if(mic!=null){StopRecord();return;}try{StartRecord();}catch(Exception ex){status.Text=ex.Message;CleanupMic();}};
+        recordLimit.Tick+=(s,e)=>StopRecord();
         ActionButton(tools,"选择音频文件",ChooseAudio);
         ActionButton(tools,"本机试听 / 停止",()=>{if(player!=null)StopPreview();else{playback=new MemoryStream(Require(audio,"请先录音或选文件"));player=new SoundPlayer(playback);player.Play();}return Task.CompletedTask;});
         ActionButton(tools,"保存 WAV",SaveAudio);
@@ -210,6 +217,7 @@ sealed partial class Teacher : Form {
     static void StyleBase(Button b,Color bg,Color fg,Color hover){
         b.FlatStyle=FlatStyle.Flat;b.BackColor=bg;b.ForeColor=fg;b.UseVisualStyleBackColor=false;
         b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=hover;
+        b.FlatAppearance.MouseDownBackColor=Color.FromArgb(Math.Max(0,(int)(hover.R*0.85)),Math.Max(0,(int)(hover.G*0.85)),Math.Max(0,(int)(hover.B*0.85)));
         b.Padding=new Padding(12,6,12,6);b.Margin=new Padding(0,3,8,3);b.Cursor=Cursors.Hand;
     }
     static void StyleNeutral(Button b){StyleBase(b,IosFill,IosInk,Color.FromArgb(225,225,232));}
@@ -217,6 +225,7 @@ sealed partial class Teacher : Form {
     static void StyleTint(Button b){StyleBase(b,IosBlueSoft,IosBlue,Color.FromArgb(212,232,255));}
     static void StyleGreen(Button b){StyleBase(b,IosGreen,Color.White,Color.FromArgb(40,179,75));}
     static void StyleDanger(Button b){StyleBase(b,IosRedSoft,IosRed,Color.FromArgb(255,219,217));}
+    static void StyleSolidDanger(Button b){StyleBase(b,IosRed,Color.White,Color.FromArgb(220,42,33));}
     static NumericUpDown Number(int low,int high,int value){return new NumericUpDown{Minimum=low,Maximum=high,Value=value,Width=72};}
     static ComboBox Choice(){return new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=168};}
     static void Add(Control p,string label,Control c){p.Controls.Add(new Label{Text=label,AutoSize=true,ForeColor=IosMuted,Margin=new Padding(2,8,6,3)});p.Controls.Add(c);}
@@ -305,6 +314,64 @@ sealed partial class Teacher : Form {
         });StylePrimary(collage);
         var clear=ActionButton(btns,"清空图片组",()=>{images.Clear();list.Items.Clear();return Task.CompletedTask;});StyleDanger(clear);
     }
+    // 收听白板声音（audmon）：mask 1=电脑声音 2=麦克风 0=停止；白板端与服务端需 ≥3.6.4。
+    // 返回停止函数（参数 true 时通知白板端停止采集）。轮询在 UI 线程上 await，避免跨线程访问播放缓冲。
+    Action<bool> BindAudioMonitor(Button sysBtn,Button micBtn,Func<Item> getRoom,Func<bool> alive,Action<string> onErr){
+        bool audSys=false,audMic=false;int audSeq=0;Item audRoom=null;
+        WaveOutEvent audOut=null;BufferedWaveProvider audBuf=null;
+        Action paint=()=>{
+            sysBtn.Text=audSys?"电脑声音：开":"电脑声音：关";if(audSys)StyleGreen(sysBtn);else StyleNeutral(sysBtn);
+            micBtn.Text=audMic?"麦克风：开":"麦克风：关";if(audMic)StyleGreen(micBtn);else StyleNeutral(micBtn);
+        };
+        Action<bool> stopAud=notify=>{
+            bool wasActive=audSys||audMic;var last=audRoom;
+            audSeq++;audSys=false;audMic=false;audRoom=null;
+            if(!sysBtn.IsDisposed&&!micBtn.IsDisposed)paint();
+            if(audOut!=null){try{audOut.Stop();audOut.Dispose();}catch{}audOut=null;}
+            audBuf=null;
+            if(notify&&wasActive&&!localRoom&&last!=null){var _=Api("plan",Utf("audmon|0"),room:last).ContinueWith(t=>{var __=t.Exception;});}
+        };
+        Action<bool> toggle=isSys=>{
+            if(localRoom){onErr("收听白板声音需要通过学校 HTTPS 服务器登录。");return;}
+            if(!alive())return;
+            var room=getRoom();if(room==null||key.Length==0){onErr("请先登录并选择教室。");return;}
+            if(audRoom!=null&&audRoom!=room)stopAud(true);
+            if(isSys)audSys=!audSys;else audMic=!audMic;
+            paint();
+            if(!audSys&&!audMic){stopAud(true);return;}
+            if(audOut==null){
+                try{
+                    audBuf=new BufferedWaveProvider(new WaveFormat(16000,16,1)){DiscardOnBufferOverflow=true,BufferDuration=TimeSpan.FromSeconds(2)};
+                    audOut=new WaveOutEvent{DesiredLatency=140};
+                    audOut.Init(audBuf);audOut.Play();
+                }catch(Exception ex){stopAud(false);onErr("无法打开本机扬声器："+ex.GetBaseException().Message);return;}
+            }
+            if(audRoom==room)return; // 轮询已在运行，下次请求会带上新的 mask
+            audRoom=room;int seq=++audSeq;
+            Func<Task> loop=async()=>{
+                while(alive()&&seq==audSeq&&(audSys||audMic)){
+                    int m=(audSys?1:0)|(audMic?2:0);
+                    try{
+                        var r=await Api("plan",Utf("audmon|"+m),room:room);
+                        if(!alive()||seq!=audSeq)break;
+                        if(!r.StartsWith("A1|"))throw new IOException("请先将白板端和服务端升级至 3.6.4 及以上版本");
+                        if(r.Length>3&&r!="A1|stopped"&&audBuf!=null){
+                            var pcm=Convert.FromBase64String(r.Substring(3));
+                            if(pcm.Length>0)audBuf.AddSamples(pcm,0,pcm.Length);
+                        }
+                    }catch(Exception ex){
+                        if(alive()&&seq==audSeq){onErr(ex.GetBaseException().Message);stopAud(false);}
+                        break;
+                    }
+                    await Task.Delay(220);
+                }
+            };
+            var __=loop();
+        };
+        sysBtn.Click+=(s,e)=>toggle(true);
+        micBtn.Click+=(s,e)=>toggle(false);
+        return stopAud;
+    }
     Task LessonView(){
         EnsureRoom();var room=Selected(rooms);
         var area=Screen.FromControl(this).WorkingArea;
@@ -318,55 +385,10 @@ sealed partial class Teacher : Form {
             var ctrlBtn=new Button{Text="桌面操控：关",AutoSize=true,Dock=DockStyle.Right,Visible=!localRoom};StyleNeutral(ctrlBtn);
             var fs=new Button{Text="全屏切换",AutoSize=true,Dock=DockStyle.Right};StyleTint(fs);
             var closeBtn=new Button{Text="关闭",AutoSize=true,Dock=DockStyle.Right};StyleDanger(closeBtn);
-            bool open=true,isFs=false,remoteCtrl=false,audSys=false,audMic=false;
-            int audSeq=0;
-            WaveOutEvent audOut=null;BufferedWaveProvider audBuf=null;
+            bool open=true,isFs=false,remoteCtrl=false;
             System.Threading.CancellationTokenSource wake=null;
             Action poke=()=>{var cts=wake;if(cts!=null)try{cts.Cancel();}catch{}};
-            Action<bool> stopAud=notify=>{
-                bool wasActive=audSys||audMic;
-                audSeq++;audSys=false;audMic=false;
-                sysBtn.Text="电脑声音：关";StyleNeutral(sysBtn);
-                micBtn.Text="麦克风：关";StyleNeutral(micBtn);
-                if(audOut!=null){try{audOut.Stop();audOut.Dispose();}catch{}audOut=null;}
-                audBuf=null;
-                if(notify&&wasActive&&!localRoom){var _=Api("plan",Utf("audmon|0"),room:room).ContinueWith(t=>{var __=t.Exception;});}
-            };
-            Action<bool> toggleAud=isSys=>{
-                if(localRoom||!open)return;
-                if(isSys)audSys=!audSys;else audMic=!audMic;
-                sysBtn.Text=audSys?"电脑声音：开":"电脑声音：关";if(audSys)StyleGreen(sysBtn);else StyleNeutral(sysBtn);
-                micBtn.Text=audMic?"麦克风：开":"麦克风：关";if(audMic)StyleGreen(micBtn);else StyleNeutral(micBtn);
-                int mask=(audSys?1:0)|(audMic?2:0);
-                if(mask==0){stopAud(true);return;}
-                if(audOut==null){
-                    audBuf=new BufferedWaveProvider(new WaveFormat(16000,16,1)){DiscardOnBufferOverflow=true,BufferDuration=TimeSpan.FromSeconds(2)};
-                    audOut=new WaveOutEvent{DesiredLatency=140};
-                    audOut.Init(audBuf);audOut.Play();
-                }
-                int seq=++audSeq;
-                var _=Task.Run(async()=>{
-                    while(open&&seq==audSeq&&(audSys||audMic)){
-                        int m=(audSys?1:0)|(audMic?2:0);
-                        try{
-                            var r=await Api("plan",Utf("audmon|"+m),room:room);
-                            if(!open||seq!=audSeq)break;
-                            if(r.StartsWith("A1|")){
-                                if(r.Length>3&&r!="A1|stopped"&&audBuf!=null){
-                                    var pcm=Convert.FromBase64String(r.Substring(3));
-                                    if(pcm.Length>0)audBuf.AddSamples(pcm,0,pcm.Length);
-                                }
-                            }else throw new IOException("请先将白板端和服务端升级至 3.6.4 及以上版本");
-                        }catch(Exception ex){
-                            if(open&&seq==audSeq){try{form.BeginInvoke((Action)(()=>{label.Text=ex.GetBaseException().Message;stopAud(false);}));}catch{}}
-                            break;
-                        }
-                        await Task.Delay(220);
-                    }
-                });
-            };
-            sysBtn.Click+=(s,e)=>toggleAud(true);
-            micBtn.Click+=(s,e)=>toggleAud(false);
+            var stopAud=BindAudioMonitor(sysBtn,micBtn,()=>room,()=>open,err=>label.Text=err);
             FlowLayoutPanel deck=null;TextBox typeBox=null;Func<byte> getMode=null;
             Action<bool> setCtrl=on=>{
                 remoteCtrl=on&&!localRoom;
@@ -436,14 +458,61 @@ sealed partial class Teacher : Form {
     Task ChooseAudio(){using(var dlg=new OpenFileDialog{Filter="音频|*.wav;*.mp3;*.m4a;*.aac;*.wma"})if(dlg.ShowDialog(this)==DialogResult.OK){
         using(var src=new MediaFoundationReader(dlg.FileName))using(var conv=new MediaFoundationResampler(src,new WaveFormat(24000,16,1)))using(var m=new MemoryStream()){
             var buf=new byte[8192];int n;while((n=conv.Read(buf,0,buf.Length))>0){if(m.Length+n>5760000)throw new Exception("音频超过两分钟。");m.Write(buf,0,n);}audio=Wave(m.ToArray());StopPreview();fileLabel.Text=Path.GetFileName(dlg.FileName);}}return Task.CompletedTask;}
+    void InitRecBanner(){
+        recUiTimer.Tick+=(s,e)=>{
+            recTick++;
+            int p=micPeak;micPeak=Math.Max(0,p-18);
+            Array.Copy(recHistory,1,recHistory,0,recHistory.Length-1);
+            recHistory[recHistory.Length-1]=Math.Max(12,p);
+            int sec=Math.Min(119,(int)(DateTime.UtcNow-recordStartedAt).TotalSeconds);
+            record.Text=string.Format("■ 结束录音 ({0:00}:{1:00})",sec/60,sec%60);
+            recBanner.Invalidate();
+        };
+        recBanner.Paint+=(s,e)=>{
+            var g=e.Graphics;g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using(var pen=new Pen(Color.FromArgb(255,184,180)))g.DrawRectangle(pen,0,0,recBanner.Width-1,recBanner.Height-1);
+            bool bright=(recTick%6)<3;
+            using(var halo=new SolidBrush(Color.FromArgb(bright?72:28,255,59,48)))g.FillEllipse(halo,10,11,22,22);
+            using(var dot=new SolidBrush(IosRed))g.FillEllipse(dot,16,17,10,10);
+            using(var fBold=new Font("Microsoft YaHei UI",9.75f,FontStyle.Bold))
+            using(var fMono=new Font("Consolas",10f,FontStyle.Bold)){
+                TextRenderer.DrawText(g,"正在录音",fBold,new Rectangle(34,0,92,recBanner.Height),Color.FromArgb(201,31,22),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+                int bx=136;
+                using(var barBrush=new SolidBrush(IosRed)){
+                    for(int i=0;i<recHistory.Length;i++){
+                        int h=Math.Max(4,recHistory[i]*24/100);
+                        g.FillRectangle(barBrush,bx+i*9,(recBanner.Height-h)/2,5,h);
+                    }
+                }
+                int sec=Math.Min(119,Math.Max(0,(int)(DateTime.UtcNow-recordStartedAt).TotalSeconds));
+                string tm=string.Format("{0:00}:{1:00} / 01:59",sec/60,sec%60);
+                TextRenderer.DrawText(g,tm,fMono,new Rectangle(recBanner.Width-140,0,128,recBanner.Height),Color.FromArgb(180,28,20),TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
+            }
+        };
+    }
     void StartRecord(){
         if(busy||mic!=null||streaming)return;StopPreview();captured=new MemoryStream();mic=new WaveInEvent{WaveFormat=new WaveFormat(24000,16,1)};
-        mic.DataAvailable+=(s,e)=>{lock(captured){int n=(int)Math.Min(e.BytesRecorded,5760000-captured.Length);captured.Write(e.Buffer,0,n);}};
-        mic.RecordingStopped+=(s,e)=>{if(IsDisposed||Disposing)return;BeginInvoke((Action)(()=>{try{if(e.Exception!=null)throw e.Exception;audio=Wave(captured.ToArray());fileLabel.Text="本次录音";status.Text="录音已准备，可试听、保存或发送。";}catch(Exception ex){status.Text=ex.Message;}finally{CleanupMic();}}));};
-        mic.StartRecording();record.Enabled=false;end.Enabled=true;recordLimit.Start();status.Text="录音中…";
+        micPeak=0;recTick=0;Array.Clear(recHistory,0,recHistory.Length);recordStartedAt=DateTime.UtcNow;
+        mic.DataAvailable+=(s,e)=>{
+            int peak=0;
+            for(int i=0;i+1<e.BytesRecorded;i+=2){
+                short sample=(short)(e.Buffer[i]|(e.Buffer[i+1]<<8));
+                int a=sample==short.MinValue?32767:Math.Abs((int)sample);
+                if(a>peak)peak=a;
+            }
+            int scaled=Math.Min(100,peak*100/15000);
+            if(scaled>micPeak)micPeak=scaled;
+            lock(captured){int n=(int)Math.Min(e.BytesRecorded,5760000-captured.Length);captured.Write(e.Buffer,0,n);}
+        };
+        mic.RecordingStopped+=(s,e)=>{if(IsDisposed||Disposing)return;BeginInvoke((Action)(()=>{try{if(e.Exception!=null)throw e.Exception;audio=Wave(captured.ToArray());fileLabel.Text=string.Format("本次录音（{0:0.0} 秒）",(audio.Length-44)/48000.0);status.Text="录音已准备，可试听、保存或发送。";}catch(Exception ex){status.Text=ex.Message;}finally{CleanupMic();}}));};
+        mic.StartRecording();
+        record.Text="■ 结束录音 (00:00)";StyleSolidDanger(record);
+        recBanner.Visible=true;recBanner.Invalidate();
+        recUiTimer.Start();recordLimit.Start();
+        status.Text="● 正在录音… 点击红色「■ 结束录音」按钮即可完成录制。";
     }
-    void StopRecord(){recordLimit.Stop();end.Enabled=false;if(mic!=null)mic.StopRecording();}
-    void CleanupMic(){recordLimit.Stop();if(mic!=null){mic.Dispose();mic=null;}if(captured!=null){captured.Dispose();captured=null;}record.Enabled=true;end.Enabled=false;}
+    void StopRecord(){recordLimit.Stop();recUiTimer.Stop();record.Enabled=false;if(mic!=null)mic.StopRecording();}
+    void CleanupMic(){recordLimit.Stop();recUiTimer.Stop();micPeak=0;recBanner.Visible=false;if(mic!=null){mic.Dispose();mic=null;}if(captured!=null){captured.Dispose();captured=null;}record.Text="● 开始录音";StyleTint(record);record.Enabled=true;}
     void StopPreview(){if(player!=null){player.Stop();player.Dispose();player=null;}if(playback!=null){playback.Dispose();playback=null;}}
     Task SaveAudio(){var bytes=Require(audio,"请先录音或选择文件");using(var dlg=new SaveFileDialog{Filter="WAV 语音|*.wav",FileName="课堂语音.wav"})if(dlg.ShowDialog(this)==DialogResult.OK)File.WriteAllBytes(dlg.FileName,bytes);return Task.CompletedTask;}
     Task<string> Plan(string cmd){return Api("plan",Utf(cmd));}

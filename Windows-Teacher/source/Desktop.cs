@@ -162,10 +162,13 @@ sealed partial class Teacher {
         bar.Paint+=(s,e)=>{using(var pen=new Pen(IosLine))e.Graphics.DrawRectangle(pen,0,0,bar.Width-1,bar.Height-1);};
         var live=new Button{Text="开始查看实时画面",AutoSize=true};StylePrimary(live);bar.Controls.Add(live);
         var ctrlBtn=new Button{Text="桌面操控：关",AutoSize=true};StyleNeutral(ctrlBtn);bar.Controls.Add(ctrlBtn);
-        var pop=ActionButton(bar,"独立大窗 / 全屏",LessonView);StyleTint(pop);
+        var sysBtn=new Button{Text="电脑声音：关",AutoSize=true};StyleNeutral(sysBtn);bar.Controls.Add(sysBtn);
+        var micBtn=new Button{Text="麦克风：关",AutoSize=true};StyleNeutral(micBtn);bar.Controls.Add(micBtn);
+        var pop=ActionButton(bar,"独立大窗 / 全屏",()=>{stopHomeAud(true);return LessonView();});StyleTint(pop);
         ActionButton(bar,"适应画面",()=>Scene("="));
         var hideBtn=ActionButton(bar,"退出白板展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});StyleDanger(hideBtn);
-        var hint=new Label{Dock=DockStyle.Bottom,Height=30,ForeColor=IosMuted,BackColor=IosBg,TextAlign=ContentAlignment.MiddleLeft,Text="点击「开始查看实时画面」预览白板主屏幕；开启「桌面操控」可直接点击与操作白板。"};
+        var hint=new Label{Dock=DockStyle.Bottom,Height=30,ForeColor=IosMuted,BackColor=IosBg,TextAlign=ContentAlignment.MiddleLeft,Text="点击「开始查看实时画面」预览白板主屏幕；开启「桌面操控」可直接点击与操作白板；「电脑声音 / 麦克风」可收听白板现场声音。"};
+        stopHomeAud=BindAudioMonitor(sysBtn,micBtn,()=>rooms.SelectedItem as Item,()=>!IsDisposed&&!sysBtn.IsDisposed,err=>{hint.Text=err;status.Text=err;});
         var stageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
         stageHost.Controls.Add(image);
         var timer=new Timer{Interval=650};bool fetching=false;int generation=0;bool active=false,remoteCtrl=false;
@@ -222,13 +225,14 @@ sealed partial class Teacher {
             if(!active)open();
             if(active)setCtrl(!remoteCtrl);
         };
-        rooms.SelectedIndexChanged+=(s,e)=>close();
-        tabs.SelectedIndexChanged+=(s,e)=>{if(active&&tabs.SelectedTab!=null&&tabs.SelectedTab.Text!="看白板画面")close();};
+        rooms.SelectedIndexChanged+=(s,e)=>{close();stopHomeAud(true);};
+        tabs.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab!=tab){if(active)close();stopHomeAud(true);}};
         timer.Tick+=(s,e)=>{var _=fetchFrame();};
         BindDrag(image,()=>remoteCtrl);
         BindRemoteControl(image,()=>rooms.SelectedItem as Item,()=>remoteCtrl,getMode,()=>{var _=fetchFrame();},onCtrlErr);
-        FormClosed+=(s,e)=>{close();timer.Dispose();};
+        FormClosed+=(s,e)=>{close();stopHomeAud(true);timer.Dispose();};
     }
+    Action<bool> stopHomeAud=_=>{};
     void AddDesktop(Control page,bool drag){
         var card=Card(page,"白板实时画面");
         var topRow=Row();card.Controls.Add(topRow);

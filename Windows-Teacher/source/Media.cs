@@ -42,12 +42,30 @@ sealed partial class Teacher {
         tabs.TabPages.Add(tab);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=IosCard,Padding=new Padding(12,8,12,8),Margin=Padding.Empty};
         bar.Paint+=(s,e)=>{using(var pen=new Pen(IosLine))e.Graphics.DrawRectangle(pen,0,0,bar.Width-1,bar.Height-1);};
-        var camBtn=ActionButton(bar,"高清摄像头 + 语音",()=>Live(2));StylePrimary(camBtn);
-        var voiceBtn=ActionButton(bar,"双向语音通话",()=>Live(1));StyleGreen(voiceBtn);
+        var camBtn=new Button{Text="高清摄像头 + 语音",AutoSize=true};StylePrimary(camBtn);bar.Controls.Add(camBtn);
+        var voiceBtn=new Button{Text="双向语音通话",AutoSize=true};StyleGreen(voiceBtn);bar.Controls.Add(voiceBtn);
         var rtcBtn=ActionButton(bar,"浏览器 WebRTC 通话",OpenBrowserWebRtc);StyleTint(rtcBtn);
-        ActionButton(bar,"单向实时讲话",()=>Live(0));
+        var speakBtn=new Button{Text="单向实时讲话",AutoSize=true};StyleNeutral(speakBtn);bar.Controls.Add(speakBtn);
         var popBtn=new Button{Text="大窗 / 全屏画面",AutoSize=true};StyleTint(popBtn);popBtn.Click+=(s,e)=>ToggleCallPopout();bar.Controls.Add(popBtn);
-        var end=new Button{Text="结束讲话 / 挂断",AutoSize=true};StyleDanger(end);end.Click+=(s,e)=>CancelStream();bar.Controls.Add(end);
+        Action resetCallBtns=()=>{
+            camBtn.Text="高清摄像头 + 语音";StylePrimary(camBtn);camBtn.Enabled=true;
+            voiceBtn.Text="双向语音通话";StyleGreen(voiceBtn);voiceBtn.Enabled=true;
+            speakBtn.Text="单向实时讲话";StyleNeutral(speakBtn);speakBtn.Enabled=true;
+            rtcBtn.Enabled=true;
+        };
+        Func<Button,int,string,Func<Task>> bindToggle=(btn,mode,stopText)=>async()=>{
+            if(streaming){CancelStream();return;}
+            if(busy||mic!=null){status.Text="请先结束录音或等待当前操作完成。";return;}
+            btn.Text=stopText;StyleSolidDanger(btn);
+            foreach(var other in new[]{camBtn,voiceBtn,speakBtn,rtcBtn})if(other!=btn)other.Enabled=false;
+            rooms.Enabled=false;
+            try{await Live(mode);}
+            catch(Exception ex){status.Text=ex.GetBaseException().Message;connectionNote.Text=status.Text;}
+            finally{rooms.Enabled=true;resetCallBtns();}
+        };
+        var onCam=bindToggle(camBtn,2,"■ 结束视频通话");camBtn.Click+=async(s,e)=>await onCam();
+        var onVoice=bindToggle(voiceBtn,1,"■ 结束语音通话");voiceBtn.Click+=async(s,e)=>await onVoice();
+        var onSpeak=bindToggle(speakBtn,0,"■ 结束实时讲话");speakBtn.Click+=async(s,e)=>await onSpeak();
         bar.Controls.Add(callMic);
         bar.Controls.Add(callTxBadge);
         callStageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
@@ -208,7 +226,7 @@ sealed partial class Teacher {
         using(var screen=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom})
         using(var timer=new System.Windows.Forms.Timer{Interval=220}){
             var select=Choice();select.Dock=DockStyle.Top;foreach(FilterInfo d in devices)select.Items.Add(d.Name);select.SelectedIndex=0;
-            var snap=new Button{Dock=DockStyle.Bottom,Text=scan?"识别当前二维码":"使用这张照片",Height=44};
+            var snap=new Button{Dock=DockStyle.Bottom,Text=scan?"识别当前二维码":"使用这张照片",Height=44};StylePrimary(snap);
             f.Controls.Add(screen);f.Controls.Add(select);f.Controls.Add(snap);
             var sync=new object();Bitmap latest=null,chosen=null;VideoCaptureDevice device=null;string qr=null;
             Action close=()=>{if(device!=null){device.SignalToStop();device.WaitForStop();device=null;}lock(sync){if(latest!=null)latest.Dispose();latest=null;}};

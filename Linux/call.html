@@ -26,8 +26,11 @@ main{max-width:1200px;margin:auto;padding:12px 14px 28px}
 #back{
   text-decoration:none;color:var(--blue);font-weight:600;font-size:14px;flex:none;
   padding:6px 12px;border-radius:999px;background:rgba(0,122,255,.1);
+  touch-action:manipulation;-webkit-user-select:none;user-select:none;
+  transition:background .15s,transform .14s cubic-bezier(.2,.8,.2,1);
 }
 #back:hover{background:rgba(0,122,255,.16)}
+#back:active{transform:scale(.945)}
 h1{font-size:18px;font-weight:700;letter-spacing:-.015em;margin:0;white-space:nowrap}
 #room{margin:0;font-size:13px;font-weight:600;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card{
@@ -66,8 +69,10 @@ img#picture[hidden],video#rtcVideo[hidden]{display:none}
   display:inline-flex;align-items:center;justify-content:space-between;gap:12px;
   padding:10px 14px;border-radius:13px;background:var(--surface-muted);
   border:1px solid rgba(60,60,67,.06);cursor:pointer;font-size:14px;font-weight:500;margin:0;
-  flex:1;min-width:210px;
+  flex:1;min-width:210px;touch-action:manipulation;
+  transition:background .15s,transform .14s cubic-bezier(.2,.8,.2,1);
 }
+.toggle-row:active{transform:scale(.982);background:#ececf1}
 .toggle-row input[type=checkbox]{
   appearance:none;-webkit-appearance:none;width:48px;height:28px;border-radius:999px;
   background:#d1d1d6;position:relative;cursor:pointer;transition:background .2s;flex:none;margin:0;
@@ -79,18 +84,19 @@ img#picture[hidden],video#rtcVideo[hidden]{display:none}
 .toggle-row input[type=checkbox]:checked{background:var(--green)}
 .toggle-row input[type=checkbox]:checked:after{transform:translateX(20px)}
 .toggle-row input[type=checkbox]:disabled{opacity:.45;cursor:not-allowed}
-.actions{display:flex;gap:10px;min-width:250px}
+.actions{display:flex;gap:10px;min-width:186px}
 button{
   flex:1;font:15px/1.2 inherit;font-weight:600;border:0;border-radius:13px;
-  min-height:46px;padding:10px 18px;cursor:pointer;
-  transition:background .15s,transform .1s,opacity .15s;
+  min-height:46px;padding:10px 20px;cursor:pointer;
+  touch-action:manipulation;-webkit-user-select:none;user-select:none;
+  transition:background .16s,transform .14s cubic-bezier(.2,.8,.2,1),box-shadow .16s,filter .14s,opacity .15s;
 }
-button:active{transform:scale(.98)}
-button:disabled{opacity:.45;cursor:not-allowed;transform:none}
-#start{background:var(--green);color:#fff;box-shadow:0 4px 12px rgba(52,199,89,.26)}
+button:active:not(:disabled){transform:scale(.955) translateY(1px);filter:brightness(.93)}
+button:disabled{opacity:.45;cursor:not-allowed;transform:none;filter:none}
+#start{background:var(--green);color:#fff;box-shadow:0 4px 12px rgba(52,199,89,.28)}
 #start:hover:not(:disabled){background:var(--green-hover)}
-#end{background:var(--red-soft);color:var(--red)}
-#end:hover:not(:disabled){background:rgba(255,59,48,.2)}
+#start.hangup{background:var(--red);color:#fff;box-shadow:0 4px 14px rgba(255,59,48,.34)}
+#start.hangup:hover:not(:disabled){background:#e02d23}
 #status{
   margin:12px 0 0;padding:9px 14px;border-radius:12px;
   background:var(--surface-muted);color:var(--muted);font-size:13px;font-weight:500;
@@ -150,7 +156,6 @@ button:disabled{opacity:.45;cursor:not-allowed;transform:none}
       </div>
       <div class="actions">
         <button id="start">开始通话</button>
-        <button disabled id="end">结束通话</button>
       </div>
     </div>
     <p role="status" id="status">等待发起（默认关闭本机麦克风）</p>
@@ -289,7 +294,7 @@ function stop(s,message){
   if(s.id)post(s,'end','').catch(()=>{});
   if(s.url)URL.revokeObjectURL(s.url);
   el('picture').hidden=true;el('picture').removeAttribute('src');
-  el('start').disabled=el('camera').disabled=false;el('end').disabled=true;
+  const sb=el('start');sb.disabled=el('camera').disabled=false;sb.classList.remove('hangup');sb.textContent='开始通话';
   el('status').textContent=message;
 }
 el('mic').onchange=async()=>{
@@ -437,7 +442,7 @@ async function tryWebRTC(s,wantVideo){
 async function start(){
   if(current)return;
   const s={parts:[],next:0,split:true,hasVideo:false,rtcActive:false,rtcKind:'',rtcLabel:'',rtcNote:'',turnConfigured:false,pc:null,audioSender:null};current=s;
-  el('start').disabled=el('camera').disabled=true;el('end').disabled=false;
+  const sb=el('start');sb.disabled=false;sb.classList.add('hangup');sb.textContent='结束通话';el('camera').disabled=true;
   setTx('wait','正在连接…');
   try{
     if(!token||!/^[a-z0-9-]{1,31}$/.test(room))throw Error('请从已登录的教师工作台进入。');
@@ -503,7 +508,7 @@ async function start(){
     }
   }catch(e){stop(s,e.message)}
 }
-el('start').onclick=start;el('end').onclick=()=>{if(current)stop(current,'已结束通话。')};
+el('start').onclick=()=>{if(current)stop(current,'已结束通话。');else start()};
 window.addEventListener('pagehide',()=>{if(current)stop(current,'已离开通话页面。')});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&current)stop(current,'页面进入后台，通话已结束。')});
 </script></html>

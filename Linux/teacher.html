@@ -81,12 +81,13 @@ button,.pick{
   border:0;border-radius:11px;
   background:var(--fill);color:var(--ink);
   padding:10px 14px;min-height:40px;cursor:pointer;
-  transition:background .15s,transform .1s,opacity .15s;
+  touch-action:manipulation;-webkit-user-select:none;user-select:none;
+  transition:background .15s,transform .14s cubic-bezier(.2,.8,.2,1),box-shadow .16s,filter .14s,opacity .15s;
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
 }
 button:hover,.pick:hover{background:var(--fill-hover)}
-button:active,.pick:active{transform:scale(.98)}
-button:disabled{opacity:.48;cursor:not-allowed;transform:none}
+button:active:not(:disabled),.pick:active{transform:scale(.955) translateY(1px);filter:brightness(.93)}
+button:disabled{opacity:.48;cursor:not-allowed;transform:none;filter:none}
 button:focus-visible,.pick:focus-within{outline:3px solid rgba(0,122,255,.45);outline-offset:2px}
 button.primary{background:var(--blue);color:#fff;box-shadow:0 2px 8px rgba(0,122,255,.24)}
 button.primary:hover{background:var(--blue-hover)}
@@ -136,7 +137,10 @@ button.danger:hover{background:rgba(255,59,48,.18)}
   padding:10px 12px;border-radius:11px;min-height:40px;
   background:var(--fill);color:var(--ink);font-size:14px;font-weight:600;
   display:inline-flex;align-items:center;
+  touch-action:manipulation;-webkit-user-select:none;user-select:none;
+  transition:background .15s,transform .14s cubic-bezier(.2,.8,.2,1);
 }
+.manage summary:active{transform:scale(.955) translateY(1px);background:var(--fill-hover)}
 .manage summary::-webkit-details-marker{display:none}
 .manage[open]>div{
   position:absolute;right:0;top:calc(100% + 6px);z-index:10;
@@ -232,10 +236,11 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
   border-radius:11px;background:var(--blue-soft);color:var(--blue);
   padding:10px 14px;min-height:40px;
   display:inline-flex;align-items:center;justify-content:center;
-  transition:background .15s,transform .1s;white-space:nowrap;
+  touch-action:manipulation;-webkit-user-select:none;user-select:none;
+  transition:background .15s,transform .14s cubic-bezier(.2,.8,.2,1),filter .14s;white-space:nowrap;
 }
 .btn-link:hover{background:rgba(0,122,255,.18)}
-.btn-link:active{transform:scale(.98)}
+.btn-link:active{transform:scale(.955) translateY(1px);filter:brightness(.93)}
 </style>
 <main>
 <header>

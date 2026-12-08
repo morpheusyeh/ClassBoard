@@ -54,6 +54,10 @@ public final class CallActivity extends Activity {
     private boolean previewOnly,autoStart;
 
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    // 按钮背景：圆角色块 + 按压水波纹
+    private android.graphics.drawable.Drawable skin(int color,int rad){
+        return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x40ffffff),pill(color,rad),pill(0xff000000,rad));
+    }
     private android.graphics.drawable.GradientDrawable pill(int color,int rad){
         android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
         d.setColor(color);d.setCornerRadius(dp(rad));return d;
@@ -95,7 +99,7 @@ public final class CallActivity extends Activity {
     }
     private void updateModeButtons(){
         for(int i=0;i<modeBtns.length;i++){
-            if(modeBtns[i]!=null)modeBtns[i].setBackground(pill(modeVals[i]==clickMode?0xff007aff:0xff2c2c2e,9));
+            if(modeBtns[i]!=null)modeBtns[i].setBackground(skin(modeVals[i]==clickMode?0xff007aff:0xff2c2c2e,9));
         }
     }
     private void setRemoteCtrl(boolean on){
@@ -103,7 +107,7 @@ public final class CallActivity extends Activity {
         downPt=null;
         if(ctrlBtn!=null){
             ctrlBtn.setText(on?"桌面操控：开":"桌面操控：关");
-            ctrlBtn.setBackground(pill(on?0xff34c759:0xff3a3a3c,10));
+            ctrlBtn.setBackground(skin(on?0xff34c759:0xff3a3a3c,10));
         }
         if(remoteDeck!=null)remoteDeck.setVisibility(on?View.VISIBLE:View.GONE);
         if(on){status.setText("桌面操控已开启 · 点击画面操作白板");wakePoll();}
@@ -193,7 +197,7 @@ public final class CallActivity extends Activity {
     }
     private Button deckPill(LinearLayout row,String label,int bg,Runnable action){
         Button b=new Button(this);b.setText(label);b.setTextColor(0xffffffff);b.setTextSize(12);b.setAllCaps(false);
-        b.setStateListAnimator(null);b.setBackground(pill(bg,9));
+        b.setStateListAnimator(null);b.setBackground(skin(bg,9));MainActivity.pressable(b);
         b.setPadding(dp(11),dp(4),dp(11),dp(4));b.setMinHeight(dp(32));b.setMinimumHeight(dp(32));b.setMinWidth(0);b.setMinimumWidth(0);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.setMargins(dp(3),dp(2),dp(3),dp(2));
         row.addView(b,lp);b.setOnClickListener(v->action.run());return b;
@@ -260,7 +264,7 @@ public final class CallActivity extends Activity {
             micToggle.setOnCheckedChangeListener((v,checked)->onMicToggle(checked));
             optRow.addView(micToggle,new LinearLayout.LayoutParams(0,-2,1));
             rotateBtn=new Button(this);rotateBtn.setText("横屏观看");rotateBtn.setTextColor(0xfff5f5f7);rotateBtn.setTextSize(12);rotateBtn.setAllCaps(false);
-            rotateBtn.setStateListAnimator(null);rotateBtn.setBackground(pill(0xff2c2c2e,10));
+            rotateBtn.setStateListAnimator(null);rotateBtn.setBackground(skin(0xff2c2c2e,10));MainActivity.pressable(rotateBtn);
             rotateBtn.setPadding(dp(12),dp(4),dp(12),dp(4));rotateBtn.setMinHeight(dp(32));rotateBtn.setMinimumHeight(dp(32));
             rotateBtn.setOnClickListener(v->{
                 landscape=!landscape;
@@ -271,13 +275,27 @@ public final class CallActivity extends Activity {
             bottom.addView(optRow,new LinearLayout.LayoutParams(-1,-2));
         }
         LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);bottom.addView(bar,new LinearLayout.LayoutParams(-1,-2));
-        if(!previewOnly)rtcBtn=button(bar,"WebRTC通话",0xff5856d6,this::askWebRtc);
-        video=button(bar,previewOnly?"重新连接":"HTTPS视频",0xff007aff,()->{if(previewOnly)start(true);else ask(true);});
+        // 实时通话：三个模式按钮即开始键，接通后当前按钮变成红色“结束通话”，不再单独放挂断键
+        if(!previewOnly)rtcBtn=button(bar,"WebRTC通话",0xff5856d6,()->{if(working)hangup();else askWebRtc();});
+        video=button(bar,previewOnly?"重新连接":"HTTPS视频",0xff007aff,()->{if(previewOnly)start(true);else if(working)hangup();else ask(true);});
         if(previewOnly)ctrlBtn=button(bar,"桌面操控：关",0xff3a3a3c,()->setRemoteCtrl(!remoteCtrl));
-        audio=button(bar,"HTTPS语音",0xff34c759,()->ask(false));
-        if(previewOnly)audio.setVisibility(View.GONE);
-        end=button(bar,previewOnly?"结束预览":"挂断",0xffff3b30,()->{hangup();if(previewOnly)finish();});end.setEnabled(false);
+        audio=button(bar,"HTTPS语音",0xff34c759,()->{if(working)hangup();else ask(false);});
+        if(previewOnly){audio.setVisibility(View.GONE);end=button(bar,"结束预览",0xffff3b30,()->{hangup();finish();});end.setEnabled(false);}
         layout.addView(bottom,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private void lockModeButtons(Button active){
+        if(previewOnly){video.setEnabled(false);audio.setEnabled(false);if(end!=null)end.setEnabled(true);return;}
+        for(Button b:new Button[]{rtcBtn,video,audio}){
+            if(b==null)continue;
+            if(b==active){b.setText("结束通话");b.setBackground(skin(0xffff3b30,10));b.setEnabled(true);b.setVisibility(View.VISIBLE);}
+            else b.setVisibility(View.GONE);
+        }
+    }
+    private void restoreModeButtons(){
+        if(end!=null)end.setEnabled(false);
+        if(previewOnly){video.setEnabled(true);return;}
+        String[] labels={"WebRTC通话","HTTPS视频","HTTPS语音"};int[] colors={0xff5856d6,0xff007aff,0xff34c759};Button[] all={rtcBtn,video,audio};
+        for(int i=0;i<all.length;i++){Button b=all[i];if(b==null)continue;b.setText(labels[i]);b.setBackground(skin(colors[i],10));b.setEnabled(true);b.setVisibility(View.VISIBLE);}
     }
     private void setTxBadge(String text,int bg,int fg){
         if(txBadge==null)return;
@@ -298,9 +316,9 @@ public final class CallActivity extends Activity {
     private Button button(LinearLayout layout,String label,int bg,Runnable action){
         Button b=new Button(this);b.setText(label);b.setTextColor(0xffffffff);b.setTextSize(14);b.setAllCaps(false);
         b.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);b.setStateListAnimator(null);
-        b.setBackground(pill(bg,10));b.setMinHeight(dp(40));b.setMinimumHeight(dp(40));
+        b.setBackground(skin(bg,10));b.setMinHeight(dp(40));b.setMinimumHeight(dp(40));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(4),dp(4),dp(4),0);
-        layout.addView(b,lp);b.setOnClickListener(v->action.run());return b;
+        MainActivity.pressable(b);layout.addView(b,lp);b.setOnClickListener(v->action.run());return b;
     }
     private void askWebRtc(){
         if(working)return;
@@ -313,8 +331,7 @@ public final class CallActivity extends Activity {
     private void startWebRtc(){
         if(!foreground||working)return;
         working=true;running=true;
-        if(rtcBtn!=null)rtcBtn.setEnabled(false);
-        video.setEnabled(false);audio.setEnabled(false);end.setEnabled(true);
+        lockModeButtons(rtcBtn);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setTxBadge("WebRTC / TURN",0x44007aff,0xff64d2ff);
         status.setText("WebRTC 模式（页内显示 P2P 直连 / TURN 中继 / HTTPS）");
@@ -399,8 +416,7 @@ public final class CallActivity extends Activity {
     private void start(boolean withVideo){
         if(!foreground||working)return;
         working=true;running=true;
-        if(rtcBtn!=null)rtcBtn.setEnabled(false);
-        video.setEnabled(false);audio.setEnabled(false);end.setEnabled(true);
+        lockModeButtons(withVideo?video:audio);
         if(!previewOnly)setTxBadge("连接中…",0xff2c2c2e,0xffaeaeb2);
         status.setText("正在连接教室…");getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         new Thread(()->runCall(withVideo),"ClassBoard-call").start();
@@ -444,17 +460,17 @@ public final class CallActivity extends Activity {
     private void hangup(){
         boolean wasWeb=(webCall!=null);
         closeWebCall();
-        running=false;remoteCtrl=false;wakePoll();closeDevices();screen.setImageDrawable(null);end.setEnabled(false);
+        running=false;remoteCtrl=false;wakePoll();closeDevices();screen.setImageDrawable(null);if(end!=null)end.setEnabled(false);
         setTxBadge("",0,0);
-        if(ctrlBtn!=null){ctrlBtn.setText("桌面操控：关");ctrlBtn.setBackground(pill(0xff3a3a3c,10));}
+        if(ctrlBtn!=null){ctrlBtn.setText("桌面操控：关");ctrlBtn.setBackground(skin(0xff3a3a3c,10));}
         if(remoteDeck!=null)remoteDeck.setVisibility(View.GONE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(wasWeb){
             working=false;
-            if(rtcBtn!=null)rtcBtn.setEnabled(true);
-            video.setEnabled(true);audio.setEnabled(true);
+            restoreModeButtons();
             status.setText("WebRTC 通话已结束。");
         }else if(working){
+            for(Button b:new Button[]{rtcBtn,video,audio})if(b!=null&&!previewOnly)b.setEnabled(false);
             status.setText("正在结束通话…");
         }
     }
@@ -585,12 +601,11 @@ public final class CallActivity extends Activity {
         finally{
             pollThread=null;running=false;closeDevices();
             final String reason=message;
-            runOnUiThread(()->{if(!isDestroyed()){setTxBadge("",0,0);screen.setImageDrawable(null);status.setText(reason);end.setEnabled(false);}});
+            runOnUiThread(()->{if(!isDestroyed()){setTxBadge("",0,0);screen.setImageDrawable(null);status.setText(reason);if(end!=null)end.setEnabled(false);}});
             if(sid!=null)try{api.call(room,"end",new byte[0],sid);}catch(Exception ignored){}
             runOnUiThread(()->{working=false;if(!isDestroyed()){
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                if(rtcBtn!=null)rtcBtn.setEnabled(true);
-                video.setEnabled(true);audio.setEnabled(true);
+                restoreModeButtons();
             }});
         }
     }

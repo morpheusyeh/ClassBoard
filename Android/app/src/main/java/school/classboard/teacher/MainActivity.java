@@ -5,7 +5,9 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.*;
+import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
@@ -123,12 +125,19 @@ public class MainActivity extends Activity {
     Button styledButton(LinearLayout box,String label,int bg,int fg,Runnable action){
         Button b=new Button(this);b.setText(label);b.setTextSize(15);b.setTextColor(fg);b.setAllCaps(false);
         b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));
-        b.setStateListAnimator(null);b.setBackground(rounded(bg,12));
+        b.setStateListAnimator(null);paintButton(b,bg,fg);pressable(b);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);
         if(box.getOrientation()==LinearLayout.HORIZONTAL){lp.width=0;lp.weight=1;lp.setMargins(dp(3),dp(6),dp(3),0);b.setMinWidth(0);b.setPadding(dp(6),dp(8),dp(6),dp(8));}
         else b.setPadding(dp(14),dp(10),dp(14),dp(10));
         box.addView(b,lp);b.setOnClickListener(v->action.run());return b;
     }
+    void paintButton(Button b,int bg,int fg){b.setTextColor(fg);b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x26000000),rounded(bg,12),rounded(Color.BLACK,12)));}
+    // 按压反馈：水波纹 + 轻微缩小，松手回弹
+    @SuppressWarnings("ClickableViewAccessibility")
+    static void pressable(View b){b.setOnTouchListener((v,e)->{int a=e.getActionMasked();
+        if(a==MotionEvent.ACTION_DOWN)v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start();
+        else if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL)v.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
+        return false;});}
     void button(LinearLayout box,String label,boolean primary,Runnable action){
         styledButton(box,label,primary?BLUE:BLUE_SOFT,primary?Color.WHITE:BLUE,action);
     }
@@ -501,8 +510,11 @@ public class MainActivity extends Activity {
         try{startActivityForResult(intent,code);}catch(ActivityNotFoundException e){note("没有可用的文件选择器");}}
     void audioPanel(){
         LinearLayout box=card("课堂语音");if(clip!=null)text(box,String.format(Locale.CHINA,"已准备 %.1f 秒语音",(clip.length-44)/48000.0),15,MUTED);
-        LinearLayout rec=row(box);
-        button(rec,"开始录音",false,this::beginRecord);button(rec,"结束录音",false,()->{if(recording.get()){recording.set(false);note("正在生成录音…");}});
+        boolean on=recording.get();
+        Button recBtn=styledButton(box,on?"■ 结束录音":"● 开始录音",on?RED:BLUE_SOFT,on?Color.WHITE:BLUE,()->{
+            if(recording.get()){recording.set(false);note("正在生成录音…");return;}
+            beginRecord();});
+        if(on)recBanner(box,recBtn);
         button(box,"选择本地音频",false,()->pick("audio/*",3));button(box,"手机试听 / 停止",false,this::preview);
         button(box,"保存为 WAV 文件",false,()->{if(!movable()||clip==null){note("请先录音或选择音频");return;}
             try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("audio/wav").putExtra(Intent.EXTRA_TITLE,"课堂语音-"+System.currentTimeMillis()+".wav"),4);}catch(ActivityNotFoundException e){note("没有可用的文件保存器");}});
@@ -514,7 +526,33 @@ public class MainActivity extends Activity {
     void beginRecord(){
         if(!movable())return;
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},12);return;}
-        stopPlayer();recording.set(true);work("正在录音，点“结束录音”后可试听或发送。",()->{try{return BoardMedia.record(recording);}finally{recording.set(false);}},data->{clip=data;roomScreen();note("录音已准备，可先试听");});
+        stopPlayer();recording.set(true);recStart=android.os.SystemClock.elapsedRealtime();
+        work("正在录音，点“结束录音”后可试听或发送。",()->{try{return BoardMedia.record(recording);}finally{recording.set(false);}},data->{clip=data;roomScreen();note("录音已准备，可先试听");});
+        roomScreen();
+    }
+    long recStart;
+    // 录音中横幅：闪烁红点 + 计时 + 实时音量条；录音结束后自动收起并恢复按钮
+    void recBanner(LinearLayout box,Button btn){
+        LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(rounded(RED_SOFT,12));bar.setPadding(dp(12),dp(10),dp(12),dp(10));
+        TextView dot=new TextView(this);dot.setText("●");dot.setTextColor(RED);dot.setTextSize(16);
+        TextView label=new TextView(this);label.setTextColor(RED);label.setTextSize(15);label.setTypeface(Typeface.DEFAULT,Typeface.BOLD);label.setPadding(dp(8),0,dp(8),0);label.setText("正在录音 00:00 / 02:00");
+        final int[] hist=new int[12];
+        View meter=new View(this){final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas c){p.setColor(RED);float w=getWidth()/(float)hist.length,h=getHeight();
+                for(int i=0;i<hist.length;i++){float bh=Math.max(dp(3),h*hist[i]/100f),x=i*w+w*0.2f;c.drawRoundRect(new RectF(x,(h-bh)/2,x+w*0.6f,(h+bh)/2),dp(2),dp(2),p);}}};
+        bar.addView(dot);bar.addView(label);bar.addView(meter,new LinearLayout.LayoutParams(0,dp(24),1));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);
+        box.addView(bar,box.indexOfChild(btn),lp);
+        handler.post(new Runnable(){int n;public void run(){
+            if(n++>2&&!bar.isAttachedToWindow())return;
+            if(!recording.get()){bar.setVisibility(View.GONE);btn.setText("● 开始录音");paintButton(btn,BLUE_SOFT,BLUE);return;}
+            long sec=Math.max(0,(android.os.SystemClock.elapsedRealtime()-recStart)/1000);
+            String t=String.format(Locale.US,"%02d:%02d",sec/60,sec%60);
+            label.setText("正在录音 "+t+" / 02:00");btn.setText("■ 结束录音 "+t);
+            dot.setAlpha(n%6<3?1f:0.25f);
+            System.arraycopy(hist,1,hist,0,hist.length-1);hist[hist.length-1]=Math.max(4,BoardMedia.recordPeak);meter.invalidate();
+            handler.postDelayed(this,150);}});
     }
     @Override public void onRequestPermissionsResult(int req,String[] permissions,int[] result){super.onRequestPermissionsResult(req,permissions,result);if(req==12){if(result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED)beginRecord();else note("录音需要麦克风权限");}}
     void stopPlayer(){if(player!=null){player.release();player=null;}}

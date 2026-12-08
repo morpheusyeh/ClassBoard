@@ -425,19 +425,55 @@ private struct VoiceComposer: View {
     @State private var requesting = false
     @State private var recording = false
     @State private var visible = false
-    private let pulse = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
+    @State private var levels = [CGFloat](repeating: 0.08, count: 12)
+    @State private var startedAt = Date()
+    @State private var elapsed = 0
+    @State private var blink = false
+    private let pulse = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button(recording ? "结束录音" : (clip == nil ? "开始录音" : "重新录音")) {
+            if recording {
+                // 录音中横幅：闪烁红点 + 计时 + 实时音量条
+                HStack(spacing: 10) {
+                    Circle().fill(Color.red).frame(width: 10, height: 10).opacity(blink ? 0.25 : 1)
+                    Text("正在录音").font(.subheadline.bold()).foregroundColor(.red)
+                    Text(String(format: "%02d:%02d / 01:59", elapsed / 60, elapsed % 60))
+                        .font(.subheadline.monospacedDigit()).foregroundColor(.red)
+                    Spacer(minLength: 4)
+                    HStack(alignment: .center, spacing: 3) {
+                        ForEach(levels.indices, id: \.self) { i in
+                            Capsule().fill(Color.red).frame(width: 3, height: max(3, 22 * levels[i]))
+                        }
+                    }.frame(height: 22).animation(.easeOut(duration: 0.12), value: levels)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.red.opacity(0.12)))
+                .transition(.opacity)
+            }
+            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 if recording { finish() } else { start() }
-            }.disabled(requesting || board.busy)
+            } label: {
+                Label(recording ? String(format: "结束录音 %02d:%02d", elapsed / 60, elapsed % 60) : (clip == nil ? "开始录音" : "重新录音"),
+                      systemImage: recording ? "stop.circle.fill" : "mic.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).tint(recording ? .red : .blue)
+            .disabled(requesting || board.busy)
             if !prompt.isEmpty { Text(prompt).font(.footnote) }
         }
-        .buttonStyle(.borderless)
+        .animation(.easeInOut(duration: 0.2), value: recording)
         .onAppear { visible = true }
         .onReceive(pulse) { _ in
-            if recording && recorder?.isRecording == false { finish() }
+            guard recording else { return }
+            if recorder?.isRecording == false { finish(); return }
+            elapsed = max(0, Int(Date().timeIntervalSince(startedAt)))
+            blink.toggle()
+            recorder?.updateMeters()
+            let db = recorder?.averagePower(forChannel: 0) ?? -60
+            let level = CGFloat(max(0.06, min(1, (db + 50) / 50)))
+            levels = Array(levels.dropFirst()) + [level]
         }
         .onDisappear {
             visible = false
@@ -478,10 +514,14 @@ private struct VoiceComposer: View {
                         AVSampleRateKey: 24000.0, AVNumberOfChannelsKey: 1,
                         AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
                     let mic = try AVAudioRecorder(url: url, settings: settings)
+                    mic.isMeteringEnabled = true
                     guard mic.record(forDuration: 119) else { throw BoardError("无法开始录音。") }
                     if let old = clip { try? FileManager.default.removeItem(at: old) }
                     clip = url
                     recorder = mic
+                    startedAt = Date()
+                    elapsed = 0
+                    levels = [CGFloat](repeating: 0.08, count: 12)
                     recording = true
                     prompt = "录音中，点结束后可试听。"
                 } catch {

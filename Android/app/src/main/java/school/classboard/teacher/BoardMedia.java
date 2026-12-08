@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 final class BoardMedia {
     static final int RATE=24000, LIMIT=RATE*120;
+    static volatile int recordPeak;
     static byte[] jpeg(Context context,Uri uri)throws IOException{
         BitmapFactory.Options opt=new BitmapFactory.Options();opt.inJustDecodeBounds=true;
         try(InputStream in=context.getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(in,null,opt);}
@@ -38,6 +39,7 @@ final class BoardMedia {
         b.put(BoardApi.bytes("data")).putInt(pcm.length).put(pcm);return b.array();
     }
     static byte[] record(AtomicBoolean running)throws Exception{
+        recordPeak=0;
         int size=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
         if(size<=0)throw new IOException("此设备不支持录音采样率");
         AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.MIC,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(size,8192));
@@ -47,10 +49,18 @@ final class BoardMedia {
             ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] chunk=new byte[4096];
             while(running.get()&&out.size()<LIMIT*2){
                 int n=mic.read(chunk,0,Math.min(chunk.length,LIMIT*2-out.size()));
-                if(n<0)throw new IOException("录音中断");out.write(chunk,0,n);
+                if(n<0)throw new IOException("录音中断");
+                int peak=0;
+                for(int i=0;i+1<n;i+=2){
+                    int s=(short)((chunk[i]&255)|(chunk[i+1]<<8));
+                    int a=s==Short.MIN_VALUE?32767:Math.abs(s);
+                    if(a>peak)peak=a;
+                }
+                recordPeak=Math.min(100,peak*100/15000);
+                out.write(chunk,0,n);
             }
             return wave(out.toByteArray());
-        }finally{if(mic.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING)mic.stop();mic.release();}
+        }finally{recordPeak=0;if(mic.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING)mic.stop();mic.release();}
     }
     static byte[] decode(Context context,Uri uri)throws Exception{
         MediaExtractor ex=new MediaExtractor();MediaCodec codec=null;
