@@ -96,6 +96,26 @@ button:disabled{opacity:.45;cursor:not-allowed;transform:none}
   background:var(--surface-muted);color:var(--muted);font-size:13px;font-weight:500;
   text-align:center;
 }
+.top-right{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;justify-content:flex-end}
+.tx-badge{
+  display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;
+  font-size:12px;font-weight:700;white-space:nowrap;flex:none;
+  background:rgba(142,142,147,.16);color:var(--muted);
+}
+.tx-badge:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.tx-badge.p2p{background:rgba(52,199,89,.16);color:#1a7f37}
+.tx-badge.turn{background:rgba(0,122,255,.15);color:#0062cc}
+.tx-badge.https{background:rgba(255,149,0,.17);color:#b25000}
+.stage-tx{
+  position:absolute;top:12px;left:12px;z-index:5;
+  padding:5px 12px;border-radius:999px;font-size:12px;font-weight:700;
+  background:rgba(28,28,30,.76);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  color:#fff;border:.5px solid rgba(255,255,255,.18);pointer-events:none;
+}
+.stage-tx.p2p{color:#4cd964;border-color:rgba(76,217,100,.4)}
+.stage-tx.turn{color:#64d2ff;border-color:rgba(100,210,255,.4)}
+.stage-tx.https{color:#ffb340;border-color:rgba(255,179,64,.4)}
+.tx-badge[hidden],.stage-tx[hidden]{display:none}
 @media(max-width:760px){
   main{padding:8px 10px 24px}
   .card{padding:12px;border-radius:16px}
@@ -110,11 +130,15 @@ button:disabled{opacity:.45;cursor:not-allowed;transform:none}
       <a id="back" href="/teacher">‹ 返回</a>
       <h1>实时通话 <small id="callVer" style="font-size:12px;font-weight:600;color:#007aff;background:rgba(0,122,255,.11);padding:2px 8px;border-radius:999px;vertical-align:middle"></small></h1>
     </div>
-    <p id="room"></p>
+    <div class="top-right">
+      <span id="txBadge" class="tx-badge" hidden>未连接</span>
+      <p id="room"></p>
+    </div>
   </div>
   <div class="card">
     <div class="stage" id="stage">
-      <span class="stage-placeholder">默认静音接入（不占用本机麦克风）。优先使用 WebRTC（H.264 + Opus）低延迟直连，穿透失败时自动切换安全 HTTPS 通道。</span>
+      <span id="stageTxBadge" class="stage-tx" hidden></span>
+      <span class="stage-placeholder">默认静音接入（不占用本机麦克风）。优先使用 WebRTC（H.264 + Opus，自动识别 P2P 直连或 TURN 中继），穿透失败时自动切换安全 HTTPS 双通道。</span>
       <img hidden id="picture" alt="教室实时画面">
       <video hidden id="rtcVideo" autoplay playsinline></video>
       <button type="button" id="expandBtn">全屏画面</button>
@@ -135,9 +159,16 @@ button:disabled{opacity:.45;cursor:not-allowed;transform:none}
 <script>
 'use strict';
 const el=id=>document.getElementById(id);
-const [room,source]=location.hash.slice(1).split('/');
-const token=sessionStorage.getItem(source==='android'?'classboard.android.session':source==='room'?'classboard.key/b/'+room:'classboard.teacher.session');
+const [room,source,bootTok]=location.hash.slice(1).split('/');
+if(room&&source==='room'&&/^[a-f0-9]{32}$/.test(bootTok||'')){
+  try{
+    sessionStorage.setItem('classboard.key/b/'+room,bootTok);
+    history.replaceState(null,'','/call#'+room+'/room');
+  }catch(_){}
+}
+const token=(/^[a-f0-9]{32}$/.test(bootTok||'')?bootTok:'')||sessionStorage.getItem(source==='android'?'classboard.android.session':source==='room'?'classboard.key/b/'+room:'classboard.teacher.session');
 el('back').href=source==='android'?'/android':'/teacher';
+el('back').onclick=()=>{if(source==='room'&&token){try{sessionStorage.setItem('classboard.teacher.session',token)}catch(_){}}};
 function showRoomLabel(label){
   el('room').textContent='当前教室 · '+(label&&label!==room?label+'（'+room+'）':room);
 }
@@ -204,8 +235,46 @@ async function enableMic(s){
   s.source.connect(s.node);s.node.connect(s.audio.destination);
   s.node.port.onmessage=e=>{if(el('mic').checked){s.parts.push(new Uint8Array(e.data));if(s.parts.length>8)s.parts.shift()}};
 }
+function setTx(kind,label){
+  const b1=el('txBadge'),b2=el('stageTxBadge');
+  if(!kind){b1.hidden=true;b2.hidden=true;return;}
+  b1.className='tx-badge'+(kind!=='wait'?' '+kind:'');
+  b2.className='stage-tx'+(kind!=='wait'?' '+kind:'');
+  b1.textContent=label;b2.textContent=label;
+  b1.hidden=false;b2.hidden=false;
+}
+async function inspectRtcPath(s){
+  if(!s.pc||!s.rtcActive)return;
+  try{
+    const stats=await s.pc.getStats();
+    if(current!==s||!s.rtcActive)return;
+    let pair=null;
+    stats.forEach(r=>{
+      if(r.type==='transport'&&r.selectedCandidatePairId&&stats.get(r.selectedCandidatePairId))pair=stats.get(r.selectedCandidatePairId);
+    });
+    if(!pair){
+      stats.forEach(r=>{
+        if(r.type==='candidate-pair'&&r.state==='succeeded'&&(r.nominated||r.selected))pair=r;
+      });
+    }
+    if(!pair){
+      stats.forEach(r=>{if(!pair&&r.type==='candidate-pair'&&r.state==='succeeded')pair=r;});
+    }
+    if(pair){
+      const loc=stats.get(pair.localCandidateId),rem=stats.get(pair.remoteCandidateId);
+      const lt=(loc&&loc.candidateType)||'',rt=(rem&&rem.candidateType)||'';
+      const relay=lt==='relay'||rt==='relay';
+      const proto=((relay?(loc&&loc.candidateType==='relay'?loc.relayProtocol||loc.protocol:rem&&rem.protocol):(loc&&loc.protocol)||(rem&&rem.protocol))||'').toUpperCase();
+      s.rtcKind=relay?'turn':'p2p';
+      s.rtcLabel=(relay?'WebRTC · TURN 中继':'WebRTC · P2P 直连')+(proto?' ('+proto+')':'');
+    }else if(!s.rtcLabel){
+      s.rtcKind='p2p';s.rtcLabel='WebRTC 通道';
+    }
+    setTx(s.rtcKind,s.rtcLabel);
+  }catch(_){}
+}
 function closeRtc(s){
-  s.rtcActive=false;
+  s.rtcActive=false;s.rtcKind='';s.rtcLabel='';
   s.audioSender=null;
   if(s.pc){try{s.pc.close()}catch{}s.pc=null}
   const v=el('rtcVideo');v.hidden=true;v.srcObject=null;
@@ -215,6 +284,7 @@ function stop(s,message){
   current=null;
   closeRtc(s);
   disableMic(s);
+  setTx('','');
   if(s.audio)s.audio.close().catch(()=>{});
   if(s.id)post(s,'end','').catch(()=>{});
   if(s.url)URL.revokeObjectURL(s.url);
@@ -225,13 +295,14 @@ function stop(s,message){
 el('mic').onchange=async()=>{
   if(!current)return;
   const s=current;
+  const chPrefix=s.rtcActive?'['+(s.rtcLabel||'WebRTC')+'] ':'['+(s.split?'HTTPS 双通道':'HTTPS 通道')+'] ';
   if(!el('mic').checked){
     disableMic(s);
-    el('status').textContent=(s.rtcActive?'WebRTC 直连中 · ':'')+'已关闭控制端麦克风（仍可收听白板声音）';
+    el('status').textContent=chPrefix+'已关闭控制端麦克风（仍可收听白板声音）';
   }else{
     try{
       await enableMic(s);
-      if(current===s&&el('mic').checked)el('status').textContent=(s.rtcActive?'WebRTC 直连中 · ':'')+'已开启控制端麦克风';
+      if(current===s&&el('mic').checked)el('status').textContent=chPrefix+'已开启控制端麦克风';
     }catch(e){
       if(current===s){el('mic').checked=false;el('status').textContent='无法开启麦克风：'+e.message;}
     }
@@ -277,7 +348,13 @@ async function tryWebRTC(s,wantVideo){
     let iceServers=[{urls:STUN_URLS}];
     try{
       const iceRaw=await post(s,'ice','',true);
-      if(iceRaw){const parsed=JSON.parse(iceRaw);if(Array.isArray(parsed.iceServers)&&parsed.iceServers.length)iceServers=parsed.iceServers;}
+      if(iceRaw){
+        const parsed=JSON.parse(iceRaw);
+        if(Array.isArray(parsed.iceServers)&&parsed.iceServers.length){
+          iceServers=parsed.iceServers;
+          s.turnConfigured=iceServers.some(x=>[].concat(x.urls||[]).some(u=>/^turns?:/i.test(String(u))));
+        }
+      }
     }catch(_){}
     pc=new RTCPeerConnection({iceServers});
     s.pc=pc;
@@ -302,11 +379,15 @@ async function tryWebRTC(s,wantVideo){
       if(current!==s||s.pc!==pc)return;
       if(pc.connectionState==='connected'){
         s.rtcActive=true;s.rtcNote='';
+        s.rtcKind='p2p';s.rtcLabel='WebRTC 通道';
+        setTx('p2p','WebRTC 已连接');
+        inspectRtcPath(s);
         el('picture').hidden=true;
         resolveConn(true);
       }else if(pc.connectionState==='failed'||pc.connectionState==='closed'||pc.connectionState==='disconnected'){
         if(s.rtcActive){
-          closeRtc(s);s.rtcNote='直连中断已切高清通道';
+          closeRtc(s);s.rtcNote='WebRTC 中断，已切回 HTTPS';
+          setTx('https',s.split?'HTTPS 双通道':'HTTPS 通道');
           post(s,'signal',JSON.stringify({type:'fallback'}),true).catch(()=>{});
           if(el('mic').checked&&s.stream&&!s.node&&s.audio)enableMic(s).catch(()=>{});
         }
@@ -339,23 +420,25 @@ async function tryWebRTC(s,wantVideo){
         }
       }
     }
-    if(!answered||current!==s){closeRtc(s);s.rtcNote='白板握手超时';return false}
+    if(!answered||current!==s){closeRtc(s);s.rtcNote='白板 WebRTC 握手超时';return false}
     const ok=await Promise.race([connected,new Promise(r=>setTimeout(()=>r(false),Math.max(1200,deadline-performance.now())))]);
     if(!ok||current!==s){
-      closeRtc(s);s.rtcNote='跨网穿透受限';
+      closeRtc(s);s.rtcNote=s.turnConfigured?'跨网受限（TURN 未连通）':'跨网受限（服务端未开 TURN）';
       post(s,'signal',JSON.stringify({type:'fallback'}),true).catch(()=>{});
       return false;
     }
+    await inspectRtcPath(s);
     return true;
   }catch(_){
-    closeRtc(s);s.rtcNote='穿透受限';
+    closeRtc(s);s.rtcNote=s.turnConfigured?'TURN/WebRTC 协商失败':'穿透受限（未开 TURN）';
     return false;
   }
 }
 async function start(){
   if(current)return;
-  const s={parts:[],next:0,split:true,hasVideo:false,rtcActive:false,rtcNote:'',pc:null,audioSender:null};current=s;
+  const s={parts:[],next:0,split:true,hasVideo:false,rtcActive:false,rtcKind:'',rtcLabel:'',rtcNote:'',turnConfigured:false,pc:null,audioSender:null};current=s;
   el('start').disabled=el('camera').disabled=true;el('end').disabled=false;
+  setTx('wait','正在连接…');
   try{
     if(!token||!/^[a-z0-9-]{1,31}$/.test(room))throw Error('请从已登录的教师工作台进入。');
     el('status').textContent=el('mic').checked?'正在连接麦克风…':'正在连接教室…';
@@ -372,7 +455,10 @@ async function start(){
     while(current===s){
       const micTag=el('mic').checked?'':'（控制端静音）';
       if(s.rtcActive){
-        el('status').textContent=(wantVideo?'WebRTC 高清视频与语音已直连':'WebRTC 低延迟语音已直连')+micTag;
+        await inspectRtcPath(s);
+        if(current!==s)return;
+        const rtcTag=s.rtcLabel||'WebRTC 通道';
+        el('status').textContent='['+rtcTag+'] '+(wantVideo?'高清音视频通话中':'低延迟语音通话中')+micTag;
         await post(s,'audio',new Uint8Array([0,0]),true);
         await new Promise(resolve=>setTimeout(resolve,1500));
         nextTick=performance.now();
@@ -400,11 +486,15 @@ async function start(){
       if(!s.split&&res.length>3+n){
         showFrame(s,res.subarray(3+n));
       }
-      const noteTag=s.rtcNote?'（'+s.rtcNote+'）':'';
-      if(s.hasVideo){
-        el('status').textContent='HTTPS 高清通道'+noteTag+' · 音视频已接通'+micTag;
-      }else{
-        el('status').textContent=(res[0]===86?'HTTPS 高清通道'+noteTag+' · 语音已接通，画面加载中':'HTTPS 高清通道'+noteTag+' · 语音已接通')+micTag;
+      if(!s.rtcActive){
+        const chTag=s.split?'HTTPS 双通道':'HTTPS 通道';
+        setTx('https',chTag+(s.rtcNote?'':' · 升级 WebRTC 中'));
+        const noteTag=s.rtcNote?'（'+s.rtcNote+'）':'（后台协商 WebRTC 中）';
+        if(s.hasVideo){
+          el('status').textContent='['+chTag+'] 音视频已接通'+noteTag+micTag;
+        }else{
+          el('status').textContent='['+chTag+'] '+(res[0]===86?'语音已接通，画面加载中':'语音已接通')+noteTag+micTag;
+        }
       }
       const nowT=performance.now();
       nextTick=Math.max(nowT,nextTick+80);

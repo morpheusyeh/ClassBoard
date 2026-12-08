@@ -178,7 +178,7 @@ Reply dispatch(Request *r){
         if(!strcmp(r->path,"/")||!strcmp(r->path,"/admin")||!strcmp(r->path,"/admin/"))return asset("admin.html");
         char room[32],rest[3]="";
         int n=sscanf(r->path,"/b/%31[a-z0-9-]%2s",room,rest);
-        if(n>=1&&room_id(room)&&(!*rest||!strcmp(rest,"/")))return asset("phone.html");
+        if(n>=1&&room_id(room)&&(!*rest||rest[0]=='?'||(rest[0]=='/'&&(!rest[1]||rest[1]=='?'))))return asset("phone.html");
         return message(404,"route");
     }
     if(!strncmp(r->path,"/admin/",7))return admin_api(r,r->path+7);

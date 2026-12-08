@@ -121,7 +121,7 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 </style></head><body>
 <main><header><div class="brand"><span class="mark" aria-hidden="true"></span>课堂白板</div><div class="status"><i class="dot" id="dot"></i><span id="conn">等待配对</span></div></header>
 <section id="login"><h1>连接白板</h1><p class="sub">输入电脑接收端显示的 8 位配对码。</p>
-<form class="card pair" id="pairForm"><label for="pin"><b>配对码</b></label><input class="pin" id="pin" maxlength="8" minlength="8" inputmode="numeric" pattern="[0-9]{8}" required autocomplete="off"><button class="primary">连接白板</button></form></section>
+<form class="card pair" id="pairForm" action="javascript:void(0)"><label for="pin"><b>配对码</b></label><input class="pin" id="pin" maxlength="8" minlength="8" inputmode="numeric" pattern="[0-9]{8}" required autocomplete="off"><button class="primary">连接白板</button></form></section>
 <section id="panel" hidden><h1>发送到白板</h1><p class="sub" id="roomName">输入文字，让教室白板读出来。也可以发送图片和录音。</p>
 
 <div class="tabs" aria-label="内容类型"><button data-mode="text" aria-pressed="true">文字</button><button data-mode="photo" aria-pressed="false">图片</button><button data-mode="audio" aria-pressed="false">语音</button></div>
@@ -174,6 +174,7 @@ if(teacher){
 }
 const roomPath=cloudMode?location.pathname.replace(/\/$/,''):'';
 const apiBase=roomPath+'/api/';
+const storageKey=teacher?(android?'classboard.android.session':'classboard.teacher.session'):'classboard.key'+roomPath;
 let boardOffline=false;
 if(cloudMode){
  $('login').querySelector('p').textContent='使用管理员分配的手机账号登录当前教室。';
@@ -193,7 +194,8 @@ if(cloudMode){
  const brandEl=document.querySelector('.brand h1')||document.querySelector('.brand');if(brandEl)brandEl.append(verSpan);
  fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v)verSpan.textContent='v'+v.trim()}).catch(()=>{});
  if(label===id){
-  const tok=sessionStorage.getItem(android?'classboard.android.session':'classboard.teacher.session')||sessionStorage.getItem(storageKey)||'';
+  const hashTok=(/^t=([a-f0-9]{32})(?:&|$)/.exec(location.hash.slice(1))||[])[1]||'';
+  const tok=hashTok||sessionStorage.getItem(android?'classboard.android.session':'classboard.teacher.session')||sessionStorage.getItem(storageKey)||'';
   if(tok)fetch('/account/rooms',{method:'POST',headers:{'X-Board-Client':'1','X-Board-Key':tok},cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{
    for(const line of t.split('\n')){const [rid,rname]=line.split('\t');if(rid===id&&rname){label=rname;sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,rname]));setRoomTitle(rname);break;}}
   }).catch(()=>{});
@@ -222,7 +224,6 @@ function note(s,bad=false){$('note').textContent=s;$('note').classList.toggle('e
 function online(yes){$('dot').classList.toggle('on',yes);$('conn').textContent=yes?(boardOffline?'白板离线':cloudMode?'服务器已连接':remoteMode?'异地已连接':'已连接'):key?'连接中断':'等待配对'}
 let openPlannerOnLogin=false,openVoice=false;
 function showPanel(yes){if(yes&&openVoice){openVoice=false;document.querySelector('[data-mode=audio]').click()}if(yes&&openPlannerOnLogin){openPlannerOnLogin=false;$('planner').open=true;}$('login').hidden=yes;$('panel').hidden=!yes;$('dock').hidden=!yes;online(yes)}
-const storageKey=teacher?(android?'classboard.android.session':'classboard.teacher.session'):'classboard.key'+roomPath;
 function saveKey(s){
  key=s;
  try{

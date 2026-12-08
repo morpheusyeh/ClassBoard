@@ -6,6 +6,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import UIKit
 import AVFoundation
+import WebKit
 
 private struct BoardError: LocalizedError {
     let message: String
@@ -1086,7 +1087,8 @@ private final class SpeechPackets {
                         }
                     }
                 }
-                tap = true; try engine.start(); note = "正在把 iPhone 麦克风声音传到白板。"
+                let ch = room.base.scheme == "https" ? "HTTPS 单向通道" : "局域网 HTTP 单向通道"
+                tap = true; try engine.start(); note = "[\(ch)] 正在把 iPhone 麦克风声音传到白板。"
                 for try await data in stream {
                     try Task.checkCancellation()
                     _ = try await board.call(room,"scene",payload:Data(("C"+id).utf8)+data)
@@ -1112,6 +1114,18 @@ private final class SpeechPackets {
     @State private var exitImage = false
     var body: some View {
         Section("实时讲话到白板") {
+            if live.active {
+                HStack {
+                    Text("当前传输通道").foregroundStyle(.secondary)
+                    Spacer()
+                    Text(room.base.scheme == "https" ? "HTTPS 单向通道" : "局域网 HTTP 单向通道")
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Color.orange.opacity(0.16))
+                        .foregroundStyle(Color.orange)
+                        .clipShape(Capsule())
+                }
+            }
             Toggle("讲话结束时退出图片",isOn:$exitImage).disabled(live.active)
             Button(live.active ? "结束实时讲话" : "开始实时讲话") {
                 if live.active { live.stop() } else { live.start(board,room:room,exitImage:exitImage) }
@@ -1121,6 +1135,61 @@ private final class SpeechPackets {
         .onDisappear { live.stop() }
         .onChange(of:phase) { if $0 == .background { live.stop() } }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in live.stop() }
+    }
+}
+
+private struct CallWebView: UIViewRepresentable {
+    let url: URL
+    final class Coordinator: NSObject, WKUIDelegate {
+        func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+            decisionHandler(.grant)
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.uiDelegate = context.coordinator
+        wv.isOpaque = false
+        wv.backgroundColor = .black
+        wv.load(URLRequest(url: url))
+        return wv
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.loadHTMLString("", baseURL: nil)
+    }
+}
+
+@MainActor private struct CallWebSheet: View {
+    let room: Connection
+    @Environment(\.dismiss) private var dismiss
+    private var callURL: URL? {
+        guard room.base.scheme == "https", let id = room.roomId, !room.token.isEmpty else { return nil }
+        var c = URLComponents(url: room.base, resolvingAgainstBaseURL: false)
+        c?.path = "/call"
+        c?.percentEncodedFragment = "\(id)/room/\(room.token)"
+        return c?.url
+    }
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let u = callURL {
+                    CallWebView(url: u).ignoresSafeArea(edges: .bottom)
+                } else {
+                    Text("请先使用学校 HTTPS 服务器账号登录本教室。").foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle(room.label + " · 实时通话")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
     }
 }
 
@@ -1693,6 +1762,7 @@ private enum RemotePacket {
     @State private var remoteStatus = ""
     @State private var showRemoteText = false
     @State private var remoteTextDraft = ""
+    @State private var showCallSheet = false
     @FocusState private var writing: Bool
 
     private func sendBoardRemote(_ data: Data) {
@@ -1710,13 +1780,21 @@ private enum RemotePacket {
 
     var body: some View {
         VStack(spacing:0) {
-            HStack(alignment:.center,spacing:12) {
+            HStack(alignment:.center,spacing:8) {
                 VStack(alignment:.leading,spacing:3) {
                     Text(room.label).font(.headline).fixedSize(horizontal:false,vertical:true)
                     RoomPresence(room:room,board:board,feedback:$feedback).font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                if room.base.scheme == "https", room.roomId != nil {
+                    Button { showCallSheet = true } label: {
+                        Label("通话",systemImage:"video.fill")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent).tint(.green).buttonBorderShape(.capsule).controlSize(.small)
+                    .disabled(board.busy)
+                }
                 Button { preview(true) } label: {
                     Label("看白板",systemImage:"display")
                         .font(.subheadline.weight(.semibold))
@@ -1747,6 +1825,7 @@ private enum RemotePacket {
         }
         .onChange(of:tab) { _ in writing = false; if tab != 1 { remoteControl = false } }
         .fullScreenCover(isPresented:$viewport) { BoardViewport(board:board,desktop:desktopPreview,room:room) }
+        .fullScreenCover(isPresented:$showCallSheet) { CallWebSheet(room:room) }
         .sheet(isPresented:$group) { GroupPanel(board:board) }
         .alert("发送到白板输入框", isPresented: $showRemoteText) {
             TextField("输入文字", text: $remoteTextDraft)

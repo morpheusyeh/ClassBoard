@@ -18,8 +18,25 @@ sealed partial class Teacher {
     readonly PictureBox classroom=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black};
     readonly Label connectionNote=new Label{Dock=DockStyle.Bottom,Height=30,ForeColor=Color.FromArgb(108,108,112),TextAlign=ContentAlignment.MiddleLeft};
     readonly CheckBox callMic=new CheckBox{Text="开启教师端麦克风（默认关闭）",Checked=false,AutoSize=true,Margin=new Padding(6,8,8,4)};
+    readonly Label callTxBadge=new Label{Text="通道：未连接",AutoSize=true,Padding=new Padding(10,6,10,6),Margin=new Padding(6,5,6,4),BackColor=Color.FromArgb(238,238,242),ForeColor=Color.FromArgb(108,108,112),Font=new Font("Microsoft YaHei UI",9f,FontStyle.Bold)};
+    Label popTxBadge;
     Panel callStageHost;
     Form callPopout;
+    void SetCallTx(string text,int kind){
+        Color bg=kind==1?Color.FromArgb(255,243,224):kind==2?IosBlueSoft:Color.FromArgb(238,238,242);
+        Color fg=kind==1?Color.FromArgb(178,80,0):kind==2?IosBlue:IosMuted;
+        callTxBadge.Text=text;callTxBadge.BackColor=bg;callTxBadge.ForeColor=fg;
+        if(popTxBadge!=null&&!popTxBadge.IsDisposed){popTxBadge.Text=text;popTxBadge.ForeColor=kind==1?Color.FromArgb(255,179,64):Color.FromArgb(180,210,255);}
+    }
+    Task OpenBrowserWebRtc(){
+        EnsureRoom();
+        if(localRoom||origin==null||string.IsNullOrEmpty(key))throw new Exception("浏览器 WebRTC 通话需要先登录学校 HTTPS 服务器。");
+        var room=Selected(rooms);
+        var url=new Uri(origin,"/call#"+room.Id+"/room/"+key).AbsoluteUri;
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url){UseShellExecute=true});
+        connectionNote.Text="已在系统浏览器打开 "+room.Name+" 的 WebRTC 通话页（支持 P2P 直连 / TURN 中继 / HTTPS 自动保底）。";
+        return Task.CompletedTask;
+    }
     void AddCalls(){
         var tab=new TabPage("实时通话"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
         tabs.TabPages.Add(tab);
@@ -27,14 +44,16 @@ sealed partial class Teacher {
         bar.Paint+=(s,e)=>{using(var pen=new Pen(IosLine))e.Graphics.DrawRectangle(pen,0,0,bar.Width-1,bar.Height-1);};
         var camBtn=ActionButton(bar,"高清摄像头 + 语音",()=>Live(2));StylePrimary(camBtn);
         var voiceBtn=ActionButton(bar,"双向语音通话",()=>Live(1));StyleGreen(voiceBtn);
+        var rtcBtn=ActionButton(bar,"浏览器 WebRTC 通话",OpenBrowserWebRtc);StyleTint(rtcBtn);
         ActionButton(bar,"单向实时讲话",()=>Live(0));
         var popBtn=new Button{Text="大窗 / 全屏画面",AutoSize=true};StyleTint(popBtn);popBtn.Click+=(s,e)=>ToggleCallPopout();bar.Controls.Add(popBtn);
         var end=new Button{Text="结束讲话 / 挂断",AutoSize=true};StyleDanger(end);end.Click+=(s,e)=>CancelStream();bar.Controls.Add(end);
         bar.Controls.Add(callMic);
+        bar.Controls.Add(callTxBadge);
         callStageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
         callStageHost.Controls.Add(classroom);
         connectionNote.BackColor=IosBg;
-        connectionNote.Text="默认关闭教师端麦克风（仅收听/看高清画面），需要发言时勾选「开启教师端麦克风」即可。";
+        connectionNote.Text="内置通话使用 HTTPS 双通道；如需 WebRTC（P2P 直连 / TURN 中继）可点「浏览器 WebRTC 通话」。";
         tab.Controls.Add(callStageHost);tab.Controls.Add(bar);tab.Controls.Add(connectionNote);
         FormClosed+=(s,e)=>{if(callPopout!=null&&!callPopout.IsDisposed)callPopout.Close();};
     }
@@ -42,17 +61,19 @@ sealed partial class Teacher {
         if(callPopout!=null&&!callPopout.IsDisposed){callPopout.Close();return;}
         var pop=new Form{Text="实时通话画面 · 大窗预览",ClientSize=new Size(1280,740),StartPosition=FormStartPosition.CenterParent,BackColor=Color.Black};
         var bar=new Panel{Dock=DockStyle.Bottom,Height=42,BackColor=Color.FromArgb(28,28,30),Padding=new Padding(12,6,12,6)};
+        popTxBadge=new Label{Text=callTxBadge.Text,Dock=DockStyle.Left,AutoSize=true,ForeColor=Color.FromArgb(255,179,64),TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(4,6,8,0),Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Bold)};
         var fs=new Button{Text="全屏切换",AutoSize=true,Dock=DockStyle.Right};StyleTint(fs);
         var back=new Button{Text="返回主窗口",AutoSize=true,Dock=DockStyle.Right};StyleNeutral(back);
         bool isFs=false;
         fs.Click+=(s,e)=>{isFs=!isFs;pop.FormBorderStyle=isFs?FormBorderStyle.None:FormBorderStyle.Sizable;pop.WindowState=isFs?FormWindowState.Maximized:FormWindowState.Normal;fs.Text=isFs?"退出全屏":"全屏切换";};
         back.Click+=(s,e)=>pop.Close();
-        bar.Controls.Add(back);bar.Controls.Add(fs);
+        bar.Controls.Add(popTxBadge);bar.Controls.Add(back);bar.Controls.Add(fs);
         callStageHost.Controls.Remove(classroom);
         pop.Controls.Add(classroom);pop.Controls.Add(bar);
         pop.FormClosed+=(s,e)=>{
             pop.Controls.Remove(classroom);
             if(!IsDisposed&&!callStageHost.IsDisposed)callStageHost.Controls.Add(classroom);
+            popTxBadge=null;
             callPopout=null;
         };
         callPopout=pop;pop.Show(this);
@@ -81,7 +102,10 @@ sealed partial class Teacher {
         var lockAudio=new object();var pcm=new MemoryStream();string id=null;WaveInEvent input=null;WaveOutEvent output=null;
         var audioFormat=new WaveFormat(16000,16,1);
         var buffer=new BufferedWaveProvider(audioFormat){BufferDuration=TimeSpan.FromMilliseconds(1200),DiscardOnBufferOverflow=true};
-        connectionNote.Text="正在连接 "+room.Name+"…";bool opened=false;Exception micFailure=null;
+        SetCallTx("通道：连接中…",2);
+        connectionNote.Text="正在连接 "+room.Name+"…";bool opened=false,split=true;string turnHint="";Exception micFailure=null;
+        Func<string> chName=()=>type==0?(localRoom?"局域网 HTTP 单向讲话":"HTTPS 单向讲话"):(split?"HTTPS 双通道":"HTTPS 兼容通道");
+        Action refreshBadge=()=>SetCallTx("通道："+chName()+turnHint,1);
         Action stopMic=()=>{if(input!=null){try{input.StopRecording();}catch{}input.Dispose();input=null;}lock(lockAudio){pcm.SetLength(0);pcm.Position=0;}};
         Action startMic=()=>{if(input!=null||stop.IsCancellationRequested)return;
             var rec=new WaveInEvent{WaveFormat=audioFormat,BufferMilliseconds=50,NumberOfBuffers=3};
@@ -90,38 +114,50 @@ sealed partial class Teacher {
             rec.RecordingStopped+=(s,e)=>{if(e.Exception!=null&&callMic.Checked){micFailure=e.Exception;stop.Cancel();}};
             rec.StartRecording();input=rec;};
         EventHandler onMicToggle=(s,e)=>{if(!opened||stop.IsCancellationRequested)return;
-            if(callMic.Checked){try{startMic();connectionNote.Text="已开启教师端麦克风 · "+room.Name;}catch(Exception ex){callMic.Checked=false;stopMic();connectionNote.Text="无法开启教师端麦克风："+ex.Message;}}
-            else{stopMic();if(type==0)stop.Cancel();else connectionNote.Text="已关闭教师端麦克风（仅接收白板声音"+(type==2?"/画面":"")+"）";}};
+            if(callMic.Checked){try{startMic();connectionNote.Text="["+chName()+"] 已开启教师端麦克风 · "+room.Name;}catch(Exception ex){callMic.Checked=false;stopMic();connectionNote.Text="无法开启教师端麦克风："+ex.Message;}}
+            else{stopMic();if(type==0)stop.Cancel();else connectionNote.Text="["+chName()+"] 已关闭教师端麦克风（仅接收白板声音"+(type==2?"/画面":"")+"）";}};
         callMic.CheckedChanged+=onMicToggle;
         try{
             if(type==0){id=Guid.NewGuid().ToString("N").Substring(0,16);await Send("scene",Utf("B"+(closeImage.Checked?"1":"0")+id),room);}
             else {id=System.Text.Encoding.ASCII.GetString(await Call(room,"start",null,Utf(type==2?"V":"A"),stop.Token));
                 if(!System.Text.RegularExpressions.Regex.IsMatch(id,"^[a-f0-9]{32}$"))throw new IOException("会话标识无效。");}
             opened=true;stop.Token.ThrowIfCancellationRequested();
+            refreshBadge();
+            if(type!=0){
+                var _=Task.Run(async()=>{
+                    try{
+                        var ice=await Call(room,"ice",id,new byte[0],stop.Token,true);
+                        if(ice!=null&&ice.Length>0){
+                            var txt=System.Text.Encoding.UTF8.GetString(ice);
+                            turnHint=txt.Contains("\"turn:")||txt.Contains("\"turns:")?"（服务端 TURN 已启用）":"（服务端未配 TURN）";
+                            if(!IsDisposed&&!stop.IsCancellationRequested)BeginInvoke((Action)refreshBadge);
+                        }
+                    }catch{}
+                });
+            }
             if(callMic.Checked)startMic();
             if(type!=0){output=new WaveOutEvent{DesiredLatency=140};output.Init(buffer);output.Play();}
-            connectionNote.Text=type==0?"正在向 "+room.Name+" 实时讲话":"已接入 "+room.Name+(type==2?" · 等待白板共享画面":callMic.Checked?" · 双向语音":" · 仅收听白板语音");
-            var frameTime=DateTime.UtcNow;bool split=true,videoStarted=false;
+            connectionNote.Text="["+chName()+"] "+(type==0?"正在向 "+room.Name+" 实时讲话":"已接入 "+room.Name+(type==2?" · 等待白板共享画面":callMic.Checked?" · 双向语音":" · 仅收听白板语音"));
+            var frameTime=DateTime.UtcNow;bool videoStarted=false;
             Action<byte[],int,int> applyFrame=(raw,off,len)=>{
                 using(var m=new MemoryStream(raw,off,len))using(var frame=Image.FromStream(m,true,true)){
                     if(frame.Width>2048||frame.Height>2048)throw new IOException("画面尺寸过大。");
                     var bmp=new Bitmap(frame);
                     if(!IsDisposed)BeginInvoke((Action)(()=>{if(stop.IsCancellationRequested){bmp.Dispose();return;}
                         var old=classroom.Image;classroom.Image=bmp;if(old!=null)old.Dispose();
-                        connectionNote.Text="视频通话中 · "+room.Name+(callMic.Checked?"":"（教师端静音）");}));
+                        connectionNote.Text="["+chName()+"] 视频通话中 · "+room.Name+(callMic.Checked?"":"（教师端静音）");}));
                     else bmp.Dispose();
                 }
                 frameTime=DateTime.UtcNow;
             };
             Func<Task> runVideo=async()=>{
                 while(!stop.IsCancellationRequested&&split){
-                    var t0=DateTime.UtcNow;
                     try{
                         var jpg=await Call(room,"video",id,new byte[0],stop.Token,true);
-                        if(jpg==null){split=false;break;}
+                        if(jpg==null){split=false;if(!IsDisposed)BeginInvoke((Action)refreshBadge);break;}
                         if(jpg.Length>0)applyFrame(jpg,0,jpg.Length);
                         else if((DateTime.UtcNow-frameTime).TotalSeconds>3&&!IsDisposed)
-                            BeginInvoke((Action)(()=>{if(!stop.IsCancellationRequested){ClearFrame();connectionNote.Text="正在等待白板共享画面。"+(callMic.Checked?"":"（教师端静音）");}}));
+                            BeginInvoke((Action)(()=>{if(!stop.IsCancellationRequested){ClearFrame();connectionNote.Text="["+chName()+"] 正在等待白板共享画面。"+(callMic.Checked?"":"（教师端静音）");}}));
                         await Task.Delay(20,stop.Token);
                     }catch(OperationCanceledException){break;}
                     catch{try{await Task.Delay(400,stop.Token);}catch{break;}}
@@ -138,7 +174,7 @@ sealed partial class Teacher {
                 }
                 var packet=new byte[2+bytes.Length];packet[0]=(byte)(bytes.Length>>8);packet[1]=(byte)bytes.Length;Buffer.BlockCopy(bytes,0,packet,2,bytes.Length);
                 var result=split?await Call(room,"audio",id,packet,stop.Token,true):await Call(room,"media",id,packet,stop.Token);
-                if(result==null){split=false;result=await Call(room,"media",id,packet,stop.Token);}
+                if(result==null){split=false;refreshBadge();result=await Call(room,"media",id,packet,stop.Token);}
                 stop.Token.ThrowIfCancellationRequested();
                 if(result.Length<3||result[0]!=(type==2?'V':'A'))throw new IOException("收到无效的通话数据。");
                 int n=result[1]*256+result[2],off=3+n;
@@ -147,7 +183,7 @@ sealed partial class Teacher {
                 if(type==2&&split&&!videoStarted){videoStarted=true;var _=Task.Run(runVideo);}
                 var micState=callMic.Checked?"":"（教师端静音）";
                 if(!split&&type==2&&result.Length>off){applyFrame(result,off,result.Length-off);}
-                else if(!split&&type==2&&(DateTime.UtcNow-frameTime).TotalSeconds>3){ClearFrame();connectionNote.Text="正在等待白板共享画面。"+micState;}
+                else if(!split&&type==2&&(DateTime.UtcNow-frameTime).TotalSeconds>3){ClearFrame();connectionNote.Text="["+chName()+"] 正在等待白板共享画面。"+micState;}
                 var nowT=DateTime.UtcNow;
                 nextTick=nextTick.AddMilliseconds(80);if(nextTick<nowT)nextTick=nowT;
                 var waitMs=(int)(nextTick-nowT).TotalMilliseconds;
@@ -157,6 +193,7 @@ sealed partial class Teacher {
         finally{
             callMic.CheckedChanged-=onMicToggle;
             stop.Cancel();stopMic();if(output!=null){output.Stop();output.Dispose();}
+            SetCallTx("通道：未连接",0);
             ClearFrame();connectionNote.Text="通话已结束。";
             try{if(opened){if(type==0)await Api("scene",Utf("E"+id),room:room);else await Call(room,"end",id,new byte[0],CancellationToken.None);}}catch{connectionNote.Text+=" 白板结束确认未收到。";}
             pcm.Dispose();streamStop=null;streaming=false;stop.Dispose();if(closeAfterCall){closeAfterCall=false;BeginInvoke((Action)Close);}

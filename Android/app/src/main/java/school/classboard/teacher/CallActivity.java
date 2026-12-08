@@ -14,6 +14,11 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.*;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -26,15 +31,17 @@ public final class CallActivity extends Activity {
     private final Object devices = new Object();
     private volatile boolean running, micEnabled = false, remoteCtrl = false;
     private volatile Thread pollThread;
-    private boolean foreground, pendingVideo, working, landscape;
+    private boolean foreground, pendingVideo, working, landscape, pendingRtc;
     private AudioRecord recorder;
     private AudioTrack speaker;
     private BoardApi api;
     private String room;
+    private FrameLayout stageBox;
+    private WebView webCall;
     private ImageView screen;
-    private TextView status;
+    private TextView status, txBadge;
     private CheckBox micToggle;
-    private Button video,audio,end,rotateBtn,ctrlBtn;
+    private Button video,audio,rtcBtn,end,rotateBtn,ctrlBtn;
     private HorizontalScrollView remoteDeck;
     private final Button[] modeBtns = new Button[4];
     private final int[] modeVals = new int[]{76,68,82,71};
@@ -207,17 +214,25 @@ public final class CallActivity extends Activity {
         title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setText(getIntent().getStringExtra("label")+(previewOnly?" · 白板画面":" · 实时通话"));
         topBar.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        txBadge=new TextView(this);txBadge.setTextSize(11);txBadge.setSingleLine(true);
+        txBadge.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+        txBadge.setPadding(dp(8),dp(2),dp(8),dp(2));
+        LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-2,-2);blp.setMargins(dp(4),0,dp(6),0);
+        txBadge.setVisibility(View.GONE);
+        topBar.addView(txBadge,blp);
         status=new TextView(this);status.setTextColor(0xffaeaeb2);status.setTextSize(12);status.setSingleLine(true);status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         status.setText(previewOnly?"正在连接白板画面…":"默认关闭麦克风");
         topBar.addView(status);
         layout.addView(topBar,new LinearLayout.LayoutParams(-1,-2));
+        stageBox=new FrameLayout(this);stageBox.setBackgroundColor(0xff000000);
         screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(0xff000000);
         if(previewOnly){
             final PhotoDrag photoDrag=new PhotoDrag(screen,api,room,cmd->new Thread(cmd,"PhotoDrag").start(),msg->status.setText(msg));
             screen.setOnTouchListener((v,e)->remoteCtrl?handleRemoteTouch(e):photoDrag.touch(e));
         }
         screen.setContentDescription("白板现场共享画面");
-        layout.addView(screen,new LinearLayout.LayoutParams(-1,0,1));
+        stageBox.addView(screen,new FrameLayout.LayoutParams(-1,-1));
+        layout.addView(stageBox,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout bottom=new LinearLayout(this);bottom.setOrientation(LinearLayout.VERTICAL);bottom.setPadding(dp(4),dp(4),dp(4),0);
         if(previewOnly){
             remoteDeck=new HorizontalScrollView(this);remoteDeck.setHorizontalScrollBarEnabled(false);remoteDeck.setVisibility(View.GONE);
@@ -256,14 +271,27 @@ public final class CallActivity extends Activity {
             bottom.addView(optRow,new LinearLayout.LayoutParams(-1,-2));
         }
         LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);bottom.addView(bar,new LinearLayout.LayoutParams(-1,-2));
-        video=button(bar,previewOnly?"重新连接":"高清视频通话",0xff007aff,()->{if(previewOnly)start(true);else ask(true);});
+        if(!previewOnly)rtcBtn=button(bar,"WebRTC通话",0xff5856d6,this::askWebRtc);
+        video=button(bar,previewOnly?"重新连接":"HTTPS视频",0xff007aff,()->{if(previewOnly)start(true);else ask(true);});
         if(previewOnly)ctrlBtn=button(bar,"桌面操控：关",0xff3a3a3c,()->setRemoteCtrl(!remoteCtrl));
-        audio=button(bar,"仅语音",0xff34c759,()->ask(false));
+        audio=button(bar,"HTTPS语音",0xff34c759,()->ask(false));
         if(previewOnly)audio.setVisibility(View.GONE);
         end=button(bar,previewOnly?"结束预览":"挂断",0xffff3b30,()->{hangup();if(previewOnly)finish();});end.setEnabled(false);
         layout.addView(bottom,new LinearLayout.LayoutParams(-1,-2));
     }
+    private void setTxBadge(String text,int bg,int fg){
+        if(txBadge==null)return;
+        if(text==null||text.isEmpty()){txBadge.setVisibility(View.GONE);return;}
+        txBadge.setText(text);txBadge.setTextColor(fg);txBadge.setBackground(pill(bg,10));txBadge.setVisibility(View.VISIBLE);
+    }
+    private void closeWebCall(){
+        if(webCall!=null){
+            try{webCall.loadUrl("about:blank");stageBox.removeView(webCall);webCall.destroy();}catch(Exception ignored){}
+            webCall=null;
+        }
+    }
     @Override protected void onDestroy(){
+        closeWebCall();
         inputExec.shutdownNow();
         super.onDestroy();
     }
@@ -273,6 +301,45 @@ public final class CallActivity extends Activity {
         b.setBackground(pill(bg,10));b.setMinHeight(dp(40));b.setMinimumHeight(dp(40));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(4),dp(4),dp(4),0);
         layout.addView(b,lp);b.setOnClickListener(v->action.run());return b;
+    }
+    private void askWebRtc(){
+        if(working)return;
+        boolean wantMic=micToggle!=null&&micToggle.isChecked();
+        if(wantMic&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            pendingRtc=true;requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},15);return;
+        }
+        startWebRtc();
+    }
+    private void startWebRtc(){
+        if(!foreground||working)return;
+        working=true;running=true;
+        if(rtcBtn!=null)rtcBtn.setEnabled(false);
+        video.setEnabled(false);audio.setEnabled(false);end.setEnabled(true);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setTxBadge("WebRTC / TURN",0x44007aff,0xff64d2ff);
+        status.setText("WebRTC 模式（页内显示 P2P 直连 / TURN 中继 / HTTPS）");
+        closeWebCall();
+        webCall=new WebView(this);
+        WebSettings ws=webCall.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        webCall.setBackgroundColor(0xff000000);
+        webCall.setWebViewClient(new WebViewClient());
+        webCall.setWebChromeClient(new WebChromeClient(){
+            @Override public void onPermissionRequest(final PermissionRequest request){
+                runOnUiThread(()->{
+                    if(isDestroyed()||webCall==null){request.deny();return;}
+                    if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
+                        request.grant(request.getResources());
+                    }else{
+                        request.deny();
+                    }
+                });
+            }
+        });
+        stageBox.addView(webCall,new FrameLayout.LayoutParams(-1,-1));
+        webCall.loadUrl(api.base+"/call#"+room+"/room/"+api.token);
     }
     private void ask(boolean wantVideo){
         if(working)return;
@@ -285,7 +352,7 @@ public final class CallActivity extends Activity {
     }
     private void onMicToggle(boolean checked){
         micEnabled=checked;
-        if(!working||!running||previewOnly)return;
+        if(!working||!running||previewOnly||webCall!=null)return;
         if(!checked){
             new Thread(this::stopRecorder,"ClassBoard-mic-off").start();
             status.setText("已关闭手机麦克风（仍可收听白板声音）");
@@ -306,7 +373,11 @@ public final class CallActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request,String[] names,int[] grant){
         super.onRequestPermissionsResult(request,names,grant);
         boolean granted=grant.length>0&&grant[0]==PackageManager.PERMISSION_GRANTED;
-        if(request==13){
+        if(request==15){
+            pendingRtc=false;
+            if(granted&&foreground)startWebRtc();
+            else status.setText("需要麦克风权限，或先取消勾选“开启手机麦克风”再启动 WebRTC 通话。");
+        }else if(request==13){
             if(granted&&foreground)start(pendingVideo);
             else status.setText("需要手机麦克风权限，或先取消勾选“开启手机麦克风”仅收听/观看。");
         }else if(request==14){
@@ -327,7 +398,10 @@ public final class CallActivity extends Activity {
     }
     private void start(boolean withVideo){
         if(!foreground||working)return;
-        working=true;running=true;video.setEnabled(false);audio.setEnabled(false);end.setEnabled(true);
+        working=true;running=true;
+        if(rtcBtn!=null)rtcBtn.setEnabled(false);
+        video.setEnabled(false);audio.setEnabled(false);end.setEnabled(true);
+        if(!previewOnly)setTxBadge("连接中…",0xff2c2c2e,0xffaeaeb2);
         status.setText("正在连接教室…");getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         new Thread(()->runCall(withVideo),"ClassBoard-call").start();
     }
@@ -368,11 +442,21 @@ public final class CallActivity extends Activity {
         }
     }
     private void hangup(){
+        boolean wasWeb=(webCall!=null);
+        closeWebCall();
         running=false;remoteCtrl=false;wakePoll();closeDevices();screen.setImageDrawable(null);end.setEnabled(false);
+        setTxBadge("",0,0);
         if(ctrlBtn!=null){ctrlBtn.setText("桌面操控：关");ctrlBtn.setBackground(pill(0xff3a3a3c,10));}
         if(remoteDeck!=null)remoteDeck.setVisibility(View.GONE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if(working)status.setText("正在结束通话…");
+        if(wasWeb){
+            working=false;
+            if(rtcBtn!=null)rtcBtn.setEnabled(true);
+            video.setEnabled(true);audio.setEnabled(true);
+            status.setText("WebRTC 通话已结束。");
+        }else if(working){
+            status.setText("正在结束通话…");
+        }
     }
     @Override public void onStart(){super.onStart();foreground=true;if(autoStart){autoStart=false;start(true);}}
     @Override public void onStop(){foreground=false;hangup();super.onStop();}
@@ -382,6 +466,7 @@ public final class CallActivity extends Activity {
             if(!running)return;
             if(previewOnly){
                 pollThread=Thread.currentThread();
+                setTxBadge("HTTPS 画面",0x33007aff,0xff64d2ff);
                 while(running){
                     final Bitmap frame=api.desktop(room);
                     runOnUiThread(()->{if(foreground&&running){screen.setImageBitmap(frame);status.setText(remoteCtrl?"桌面操控中 · 点击画面操作白板":"白板主屏幕");}});
@@ -394,12 +479,20 @@ public final class CallActivity extends Activity {
             sid=assigned;if(!previewOnly)openDevices();
             final String callSid=sid;
             final boolean[] split={true};
+            final String[] turnTag={""};
+            runOnUiThread(()->{if(running)setTxBadge("HTTPS 双通道",0x33ff9500,0xffffb340);});
+            new Thread(()->{
+                try{
+                    String ice=new String(api.call(room,"ice",new byte[0],callSid),StandardCharsets.UTF_8);
+                    turnTag[0]=(ice.contains("\"turn:")||ice.contains("\"turns:"))?" (TURN已配)":"";
+                    runOnUiThread(()->{if(running)setTxBadge((split[0]?"HTTPS 双通道":"HTTPS 通道")+turnTag[0],0x33ff9500,0xffffb340);});
+                }catch(Exception ignored){}
+            },"ClassBoard-ice-check").start();
             final long[] lastFrame={0};
             Thread videoThread=null;
             if(withVideo){
                 videoThread=new Thread(()->{
                     while(running&&split[0]){
-                        long t0=SystemClock.elapsedRealtime();
                         try{
                             byte[] jpg=api.call(room,"video",new byte[0],callSid);
                             if(!running||!split[0])break;
@@ -411,15 +504,15 @@ public final class CallActivity extends Activity {
                                     final Bitmap frame=BitmapFactory.decodeByteArray(jpg,0,jpg.length,dec);
                                     if(frame!=null){
                                         lastFrame[0]=SystemClock.elapsedRealtime();
-                                        runOnUiThread(()->{if(running&&foreground){screen.setImageBitmap(frame);status.setText("高清视频通话中"+(micEnabled?"":"（手机静音）"));}});
+                                        runOnUiThread(()->{if(running&&foreground){screen.setImageBitmap(frame);status.setText("[HTTPS 双通道] 高清视频通话中"+(micEnabled?"":"（手机静音）"));}});
                                     }
                                 }
                             }else if(lastFrame[0]>0&&SystemClock.elapsedRealtime()-lastFrame[0]>3000){
-                                runOnUiThread(()->{if(running&&foreground){screen.setImageDrawable(null);status.setText("等待白板共享画面…"+(micEnabled?"":"（手机静音）"));}});
+                                runOnUiThread(()->{if(running&&foreground){screen.setImageDrawable(null);status.setText("[HTTPS 双通道] 等待白板共享画面…"+(micEnabled?"":"（手机静音）"));}});
                             }
                             Thread.sleep(20);
                         }catch(BoardApi.Failure f){
-                            if(f.code==404){split[0]=false;break;}
+                            if(f.code==404){split[0]=false;runOnUiThread(()->{if(running)setTxBadge("HTTPS 通道"+turnTag[0],0x33ff9500,0xffffb340);});break;}
                             if(!running)break;
                             try{Thread.sleep(350);}catch(InterruptedException ignored){break;}
                         }catch(InterruptedException ignored){break;}
@@ -447,7 +540,11 @@ public final class CallActivity extends Activity {
                 if(split[0]){
                     try{result=api.call(room,"audio",payload,callSid);}
                     catch(BoardApi.Failure f){
-                        if(f.code==404){split[0]=false;result=api.call(room,"media",payload,callSid);}
+                        if(f.code==404){
+                            split[0]=false;
+                            runOnUiThread(()->{if(running)setTxBadge("HTTPS 通道"+turnTag[0],0x33ff9500,0xffffb340);});
+                            result=api.call(room,"media",payload,callSid);
+                        }
                         else throw f;
                     }
                 }else{
@@ -472,11 +569,11 @@ public final class CallActivity extends Activity {
                     final String micTag=micEnabled?"":"（手机静音）";
                     runOnUiThread(()->{if(!running||!foreground)return;
                         if(frame!=null)screen.setImageBitmap(frame);else if(stale)screen.setImageDrawable(null);
-                        status.setText((!withVideo?"语音通话中":stale?"等待白板共享画面…":previewOnly?"正在预览现场共享画面":"视频通话中")+micTag);
+                        status.setText("[HTTPS 通道] "+(!withVideo?"语音通话中":stale?"等待白板共享画面…":previewOnly?"正在预览现场共享画面":"视频通话中")+micTag);
                     });
                 }else if(!withVideo||lastFrame[0]==0){
                     final String micTag=micEnabled?"":"（手机静音）";
-                    runOnUiThread(()->{if(running&&foreground)status.setText((!withVideo?"语音通话中":"语音已接通 · 摄像头加载中")+micTag);});
+                    runOnUiThread(()->{if(running&&foreground)status.setText("[HTTPS 双通道] "+(!withVideo?"语音通话中":"语音已接通 · 摄像头加载中")+micTag);});
                 }
                 long nowT=SystemClock.elapsedRealtime();
                 nextTick=Math.max(nowT,nextTick+80);
@@ -488,10 +585,12 @@ public final class CallActivity extends Activity {
         finally{
             pollThread=null;running=false;closeDevices();
             final String reason=message;
-            runOnUiThread(()->{if(!isDestroyed()){screen.setImageDrawable(null);status.setText(reason);end.setEnabled(false);}});
+            runOnUiThread(()->{if(!isDestroyed()){setTxBadge("",0,0);screen.setImageDrawable(null);status.setText(reason);end.setEnabled(false);}});
             if(sid!=null)try{api.call(room,"end",new byte[0],sid);}catch(Exception ignored){}
             runOnUiThread(()->{working=false;if(!isDestroyed()){
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);video.setEnabled(true);audio.setEnabled(true);
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if(rtcBtn!=null)rtcBtn.setEnabled(true);
+                video.setEnabled(true);audio.setEnabled(true);
             }});
         }
     }
