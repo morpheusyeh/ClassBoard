@@ -111,8 +111,25 @@ static int respond(Client *c,Reply *res,int keep_alive){
         "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'%s; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n%s",
         res->code,res->code<300?"OK":"Error",keep_alive?"keep-alive\r\nKeep-Alive: timeout=6":"close",res->type,res->extra,res->allow_worklet?" 'self'":"",res->code==204?"\r\n":"");
     if(res->code!=204)n+=snprintf(headers+n,sizeof headers-n,"Content-Length: %zu\r\n\r\n",res->length);
-    double deadline=now()+18;
-    int ok=send_data(c,headers,n,deadline)&&(!res->length||send_data(c,res->data,res->length,deadline));
+    double deadline=now()+(res->file_path[0]?600:18);
+    int ok=send_data(c,headers,n,deadline);
+    if(ok&&res->file_path[0]){
+        FILE *f=fopen(res->file_path,"rb");
+        if(!f||fseek(f,(long)res->file_offset,SEEK_SET))ok=0;
+        else{
+            unsigned char buf[65536];size_t left=res->length;
+            while(ok&&left){
+                size_t want=left>sizeof buf?sizeof buf:left;
+                size_t got=fread(buf,1,want,f);
+                if(!got){ok=0;break;}
+                ok=send_data(c,buf,got,deadline);
+                left-=got;
+            }
+        }
+        if(f)fclose(f);
+    }else if(ok&&res->length){
+        ok=send_data(c,res->data,res->length,deadline);
+    }
     free(res->data);
     return ok;
 }

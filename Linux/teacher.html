@@ -223,6 +223,16 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
   section,form{padding:18px}
   .room-actions button{min-height:40px}
 }
+.header-actions{display:flex;align-items:center;gap:8px;flex:none}
+.btn-link{
+  font:14px/1.2 inherit;font-weight:600;text-decoration:none;
+  border-radius:11px;background:var(--blue-soft);color:var(--blue);
+  padding:10px 14px;min-height:40px;
+  display:inline-flex;align-items:center;justify-content:center;
+  transition:background .15s,transform .1s;white-space:nowrap;
+}
+.btn-link:hover{background:rgba(0,122,255,.18)}
+.btn-link:active{transform:scale(.98)}
 </style>
 <main>
 <header>
@@ -230,7 +240,10 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
     <span class="mark" aria-hidden="true"></span>
     <div><h1>课堂白板 · 教师工作台</h1><span class="header-sub">主菜单直达白板画面、实时通话与多班群发</span></div>
   </div>
-  <button id="out" class="danger" hidden>退出账号</button>
+  <div class="header-actions">
+    <a class="btn-link" href="/downloads" target="_blank" rel="noopener">下载客户端</a>
+    <button id="out" class="danger" hidden>退出账号</button>
+  </div>
 </header>
 <button id="install" class="tint" hidden>安装到主屏幕</button>
 <form id="login">

@@ -4,17 +4,50 @@
 #define UPDATE_CHUNK (1024u*1024u)
 #define UPDATE_LIMIT (128u*UPDATE_CHUNK)
 #define ASR_LIMIT (320u*UPDATE_CHUNK)
+#define SCRIPT_LIMIT (2u*UPDATE_CHUNK)
 static pthread_mutex_t release_lock=PTHREAD_MUTEX_INITIALIZER;
 typedef struct { char id[33]; size_t bytes; } ReleaseUpload;
-static ReleaseUpload receiver_upload, server_upload, teacher_upload, asr_upload;
+typedef struct {
+    const char *id;
+    const char *admin_prefix;
+    const char *part_path;
+    const char *live_path;
+    const char *filename;
+    const char *mime;
+    size_t limit;
+} ReleaseSlot;
+static const ReleaseSlot release_slots[]={
+    {"receiver","release-","state/db/receiver.part","state/db/receiver.release","ClassBoard-Windows-Receiver.zip","application/zip",UPDATE_LIMIT},
+    {"server","server-","state/db/server.part","state/db/server.release","ClassBoard-Linux-Server.zip","application/zip",UPDATE_LIMIT},
+    {"teacher","teacher-","state/db/teacher.part","state/db/teacher.release","ClassBoard-Windows-Teacher.zip","application/zip",UPDATE_LIMIT},
+    {"asr","asr-","state/db/asr.part","state/db/asr.release","ClassBoard-ASR-Model.zip","application/zip",ASR_LIMIT},
+    {"android","android-","state/db/android.part","state/db/android.release","ClassBoardTeacher-android.apk","application/vnd.android.package-archive",UPDATE_LIMIT},
+    {"ios","ios-","state/db/ios.part","state/db/ios.release","ClassBoardTeacher-ios.ipa","application/octet-stream",UPDATE_LIMIT},
+    {"scriptable","scriptable-","state/db/scriptable.part","state/db/scriptable.release","ClassBoard-iPhone-HD.scriptable","application/json; charset=utf-8",SCRIPT_LIMIT}
+};
+#define RELEASE_SLOT_COUNT ((int)(sizeof release_slots / sizeof release_slots[0]))
+static ReleaseUpload slot_uploads[RELEASE_SLOT_COUNT];
 static unsigned short zip16(const unsigned char *p){return p[0]|p[1]<<8;}
 static unsigned zip32(const unsigned char *p){return zip16(p)|((unsigned)zip16(p+2)<<16);}
-static int full_zip(FILE *f,long size,int server){
+static int valid_scriptable(FILE *f,long size){
+    if(size<32||size>(long)SCRIPT_LIMIT||fseek(f,64,SEEK_SET))return 0;
+    char *buf=malloc((size_t)size+1);if(!buf)return 0;
+    int ok=fread(buf,1,(size_t)size,f)==(size_t)size;
+    buf[size]=0;
+    if(ok){
+        const char *p=buf;while(*p==' '||*p=='\t'||*p=='\r'||*p=='\n')p++;
+        ok=(*p=='{')&&strstr(buf,"\"script\"")!=NULL;
+    }
+    free(buf);return ok;
+}
+static int full_zip(FILE *f,long size,int slot){
+    if(slot==6)return valid_scriptable(f,size);
     /* The first 64 bytes of our storage file hold its SHA-256. */
-    unsigned char end[22],head[46];char name[512];int exe=0,asr_tok=0,asr_mdl=0;
+    unsigned char end[22],head[46];char name[512];
+    int exe=0,asr_tok=0,asr_mdl=0,apk_man=0,apk_dex=0,ipa_app=0;
     if(size<22||fseek(f,64+size-22,SEEK_SET)||fread(end,1,22,f)!=22||
        memcmp(end,"PK\5\6",4)||zip32(end+4)||zip16(end+20)||
-       zip16(end+8)!=zip16(end+10)||zip16(end+10)>2048||
+       zip16(end+8)!=zip16(end+10)||zip16(end+10)>4096||
        (uint64_t)zip32(end+16)+zip32(end+12)!=(unsigned long)size-22)return 0;
     if(fseek(f,64+zip32(end+16),SEEK_SET))return 0;
     for(unsigned i=0;i<zip16(end+10);i++){
@@ -22,50 +55,66 @@ static int full_zip(FILE *f,long size,int server){
         unsigned n=zip16(head+28);
         if(!n||n>=sizeof name||fread(name,1,n,f)!=n||memchr(name,0,n))return 0;
         name[n]=0;
-        if(server==3){
+        if(slot==3){
             const char *base=strrchr(name,'/');base=base?base+1:name;
             if(!strcmp(base,"tokens.txt"))asr_tok++;
             if(!strcmp(base,"sensevoice.onnx")||!strcmp(base,"model.int8.onnx")||!strcmp(base,"model.onnx")||!strcmp(base,"paraformer.onnx"))asr_mdl++;
-        }else if(server==2 ? !strcmp(name,"ClassBoardTeacher.exe") : server==1 ? !strcmp(name,"Linux/deploy.sh") :
+        }else if(slot==4){
+            if(!strcmp(name,"AndroidManifest.xml"))apk_man++;
+            if(!strcmp(name,"classes.dex"))apk_dex++;
+        }else if(slot==5){
+            if(!strncmp(name,"Payload/",8))ipa_app++;
+        }else if(slot==2 ? !strcmp(name,"ClassBoardTeacher.exe") : slot==1 ? !strcmp(name,"Linux/deploy.sh") :
            (!strcmp(name,"白板端/ClassBoard.exe")||!strcmp(name,"ClassBoard.exe")))exe++;
         if(fseek(f,zip16(head+30)+zip16(head+32),SEEK_CUR))return 0;
     }
-    return (server==3?(asr_tok>=1&&asr_mdl>=1):exe==1)&&ftell(f)==64+size-22;
+    if(ftell(f)!=64+size-22)return 0;
+    if(slot==3)return asr_tok>=1&&asr_mdl>=1;
+    if(slot==4)return apk_man>=1&&apk_dex>=1;
+    if(slot==5)return ipa_app>=1;
+    return exe==1;
 }
-static Reply upload_release(Request *r,const char *op,int server){
-    ReleaseUpload *upload=server==3?&asr_upload:server==2?&teacher_upload:server?&server_upload:&receiver_upload;
-    const char *tmp=server==3?"state/db/asr.part":server==2?"state/db/teacher.part":server?"state/db/server.part":"state/db/receiver.part";
-    const char *live=server==3?"state/db/asr.release":server==2?"state/db/teacher.release":server?"state/db/server.release":"state/db/receiver.release";
-    size_t limit=server==3?ASR_LIMIT:UPDATE_LIMIT;
+static int match_admin_slot(const char *action,const char **op_out){
+    for(int i=0;i<RELEASE_SLOT_COUNT;i++){
+        size_t plen=strlen(release_slots[i].admin_prefix);
+        if(!strncmp(action,release_slots[i].admin_prefix,plen)){*op_out=action+plen;return i;}
+    }
+    return -1;
+}
+static Reply upload_release(Request *r,const char *op,int slot){
+    if(slot<0||slot>=RELEASE_SLOT_COUNT)return message(404,"route");
+    ReleaseUpload *upload=&slot_uploads[slot];
+    const ReleaseSlot *s=&release_slots[slot];
     if(!strcmp(op,"begin")){
-        FILE *f=fopen(tmp,"wb");if(!f)return message(500,"storage");
+        FILE *f=fopen(s->part_path,"wb");if(!f)return message(500,"storage");
         char blank[64]={0};int ok=fwrite(blank,1,64,f)==64;if(fclose(f)||!ok)return message(500,"storage");
         random_hex(upload->id,16);upload->bytes=0;return message(200,upload->id);
     }
     if(!is_hex(r->epoch,32)||!constant_equal(r->epoch,upload->id))return message(409,"upload-replaced");
     if(!strcmp(op,"chunk")){
         char pos[32];snprintf(pos,sizeof pos,"%zu",upload->bytes);
-        if(strcmp(pos,r->rev)||!r->length||r->length>UPDATE_CHUNK||upload->bytes+r->length>limit)return message(409,"offset");
-        FILE *f=fopen(tmp,"rb+");if(!f)return message(500,"storage");
+        if(strcmp(pos,r->rev)||!r->length||r->length>UPDATE_CHUNK||upload->bytes+r->length>s->limit)return message(409,"offset");
+        FILE *f=fopen(s->part_path,"rb+");if(!f)return message(500,"storage");
         int ok=!fseek(f,64+upload->bytes,SEEK_SET)&&fwrite(r->body,1,r->length,f)==r->length;
         if(fclose(f)||!ok)return message(500,"storage");
         upload->bytes+=r->length;return message(200,"ok");
     }
     if(strcmp(op,"publish")||r->length!=64||!is_hex((char*)r->body,64))return message(400,"digest");
-    FILE *f=fopen(tmp,"rb+");if(!f)return message(500,"storage");
-    int ok=full_zip(f,(long)upload->bytes,server)&&!fseek(f,64,SEEK_SET);
+    FILE *f=fopen(s->part_path,"rb+");if(!f)return message(500,"storage");
+    int ok=full_zip(f,(long)upload->bytes,slot)&&!fseek(f,64,SEEK_SET);
     EVP_MD_CTX *ctx=EVP_MD_CTX_new();ok=ok&&ctx&&EVP_DigestInit_ex(ctx,EVP_sha256(),NULL);
     unsigned char buf[32768],md[32];char hex[65];size_t n;
     while(ok&&(n=fread(buf,1,sizeof buf,f)))ok=EVP_DigestUpdate(ctx,buf,n);
     ok=ok&&!ferror(f)&&EVP_DigestFinal_ex(ctx,md,NULL);EVP_MD_CTX_free(ctx);
     if(ok){for(int i=0;i<32;i++)sprintf(hex+2*i,"%02x",md[i]);ok=!strcmp(hex,(char*)r->body);}
     if(!ok){fclose(f);return message(400,"invalid-package");}
-    rewind(f);ok=fwrite(hex,1,64,f)==64&&!fflush(f)&&!fsync(fileno(f));if(fclose(f)||!ok||rename(tmp,live))return message(500,"storage");
+    rewind(f);ok=fwrite(hex,1,64,f)==64&&!fflush(f)&&!fsync(fileno(f));if(fclose(f)||!ok||rename(s->part_path,s->live_path))return message(500,"storage");
     upload->id[0]=0;return message(200,hex);
 }
-static Reply read_release(Request *r,int meta,int slot){
-    const char *path=slot==2?"state/db/asr.release":slot==1?"state/db/teacher.release":"state/db/receiver.release";
-    FILE *f=fopen(path,"rb");if(!f)return message(404,"no-release");
+static Reply read_release(Request *r,int meta,int slot_idx){
+    /* Legacy slot_idx mapping: 0=receiver(0), 1=teacher(2), 2=asr(3) */
+    int idx=slot_idx==2?3:slot_idx==1?2:0;
+    FILE *f=fopen(release_slots[idx].live_path,"rb");if(!f)return message(404,"no-release");
     char hash[65]={0};long size;
     if(fread(hash,1,64,f)!=64||fseek(f,0,SEEK_END)||(size=ftell(f)-64)<=0){fclose(f);return message(500,"storage");}
     if(meta){char line[96];snprintf(line,sizeof line,"%s|%ld",hash,size);fclose(f);return message(200,line);}
@@ -74,4 +123,36 @@ static Reply read_release(Request *r,int meta,int slot){
     size_t n=(size-off)>UPDATE_CHUNK?UPDATE_CHUNK:(size_t)(size-off);unsigned char *b=malloc(n);
     if(!b||fread(b,1,n,f)!=n){free(b);fclose(f);return message(500,"storage");}
     fclose(f);return (Reply){.code=200,.type="application/octet-stream",.data=b,.length=n};
+}
+static Reply downloads_list_json(void){
+    char out[4096];int pos=0;
+    pos+=snprintf(out+pos,sizeof out-pos,"{\"items\":[");
+    for(int i=0;i<RELEASE_SLOT_COUNT;i++){
+        const ReleaseSlot *s=&release_slots[i];
+        char hash[65]="";long size=0;int ready=0;
+        FILE *f=fopen(s->live_path,"rb");
+        if(f){
+            if(fread(hash,1,64,f)==64&&!fseek(f,0,SEEK_END)){size=ftell(f)-64;if(size>0){hash[64]=0;ready=1;}}
+            fclose(f);
+        }
+        pos+=snprintf(out+pos,sizeof out-pos,"%s{\"id\":\"%s\",\"filename\":\"%s\",\"ready\":%s,\"size\":%ld,\"sha256\":\"%s\"}",
+            i?",":"",s->id,s->filename,ready?"true":"false",ready?size:0L,ready?hash:"");
+    }
+    pos+=snprintf(out+pos,sizeof out-pos,"]}");
+    return bytes(200,"application/json; charset=utf-8",out,(size_t)pos);
+}
+static Reply stream_download(const char *id){
+    for(int i=0;i<RELEASE_SLOT_COUNT;i++){
+        const ReleaseSlot *s=&release_slots[i];
+        if(strcmp(id,s->id))continue;
+        FILE *f=fopen(s->live_path,"rb");if(!f)return message(404,"not-uploaded");
+        char hash[65]={0};long size=0;
+        if(fread(hash,1,64,f)!=64||fseek(f,0,SEEK_END)||(size=ftell(f)-64)<=0){fclose(f);return message(500,"storage");}
+        fclose(f);
+        Reply res={.code=200,.type=(char *)s->mime,.data=NULL,.length=(size_t)size,.file_offset=64};
+        snprintf(res.file_path,sizeof res.file_path,"%s",s->live_path);
+        snprintf(res.extra,sizeof res.extra,"Content-Disposition: attachment; filename=\"%s\"\r\n",s->filename);
+        return res;
+    }
+    return message(404,"route");
 }

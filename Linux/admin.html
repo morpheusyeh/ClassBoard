@@ -76,13 +76,18 @@ a:hover{text-decoration:underline}
 [hidden]{display:none!important}
 @media(max-width:740px){.grid{grid-template-columns:1fr}main{margin-top:16px}li{align-items:flex-start;flex-wrap:wrap}}
 </style>
-<header><strong>课堂白板 <small id="serverVer"></small></strong><button id="signout" hidden>退出登录</button></header>
+<header><strong>课堂白板 <small id="serverVer"></small></strong><div class="row"><a href="/downloads" target="_blank">全端下载中心</a><button id="signout" hidden>退出登录</button></div></header>
 <main><p id="note" role="status" aria-live="polite"></p>
 <section id="login" class="card login"><h1>管理员登录</h1><form id="loginForm"><label>管理员账号<input name="user" value="admin" required autocomplete="username"></label><label>密码<input type="password" name="password" required autocomplete="current-password"></label><button class="primary">登录后台</button></form></section>
-<section id="panel" hidden><h1>白板管理后台</h1><nav class="tabs" aria-label="管理分类"><button data-tab="room" aria-pressed="true">教室</button><button data-tab="account" aria-pressed="false">手机账号</button><button data-tab="net" aria-pressed="false">网络设置</button><button data-tab="updates" aria-pressed="false">白板更新</button><button data-tab="asrUpdate" aria-pressed="false">语音转文字模型</button><button data-tab="teacherUpdate" aria-pressed="false">教师端更新</button><button data-tab="serverUpdate" aria-pressed="false">服务端更新</button></nav>
+<section id="panel" hidden><h1>白板管理后台</h1><nav class="tabs" aria-label="管理分类"><button data-tab="room" aria-pressed="true">教室</button><button data-tab="account" aria-pressed="false">手机账号</button><button data-tab="net" aria-pressed="false">网络设置</button><button data-tab="updates" aria-pressed="false">白板更新</button><button data-tab="asrUpdate" aria-pressed="false">语音转文字模型</button><button data-tab="teacherUpdate" aria-pressed="false">教师端更新</button><button data-tab="mobileUpdate" aria-pressed="false">移动端与脚本</button><button data-tab="serverUpdate" aria-pressed="false">服务端更新</button></nav>
 <section id="room" class="grid"><div class="card"><h2>已添加的教室</h2><ul id="roomList"></ul></div><div class="card"><h2 id="roomTitle">添加教室</h2><form id="roomForm"><label>教室编号<input name="id" placeholder="例如 class2" pattern="[a-z0-9][a-z0-9\-]{0,30}" maxlength="31" required></label><label>教室名称<input name="label" placeholder="例如 八年级（2）班" maxlength="32" required></label><div class="row"><button class="primary">保存教室</button><button type="button" id="newRoom" hidden>取消编辑</button></div></form></div></section>
 <section id="account" class="grid" hidden><div class="card"><h2>手机账号</h2><ul id="users"></ul></div><div class="card"><h2 id="userTitle">添加手机账号</h2><form id="userForm"><label>登录账号<input name="user" pattern="[a-z0-9][a-z0-9\-]{0,30}" placeholder="例如 teacher-ye" maxlength="31" required autocomplete="off"></label><label id="pwLabel">密码<input type="password" id="mobilePw" name="password" minlength="10" maxlength="128" required autocomplete="new-password"></label><small id="pwHint">至少 10 个字符，最多 128 字节。</small><fieldset><legend>可控制的教室</legend><div id="checks"></div></fieldset><label><input type="checkbox" id="enabled" checked> 启用此账号</label><div class="row"><button class="primary">保存账号</button><button type="button" id="newUser" hidden>取消编辑</button></div></form></div></section>
 <section class="card" id="teacherUpdate" hidden><h2>发布 Windows 教师端</h2><form id="teacherForm"><label>教师端 ZIP（最多 128 MB）<input id="teacherFile" type="file" accept=".zip" required></label><button class="primary">上传并发布</button></form></section>
+<section class="card" id="mobileUpdate" hidden><h2>发布移动端与 iPhone 脚本</h2>
+<form id="androidForm"><label>Android 教师端（.apk，最多 128 MB）<input id="androidFile" type="file" accept=".apk" required></label><button class="primary">上传 Android APK</button></form>
+<form id="iosForm" style="margin-top:16px"><label>iOS 原生教师端（.ipa，最多 128 MB）<input id="iosFile" type="file" accept=".ipa" required></label><button class="primary">上传 iOS IPA</button></form>
+<form id="scriptableForm" style="margin-top:16px"><label>iPhone Scriptable 脚本（.scriptable，最多 2 MB）<input id="scriptableFile" type="file" accept=".scriptable,.json" required></label><button class="primary">上传 Scriptable 脚本</button></form>
+<p>上传后均可在 <a href="/downloads" target="_blank">/downloads</a> 下载中心一键下载。</p></section>
 <section class="card" id="serverUpdate" hidden><h2>上传 Linux 服务端更新包</h2>
 <form id="serverForm"><label>Linux 部署 ZIP（最多 128 MB）<input id="serverFile" type="file" accept=".zip" required></label><button class="primary">上传待安装版本</button></form>
 <p>服务器每 5 分钟检查一次，自动安装更新。</p></section>
@@ -159,6 +164,9 @@ async function uploadPackage(fileId,prefix,success,maxMb=128){
 submit('updateForm',()=>uploadPackage('releaseFile','release','已发布，白板可以检查更新。'));
 submit('asrForm',()=>uploadPackage('asrFile','asr','已发布，白板端可一键下载安装语音转文字模型。',320));
 submit('teacherForm',()=>uploadPackage('teacherFile','teacher','已发布，Windows 教师端可在工作台检查更新。'));
+submit('androidForm',()=>uploadPackage('androidFile','android','已发布，可在下载中心下载 Android APK。'));
+submit('iosForm',()=>uploadPackage('iosFile','ios','已发布，可在下载中心下载 iOS IPA。'));
+submit('scriptableForm',()=>uploadPackage('scriptableFile','scriptable','已发布，可在下载中心下载 iPhone 脚本。',2));
 submit('serverForm',()=>uploadPackage('serverFile','server','已上传，等待下次自动检查。'));
 submit('netForm',async()=>{const url=await api('network',form('netForm'));$('newUrl').href=url;$('newUrl').hidden=false;info('监听设置已保存。请打开新的管理地址。')});
 $('signout').onclick=()=>run(async()=>{await api('logout');signed(false);info('已退出登录。')});$('newRoom').onclick=()=>editRoom();$('newUser').onclick=()=>editUser();

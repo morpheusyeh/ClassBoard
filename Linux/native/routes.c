@@ -67,7 +67,8 @@ static int parts(const char *path,char room[32],char channel[10],char action[20]
     return sscanf(path,"/b/%31[a-z0-9-]/%9[a-z]/%19[a-z]%c",room,channel,action,&end)==3&&room_id(room);
 }
 int allowed_large(Request *r){
-    if(!strcmp(r->path,"/admin/release-chunk")||!strcmp(r->path,"/admin/teacher-chunk")||!strcmp(r->path,"/admin/server-chunk")||!strcmp(r->path,"/admin/asr-chunk"))return r->length<=UPDATE_CHUNK&&release_admin(r);
+    const char *op=NULL;
+    if(!strncmp(r->path,"/admin/",7)&&match_admin_slot(r->path+7,&op)>=0&&!strcmp(op,"chunk"))return r->length<=UPDATE_CHUNK&&release_admin(r);
     char room[32],channel[10],action[20];
     if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&!strcmp(action,"ack")&&r->length<=2097216){
         char key[65];return room_key(room,key)&&constant_equal(key,r->device);
@@ -103,11 +104,11 @@ static Reply admin_api(Request *r,const char *action){
         if(!release_admin(r))return message(401,"login");
         return read_release(r,1,2);
     }
-    int slot=!strncmp(action,"asr-",4)?3:!strncmp(action,"teacher-",8)?2:!strncmp(action,"server-",7)?1:!strncmp(action,"release-",8)?0:-1;
+    const char *op=NULL;
+    int slot=match_admin_slot(action,&op);
     if(slot>=0){
         if(!release_admin(r))return message(401,"login");
-        int prefix_len=slot==3?4:slot==1?7:8;
-        pthread_mutex_lock(&release_lock);Reply result=upload_release(r,action+prefix_len,slot);pthread_mutex_unlock(&release_lock);return result;
+        pthread_mutex_lock(&release_lock);Reply result=upload_release(r,op,slot);pthread_mutex_unlock(&release_lock);return result;
     }
     Form f={0};if(!parse_form(r,&f))return message(400,"form");
     if(!strcmp(action,"login"))return login(r,&f,1);
@@ -165,6 +166,9 @@ Reply dispatch(Request *r){
             return message(200,"3.3.0");
 #endif
         }
+        if(!strcmp(r->path,"/downloads")||!strcmp(r->path,"/downloads/"))return asset("downloads.html");
+        if(!strcmp(r->path,"/downloads/list"))return downloads_list_json();
+        if(!strncmp(r->path,"/downloads/",11)&&r->path[11]&&!strchr(r->path+11,'/'))return stream_download(r->path+11);
         if(!strcmp(r->path,"/")||!strcmp(r->path,"/admin")||!strcmp(r->path,"/admin/"))return asset("admin.html");
         char room[32],rest[3]="";
         int n=sscanf(r->path,"/b/%31[a-z0-9-]%2s",room,rest);

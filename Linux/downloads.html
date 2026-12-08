@@ -1,0 +1,107 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f2f2f7">
+<title>课堂白板 · 全端下载中心</title><style>
+:root{
+  color-scheme:light;
+  --bg:#f2f2f7;--card:#ffffff;--ink:#1c1c1e;--muted:#6c6c70;--line:rgba(60,60,67,.12);
+  --blue:#007aff;--blue-hover:#0066d6;--blue-soft:rgba(0,122,255,.1);
+  --green:#34c759;--green-soft:rgba(52,199,89,.12);
+  --orange:#ff9500;--purple:#af52de;--pink:#ff2d55;--teal:#00c7be;--slate:#636366;
+  --shadow:0 1px 3px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.05);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC","Microsoft YaHei UI",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+header{
+  position:sticky;top:0;z-index:20;
+  display:flex;justify-content:space-between;align-items:center;gap:12px;
+  padding:12px 20px;background:rgba(255,255,255,.86);
+  backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);
+  border-bottom:.5px solid var(--line);
+}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px;letter-spacing:-.015em}
+.ver{font-size:12px;font-weight:600;color:var(--blue);background:var(--blue-soft);padding:2px 9px;border-radius:999px}
+nav{display:flex;gap:8px;flex-wrap:wrap}
+nav a{
+  text-decoration:none;color:var(--blue);font-size:14px;font-weight:600;
+  padding:6px 12px;border-radius:999px;background:var(--blue-soft);
+}
+nav a:hover{background:rgba(0,122,255,.16)}
+main{max-width:1040px;margin:24px auto 48px;padding:0 16px}
+.hero{margin-bottom:20px}
+h1{font-size:28px;font-weight:700;letter-spacing:-.02em;margin:0 0 6px}
+.lead{margin:0;color:var(--muted);font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.card{
+  background:var(--card);border-radius:20px;padding:18px;
+  border:1px solid rgba(60,60,67,.08);box-shadow:var(--shadow);
+  display:flex;flex-direction:column;gap:10px;
+}
+.head{display:flex;align-items:center;gap:12px}
+.badge{
+  width:42px;height:42px;border-radius:12px;flex:none;
+  display:grid;place-items:center;color:#fff;font-size:19px;font-weight:700;
+}
+.title{font-size:17px;font-weight:700;margin:0;letter-spacing:-.01em}
+.sub{font-size:12px;color:var(--muted);margin:2px 0 0}
+.desc{margin:0;color:#3a3a3c;font-size:13.5px;flex:1}
+.meta{
+  font-size:12px;color:var(--muted);background:#f5f5f7;
+  padding:7px 10px;border-radius:10px;word-break:break-all;
+}
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  text-decoration:none;font-size:14px;font-weight:600;
+  min-height:42px;padding:8px 16px;border-radius:12px;border:0;
+  background:var(--blue);color:#fff;cursor:pointer;transition:background .15s,transform .1s;
+}
+.btn:hover{background:var(--blue-hover)}
+.btn:active{transform:scale(.98)}
+.btn.disabled{background:#e5e5ea;color:#8e8e93;pointer-events:none}
+.pill{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--green-soft);color:#1f8f3d;margin-left:6px}
+.pill.off{background:#f2f2f7;color:#8e8e93}
+</style>
+<header>
+  <div class="brand">课堂白板 · 下载中心 <span class="ver" id="ver">…</span></div>
+  <nav><a href="/teacher">教师工作台</a><a href="/admin">管理后台</a></nav>
+</header>
+<main>
+  <div class="hero">
+    <h1>全平台客户端与组件下载</h1>
+    <p class="lead">直接从本校服务器高速下载最新版各端安装包、脚本与离线语音模型，所有文件均经过 SHA-256 校验。</p>
+  </div>
+  <section class="grid" id="list"><div class="card"><p class="desc">正在读取服务器上的可用安装包…</p></div></section>
+</main>
+<script>
+'use strict';
+const CATALOG={
+  teacher:{name:'Windows 教师端',tag:'Windows x64',color:'#007aff',icon:'师',desc:'完整桌面教师工作台，支持看白板画面、远程桌面操控、实时通话、通知/图片/语音播报与多班群发。'},
+  receiver:{name:'Windows 白板接收端',tag:'Windows x64 完整包',color:'#34c759',icon:'板',desc:'教室白板端完整安装包（内置离线中文朗读引擎与实时通话组件），解压保留原配置即可使用。'},
+  android:{name:'Android 教师端',tag:'Android APK',color:'#ff9500',icon:'安',desc:'安卓手机原生控制端，支持横屏看白板画面、远程桌面操控、语音/视频实时通话与定时播报。'},
+  scriptable:{name:'iPhone Scriptable 脚本',tag:'iOS Scriptable',color:'#af52de',icon:'脚',desc:'无需自签名，导入 iPhone Scriptable App 即可看白板画面、远程操控并进入 WebRTC 高清实时通话。'},
+  ios:{name:'iOS 原生教师端',tag:'iOS IPA',color:'#ff2d55',icon:'果',desc:'iPhone / iPad 原生 SwiftUI 教师端安装包（需自签或 AltStore/SideStore 安装）。'},
+  asr:{name:'语音转文字离线模型',tag:'SenseVoice 中文 int8',color:'#00c7be',icon:'文',desc:'白板端发送语音同步转文字模型；通常直接在白板主界面点击「一键下载语音转文字模型」自动安装即可。'},
+  server:{name:'Linux 服务端部署包',tag:'Linux x86_64',color:'#636366',icon:'服',desc:'原生 Linux + systemd 服务端完整部署包（含一键 TURN 部署脚本 setup-turn.sh）。'}
+};
+const ORDER=['teacher','receiver','android','scriptable','ios','asr','server'];
+function fmtSize(n){
+  if(!n)return '0 B';
+  if(n>=1048576)return (n/1048576).toFixed(n>=10485760?1:2)+' MB';
+  if(n>=1024)return (n/1024).toFixed(1)+' KB';
+  return n+' B';
+}
+fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v)document.getElementById('ver').textContent='v'+v.trim()}).catch(()=>{});
+fetch('/downloads/list',{cache:'no-store'}).then(r=>r.json()).then(data=>{
+  const map={};for(const it of (data.items||[]))map[it.id]=it;
+  const box=document.getElementById('list');box.textContent='';
+  for(const id of ORDER){
+    const meta=CATALOG[id],it=map[id]||{id,ready:false,filename:'',size:0,sha256:''};
+    const card=document.createElement('article');card.className='card';
+    card.innerHTML=`<div class="head"><div class="badge" style="background:${meta.color}">${meta.icon}</div><div><h2 class="title">${meta.name}<span class="pill ${it.ready?'':'off'}">${it.ready?'可下载':'未上传'}</span></h2><p class="sub">${meta.tag}</p></div></div><p class="desc">${meta.desc}</p><div class="meta">${it.ready?`${it.filename} · ${fmtSize(it.size)}<br>SHA-256: ${it.sha256.slice(0,16)}…`:'管理员尚未上传此程序包'}</div><a class="btn ${it.ready?'':'disabled'}" href="/downloads/${id}" download="${it.filename}">下载 ${it.ready?fmtSize(it.size):''}</a>`;
+    box.appendChild(card);
+  }
+}).catch(()=>{document.getElementById('list').innerHTML='<div class="card"><p class="desc">无法读取下载列表，请刷新重试。</p></div>';});
+</script></html>

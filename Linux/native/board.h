@@ -13,7 +13,7 @@ typedef struct {
     size_t length;
     int close_conn;
 } Request;
-typedef struct { int code; char *type; unsigned char *data; size_t length; char extra[240]; int allow_worklet; } Reply;
+typedef struct { int code; char *type; unsigned char *data; size_t length; char extra[240]; int allow_worklet; char file_path[128]; size_t file_offset; } Reply;
 typedef struct { char ip[16], public_ip[16]; int port; } Network;
 extern Network network;
 extern pthread_mutex_t settings_lock;
