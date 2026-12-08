@@ -214,8 +214,8 @@ static Reply action_locked(Request *r,const char *room,const char *channel,const
     for(size_t i=0;i<CALL_SLOTS;i++){
         Call *s=&calls[i];
         if(s->room[0]){
-            double board_limit=s->station_joined?6.0:15.0;
-            if(t>s->deadline||t-s->board_seen>board_limit||(s->teacher[0]&&t-s->teacher_seen>6.0)){
+            double board_limit=s->station_joined?12.0:18.0;
+            if(t>s->deadline||t-s->board_seen>board_limit||(s->teacher[0]&&t-s->teacher_seen>12.0)){
                 clear_call(s);
                 pthread_cond_broadcast(&call_changed);
             }

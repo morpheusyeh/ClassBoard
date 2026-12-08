@@ -253,10 +253,15 @@ async function inspectRtcPath(s){
   try{
     const stats=await s.pc.getStats();
     if(current!==s||!s.rtcActive)return;
-    let pair=null;
+    let pair=null,vidFrames=-1;
     stats.forEach(r=>{
       if(r.type==='transport'&&r.selectedCandidatePairId&&stats.get(r.selectedCandidatePairId))pair=stats.get(r.selectedCandidatePairId);
+      if(r.type==='inbound-rtp'&&(r.kind==='video'||r.mediaType==='video')&&typeof r.framesDecoded==='number')vidFrames=Math.max(vidFrames,r.framesDecoded);
     });
+    if(vidFrames>s.rtcLastFrames){
+      s.rtcLastFrames=vidFrames;s.rtcLastFrameAt=performance.now();
+      const v=el('rtcVideo');if(v.hidden&&v.srcObject){v.hidden=false;el('picture').hidden=true;}
+    }
     if(!pair){
       stats.forEach(r=>{
         if(r.type==='candidate-pair'&&r.state==='succeeded'&&(r.nominated||r.selected))pair=r;
@@ -279,10 +284,22 @@ async function inspectRtcPath(s){
   }catch(_){}
 }
 function closeRtc(s){
+  if(s.rtcDropTimer){clearTimeout(s.rtcDropTimer);s.rtcDropTimer=0;}
   s.rtcActive=false;s.rtcKind='';s.rtcLabel='';
   s.audioSender=null;
   if(s.pc){try{s.pc.close()}catch{}s.pc=null}
   const v=el('rtcVideo');v.hidden=true;v.srcObject=null;
+}
+function fallbackFromRtc(s,reason){
+  if(current!==s)return;
+  closeRtc(s);
+  s.hasVideo=false;
+  s.rtcNote=reason||'WebRTC 中断，已切回 HTTPS';
+  s.rtcNextTry=performance.now()+12000;
+  setTx('https',s.split?'HTTPS 双通道':'HTTPS 通道');
+  post(s,'signal',JSON.stringify({type:'fallback'}),true).catch(()=>{});
+  if(el('mic').checked&&s.stream&&!s.node&&s.audio)enableMic(s).catch(()=>{});
+  if(s.wantVideo&&s.split&&!s.videoRunning)videoLoop(s);
 }
 function stop(s,message){
   if(current!==s)return;
@@ -320,22 +337,26 @@ function showFrame(s,bytes){
   s.hasVideo=true;
 }
 async function videoLoop(s){
-  while(current===s&&s.split){
-    if(s.rtcActive){await new Promise(resolve=>setTimeout(resolve,300));continue}
-    try{
-      const buf=await post(s,'video','',true);
-      if(current!==s||!s.split)return;
-      if(buf===null){s.split=false;return}
-      const bytes=new Uint8Array(buf);
-      if(bytes.length>0)showFrame(s,bytes);
-      await new Promise(resolve=>setTimeout(resolve,20));
-    }catch(_){
-      if(current!==s||!s.split)return;
-      await new Promise(resolve=>setTimeout(resolve,400));
+  if(s.videoRunning)return;
+  s.videoRunning=true;
+  try{
+    while(current===s&&s.split){
+      if(s.rtcActive){await new Promise(resolve=>setTimeout(resolve,250));continue}
+      try{
+        const buf=await post(s,'video','',true);
+        if(current!==s||!s.split)return;
+        if(buf===null){s.split=false;return}
+        const bytes=new Uint8Array(buf);
+        if(bytes.length>0)showFrame(s,bytes);
+        await new Promise(resolve=>setTimeout(resolve,20));
+      }catch(_){
+        if(current!==s||!s.split)return;
+        await new Promise(resolve=>setTimeout(resolve,400));
+      }
     }
-  }
+  }finally{s.videoRunning=false}
 }
-function boostSdp(sdp,kbps=2500){
+function boostSdp(sdp,kbps=1200){
   let inVid=false,hasB=false;const out=[];
   for(const raw of sdp.split(/\r?\n/)){
     let ln=raw;
@@ -347,7 +368,9 @@ function boostSdp(sdp,kbps=2500){
   return out.join('\r\n');
 }
 async function tryWebRTC(s,wantVideo){
-  if(typeof RTCPeerConnection==='undefined'){s.rtcNote='浏览器不支持 WebRTC';return false;}
+  if(s.rtcBusy)return false;
+  if(typeof RTCPeerConnection==='undefined'){s.rtcNote='浏览器不支持 WebRTC';s.rtcTries=99;return false;}
+  s.rtcBusy=true;
   let pc;
   try{
     let iceServers=[{urls:STUN_URLS}];
@@ -375,30 +398,45 @@ async function tryWebRTC(s,wantVideo){
       remoteStream.addTrack(e.track);
       const v=el('rtcVideo');
       v.srcObject=remoteStream;
-      if(e.track.kind==='video'){v.hidden=false;el('picture').hidden=true;s.hasVideo=true;}
+      if(e.track.kind==='video'){
+        v.hidden=false;el('picture').hidden=true;s.hasVideo=true;
+        s.rtcLastFrameAt=performance.now();
+      }
       v.play().catch(()=>{});
     };
     let resolveConn;
     const connected=new Promise(r=>{resolveConn=r});
-    pc.onconnectionstatechange=()=>{
+    const handleState=()=>{
       if(current!==s||s.pc!==pc)return;
-      if(pc.connectionState==='connected'){
-        s.rtcActive=true;s.rtcNote='';
-        s.rtcKind='p2p';s.rtcLabel='WebRTC 通道';
-        setTx('p2p','WebRTC 已连接');
-        inspectRtcPath(s);
-        el('picture').hidden=true;
-        resolveConn(true);
-      }else if(pc.connectionState==='failed'||pc.connectionState==='closed'||pc.connectionState==='disconnected'){
-        if(s.rtcActive){
-          closeRtc(s);s.rtcNote='WebRTC 中断，已切回 HTTPS';
-          setTx('https',s.split?'HTTPS 双通道':'HTTPS 通道');
-          post(s,'signal',JSON.stringify({type:'fallback'}),true).catch(()=>{});
-          if(el('mic').checked&&s.stream&&!s.node&&s.audio)enableMic(s).catch(()=>{});
-        }
+      const cs=pc.connectionState,is=pc.iceConnectionState;
+      if(cs==='failed'||cs==='closed'||is==='failed'||is==='closed'){
+        if(s.rtcActive)fallbackFromRtc(s,'WebRTC 中断，已切回 HTTPS');
         resolveConn(false);
+      }else if(cs==='disconnected'||is==='disconnected'){
+        if(s.rtcActive&&!s.rtcDropTimer){
+          s.rtcDropTimer=setTimeout(()=>{
+            s.rtcDropTimer=0;
+            if(current===s&&s.pc===pc&&s.rtcActive&&(pc.connectionState==='disconnected'||pc.connectionState==='failed'||pc.iceConnectionState==='disconnected'||pc.iceConnectionState==='failed')){
+              fallbackFromRtc(s,'WebRTC 波动超时，已切回 HTTPS');
+            }
+          },3500);
+        }
+      }else if(cs==='connected'||is==='connected'||is==='completed'){
+        if(s.rtcDropTimer){clearTimeout(s.rtcDropTimer);s.rtcDropTimer=0;}
+        if(!s.rtcActive){
+          s.rtcActive=true;s.rtcNote='';
+          s.rtcLastFrames=-1;s.rtcLastFrameAt=performance.now();
+          s.rtcKind='p2p';s.rtcLabel='WebRTC 通道';
+          setTx('p2p','WebRTC 已连接');
+          inspectRtcPath(s);
+          el('picture').hidden=true;
+          if(wantVideo&&el('rtcVideo').srcObject)el('rtcVideo').hidden=false;
+        }
+        resolveConn(true);
       }
     };
+    pc.onconnectionstatechange=handleState;
+    pc.oniceconnectionstatechange=handleState;
     const offer=await pc.createOffer();
     await pc.setLocalDescription(offer);
     await new Promise(resolve=>{
@@ -406,9 +444,9 @@ async function tryWebRTC(s,wantVideo){
       const timer=setTimeout(resolve,2200);
       pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete'){clearTimeout(timer);resolve()}};
     });
-    if(current!==s)return false;
+    if(current!==s){closeRtc(s);return false;}
     const sent=await post(s,'signal',JSON.stringify({type:pc.localDescription.type,sdp:boostSdp(pc.localDescription.sdp)}),true);
-    if(sent===null){closeRtc(s);s.rtcNote='服务端未开启信令';return false}
+    if(sent===null){closeRtc(s);s.rtcNote='服务端未开启信令';s.rtcTries=99;return false}
     const deadline=performance.now()+9000;
     let answered=false;
     while(current===s&&s.pc===pc&&!answered&&performance.now()<deadline){
@@ -418,17 +456,18 @@ async function tryWebRTC(s,wantVideo){
       for(const line of raw.split('\n')){
         if(!line.trim())continue;
         let msg;try{msg=JSON.parse(line)}catch{continue}
-        if(msg.type==='unavailable'){closeRtc(s);s.rtcNote='白板未装 WebRTC 组件';return false}
+        if(msg.type==='unavailable'){closeRtc(s);s.rtcNote='白板未装 WebRTC 组件';s.rtcTries=99;return false}
         if(msg.type==='answer'&&msg.sdp){
           await pc.setRemoteDescription({type:'answer',sdp:boostSdp(msg.sdp)});
           answered=true;break;
         }
       }
     }
-    if(!answered||current!==s){closeRtc(s);s.rtcNote='白板 WebRTC 握手超时';return false}
-    const ok=await Promise.race([connected,new Promise(r=>setTimeout(()=>r(false),Math.max(1200,deadline-performance.now())))]);
+    if(!answered||current!==s){closeRtc(s);s.rtcNote='白板 WebRTC 握手超时';s.rtcNextTry=performance.now()+15000;return false}
+    const ok=await Promise.race([connected,new Promise(r=>setTimeout(()=>r(false),Math.max(1500,deadline-performance.now())))]);
     if(!ok||current!==s){
       closeRtc(s);s.rtcNote=s.turnConfigured?'跨网受限（TURN 未连通）':'跨网受限（服务端未开 TURN）';
+      s.rtcNextTry=performance.now()+15000;
       post(s,'signal',JSON.stringify({type:'fallback'}),true).catch(()=>{});
       return false;
     }
@@ -436,12 +475,14 @@ async function tryWebRTC(s,wantVideo){
     return true;
   }catch(_){
     closeRtc(s);s.rtcNote=s.turnConfigured?'TURN/WebRTC 协商失败':'穿透受限（未开 TURN）';
+    s.rtcNextTry=performance.now()+15000;
     return false;
-  }
+  }finally{s.rtcBusy=false}
 }
 async function start(){
   if(current)return;
-  const s={parts:[],next:0,split:true,hasVideo:false,rtcActive:false,rtcKind:'',rtcLabel:'',rtcNote:'',turnConfigured:false,pc:null,audioSender:null};current=s;
+  const wantVideo=el('camera').checked;
+  const s={parts:[],next:0,split:true,wantVideo,hasVideo:false,videoRunning:false,rtcActive:false,rtcBusy:false,rtcTries:0,rtcNextTry:0,rtcDropTimer:0,rtcLastFrames:-1,rtcLastFrameAt:0,rtcKind:'',rtcLabel:'',rtcNote:'',turnConfigured:false,pc:null,audioSender:null};current=s;
   const sb=el('start');sb.disabled=false;sb.classList.add('hangup');sb.textContent='结束通话';el('camera').disabled=true;
   setTx('wait','正在连接…');
   try{
@@ -452,20 +493,24 @@ async function start(){
     if(current!==s)return;
     if(el('mic').checked)await enableMic(s);
     if(current!==s)return;
-    const wantVideo=el('camera').checked;
     s.id=await post(s,'start',wantVideo?'V':'A');
     if(current!==s){await post(s,'end','');return}
     el('status').textContent='正在接通教室音视频…';
-    let videoStarted=false,rtcStarted=false,nextTick=performance.now();
+    let nextTick=performance.now();
     while(current===s){
       const micTag=el('mic').checked?'':'（控制端静音）';
       if(s.rtcActive){
         await inspectRtcPath(s);
         if(current!==s)return;
+        if(wantVideo&&s.rtcActive&&s.rtcLastFrameAt>0&&performance.now()-s.rtcLastFrameAt>7500){
+          fallbackFromRtc(s,'WebRTC 画面停滞，已切回 HTTPS');
+          nextTick=performance.now();
+          continue;
+        }
         const rtcTag=s.rtcLabel||'WebRTC 通道';
         el('status').textContent='['+rtcTag+'] '+(wantVideo?'高清音视频通话中':'低延迟语音通话中')+micTag;
         await post(s,'audio',new Uint8Array([0,0]),true);
-        await new Promise(resolve=>setTimeout(resolve,1500));
+        await new Promise(resolve=>setTimeout(resolve,1200));
         nextTick=performance.now();
         continue;
       }
@@ -486,8 +531,11 @@ async function start(){
         if(s.next<s.audio.currentTime||s.next>s.audio.currentTime+0.65)s.next=s.audio.currentTime+0.08;
         node.start(s.next);s.next+=audio.duration;
       }
-      if(!rtcStarted&&s.split){rtcStarted=true;tryWebRTC(s,wantVideo);}
-      if(wantVideo&&s.split&&!videoStarted){videoStarted=true;videoLoop(s);}
+      if(s.split&&!s.rtcBusy&&s.rtcTries<4&&performance.now()>=s.rtcNextTry){
+        s.rtcTries++;
+        tryWebRTC(s,wantVideo);
+      }
+      if(wantVideo&&s.split&&!s.videoRunning){videoLoop(s);}
       if(!s.split&&res.length>3+n){
         showFrame(s,res.subarray(3+n));
       }

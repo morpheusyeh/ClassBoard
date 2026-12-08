@@ -164,14 +164,29 @@ class CameraFeed:
             return False
 
         def grabber():
+            fails = 0
             while not self.stop_event.is_set():
-                ok, f = self.cam.read()
+                ok, f = self.cam.read() if self.cam is not None else (False, None)
                 if ok and f is not None:
+                    fails = 0
                     with self.lock:
                         self.frame = f
                         self.seq += 1
                 else:
+                    fails += 1
                     self.stop_event.wait(0.025)
+                    if fails >= 40 and not self.stop_event.is_set():
+                        fails = 0
+                        try:
+                            if self.cam is not None:
+                                self.cam.release()
+                        except Exception:
+                            pass
+                        try:
+                            self.cv2, self.cam = open_camera(self._stack)
+                        except Exception:
+                            self.cam = None
+                            self.stop_event.wait(0.5)
 
         self.thread = threading.Thread(target=grabber, daemon=True)
         self.thread.start()
@@ -261,19 +276,30 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
             async def run_rtc():
                 pc = None
                 rx_tasks = []
+                drop_task = None
 
-                async def close_pc():
+                def cancel_drop():
+                    nonlocal drop_task
+                    if drop_task is not None:
+                        drop_task.cancel()
+                        drop_task = None
+
+                async def close_pc(target=None):
                     nonlocal pc
+                    if target is not None and pc is not target:
+                        return
+                    cancel_drop()
                     webrtc_active.clear()
                     for t in rx_tasks:
                         t.cancel()
                     rx_tasks.clear()
-                    if pc is not None:
+                    cur = pc
+                    pc = None
+                    if cur is not None:
                         try:
-                            await pc.close()
+                            await cur.close()
                         except Exception:
                             pass
-                        pc = None
 
                 if has_rtc:
                     class BoardAudioTrack(MediaStreamTrack):
@@ -285,12 +311,17 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                             self.start_t = None
 
                         async def recv(self):
+                            now = time.monotonic()
                             if self.start_t is None:
-                                self.start_t = time.monotonic()
+                                self.start_t = now
                             target = self.start_t + (self.pts / 16000.0)
-                            delay = target - time.monotonic()
+                            delay = target - now
                             if delay > 0:
                                 await asyncio.sleep(delay)
+                            else:
+                                if delay < -0.15:
+                                    self.start_t = now - (self.pts / 16000.0)
+                                await asyncio.sleep(0)
                             with lock:
                                 if len(captured) >= 640:
                                     raw = bytes(captured[:640])
@@ -308,45 +339,52 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
 
                     class BoardVideoTrack(MediaStreamTrack):
                         kind = 'video'
+                        fps = 15
 
                         def __init__(self):
                             super().__init__()
                             self.pts = 0
                             self.start_t = None
 
-                        async def recv(self):
-                            if self.start_t is None:
-                                self.start_t = time.monotonic()
-                            target = self.start_t + (self.pts / 25.0)
-                            delay = target - time.monotonic()
-                            if delay > 0:
-                                await asyncio.sleep(delay)
+                        def _grab_frame(self):
                             if feed.source == 'desktop':
                                 from PIL import ImageGrab
                                 img = ImageGrab.grab(all_screens=False).convert('RGB')
-                                img.thumbnail((1280, 720))
-                                arr = np.asarray(img)
-                                vframe = av.VideoFrame.from_ndarray(arr, format='rgb24')
+                                img.thumbnail((960, 540))
+                                return np.asarray(img), 'rgb24'
+                            img, _ = feed.latest()
+                            if img is None:
+                                return np.zeros((360, 640, 3), dtype=np.uint8), 'bgr24'
+                            if feed.cv2 is not None and max(img.shape[:2]) > 960:
+                                scale = 960.0 / max(img.shape[:2])
+                                img = feed.cv2.resize(
+                                    img,
+                                    (max(2, round(img.shape[1] * scale) & ~1), max(2, round(img.shape[0] * scale) & ~1)),
+                                    interpolation=feed.cv2.INTER_AREA,
+                                )
+                            return img, 'bgr24'
+
+                        async def recv(self):
+                            now = time.monotonic()
+                            if self.start_t is None:
+                                self.start_t = now
+                            target = self.start_t + (self.pts / float(self.fps))
+                            delay = target - now
+                            if delay > 0.005:
+                                await asyncio.sleep(delay)
                             else:
-                                img, _ = feed.latest()
-                                if img is None:
-                                    arr = np.zeros((360, 640, 3), dtype=np.uint8)
-                                    vframe = av.VideoFrame.from_ndarray(arr, format='bgr24')
-                                else:
-                                    if feed.cv2 is not None and max(img.shape[:2]) > 1280:
-                                        scale = 1280.0 / max(img.shape[:2])
-                                        img = feed.cv2.resize(
-                                            img,
-                                            (max(2, round(img.shape[1] * scale) & ~1), max(2, round(img.shape[0] * scale) & ~1)),
-                                            interpolation=feed.cv2.INTER_AREA,
-                                        )
-                                    vframe = av.VideoFrame.from_ndarray(img, format='bgr24')
+                                # Never spin without yielding; drop catch-up debt so aioice STUN/TURN keepalives stay alive
+                                if delay < -0.15:
+                                    self.start_t = now - (self.pts / float(self.fps))
+                                await asyncio.sleep(0.005)
+                            arr, fmt = await asyncio.to_thread(self._grab_frame)
+                            vframe = av.VideoFrame.from_ndarray(arr, format=fmt)
                             vframe.pts = self.pts
-                            vframe.time_base = Fraction(1, 25)
+                            vframe.time_base = Fraction(1, self.fps)
                             self.pts += 1
                             return vframe
 
-                def boost_sdp_bitrate(sdp, kbps=2500):
+                def boost_sdp_bitrate(sdp, kbps=1200):
                     lines = []
                     in_video = False
                     has_b = False
@@ -388,25 +426,48 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                     return servers
 
                 async def handle_offer(sdp_text):
-                    nonlocal pc
+                    nonlocal pc, drop_task
                     if not has_rtc:
                         await asyncio.to_thread(send_sig, {'type': 'unavailable'})
                         return
                     await close_pc()
                     ice_servers = await asyncio.to_thread(fetch_ice_servers)
                     cfg = RTCConfiguration(iceServers=ice_servers)
-                    pc = RTCPeerConnection(configuration=cfg)
+                    my_pc = RTCPeerConnection(configuration=cfg)
+                    pc = my_pc
 
-                    @pc.on('connectionstatechange')
-                    async def on_state():
-                        if pc is None:
+                    async def delayed_drop():
+                        try:
+                            await asyncio.sleep(3.5)
+                            if pc is my_pc and (my_pc.connectionState in ('disconnected', 'failed', 'closed') or my_pc.iceConnectionState in ('disconnected', 'failed', 'closed')):
+                                await close_pc(my_pc)
+                        except asyncio.CancelledError:
+                            pass
+
+                    async def handle_pc_state():
+                        nonlocal drop_task
+                        if pc is not my_pc:
                             return
-                        if pc.connectionState == 'connected':
+                        cs = my_pc.connectionState
+                        ics = my_pc.iceConnectionState
+                        if cs in ('failed', 'closed') or ics in ('failed', 'closed'):
+                            await close_pc(my_pc)
+                        elif cs == 'disconnected' or ics == 'disconnected':
+                            if drop_task is None:
+                                drop_task = asyncio.create_task(delayed_drop())
+                        elif cs == 'connected' or ics in ('connected', 'completed'):
+                            cancel_drop()
                             webrtc_active.set()
-                        elif pc.connectionState in ('failed', 'closed', 'disconnected'):
-                            webrtc_active.clear()
 
-                    @pc.on('track')
+                    @my_pc.on('connectionstatechange')
+                    async def on_state():
+                        await handle_pc_state()
+
+                    @my_pc.on('iceconnectionstatechange')
+                    async def on_ice_state():
+                        await handle_pc_state()
+
+                    @my_pc.on('track')
                     def on_track(track):
                         if track.kind != 'audio':
                             return
@@ -414,7 +475,7 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                         async def consume_audio():
                             resampler = av.AudioResampler(format='s16', layout='mono', rate=16000)
                             try:
-                                while not stop_event.is_set():
+                                while not stop_event.is_set() and pc is my_pc:
                                     frame = await track.recv()
                                     for rf in resampler.resample(frame):
                                         raw = rf.to_ndarray().tobytes()
@@ -427,17 +488,17 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
 
                         rx_tasks.append(asyncio.create_task(consume_audio()))
 
-                    pc.addTrack(BoardAudioTrack())
+                    my_pc.addTrack(BoardAudioTrack())
                     if want_video and feed.ensure_started():
-                        pc.addTrack(BoardVideoTrack())
+                        my_pc.addTrack(BoardVideoTrack())
 
-                    await pc.setRemoteDescription(RTCSessionDescription(sdp=boost_sdp_bitrate(sdp_text), type='offer'))
-                    answer = await pc.createAnswer()
-                    await pc.setLocalDescription(answer)
+                    await my_pc.setRemoteDescription(RTCSessionDescription(sdp=boost_sdp_bitrate(sdp_text), type='offer'))
+                    answer = await my_pc.createAnswer()
+                    await my_pc.setLocalDescription(answer)
                     gather_deadline = time.monotonic() + 2.0
-                    while pc.iceGatheringState != 'complete' and time.monotonic() < gather_deadline and not stop_event.is_set():
+                    while my_pc.iceGatheringState != 'complete' and time.monotonic() < gather_deadline and not stop_event.is_set():
                         await asyncio.sleep(0.05)
-                    await asyncio.to_thread(send_sig, {'type': pc.localDescription.type, 'sdp': boost_sdp_bitrate(pc.localDescription.sdp)})
+                    await asyncio.to_thread(send_sig, {'type': my_pc.localDescription.type, 'sdp': boost_sdp_bitrate(my_pc.localDescription.sdp)})
 
                 def poll_sig():
                     r = shttp.post(base + 'signal', data=b'', timeout=(2, 4), allow_redirects=False)
@@ -532,11 +593,16 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
             try:
                 if not feed.ensure_started():
                     return
-                last_seq = 0
+                last_seq = -1
+                was_rtc = False
                 while not stop_workers.is_set():
                     if webrtc_active.is_set():
-                        stop_workers.wait(0.25)
+                        was_rtc = True
+                        stop_workers.wait(0.2)
                         continue
+                    if was_rtc:
+                        was_rtc = False
+                        last_seq = -1
                     started = time.monotonic()
                     try:
                         if source == 'desktop':
@@ -601,7 +667,7 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                     if data == b'W':
                         if direct:
                             raise SessionEnded()
-                    stop_workers.wait(1.5)
+                    stop_workers.wait(1.2)
                     next_tick = time.monotonic()
                     continue
                 with lock:
