@@ -150,7 +150,7 @@ public class MainActivity extends Activity {
         String s=message().trim();if(s.isEmpty()||s.length()>600||s.split("\\r\\n|[\\r\\n]",-1).length>16)throw new IOException("请填写 1 至 600 个字符，最多 16 行。");return s;
     }
     String appVer(){
-        try{return "v"+getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "v3.6.7";}
+        try{return "v"+getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "v3.6.8";}
     }
     String roomDisplay(String id,String label){
         if(label==null||label.isEmpty()||label.equals(id))return id;
