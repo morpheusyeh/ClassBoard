@@ -13,7 +13,7 @@ using AForge.Video;
 using AForge.Video.DirectShow;
 
 sealed partial class Teacher {
-    bool streaming,rtcActive,closeAfterCall;
+    bool streaming,rtcActive,closeAfterCall,askedWebView2Install;
     CancellationTokenSource streamStop;
     readonly PictureBox classroom=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black};
     readonly Label connectionNote=new Label{Dock=DockStyle.Bottom,Height=30,ForeColor=Color.FromArgb(108,108,112),TextAlign=ContentAlignment.MiddleLeft};
@@ -96,6 +96,12 @@ sealed partial class Teacher {
                 string msg=ex.GetBaseException().Message;
                 status.Text="内置 WebRTC 未就绪（"+msg+"），自动切换内置 HTTPS 视频…";
                 connectionNote.Text=status.Text;
+                if(msg.Contains("WebView2")&&!askedWebView2Install){
+                    askedWebView2Install=true;
+                    if(MessageBox.Show(this,"当前电脑未安装 Microsoft Edge WebView2 运行时，暂时无法在窗口内使用 WebRTC 视频通话。\n\n是否现在打开微软官方下载页面安装 WebView2 运行时？（约 2MB，安装后重启教师端即可）\n\n点「否」将继续使用内置 HTTPS 视频通话。","需要 Edge WebView2 运行时",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes){
+                        try{System.Diagnostics.Process.Start("https://go.microsoft.com/fwlink/p/?LinkId=2124703");}catch{}
+                    }
+                }
                 if(!localRoom&&origin!=null&&!string.IsNullOrEmpty(key)&&rooms.SelectedItem!=null){
                     await onCam();
                 }

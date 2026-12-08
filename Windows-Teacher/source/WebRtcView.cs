@@ -56,11 +56,20 @@ sealed partial class Teacher {
             rtcReady = false;
         }
         if (rtcReady && rtcWebView != null && rtcWebView.CoreWebView2 != null) return;
-        string userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClassBoardTeacher", "WebView2Data");
-        Directory.CreateDirectory(userData);
-        var opts = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
-        var env = await CoreWebView2Environment.CreateAsync(null, userData, opts);
-        await rtcWebView.EnsureCoreWebView2Async(env);
+        try {
+            if (string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString())) {
+                throw new WebView2RuntimeNotFoundException();
+            }
+            string userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClassBoardTeacher", "WebView2Data");
+            Directory.CreateDirectory(userData);
+            var opts = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
+            var env = await CoreWebView2Environment.CreateAsync(null, userData, opts);
+            await rtcWebView.EnsureCoreWebView2Async(env);
+        } catch (WebView2RuntimeNotFoundException) {
+            throw new IOException("本机未安装 Microsoft Edge WebView2 运行时");
+        } catch (FileNotFoundException ex) when (ex.HResult == unchecked((int)0x80070002)) {
+            throw new IOException("本机未安装 Microsoft Edge WebView2 运行时");
+        }
         var core = rtcWebView.CoreWebView2;
         core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.AreDevToolsEnabled = false;
