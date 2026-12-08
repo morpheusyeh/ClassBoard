@@ -263,7 +263,12 @@ async function tryWebRTC(s,wantVideo){
   if(typeof RTCPeerConnection==='undefined'){s.rtcNote='浏览器不支持 WebRTC';return false;}
   let pc;
   try{
-    pc=new RTCPeerConnection({iceServers:[{urls:STUN_URLS}]});
+    let iceServers=[{urls:STUN_URLS}];
+    try{
+      const iceRaw=await post(s,'ice','',true);
+      if(iceRaw){const parsed=JSON.parse(iceRaw);if(Array.isArray(parsed.iceServers)&&parsed.iceServers.length)iceServers=parsed.iceServers;}
+    }catch(_){}
+    pc=new RTCPeerConnection({iceServers});
     s.pc=pc;
     const audioTx=pc.addTransceiver('audio',{direction:'sendrecv'});
     s.audioSender=audioTx.sender;

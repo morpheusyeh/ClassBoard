@@ -1,4 +1,6 @@
 #include "board.h"
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -153,6 +155,38 @@ static Reply exchange_signal(Call *c,Request *r,const char *room,int station){
     if(res.code==200)src->n=0;
     return res;
 }
+static Reply build_ice_reply(void){
+    char host[64]="",secret[128]="";int port=3478;
+    FILE *f=fopen("state/turn.conf","r");
+    if(f){
+        char line[256];
+        while(fgets(line,sizeof line,f)){
+            char *nl=strpbrk(line,"\r\n");if(nl)*nl=0;
+            if(!strncmp(line,"host=",5))snprintf(host,sizeof host,"%.63s",line+5);
+            else if(!strncmp(line,"port=",5))port=atoi(line+5);
+            else if(!strncmp(line,"secret=",7))snprintf(secret,sizeof secret,"%.127s",line+7);
+        }
+        fclose(f);
+    }
+    char json[1024];
+    if(host[0]&&secret[0]&&port>0&&port<=65535&&!strpbrk(host,"\"\\ \t")&&!strpbrk(secret,"\"\\ \t")){
+        char uname[64],b64[64];
+        snprintf(uname,sizeof uname,"%lld:cb",(long long)time(NULL)+3600);
+        unsigned char md[20];unsigned int md_len=0;
+        if(HMAC(EVP_sha1(),secret,(int)strlen(secret),(const unsigned char *)uname,strlen(uname),md,&md_len)&&md_len==20){
+            EVP_EncodeBlock((unsigned char *)b64,md,20);
+            snprintf(json,sizeof json,
+                "{\"iceServers\":["
+                "{\"urls\":[\"stun:stun.miwifi.com:3478\",\"stun:stun.chat.bilibili.com:3478\",\"stun:stun.l.google.com:19302\"]},"
+                "{\"urls\":[\"turn:%s:%d?transport=udp\",\"turn:%s:%d?transport=tcp\"],\"username\":\"%s\",\"credential\":\"%s\"}"
+                "]}",host,port,host,port,uname,b64);
+            return bytes(200,"application/json; charset=utf-8",json,strlen(json));
+        }
+    }
+    snprintf(json,sizeof json,
+        "{\"iceServers\":[{\"urls\":[\"stun:stun.miwifi.com:3478\",\"stun:stun.chat.bilibili.com:3478\",\"stun:stun.l.google.com:19302\"]}]}");
+    return bytes(200,"application/json; charset=utf-8",json,strlen(json));
+}
 static Reply exchange(Call *c,Request *r,int station){
     if(r->length<2)return message(400,"packet");
     size_t n=(size_t)r->body[0]*256+r->body[1];
@@ -263,6 +297,7 @@ static Reply action_locked(Request *r,const char *room,const char *channel,const
 }
 Reply call_request(Request *r,const char *room,const char *channel,const char *action){
     if(!call_auth(r,room,channel))return message(403,"denied");
+    if(!strcmp(action,"ice"))return build_ice_reply();
     pthread_once(&call_cond_once,init_call_cond);
     char wake_sid[33]="";
     int wake_video=0;

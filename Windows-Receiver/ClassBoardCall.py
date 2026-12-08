@@ -363,13 +363,38 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                             has_b = True
                     return '\r\n'.join(lines) + '\r\n'
 
+                def fetch_ice_servers():
+                    servers = [RTCIceServer(urls=list(STUN_URLS))]
+                    try:
+                        r = shttp.post(base + 'ice', data=b'', timeout=(2, 4), allow_redirects=False)
+                        if r.status_code == 200:
+                            parsed = json.loads(r.content.decode('utf-8', 'ignore'))
+                            items = parsed.get('iceServers') or []
+                            built = []
+                            for it in items:
+                                urls = it.get('urls')
+                                if not urls:
+                                    continue
+                                kw = {'urls': urls}
+                                if it.get('username'):
+                                    kw['username'] = it['username']
+                                if it.get('credential'):
+                                    kw['credential'] = it['credential']
+                                built.append(RTCIceServer(**kw))
+                            if built:
+                                return built
+                    except Exception:
+                        pass
+                    return servers
+
                 async def handle_offer(sdp_text):
                     nonlocal pc
                     if not has_rtc:
                         await asyncio.to_thread(send_sig, {'type': 'unavailable'})
                         return
                     await close_pc()
-                    cfg = RTCConfiguration(iceServers=[RTCIceServer(urls=list(STUN_URLS))])
+                    ice_servers = await asyncio.to_thread(fetch_ice_servers)
+                    cfg = RTCConfiguration(iceServers=ice_servers)
                     pc = RTCPeerConnection(configuration=cfg)
 
                     @pc.on('connectionstatechange')

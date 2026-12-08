@@ -79,7 +79,7 @@ if [ "$source_dir" != "$root" ]; then
     install -m 0644 "$source_dir"/native/{Makefile,board.h,release.h,main.c,storage.c,relay.c,routes.c,calls.c} "$root/native/"
     install -d -m 0755 "$root/vendor/acme"
     install -m 0644 "$source_dir"/vendor/acme/{acme.sh,LICENSE.md} "$root/vendor/acme/"
-    for file in install_address.py quick-cert.py admin.html phone.html teacher.html call.html pcm.js android.webmanifest android-worker.js android-192.png android-512.png requirements.txt publish_cert.py renew.sh deploy.sh \
+    for file in install_address.py quick-cert.py admin.html phone.html teacher.html call.html pcm.js android.webmanifest android-worker.js android-192.png android-512.png requirements.txt publish_cert.py renew.sh deploy.sh setup-turn.sh \
                 classboard-relay.service classboard-renew.service classboard-renew.timer; do
         install -m 0644 "$source_dir/$file" "$root/$file"
     done
