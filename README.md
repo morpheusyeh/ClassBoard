@@ -61,7 +61,7 @@ flowchart LR
 
 | 目录 / 文件 | 用途说明 |
 | --- | --- |
-| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.3`） |
+| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.4`） |
 | [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、网页控制端（`teacher.html` / `phone.html` / `call.html`）、`deploy.sh` 及 `systemd` 单元 |
 | [`Windows-Receiver/`](Windows-Receiver/) | Windows x64 白板端源码（`source/`）、直连通话组件（`ClassBoardCall.py` / `StartCall.cmd`）及开机异常恢复脚本 |
 | [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`）及自更新外层启动器（`launcher/`） |

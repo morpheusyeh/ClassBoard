@@ -154,6 +154,15 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
                     j->frame=strdup(second);complete(j,j->frame?200:503,j->frame?"ok":"busy");
                     c->seen=now();pthread_cond_broadcast(&c->changed);break;
                 }
+                int audmon=!strcmp(j->action,"plan")&&j->length==8&&!memcmp(j->body,"audmon|",7)&&(j->body[7]>='0'&&j->body[7]<='3');
+                if(audmon){
+                    if(!permitted(j->token,c->id,0,NULL)){
+                        complete(j,403,"denied");pthread_cond_broadcast(&c->changed);break;
+                    }
+                    if(strncmp(second,"A1|",3)||strlen(second)>65536u)return message(400,"audio");
+                    j->frame=strdup(second);complete(j,j->frame?200:503,j->frame?"ok":"busy");
+                    c->seen=now();pthread_cond_broadcast(&c->changed);break;
+                }
                 int history=!strcmp(j->action,"plan")&&j->length==8&&!memcmp(j->body,"receipts",8);
                 int diag=!strcmp(j->action,"plan")&&j->length==4&&!memcmp(j->body,"diag",4);
                 if(strncmp(second,diag?"D1|":history?"H1|":"B1|",3)||strlen(second)>=sizeof j->result)return message(400,"plan");

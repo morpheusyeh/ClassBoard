@@ -60,7 +60,7 @@ sealed partial class Teacher : Form {
     sealed class Item { public string Id,Name; public long Due; public override string ToString(){return Name;} }
     static readonly Color IosBg=Color.FromArgb(242,242,247),IosCard=Color.White,IosLine=Color.FromArgb(229,229,234),IosInk=Color.FromArgb(28,28,30),IosMuted=Color.FromArgb(108,108,112),IosBlue=Color.FromArgb(0,122,255),IosBlueSoft=Color.FromArgb(232,242,255),IosGreen=Color.FromArgb(52,199,89),IosRed=Color.FromArgb(255,59,48),IosRedSoft=Color.FromArgb(255,236,235),IosFill=Color.FromArgb(238,238,242);
     public Teacher() {
-        Text="课堂白板 · Windows 教师工作台 3.6.3"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
+        Text="课堂白板 · Windows 教师工作台 3.6.4"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
         MinimumSize=new Size(860,580); Size=new Size(1160,790); StartPosition=FormStartPosition.CenterScreen;
         status.BackColor=Color.White;status.ForeColor=IosMuted;status.Height=44;status.Padding=new Padding(16,10,16,8);
         feedbackLine.BackColor=IosBlueSoft;feedbackLine.ForeColor=IosInk;
@@ -313,12 +313,60 @@ sealed partial class Teacher : Form {
         using(var frame=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black})
         using(var bar=new Panel{Dock=DockStyle.Bottom,Height=44,BackColor=Color.FromArgb(28,28,30),Padding=new Padding(14,6,14,6)})
         using(var label=new Label{Dock=DockStyle.Fill,ForeColor=Color.FromArgb(235,235,245),TextAlign=ContentAlignment.MiddleLeft,Text="正在连接白板画面…"}){
+            var sysBtn=new Button{Text="电脑声音：关",AutoSize=true,Dock=DockStyle.Right,Visible=!localRoom};StyleNeutral(sysBtn);
+            var micBtn=new Button{Text="麦克风：关",AutoSize=true,Dock=DockStyle.Right,Visible=!localRoom};StyleNeutral(micBtn);
             var ctrlBtn=new Button{Text="桌面操控：关",AutoSize=true,Dock=DockStyle.Right,Visible=!localRoom};StyleNeutral(ctrlBtn);
             var fs=new Button{Text="全屏切换",AutoSize=true,Dock=DockStyle.Right};StyleTint(fs);
             var closeBtn=new Button{Text="关闭",AutoSize=true,Dock=DockStyle.Right};StyleDanger(closeBtn);
-            bool open=true,isFs=false,remoteCtrl=false;
+            bool open=true,isFs=false,remoteCtrl=false,audSys=false,audMic=false;
+            int audSeq=0;
+            WaveOutEvent audOut=null;BufferedWaveProvider audBuf=null;
             System.Threading.CancellationTokenSource wake=null;
             Action poke=()=>{var cts=wake;if(cts!=null)try{cts.Cancel();}catch{}};
+            Action<bool> stopAud=notify=>{
+                bool wasActive=audSys||audMic;
+                audSeq++;audSys=false;audMic=false;
+                sysBtn.Text="电脑声音：关";StyleNeutral(sysBtn);
+                micBtn.Text="麦克风：关";StyleNeutral(micBtn);
+                if(audOut!=null){try{audOut.Stop();audOut.Dispose();}catch{}audOut=null;}
+                audBuf=null;
+                if(notify&&wasActive&&!localRoom){var _=Api("plan",Utf("audmon|0"),room:room).ContinueWith(t=>{var __=t.Exception;});}
+            };
+            Action<bool> toggleAud=isSys=>{
+                if(localRoom||!open)return;
+                if(isSys)audSys=!audSys;else audMic=!audMic;
+                sysBtn.Text=audSys?"电脑声音：开":"电脑声音：关";if(audSys)StyleGreen(sysBtn);else StyleNeutral(sysBtn);
+                micBtn.Text=audMic?"麦克风：开":"麦克风：关";if(audMic)StyleGreen(micBtn);else StyleNeutral(micBtn);
+                int mask=(audSys?1:0)|(audMic?2:0);
+                if(mask==0){stopAud(true);return;}
+                if(audOut==null){
+                    audBuf=new BufferedWaveProvider(new WaveFormat(16000,16,1)){DiscardOnBufferOverflow=true,BufferDuration=TimeSpan.FromSeconds(2)};
+                    audOut=new WaveOutEvent{DesiredLatency=140};
+                    audOut.Init(audBuf);audOut.Play();
+                }
+                int seq=++audSeq;
+                var _=Task.Run(async()=>{
+                    while(open&&seq==audSeq&&(audSys||audMic)){
+                        int m=(audSys?1:0)|(audMic?2:0);
+                        try{
+                            var r=await Api("plan",Utf("audmon|"+m),room:room);
+                            if(!open||seq!=audSeq)break;
+                            if(r.StartsWith("A1|")){
+                                if(r.Length>3&&r!="A1|stopped"&&audBuf!=null){
+                                    var pcm=Convert.FromBase64String(r.Substring(3));
+                                    if(pcm.Length>0)audBuf.AddSamples(pcm,0,pcm.Length);
+                                }
+                            }else throw new IOException("请先将白板端和服务端升级至 3.6.4 及以上版本");
+                        }catch(Exception ex){
+                            if(open&&seq==audSeq){try{form.BeginInvoke((Action)(()=>{label.Text=ex.GetBaseException().Message;stopAud(false);}));}catch{}}
+                            break;
+                        }
+                        await Task.Delay(220);
+                    }
+                });
+            };
+            sysBtn.Click+=(s,e)=>toggleAud(true);
+            micBtn.Click+=(s,e)=>toggleAud(false);
             FlowLayoutPanel deck=null;TextBox typeBox=null;Func<byte> getMode=null;
             Action<bool> setCtrl=on=>{
                 remoteCtrl=on&&!localRoom;
@@ -346,8 +394,8 @@ sealed partial class Teacher : Form {
                     }
                 }
             };
-            form.FormClosed+=(s,e)=>{open=false;poke();};
-            bar.Controls.Add(label);bar.Controls.Add(ctrlBtn);bar.Controls.Add(fs);bar.Controls.Add(closeBtn);
+            form.FormClosed+=(s,e)=>{open=false;stopAud(true);poke();};
+            bar.Controls.Add(label);bar.Controls.Add(sysBtn);bar.Controls.Add(micBtn);bar.Controls.Add(ctrlBtn);bar.Controls.Add(fs);bar.Controls.Add(closeBtn);
             form.Controls.Add(frame);form.Controls.Add(deck);form.Controls.Add(bar);
             BindDrag(frame,()=>remoteCtrl);
             BindRemoteControl(frame,()=>room,()=>remoteCtrl,getMode,poke,onErr);

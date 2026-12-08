@@ -104,10 +104,14 @@ static void pop(void){
 static int lesson_frame(Command *,int desktop);
 static int launch_call(char mode,const char *sid,Command *cmd);
 static int remote_input_command(Command *c);
+static int audmon_command(Command *cmd,int mask);
+static void audmon_stop(void);
 static int handle_request(Command *c){
     if(c->cloudLease&&(c->cloudLease!=cloudGeneration||GetTickCount64()>=c->deadline)){sprintf(c->result,"expired");return 409;}
     if(c->remoteLease&&c->remoteLease!=mesh_state())return 403;
     if(c->action==A_PLAN&&c->size==7&&bytes_eq(c->data,"hdframe",7))return c->cloudLease?lesson_frame(c,2):403;
+    if(c->action==A_PLAN&&c->size==8&&bytes_eq(c->data,"audmon|",7)&&c->data[7]>='0'&&c->data[7]<='3')
+        return audmon_command(c,c->data[7]-'0');
     if(c->action==A_PLAN && c->size==7 && bytes_eq(c->data,"display",7))return lesson_frame(c,0);
     if(c->action==A_PLAN && c->size==7 && bytes_eq(c->data,"desktop",7))
         return c->cloudLease?lesson_frame(c,1):403;
@@ -345,6 +349,7 @@ static void draw_overlay(H dc,Rect r){
 }
 #include "lessonpreview.h"
 #include "remote_input.h"
+#include "audio_monitor.h"
 static void draw_home(H dc,Rect r){
     solid(dc,&r,RGB(242,242,247));U ink=RGB(28,28,30),muted=RGB(108,108,112),accent=RGB(0,122,255);int pad=dp(26);
     label(dc,L"课堂白板",rect(pad,dp(16),r.right-pad,dp(65)),dp(33),700,ink,4|32);
@@ -619,7 +624,7 @@ void entry(void){
     UpdateWindow(home);
     if(planReady&&!hasPassword&&!autoStart&&!classroomLocked)management(SET_PASSWORD);
     Msg msg;while(GetMessageW(&msg,0,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
-    closesocket(listener);stop_media();
+    closesocket(listener);stop_media();audmon_stop();
     for(int i=0;i<voiceCount;i++)release_object(chineseVoices[i].token);
     unload_asr();
     unload_pack();
