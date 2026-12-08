@@ -19,7 +19,18 @@ private struct Connection: Codable {
     var token: String
     var name: String? = nil
     var alias: String? = nil
-    var label: String { alias ?? name ?? "未命名班级" }
+    var roomId: String? {
+        guard base.scheme == "https", base.path.hasPrefix("/b/") else { return nil }
+        let id = String(base.path.dropFirst(3))
+        return id.isEmpty ? nil : id
+    }
+    var label: String {
+        let baseName = alias ?? name ?? roomId ?? "未命名班级"
+        if let id = roomId, baseName != id, !baseName.hasSuffix("（\(id)）") {
+            return "\(baseName)（\(id)）"
+        }
+        return baseName
+    }
 
     static func parse(_ address: String, pin input: String) throws -> Self {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1605,7 +1616,7 @@ private enum RemotePacket {
                     }
                 }
             }
-            .navigationTitle(board.connection == nil ? "连接教室" : "课堂白板")
+            .navigationTitle((board.connection == nil ? "连接教室" : "课堂白板") + " · v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.6.5"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { roomMenu }

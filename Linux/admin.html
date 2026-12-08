@@ -127,9 +127,9 @@ function editUser(user='',enabled='1',grants=''){
   const label=document.createElement('label'),cb=document.createElement('input');cb.type='checkbox';cb.value=id;cb.checked=grants.split(',').includes(id);label.append(cb,' '+name+' · '+id);$('checks').append(label);
  }if(!rooms.length)$('checks').textContent='请先添加教室。';
 }
-async function ini(id){
+async function ini(id,name){
  const data=await api('ini',{id}),a=document.createElement('a'),href=URL.createObjectURL(new Blob([data],{type:'application/octet-stream'}));
- a.href=href;a.download='ClassBoard-server.ini';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),2000);info('已生成 '+id+' 的白板配置。请放到该教室 ClassBoard.exe 旁。');
+ a.href=href;a.download='ClassBoard-server.ini';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),2000);info('已生成 '+(name&&name!==id?name+'（'+id+'）':id)+' 的白板配置。请放到该教室 ClassBoard.exe 旁。');
 }
 function item(list,title,detail,buttons){
  const li=document.createElement('li'),name=document.createElement('div'),sub=document.createElement('small'),group=document.createElement('div');group.className='row';
@@ -138,8 +138,13 @@ function item(list,title,detail,buttons){
 async function refresh(){
  const [roomData,userData,netData]=await Promise.all([api('rooms'),api('users'),api('settings')]);
  rooms=lines(roomData);users=lines(userData);$('roomList').textContent='';$('users').textContent='';
- for(const [id,name] of rooms)item($('roomList'),name,id,[action('改名',()=>editRoom(id,name)),action('下载配置',()=>ini(id))]);
- for(const [user,on,grants=''] of users)item($('users'),user,(on==='1'?'已启用':'已停用')+' · '+(grants||'尚未授权教室'),[action('编辑',()=>editUser(user,on,grants))]);
+ const nameMap=Object.fromEntries(rooms);
+ const fmtRoom=id=>nameMap[id]&&nameMap[id]!==id?nameMap[id]+'（'+id+'）':id;
+ for(const [id,name] of rooms)item($('roomList'),name,id,[action('改名',()=>editRoom(id,name)),action('下载配置',()=>ini(id,name))]);
+ for(const [user,on,grants=''] of users){
+  const grantText=grants?grants.split(',').filter(Boolean).map(fmtRoom).join('、'):'尚未授权教室';
+  item($('users'),user,(on==='1'?'已启用':'已停用')+' · '+grantText,[action('编辑',()=>editUser(user,on,grants))]);
+ }
  if(!rooms.length)$('roomList').textContent='尚未添加教室。';if(!users.length)$('users').textContent='尚未添加手机账号。';
  const [ip,port,publicIp]=netData.split('\t');$('netForm').elements.ip.value=ip;$('netForm').elements.port.value=port;$('publicIp').textContent=publicIp;editRoom();editUser();signed(true);
 }
@@ -151,12 +156,14 @@ async function refreshAsrInfo(){
  try{const [hash,sz]=(await api('asr-info')).split('|');$('asrStatus').textContent='当前已发布模型：'+(Number(sz)/1048576).toFixed(1)+' MB · SHA-256 '+hash.slice(0,12)+'…';}
  catch(_){$('asrStatus').textContent='当前尚未上传语音转文字模型。';}
 }
+let serverVersion='';
 async function uploadPackage(fileId,prefix,success,maxMb=128){
- const f=$(fileId).files[0];if(!f||!f.size||f.size>maxMb*1024*1024)throw Error('请选择 '+maxMb+' MB 以内的完整版 ZIP');
+ const f=$(fileId).files[0];if(!f||!f.size||f.size>maxMb*1024*1024)throw Error('请选择 '+maxMb+' MB 以内的有效安装包');
  const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',await f.arrayBuffer()))].map(v=>v.toString(16).padStart(2,'0')).join('');
  const sid=await api(prefix+'-begin');
  async function post(op,body,offset){const h={'X-ClassBoard-Admin':'1','X-Device-Session':sid};if(offset!==undefined)h['X-Board-Revision']=String(offset);
- const res=await fetch('/admin/'+prefix+'-'+op,{method:'POST',headers:h,body});if(!res.ok)throw Error(res.status===409?'上传已被另一次发布替换，请重新上传。':'发布失败，请检查登录状态和 ZIP 内容。');}
+ if(op==='publish'){const pv=prefix==='asr'?'2024-07-17':serverVersion;if(pv)h['X-Package-Version']=pv;}
+ const res=await fetch('/admin/'+prefix+'-'+op,{method:'POST',headers:h,body});if(!res.ok)throw Error(res.status===409?'上传已被另一次发布替换，请重新上传。':'发布失败，请检查登录状态和文件格式。');}
  for(let i=0;i<f.size;i+=1048576){info('正在上传 '+Math.floor(100*i/f.size)+'%');await post('chunk',f.slice(i,i+1048576),i);}
  await post('publish',digest);info(f.name+'：'+success);
  if(prefix==='asr')await refreshAsrInfo();
@@ -171,6 +178,6 @@ submit('serverForm',()=>uploadPackage('serverFile','server','已上传，等待�
 submit('netForm',async()=>{const url=await api('network',form('netForm'));$('newUrl').href=url;$('newUrl').hidden=false;info('监听设置已保存。请打开新的管理地址。')});
 $('signout').onclick=()=>run(async()=>{await api('logout');signed(false);info('已退出登录。')});$('newRoom').onclick=()=>editRoom();$('newUser').onclick=()=>editUser();
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>{section(b.dataset.tab);info('');if(b.dataset.tab==='asrUpdate')refreshAsrInfo()};
-fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v)$('serverVer').textContent='v'+v.trim()}).catch(()=>{});
+fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v){serverVersion=v.trim();$('serverVer').textContent='v'+serverVersion}}).catch(()=>{});
 api('settings').then(async()=>{await refresh();refreshAsrInfo()}).catch(()=>signed(false));
 </script></html>

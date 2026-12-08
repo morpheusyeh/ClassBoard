@@ -60,7 +60,7 @@ sealed partial class Teacher : Form {
     sealed class Item { public string Id,Name; public long Due; public override string ToString(){return Name;} }
     static readonly Color IosBg=Color.FromArgb(242,242,247),IosCard=Color.White,IosLine=Color.FromArgb(229,229,234),IosInk=Color.FromArgb(28,28,30),IosMuted=Color.FromArgb(108,108,112),IosBlue=Color.FromArgb(0,122,255),IosBlueSoft=Color.FromArgb(232,242,255),IosGreen=Color.FromArgb(52,199,89),IosRed=Color.FromArgb(255,59,48),IosRedSoft=Color.FromArgb(255,236,235),IosFill=Color.FromArgb(238,238,242);
     public Teacher() {
-        Text="课堂白板 · Windows 教师工作台 3.6.4"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
+        Text="课堂白板 · Windows 教师工作台 3.6.5"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
         MinimumSize=new Size(860,580); Size=new Size(1160,790); StartPosition=FormStartPosition.CenterScreen;
         status.BackColor=Color.White;status.ForeColor=IosMuted;status.Height=44;status.Padding=new Padding(16,10,16,8);
         feedbackLine.BackColor=IosBlueSoft;feedbackLine.ForeColor=IosInk;
@@ -266,7 +266,7 @@ sealed partial class Teacher : Form {
         var before=rooms.SelectedItem as Item;
         var entries=list.Split('\n').Select(row=>row.TrimEnd('\r').Split('\t')).Where(f=>f.Length==2&&Regex.IsMatch(f[0],"^[a-z0-9][a-z0-9-]{0,30}$")).ToList();
         var visible=entries.Where(f=>!File.Exists(Entry(f[0],".hidden"))||f[0]==requestedRoom).ToList();
-        if(visible.Count==0)visible=entries;rooms.Items.Clear();foreach(var f in visible)rooms.Items.Add(new Item{Id=f[0],Name=f[1]});
+        if(visible.Count==0)visible=entries;rooms.Items.Clear();foreach(var f in visible)rooms.Items.Add(new Item{Id=f[0],Name=FormatRoomName(f[0],f[1])});
         ApplyAliases();RefreshTargets();
         if(rooms.Items.Count==0)throw new Exception("此账号尚无授权教室。");
         rooms.SelectedItem=rooms.Items.Cast<Item>().FirstOrDefault(x=>x.Id==requestedRoom)??rooms.Items.Cast<Item>().FirstOrDefault(x=>before!=null&&x.Id==before.Id)??rooms.Items[0];requestedRoom="";

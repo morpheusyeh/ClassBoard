@@ -181,13 +181,23 @@ if(cloudMode){
 }
 if(cloudMode){
  const id=roomPath.split('/').pop();let label=id;
+ try{const saved=JSON.parse(sessionStorage.getItem('classboard.teacher.room'));if(saved&&saved[0]===id&&saved[1])label=saved[1]}catch{}
  if(teacher){
-  try{const saved=JSON.parse(sessionStorage.getItem('classboard.teacher.room'));if(saved&&saved[0]===id)label=saved[1]}catch{}
   $('listenLabel').textContent='在本机试听';$('listen').setAttribute('aria-label','在本机试听');
   $('audiohelp').textContent='选择本地音频文件可在本机播放；也可录音、试听并保存为 WAV。点发送后教室才会播放。';
   $('whenRow').firstChild.textContent='开始时间（当前设备本地时间）';
  }
- $('roomName').textContent='当前教室 · '+label;
+ const setRoomTitle=n=>{$('roomName').textContent='当前教室 · '+(n&&n!==id?n+'（'+id+'）':id);};
+ setRoomTitle(label);
+ const verSpan=document.createElement('span');verSpan.style.cssText='margin-left:8px;font-size:12px;font-weight:600;color:#007aff;background:rgba(0,122,255,.11);padding:2px 8px;border-radius:999px';
+ const brandEl=document.querySelector('.brand h1')||document.querySelector('.brand');if(brandEl)brandEl.append(verSpan);
+ fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v)verSpan.textContent='v'+v.trim()}).catch(()=>{});
+ if(label===id){
+  const tok=sessionStorage.getItem(android?'classboard.android.session':'classboard.teacher.session')||sessionStorage.getItem(storageKey)||'';
+  if(tok)fetch('/account/rooms',{method:'POST',headers:{'X-Board-Client':'1','X-Board-Key':tok},cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{
+   for(const line of t.split('\n')){const [rid,rname]=line.split('\t');if(rid===id&&rname){label=rname;sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,rname]));setRoomTitle(rname);break;}}
+  }).catch(()=>{});
+ }
 }
 if(cloudMode){
  const bar=document.createElement('div');bar.className='quick-bar';

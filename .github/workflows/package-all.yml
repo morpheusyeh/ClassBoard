@@ -339,13 +339,20 @@ jobs:
             TAG="v${VER}"
           fi
           NOTES=$(cat <<EOF
-          ClassBoard ${TAG} 全平台完整发行包（由 GitHub Actions run ${GITHUB_RUN_ID} 构建，commit \`${GITHUB_SHA}\`）。
+          ClassBoard ${TAG} 全平台完整发行包（统一版本号 \`v${VER}\`，由 GitHub Actions run ${GITHUB_RUN_ID} 构建，commit \`${GITHUB_SHA}\`）。
 
-          ### 包含文件
-          - \`ClassBoard-Linux-Server.zip\`：Linux x86_64 服务端完整包（含静态链接 \`classboard-x86_64\`、部署与自动更新脚本、网页端）
-          - \`ClassBoard-Windows-Receiver.zip\`：Windows x64 白板接收端完整包（含 \`ClassBoard.exe\`、\`Voices/\` 离线普通话语音包、通话与守护脚本、使用说明）
+          ### 核心能力（${TAG}）
+          - 服务端统一程序下载中心（\`/downloads\`、\`/downloads/list\`），展示各端独立版本号并支持 64 KB 流式直链下载
+          - 各端统一显示「教室名称（编号）」与当前版本号
+          - 「看白板画面」内置远程桌面键鼠操控与 Windows 原生 WASAPI 电脑声音/麦克风双路实时监听
+          - 「实时通话」支持 WebRTC（H.264 + Opus）+ 动态 TURN 中继，自动保底 HTTPS 音视频分离双通道
+          - 白板端内置离线 SenseVoice 语音转文字字幕与一键模型下载
+
+          ### 包含文件（全部为 \`v${VER}\`）
+          - \`ClassBoard-Linux-Server.zip\`：Linux x86_64 服务端完整包（含静态链接 \`classboard-x86_64\`、部署/自动更新/TURN 脚本与网页端）
+          - \`ClassBoard-Windows-Receiver.zip\`：Windows x64 白板接收端完整包（含 \`ClassBoard.exe\`、\`Voices/\` 离线中文语音包、通话与守护脚本）
           - \`ClassBoard.exe\`：Windows x64 白板接收端单程序
-          - \`ClassBoard-Windows-Teacher.zip\`：Windows x64 教师端完整包（含外层自更新启动器 \`ClassBoardTeacher.exe\`、内置全部依赖库、使用说明与开源许可）
+          - \`ClassBoard-Windows-Teacher.zip\`：Windows x64 教师端完整包（含外层自更新启动器 \`ClassBoardTeacher.exe\`、内置依赖库与说明）
           - \`ClassBoardTeacher.exe\`：Windows x64 教师端完整自更新单程序
           - \`ClassBoardTeacher-android.apk\`：Android 教师端安装包
           - \`ClassBoardTeacher-ios.ipa\`：iOS 教师端个人签安装包

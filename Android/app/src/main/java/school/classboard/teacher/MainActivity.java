@@ -140,8 +140,15 @@ public class MainActivity extends Activity {
     String validText()throws IOException{
         String s=message().trim();if(s.isEmpty()||s.length()>600||s.split("\\r\\n|[\\r\\n]",-1).length>16)throw new IOException("请填写 1 至 600 个字符，最多 16 行。");return s;
     }
+    String appVer(){
+        try{return "v"+getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "v3.6.5";}
+    }
+    String roomDisplay(String id,String label){
+        if(label==null||label.isEmpty()||label.equals(id))return id;
+        return label+"（"+id+"）";
+    }
     void login(){
-        room="";shell("教师登录");LinearLayout box=card("登录学校服务器");
+        room="";shell("教师登录 · "+appVer());LinearLayout box=card("登录学校服务器");
         EditText host=input(box,"HTTPS 地址",stagedOrigin,17);host.setHint("https://服务器IP:端口");
         EditText user=input(box,"教师账号",stagedUser,1),pw=input(box,"密码","",129);
         button(box,"登录",true,()->{
@@ -158,7 +165,7 @@ public class MainActivity extends Activity {
         String label=pref.getString(roomPref()+"|label","");
         ids.clear();names.clear();
         if(!id.isEmpty()&&!label.isEmpty()){ids.add(id);names.add(label);room=id;tab="文字";roomScreen();}
-        else {shell("课堂白板"); button(page,"重新读取班级",false,()->loadRooms(true));button(page,"返回登录",false,()->{if(movable())login();});}
+        else {shell("课堂白板 · "+appVer()); button(page,"重新读取班级",false,()->loadRooms(true));button(page,"返回登录",false,()->{if(movable())login();});}
         loadRooms(true);
     }
     void enterRoom(String id){
@@ -166,10 +173,10 @@ public class MainActivity extends Activity {
         roomScreen();
     }
     void roomsScreen(){
-        room="";shell("我的教室");
+        room="";shell("我的教室 · "+appVer());
         for(int i=0;i<ids.size();i++){
             final String id=ids.get(i),label=names.get(i);
-            LinearLayout c=card(label);
+            LinearLayout c=card(roomDisplay(id,label));
             LinearLayout acts=row(c);
             button(acts,"进入控制",true,()->{if(!movable())return;enterRoom(id);});
             button(acts,"看白板画面",false,()->{if(!movable())return;room=id;openCall(true);});
@@ -181,7 +188,7 @@ public class MainActivity extends Activity {
     }
     void loadRooms(){loadRooms(false);}
     void loadRooms(boolean resume){work("正在读取教室…",()->api.post("/account/rooms",new byte[0],null),raw->{
-        ids.clear();names.clear();for(String row:raw.split("\n")){String[] parts=row.split("\t",2);if(parts[0].matches("[a-z0-9][a-z0-9-]{0,30}")){ids.add(parts[0]);names.add(parts.length==2&&!parts[1].trim().isEmpty()?parts[1]:"未命名班级");}}
+        ids.clear();names.clear();for(String row:raw.split("\n")){String[] parts=row.split("\t",2);if(parts[0].matches("[a-z0-9][a-z0-9-]{0,30}")){ids.add(parts[0]);names.add(parts.length==2&&!parts[1].trim().isEmpty()?parts[1]:parts[0]);}}
         if(resume&&!ids.isEmpty()){String last=pref.getString(roomPref(),"");enterRoom(ids.contains(last)?last:ids.get(0));return;}
         roomsScreen();note(ids.isEmpty()?"该账号尚未分配教室":"请选择要控制的班级");});}
     String stateLabel(String s){
@@ -221,8 +228,10 @@ public class MainActivity extends Activity {
     void switchClass(){
         if(!movable())return;
         saveComposer();
-        new AlertDialog.Builder(this).setTitle("切换班级")
-            .setSingleChoiceItems(names.toArray(new String[0]),ids.indexOf(room),(dialog,i)->{
+        String[] choices=new String[ids.size()];
+        for(int i=0;i<ids.size();i++)choices[i]=roomDisplay(ids.get(i),names.get(i));
+        new AlertDialog.Builder(this).setTitle("切换班级 · "+appVer())
+            .setSingleChoiceItems(choices,ids.indexOf(room),(dialog,i)->{
                 dialog.dismiss();if(!room.equals(ids.get(i)))enterRoom(ids.get(i));
             }).setNeutralButton("教室列表",(d,w)->roomsScreen()).setNegativeButton("取消",null).show();
     }
@@ -230,7 +239,7 @@ public class MainActivity extends Activity {
         saveComposer();shell("");
         LinearLayout header=row(heading);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView name=text(header,names.get(ids.indexOf(room)),21,INK);
+        TextView name=text(header,roomDisplay(room,names.get(ids.indexOf(room))),20,INK);
         name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);name.setMaxLines(1);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));name.setOnClickListener(v->switchClass());
@@ -325,7 +334,7 @@ public class MainActivity extends Activity {
         if(!movable())return;
         stopPlayer();
         startActivity(new Intent(this,CallActivity.class).putExtra("room",room)
-            .putExtra("label",names.get(ids.indexOf(room))).putExtra("previewOnly",previewOnly));
+            .putExtra("label",roomDisplay(room,names.get(ids.indexOf(room)))).putExtra("previewOnly",previewOnly));
     }
     void send(String action,byte[] data){final String id=room;
         work("正在发送…",()->api.send(id,action,data),s->{statusView.setText(stateLabel(s));note("白板已确认接收");});}

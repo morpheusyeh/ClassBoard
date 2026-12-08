@@ -108,7 +108,7 @@ button:disabled{opacity:.45;cursor:not-allowed;transform:none}
   <div class="topbar">
     <div class="top-left">
       <a id="back" href="/teacher">‹ 返回</a>
-      <h1>实时通话</h1>
+      <h1>实时通话 <small id="callVer" style="font-size:12px;font-weight:600;color:#007aff;background:rgba(0,122,255,.11);padding:2px 8px;border-radius:999px;vertical-align:middle"></small></h1>
     </div>
     <p id="room"></p>
   </div>
@@ -138,7 +138,18 @@ const el=id=>document.getElementById(id);
 const [room,source]=location.hash.slice(1).split('/');
 const token=sessionStorage.getItem(source==='android'?'classboard.android.session':source==='room'?'classboard.key/b/'+room:'classboard.teacher.session');
 el('back').href=source==='android'?'/android':'/teacher';
-el('room').textContent='当前教室 · '+room;
+function showRoomLabel(label){
+  el('room').textContent='当前教室 · '+(label&&label!==room?label+'（'+room+'）':room);
+}
+let initLabel='';
+try{const saved=JSON.parse(sessionStorage.getItem('classboard.teacher.room'));if(saved&&saved[0]===room)initLabel=saved[1]||'';}catch(_){}
+showRoomLabel(initLabel);
+if(!initLabel&&token){
+  fetch('/account/rooms',{method:'POST',headers:{'X-Board-Client':'1','X-Board-Key':token},cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{
+    for(const line of t.split('\n')){const [id,name]=line.split('\t');if(id===room&&name){showRoomLabel(name);break;}}
+  }).catch(()=>{});
+}
+fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v)el('callVer').textContent='v'+v.trim()}).catch(()=>{});
 const STUN_URLS=['stun:stun.miwifi.com:3478','stun:stun.chat.bilibili.com:3478','stun:stun.l.google.com:19302'];
 let current=null,fullStage=false;
 function layoutStage(){

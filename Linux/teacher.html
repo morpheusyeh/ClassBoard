@@ -225,6 +225,8 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
   .room-actions button{min-height:40px}
 }
 .header-actions{display:flex;align-items:center;gap:8px;flex:none}
+.ver-pill{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;color:var(--blue);background:var(--blue-soft);vertical-align:middle}
+.ver-pill:empty{display:none}
 .btn-link{
   font:14px/1.2 inherit;font-weight:600;text-decoration:none;
   border-radius:11px;background:var(--blue-soft);color:var(--blue);
@@ -239,7 +241,7 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
 <header>
   <div class="brand">
     <span class="mark" aria-hidden="true"></span>
-    <div><h1>课堂白板 · 教师工作台</h1><span class="header-sub">主菜单直达白板画面、实时通话与多班群发</span></div>
+    <div><h1>课堂白板 · 教师工作台<span id="teacherVer" class="ver-pill"></span></h1><span class="header-sub">主菜单直达白板画面、实时通话与多班群发</span></div>
   </div>
   <div class="header-actions">
     <a class="btn-link" href="/downloads" target="_blank" rel="noopener">下载客户端</a>
@@ -632,21 +634,23 @@ document.addEventListener('keydown',e=>{
  if(vk){e.preventDefault();const mods=(e.ctrlKey?1:0)|(e.altKey?2:0)|(e.shiftKey?4:0);sendRemoteInput(new Uint8Array([77,75,vk,mods]));}
 });
 
+function fmtRoom(id,name){return name&&name!==id?name+'（'+id+'）':(name||id);}
+fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v&&el('teacherVer'))el('teacherVer').textContent='v'+v.trim()}).catch(()=>{});
 async function load(){
  owner=await post('/account/who');await Promise.all([options('Group','groups'),options('Template','templates')]);
  const data=await post('/account/rooms'),list=el('rooms'),selected=new Set(rooms.filter(r=>r.check.checked).map(r=>r.id));list.textContent='';rooms=[];
  for(const line of data.split('\n').filter(Boolean)){
   const [id,name]=line.split('\t');if(!/^[a-z0-9][a-z0-9-]{0,30}$/.test(id))continue;
-  const labelText=name||id;
+  const labelText=name||id,displayText=fmtRoom(id,labelText);
   const li=document.createElement('li'),topRow=document.createElement('div'),label=document.createElement('label'),check=document.createElement('input'),titleSpan=document.createElement('span'),status=document.createElement('small'),actions=document.createElement('div');
   topRow.className='room-top';actions.className='room-actions';
-  check.type='checkbox';check.checked=selected.has(id);titleSpan.textContent=labelText;label.append(check,titleSpan);
+  check.type='checkbox';check.checked=selected.has(id);titleSpan.textContent=displayText;label.append(check,titleSpan);
   status.className='badge';status.textContent='查询中';
-  const roomObj={id,name:labelText,check,status};
+  const roomObj={id,name:displayText,rawName:labelText,check,status};
   const view=document.createElement('button');view.type='button';view.className='tint';view.textContent='看白板画面';
   view.onclick=()=>openBoardModal(roomObj);
   const call=document.createElement('button');call.type='button';call.className='call-btn';call.textContent='实时通话';
-  call.onclick=()=>{location.href='/call#'+id+(android?'/android':'')};
+  call.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,labelText]));location.href='/call#'+id+(android?'/android':'')};
   const open=document.createElement('button');open.type='button';open.textContent='进入控制';
   open.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,labelText]));location.href='/b/'+id+(android?'/#android':'/#teacher')};
   topRow.append(label,status);actions.append(view,call,open);li.append(topRow,actions);list.append(li);rooms.push(roomObj);

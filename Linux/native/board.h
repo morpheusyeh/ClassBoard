@@ -8,7 +8,7 @@
 #define MEDIA_LIMIT (7u * 1024u * 1024u)
 typedef struct {
     char method[8], path[160], device[65], epoch[33], token[33], client[4], rev[16];
-    char cookie[1024], admin_header[4], peer[48], host[128], origin[180],features[40];
+    char cookie[1024], admin_header[4], peer[48], host[128], origin[180],features[40], pkg_ver[32];
     unsigned char *body;
     size_t length;
     int close_conn;

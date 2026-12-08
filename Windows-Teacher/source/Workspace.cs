@@ -331,8 +331,9 @@ sealed partial class Teacher {
             var field=new TextBox{Dock=DockStyle.Top,Text=value,MaxLength=40};var ok=new Button{Text="保存",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};f.Controls.Add(field);f.Controls.Add(ok);f.AcceptButton=ok;
             return f.ShowDialog(owner)==DialogResult.OK?field.Text.Trim():null;}
     }
-    void ApplyAliases(){foreach(Item it in rooms.Items){var p=Entry(it.Id,".alias");if(File.Exists(p))it.Name=File.ReadAllText(p);}}
-    Task RenameRoom(){EnsureRoom();var it=Selected(rooms);var name=AskName(this,"本机教室备注",it.Name);if(!string.IsNullOrEmpty(name)){Atomic(Entry(it.Id,".alias"),Utf(name));it.Name=name;int i=rooms.SelectedIndex;rooms.Items[i]=it;rooms.SelectedIndex=i;RefreshTargets();}return Task.CompletedTask;}
+    static string FormatRoomName(string id,string label){if(string.IsNullOrEmpty(label)||label==id)return id;string tag="（"+id+"）";return label.EndsWith(tag)?label:label+tag;}
+    void ApplyAliases(){foreach(Item it in rooms.Items){var p=Entry(it.Id,".alias");if(File.Exists(p))it.Name=FormatRoomName(it.Id,File.ReadAllText(p).Trim());}}
+    Task RenameRoom(){EnsureRoom();var it=Selected(rooms);var name=AskName(this,"本机教室备注",it.Name);if(!string.IsNullOrEmpty(name)){Atomic(Entry(it.Id,".alias"),Utf(name));it.Name=FormatRoomName(it.Id,name);int i=rooms.SelectedIndex;rooms.Items[i]=it;rooms.SelectedIndex=i;RefreshTargets();}return Task.CompletedTask;}
     byte[] Content(){return mode.SelectedIndex==2?Require(photo,"请先选择图片。"):mode.SelectedIndex==3?Require(audio,"请先录音或选择音频。"):Utf(TextValue());}
     async Task Broadcast(string op){
         EnsureRoom();var dest=rooms.Items.Cast<Item>().Where(i=>checkedIds.Contains(i.Id)).ToArray();

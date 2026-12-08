@@ -158,6 +158,8 @@ static int headers(Request *r,char *buf){
         HEADER("Host",host) HEADER("Origin",origin) HEADER("Cookie",cookie)
         HEADER("X-Board-Client",client) HEADER("X-Board-Key",token) HEADER("X-Board-Revision",rev)
         HEADER("X-Board-Features",features) HEADER("X-Device-Key",device) HEADER("X-ClassBoard-Admin",admin_header)
+        if(!strcasecmp(key,"X-Package-Version")&&!*v)continue;
+        HEADER("X-Package-Version",pkg_ver)
         if(!strcasecmp(key,"X-Device-Session")&&!*v)continue;
         HEADER("X-Device-Session",epoch)
     }

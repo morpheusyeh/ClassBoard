@@ -109,6 +109,18 @@ static Reply upload_release(Request *r,const char *op,int slot){
     if(ok){for(int i=0;i<32;i++)sprintf(hex+2*i,"%02x",md[i]);ok=!strcmp(hex,(char*)r->body);}
     if(!ok){fclose(f);return message(400,"invalid-package");}
     rewind(f);ok=fwrite(hex,1,64,f)==64&&!fflush(f)&&!fsync(fileno(f));if(fclose(f)||!ok||rename(s->part_path,s->live_path))return message(500,"storage");
+    char ver[32]="",vpath[64];
+    size_t vn=strlen(r->pkg_ver);
+    if(vn>0&&vn<sizeof ver&&strspn(r->pkg_ver,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")==vn)strcpy(ver,r->pkg_ver);
+    else{
+#ifdef CB_VERSION
+        snprintf(ver,sizeof ver,"%s",slot==3?"2024-07-17":CB_VERSION);
+#else
+        snprintf(ver,sizeof ver,"%s",slot==3?"2024-07-17":"3.6.5");
+#endif
+    }
+    snprintf(vpath,sizeof vpath,"state/db/%s.ver",s->id);
+    FILE *vf=fopen(vpath,"wb");if(vf){fwrite(ver,1,strlen(ver),vf);fclose(vf);}
     upload->id[0]=0;return message(200,hex);
 }
 static Reply read_release(Request *r,int meta,int slot_idx){
@@ -129,14 +141,31 @@ static Reply downloads_list_json(void){
     pos+=snprintf(out+pos,sizeof out-pos,"{\"items\":[");
     for(int i=0;i<RELEASE_SLOT_COUNT;i++){
         const ReleaseSlot *s=&release_slots[i];
-        char hash[65]="";long size=0;int ready=0;
+        char hash[65]="",ver[32]="",vpath[64];long size=0;int ready=0;
         FILE *f=fopen(s->live_path,"rb");
         if(f){
             if(fread(hash,1,64,f)==64&&!fseek(f,0,SEEK_END)){size=ftell(f)-64;if(size>0){hash[64]=0;ready=1;}}
             fclose(f);
         }
-        pos+=snprintf(out+pos,sizeof out-pos,"%s{\"id\":\"%s\",\"filename\":\"%s\",\"ready\":%s,\"size\":%ld,\"sha256\":\"%s\"}",
-            i?",":"",s->id,s->filename,ready?"true":"false",ready?size:0L,ready?hash:"");
+        if(ready){
+            snprintf(vpath,sizeof vpath,"state/db/%s.ver",s->id);
+            FILE *vf=fopen(vpath,"rb");
+            if(vf){
+                size_t vn=fread(ver,1,sizeof ver-1,vf);fclose(vf);
+                while(vn&&(ver[vn-1]=='\n'||ver[vn-1]=='\r'||ver[vn-1]==' '))vn--;
+                ver[vn]=0;
+                if(strspn(ver,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=vn)ver[0]=0;
+            }
+            if(!ver[0]){
+#ifdef CB_VERSION
+                snprintf(ver,sizeof ver,"%s",i==3?"2024-07-17":CB_VERSION);
+#else
+                snprintf(ver,sizeof ver,"%s",i==3?"2024-07-17":"3.6.5");
+#endif
+            }
+        }
+        pos+=snprintf(out+pos,sizeof out-pos,"%s{\"id\":\"%s\",\"filename\":\"%s\",\"ready\":%s,\"size\":%ld,\"sha256\":\"%s\",\"version\":\"%s\"}",
+            i?",":"",s->id,s->filename,ready?"true":"false",ready?size:0L,ready?hash:"",ready?ver:"");
     }
     pos+=snprintf(out+pos,sizeof out-pos,"]}");
     return bytes(200,"application/json; charset=utf-8",out,(size_t)pos);
