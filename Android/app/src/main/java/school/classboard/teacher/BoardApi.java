@@ -36,7 +36,7 @@ final class BoardApi {
     private byte[] exchange(String path,byte[] data,String revision,String sid,boolean live)throws Exception{
         HttpsURLConnection c=(HttpsURLConnection)new URL(base+path).openConnection();
         try{
-            c.setInstanceFollowRedirects(false);c.setConnectTimeout(live?4000:10000);c.setReadTimeout(live?5500:30000);
+            c.setInstanceFollowRedirects(false);c.setConnectTimeout(live?4000:10000);c.setReadTimeout(live?5500:120000);
             if(sid!=null)c.setRequestProperty("X-Device-Session",sid);
             c.setRequestMethod("POST");c.setDoOutput(true);c.setUseCaches(false);
             c.setRequestProperty("X-Board-Client","1");
@@ -62,7 +62,7 @@ final class BoardApi {
                     if(live && reason.equals("busy"))throw new IOException("其他教师正在通话。");
                     throw new Failure(code,reason);
                 }
-                keep=live;
+                keep=true;
                 return out.toByteArray();
             }finally{if(!keep)c.disconnect();}
         }catch(Exception e){c.disconnect();throw e;}

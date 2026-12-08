@@ -180,7 +180,7 @@ static int add_task(Command *c){
     if(version!=plan.version)return plan_error(c,409,"plan-changed");
     U now=plan_time();
     if(at<=now)return plan_error(c,400,"past");
-    if(plan.count==TASK_LIMIT||total>48u*1024*1024)return plan_error(c,413,"queue-full");
+    if(plan.count==TASK_LIMIT||total>192u*1024*1024)return plan_error(c,413,"queue-full");
     U slot=0;while(used&(1u<<slot))slot++;
     candidate=plan;
     U i=candidate.count++;while(i&&candidate.tasks[i-1].due>at){candidate.tasks[i]=candidate.tasks[i-1];i--;}

@@ -113,7 +113,7 @@ static U cloud_thread(void *arg){
         c->epoch[0]=0;
         c->session=WinHttpOpen(L"ClassBoard/2.0",4,0,0,0);
         if(c->session){
-            WinHttpSetTimeouts(c->session,5000,5000,8000,9000);
+            WinHttpSetTimeouts(c->session,5000,5000,15000,90000);
             c->connection=WinHttpConnect(c->session,c->whost,c->port,0);
         }
         char registration[48];sprintf(registration,"%s|%s",c->boot,pairPin);

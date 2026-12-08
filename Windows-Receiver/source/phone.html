@@ -154,7 +154,7 @@ function showState(raw){const [kind,rev]=raw.split('|');const r=Number(rev);if(!
 async function api(path,body='',rev=null,signal=null){
  const ctrl=new AbortController(), stop=()=>ctrl.abort();
  if(signal){if(signal.aborted)throw new DOMException('aborted','AbortError');signal.addEventListener('abort',stop,{once:true})}
- const timer=setTimeout(stop,30000);
+ const timer=setTimeout(stop,(path==='audio'||path==='scene'||path==='addtask')?120000:30000);
  try{
   const headers={'X-Board-Client':'1'};if(key)headers['X-Board-Key']=key;if(rev!==null)headers['X-Board-Revision']=String(rev);
   const payload=body instanceof Blob?new Uint8Array(await readBlobBytes(body)):body;
@@ -299,9 +299,10 @@ async function photo(f){
  }finally{URL.revokeObjectURL(url)}
 }
 async function wav(file){
- if(!file)throw Error('请先录一段语音或选择录音文件。');if(file.size>24*1024*1024)throw Error('录音文件超过 24 MB，请先剪短。');
+ const maxBytes=64*1024*1024-44,maxSamples=maxBytes/2;
+ if(!file)throw Error('请先录一段语音或选择录音文件。');if(file.size>64*1024*1024)throw Error('音频文件超过 64 MB，请先压缩或剪短。');
  const raw=await readBlobBytes(file);
- if(raw.byteLength>44&&raw.byteLength<=44+24000*120*2){
+ if(raw.byteLength>44&&raw.byteLength<=44+maxBytes){
   const dv=new DataView(raw),eq=(o,s)=>s.split('').every((c,i)=>dv.getUint8(o+i)===c.charCodeAt(0));
   if(eq(0,'RIFF')&&eq(8,'WAVE')&&eq(12,'fmt ')&&dv.getUint32(16,true)===16&&dv.getUint16(20,true)===1&&dv.getUint16(22,true)===1&&dv.getUint32(24,true)===24000&&dv.getUint16(34,true)===16&&eq(36,'data')&&dv.getUint32(40,true)===raw.byteLength-44){
    return file instanceof Blob?file:new Blob([raw],{type:'audio/wav'});
@@ -313,12 +314,13 @@ async function wav(file){
  try{
   ac=Offline?new Offline(1,1,24000):new AC();
   decoded=await new Promise((ok,fail)=>{const p=ac.decodeAudioData(raw.slice(0),ok,fail);if(p&&typeof p.then==='function')p.then(ok,fail)});
- }catch{throw Error('当前浏览器无法解码这段录音。请用系统浏览器打开，或另选 WAV、MP3 文件。')}
+ }catch{throw Error('当前浏览器无法解码这段音频。请用系统浏览器打开，或另选 WAV、MP3 文件。')}
  finally{if(ac&&typeof ac.close==='function')try{ac.close().catch(()=>{})}catch{}}
- if(!decoded||decoded.duration>120||decoded.length===0)throw Error('每段语音最长 2 分钟，请剪短后再发送。');
+ if(!decoded||decoded.length===0)throw Error('音频内容为空。');
  const inRate=decoded.sampleRate||24000,rate=24000,inLen=decoded.length;
+ const outLen=Math.max(1,Math.round(inLen*rate/inRate));
+ if(outLen>maxSamples)throw Error('音频转换后超过 64 MB（约 23 分钟）上限，请分段发送。');
  const channels=Array.from({length:decoded.numberOfChannels},(_,i)=>decoded.getChannelData(i));
- const outLen=Math.min(rate*120,Math.max(1,Math.round(inLen*rate/inRate)));
  const out=new Int16Array(outLen);
  if(inRate===rate){
   for(let i=0;i<outLen;i++){let a=0;for(const ch of channels)a+=ch[i];a=Math.max(-1,Math.min(1,a/channels.length));out[i]=Math.round(a*(a<0?32768:32767))}

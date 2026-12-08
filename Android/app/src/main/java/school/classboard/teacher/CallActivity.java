@@ -93,9 +93,9 @@ public final class CallActivity extends Activity {
         byte[] utf=sb.toString().getBytes(StandardCharsets.UTF_8);
         byte[] out=new byte[2+utf.length];out[0]=77;out[1]=84;System.arraycopy(utf,0,out,2,utf.length);return out;
     }
+    private final Object pollWake=new Object();
     private void wakePoll(){
-        Thread t=pollThread;
-        if(t!=null)t.interrupt();
+        synchronized(pollWake){pollWake.notifyAll();}
     }
     private void updateModeButtons(){
         for(int i=0;i<modeBtns.length;i++){
@@ -482,11 +482,18 @@ public final class CallActivity extends Activity {
             if(!running)return;
             if(previewOnly){
                 pollThread=Thread.currentThread();
-                setTxBadge("HTTPS 画面",0x33007aff,0xff64d2ff);
+                runOnUiThread(()->{if(!isDestroyed()&&running)setTxBadge("HTTPS 画面",0x33007aff,0xff64d2ff);});
                 while(running){
-                    final Bitmap frame=api.desktop(room);
-                    runOnUiThread(()->{if(foreground&&running){screen.setImageBitmap(frame);status.setText(remoteCtrl?"桌面操控中 · 点击画面操作白板":"白板主屏幕");}});
-                    try{Thread.sleep(remoteCtrl?300:1000);}catch(InterruptedException ignored){}
+                    try{
+                        final Bitmap frame=api.desktop(room);
+                        runOnUiThread(()->{if(!isDestroyed()&&foreground&&running){screen.setImageBitmap(frame);status.setText(remoteCtrl?"桌面操控中 · 点击画面操作白板":"白板主屏幕");}});
+                    }catch(Exception ex){
+                        if(!running)break;
+                        final String em=ex.getMessage()==null?"画面获取重试中…":ex.getMessage();
+                        if(em.contains("白板端已结束预览")){message=em;break;}
+                        runOnUiThread(()->{if(!isDestroyed()&&running)status.setText(em+" · 重试中");});
+                    }
+                    synchronized(pollWake){if(running)try{pollWake.wait(remoteCtrl?280:800);}catch(InterruptedException ignored){}}
                 }
                 return;
             }

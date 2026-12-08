@@ -9,7 +9,7 @@ import java.nio.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class BoardMedia {
-    static final int RATE=24000, LIMIT=RATE*120;
+    static final int RATE=24000, REC_LIMIT=RATE*120, MAX_PCM=64*1024*1024-44;
     static volatile int recordPeak;
     static byte[] jpeg(Context context,Uri uri)throws IOException{
         BitmapFactory.Options opt=new BitmapFactory.Options();opt.inJustDecodeBounds=true;
@@ -32,7 +32,7 @@ final class BoardMedia {
         }finally{if(image!=b)image.recycle();}
     }
     static byte[] wave(byte[] pcm)throws IOException{
-        if(pcm.length<2||pcm.length>LIMIT*2)throw new IOException("请选择 2 分钟以内的音频");
+        if(pcm.length<2||pcm.length>MAX_PCM)throw new IOException("音频转换后超过 64 MB 上限");
         ByteBuffer b=ByteBuffer.allocate(44+pcm.length).order(ByteOrder.LITTLE_ENDIAN);
         b.put(BoardApi.bytes("RIFF")).putInt(pcm.length+36).put(BoardApi.bytes("WAVEfmt ")).putInt(16);
         b.putShort((short)1).putShort((short)1).putInt(RATE).putInt(RATE*2).putShort((short)2).putShort((short)16);
@@ -47,8 +47,8 @@ final class BoardMedia {
             mic.startRecording();
             if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("无法打开麦克风");
             ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] chunk=new byte[4096];
-            while(running.get()&&out.size()<LIMIT*2){
-                int n=mic.read(chunk,0,Math.min(chunk.length,LIMIT*2-out.size()));
+            while(running.get()&&out.size()<REC_LIMIT*2){
+                int n=mic.read(chunk,0,Math.min(chunk.length,REC_LIMIT*2-out.size()));
                 if(n<0)throw new IOException("录音中断");
                 int peak=0;
                 for(int i=0;i+1<n;i+=2){
@@ -69,10 +69,9 @@ final class BoardMedia {
             for(int i=0;i<ex.getTrackCount();i++){MediaFormat f=ex.getTrackFormat(i);String m=f.getString(MediaFormat.KEY_MIME);
                 if(m!=null&&m.startsWith("audio/")){ex.selectTrack(i);fmt=f;mime=m;break;}}
             if(fmt==null)throw new IOException("找不到音轨");
-            if(fmt.containsKey(MediaFormat.KEY_DURATION)&&fmt.getLong(MediaFormat.KEY_DURATION)>120000000L)throw new IOException("音频超过两分钟");
             codec=MediaCodec.createDecoderByType(mime);codec.configure(fmt,null,null,0);codec.start();
             int rate=fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE),channels=fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
-            boolean inputEnd=false,outputEnd=false;long phase=0,deadline=android.os.SystemClock.elapsedRealtime()+90000;
+            boolean inputEnd=false,outputEnd=false;long phase=0,deadline=android.os.SystemClock.elapsedRealtime()+180000;
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();ByteArrayOutputStream pcm=new ByteArrayOutputStream();
             while(!outputEnd){
                 if(Thread.currentThread().isInterrupted()||android.os.SystemClock.elapsedRealtime()>deadline)throw new IOException("解码超时");
@@ -88,7 +87,7 @@ final class BoardMedia {
                     ByteBuffer buf=codec.getOutputBuffer(i).duplicate().order(ByteOrder.LITTLE_ENDIAN);
                     buf.position(info.offset);buf.limit(info.offset+info.size);
                     while(buf.remaining()>=2*channels){int sum=0;for(int k=0;k<channels;k++)sum+=buf.getShort();int val=sum/channels;
-                        phase+=RATE;while(phase>=rate){if(pcm.size()>=LIMIT*2)throw new IOException("音频超过两分钟");pcm.write(val);pcm.write(val>>8);phase-=rate;}}
+                        phase+=RATE;while(phase>=rate){if(pcm.size()>=MAX_PCM)throw new IOException("音频转换后超过 64 MB 上限");pcm.write(val);pcm.write(val>>8);phase-=rate;}}
                     outputEnd=(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;codec.releaseOutputBuffer(i,false);
                 }
             }

@@ -178,7 +178,7 @@ static U asr_worker(void *arg){
 }
 static void asr_start_async(const unsigned char *wav,int size,int rev){
     audioCaptionState=0;message[0]=0;
-    if(!asr_find_model()||size<44)return;
+    if(!asr_find_model()||size<44||size>44+24000*2*180)return;
     if(__atomic_exchange_n(&asrInFlight,1,__ATOMIC_SEQ_CST)!=0)return;
     AsrJob *job=malloc(sizeof *job);
     unsigned char *copy=job?malloc((size_t)size):0;

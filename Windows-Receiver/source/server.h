@@ -1,5 +1,5 @@
 /* Shared transport: serialized display commands are handled on the GUI thread. */
-#define LIMIT_DATA (7*1024*1024)
+#define LIMIT_DATA (64*1024*1024)
 #define HEADER_LIMIT 8192
 enum Action {A_PAIR,A_STATUS,A_TEXT,A_READ,A_PHOTO,A_AUDIO,A_HIDE,A_PLAN,A_ADDTASK,A_SCENE,A_READN};
 typedef struct {enum Action action;unsigned char *data;int size,revision;char result[160];uint64_t remoteLease,deadline;U cloudLease;char *details;} Command;
@@ -43,7 +43,7 @@ static int bytes_eq(const unsigned char *a,const char *s,int n){
     return 1;
 }
 static int valid_wav(const unsigned char *p,int n){
-    return n>44&&n<=44+24000*2*120&&!(n&1)&&bytes_eq(p,"RIFF",4)&&le32(p+4)==(unsigned)n-8
+    return n>44&&n<=LIMIT_DATA&&!(n&1)&&bytes_eq(p,"RIFF",4)&&le32(p+4)==(unsigned)n-8
         &&bytes_eq(p+8,"WAVEfmt ",8)&&le32(p+16)==16&&le32(p+20)==0x00010001
         &&le32(p+24)==24000&&le32(p+28)==48000&&le32(p+32)==0x00100002
         &&bytes_eq(p+36,"data",4)&&le32(p+40)==(unsigned)n-44;

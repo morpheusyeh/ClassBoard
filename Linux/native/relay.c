@@ -203,7 +203,7 @@ static Reply phone(Request *r,Classroom *c,const char *action){
         if(!hide)return message(409,"changed");
         if(!prev->taken)complete(prev,409,"cancelled");
     }
-    Job j={.body=r->body,.length=r->length,.revision=c->local_revision,.expires=now()+8};
+    Job j={.body=r->body,.length=r->length,.revision=c->local_revision,.expires=now()+(r->length>1048576?90:8)};
     strcpy(j.action,action);strcpy(j.token,r->token);random_hex(j.id,8);*tail=&j;
     if(!planning&&!packet)bump(c);
     pthread_cond_broadcast(&c->changed);

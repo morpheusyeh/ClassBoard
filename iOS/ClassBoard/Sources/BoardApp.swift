@@ -659,13 +659,14 @@ private enum MediaFile {
         return data
     }
     static func wave(_ url: URL) throws -> Data {
+        let maxPcm = 64 * 1024 * 1024 - 44
         let file = try AVAudioFile(forReading: url)
         let input = file.processingFormat
-        guard file.length > 0, Double(file.length)/input.sampleRate <= 120,
+        guard file.length > 0,
               let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: input, to: target),
               let chunk = AVAudioPCMBuffer(pcmFormat: input, frameCapacity: 8192),
-              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 8192) else { throw BoardError("请选择两分钟以内的音频。") }
+              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 8192) else { throw BoardError("无法读取这个音频文件。") }
         var pcm = Data()
         var failed = false
         while true {
@@ -680,7 +681,7 @@ private enum MediaFile {
             if let p = output.int16ChannelData?[0], output.frameLength > 0 {
                 pcm.append(Data(bytes: p, count: Int(output.frameLength)*2))
             }
-            guard pcm.count <= 5760000 else { throw BoardError("音频超过两分钟。") }
+            guard pcm.count <= maxPcm else { throw BoardError("音频转换后超过 64 MB（约 23 分钟）上限。") }
             if result == .endOfStream { break }
             if output.frameLength == 0 { throw BoardError("音频解码中断。") }
         }

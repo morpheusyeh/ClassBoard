@@ -33,7 +33,7 @@ static class Program {
 }
 
 sealed partial class Teacher : Form {
-    readonly HttpClient http = new HttpClient(new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false }) { Timeout=TimeSpan.FromSeconds(35) };
+    readonly HttpClient http = new HttpClient(new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false }) { Timeout=TimeSpan.FromSeconds(120) };
     readonly TextBox host=new TextBox(), user=new TextBox(), password=new TextBox {UseSystemPasswordChar=true};
     readonly FlowLayoutPanel login=Column(), top=Row();
     readonly TabControl tabs=new TabControl {Dock=DockStyle.Fill};
@@ -452,12 +452,14 @@ sealed partial class Teacher : Form {
         using(var img=Image.FromFile(dlg.FileName)){double ratio=Math.Min(1,3840.0/Math.Max(img.Width,img.Height));using(var bmp=new Bitmap(Math.Max(1,(int)(img.Width*ratio)),Math.Max(1,(int)(img.Height*ratio))))
         using(var g=Graphics.FromImage(bmp))using(var output=new MemoryStream()){g.Clear(Color.White);g.DrawImage(img,0,0,bmp.Width,bmp.Height);var codec=ImageCodecInfo.GetImageEncoders().First(k=>k.FormatID==ImageFormat.Jpeg.Guid);using(var quality=new EncoderParameters(1)){quality.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,92L);bmp.Save(output,codec,quality);}if(output.Length>6*1024*1024)throw new Exception("图片过大。");photo=output.ToArray();ResetImage();preview.Image=new Bitmap(bmp);}}}return Task.CompletedTask;}
     static byte[] Wave(byte[] pcm){
-        if(pcm.Length<2||pcm.Length>5760000)throw new Exception("语音须在两分钟以内。");
+        const int maxPcm=64*1024*1024-44;
+        if(pcm.Length<2||pcm.Length>maxPcm)throw new Exception("音频转换后超过 64 MB（约 23 分钟）上限。");
         using(var m=new MemoryStream())using(var w=new BinaryWriter(m)){w.Write(Utf("RIFF"));w.Write(36+pcm.Length);w.Write(Utf("WAVEfmt "));w.Write(16);w.Write((short)1);w.Write((short)1);w.Write(24000);w.Write(48000);w.Write((short)2);w.Write((short)16);w.Write(Utf("data"));w.Write(pcm.Length);w.Write(pcm);return m.ToArray();}
     }
     Task ChooseAudio(){using(var dlg=new OpenFileDialog{Filter="音频|*.wav;*.mp3;*.m4a;*.aac;*.wma"})if(dlg.ShowDialog(this)==DialogResult.OK){
+        const int maxPcm=64*1024*1024-44;
         using(var src=new MediaFoundationReader(dlg.FileName))using(var conv=new MediaFoundationResampler(src,new WaveFormat(24000,16,1)))using(var m=new MemoryStream()){
-            var buf=new byte[8192];int n;while((n=conv.Read(buf,0,buf.Length))>0){if(m.Length+n>5760000)throw new Exception("音频超过两分钟。");m.Write(buf,0,n);}audio=Wave(m.ToArray());StopPreview();fileLabel.Text=Path.GetFileName(dlg.FileName);}}return Task.CompletedTask;}
+            var buf=new byte[8192];int n;while((n=conv.Read(buf,0,buf.Length))>0){if(m.Length+n>maxPcm)throw new Exception("音频转换后超过 64 MB（约 23 分钟）上限。");m.Write(buf,0,n);}audio=Wave(m.ToArray());StopPreview();fileLabel.Text=Path.GetFileName(dlg.FileName);}}return Task.CompletedTask;}
     void InitRecBanner(){
         recUiTimer.Tick+=(s,e)=>{
             recTick++;
