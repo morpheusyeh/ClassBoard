@@ -421,7 +421,8 @@ function playBoardPcmB64(b64){
  }
  const src=audCtx.createBufferSource();src.buffer=buf;src.connect(audCtx.destination);
  const now=audCtx.currentTime;
- if(audNextTime<now+0.02||audNextTime>now+0.65)audNextTime=now+0.06;
+ if(audNextTime>now+1.2)return;
+ if(audNextTime<now+0.02)audNextTime=now+0.25;
  src.start(audNextTime);audNextTime+=buf.duration;
 }
 async function runBoardAudio(aseq,room){
@@ -436,7 +437,7 @@ async function runBoardAudio(aseq,room){
    if(aseq===boardAudSeq){el('boardStatus').textContent=e.message;stopBoardAudio(null);}
    break;
   }
-  await new Promise(res=>setTimeout(res,220));
+  await new Promise(res=>setTimeout(res,120));
  }
 }
 function toggleBoardAudio(which){

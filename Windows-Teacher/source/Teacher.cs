@@ -411,13 +411,13 @@ sealed partial class Teacher : Form {
                         if(!r.StartsWith("A1|"))throw new IOException("请先将白板端和服务端升级至 3.6.4 及以上版本");
                         if(r.Length>3&&r!="A1|stopped"&&audBuf!=null){
                             var pcm=Convert.FromBase64String(r.Substring(3));
-                            if(pcm.Length>0)audBuf.AddSamples(pcm,0,pcm.Length);
+                            if(pcm.Length>0){var ms=audBuf.BufferedDuration.TotalMilliseconds;if(ms<30)audBuf.AddSamples(new byte[8000],0,8000);if(ms<1200)audBuf.AddSamples(pcm,0,pcm.Length);}
                         }
                     }catch(Exception ex){
                         if(alive()&&seq==audSeq){onErr(ex.GetBaseException().Message);stopAud(false);}
                         break;
                     }
-                    await Task.Delay(220);
+                    await Task.Delay(120);
                 }
             };
             var __=loop();
