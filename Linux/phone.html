@@ -260,7 +260,8 @@ async function api(path,body='',rev=null,signal=null){
  const timer=setTimeout(stop,30000);
  try{
   const headers={'X-Board-Client':'1'};if(key)headers['X-Board-Key']=key;if(rev!==null)headers['X-Board-Revision']=String(rev);
-  const res=await fetch(apiBase+path,{method:'POST',headers,body,signal:ctrl.signal,cache:'no-store'});const data=await res.text();
+  const payload=body instanceof Blob?new Uint8Array(await readBlobBytes(body)):body;
+  const res=await fetch(apiBase+path,{method:'POST',headers,body:payload,signal:ctrl.signal,cache:'no-store'});const data=await res.text();
   if(res.status===403){if(data==='remote-stopped')throw Error('白板端已停止远程桌面操控。');if(path!=='pair'){saveKey('');revision=0;showPanel(false)}throw Error(path==='pair'?'配对码有误，请核对电脑上的 8 位数字。':cloudMode?'登录失效或未获本教室授权，请联系管理员。':'配对已失效，请重新扫码或输入配对码。')}
   if(!res.ok&&(path==='plan'||path==='addtask')){
    const reasons={'upgrade-board':'请更新此教室的 Windows 白板程序。','plan-changed':'其他操作已改变队列，已重新读取，请核对后再操作。','past':'该时间已过，请另选开始时间。','queue-full':'队列最多 24 项，总大小最多 48 MB。','storage':'白板无法读写定时任务，请检查 Windows 账户的本地存储。','volume-playback':'已保存设置，但当前音频未能调整。','offline':'白板离线，无法读取或保存任务。','unconfirmed':'尚未收到确认，请先刷新队列再决定是否重试。'};
@@ -295,6 +296,18 @@ function updateDownloadName(){
 }
 $('clipName').oninput=updateDownloadName;
 $('saveClip').onclick=()=>{$('clipHint').textContent='请在浏览器下载列表查看文件，或按提示选择保存位置。'};
+async function readBlobBytes(b){
+ if(typeof b.arrayBuffer==='function')return b.arrayBuffer();
+ return new Promise((ok,fail)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>fail(Error('读取文件失败。'));r.readAsArrayBuffer(b)});
+}
+function pcmToWav(chunks,totalSamples){
+ const rate=24000,bytes=totalSamples*2,buf=new ArrayBuffer(44+bytes),v=new DataView(buf);
+ const tag=(at,s)=>{for(let i=0;i<s.length;i++)v.setUint8(at+i,s.charCodeAt(i))};
+ tag(0,'RIFF');v.setUint32(4,36+bytes,true);tag(8,'WAVE');tag(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);tag(36,'data');v.setUint32(40,bytes,true);
+ let off=44;
+ for(const c of chunks)for(let i=0;i<c.length;i++){v.setInt16(off,c[i],true);off+=2}
+ return new Blob([buf],{type:'audio/wav'});
+}
 async function setAudio(blob,name,recorded=false){
  const player=$('listen'),save=$('saveClip');
  player.pause();
@@ -309,63 +322,109 @@ async function setAudio(blob,name,recorded=false){
  $('clipHint').textContent='正在准备 WAV 文件…';
  try{
   const encoded=await wav(blob);if(blob!==audioBlob)return;
+  audioBlob=encoded;
   clipDownloadURL=URL.createObjectURL(encoded);save.href=clipDownloadURL;save.hidden=false;$('clipHint').textContent='';
  }catch(e){if(blob===audioBlob)$('clipHint').textContent='无法生成 WAV 文件：'+e.message}
 }
 $('audiofile').onchange=()=>{const f=$('audiofile').files[0];if(f)setAudio(f,f.name)};
-if(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder){
+let recStopFn=null;
+const RecAC=window.AudioContext||window.webkitAudioContext;
+if(navigator.mediaDevices?.getUserMedia&&(RecAC||window.MediaRecorder)){
  $('record').hidden=false;
- let recUiTimer=0,recMeterCtx=null;
- const stopRecUi=(resetText)=>{
+ let recUiTimer=0;
+ const stopRecUi=resetText=>{
   clearInterval(recUiTimer);recUiTimer=0;
-  if(recMeterCtx){try{recMeterCtx.close()}catch{}_=0;recMeterCtx=null;}
   $('recBanner').hidden=true;$('record').classList.remove('recording');
-  for(const bar of $('recBars').children)bar.style.transform='';
+  for(const bar of $('recBars').children){bar.style.transform='';bar.style.animation='';}
   if(resetText)$('record').textContent=resetText;
+ };
+ const startRecUi=getPeak=>{
+  $('record').classList.add('recording');$('record').textContent='■ 点击结束录音';
+  $('recTime').textContent='00:00 / 01:55';$('recBanner').hidden=false;
+  const t0=Date.now(),bars=[...$('recBars').children],weights=[.65,.9,1,.85,.6];
+  if(getPeak)for(const bar of bars)bar.style.animation='none';
+  recUiTimer=setInterval(()=>{
+   const sec=Math.min(115,Math.floor((Date.now()-t0)/1000));
+   $('recTime').textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0')+' / 01:55';
+   if(getPeak){
+    const p=getPeak();
+    for(let i=0;i<bars.length;i++){
+     const v=Math.max(.2,Math.min(1,.18+p*weights[i]*1.35));
+     bars[i].style.transform='scaleY('+v.toFixed(2)+')';
+    }
+   }
+  },110);
  };
  $('record').onclick=async()=>{
   if(micSession){note('请先结束实时讲话。',true);return}
-  if(recorder?.state==='recording'){recorder.stop();return}
-  let stream;try{
-   $('listen').pause();recording=true;$('sendBtn').disabled=true;
-   $('record').disabled=true;stream=await navigator.mediaDevices.getUserMedia({audio:true});recorder=new MediaRecorder(stream);const parts=[];
-   let failed=false;
-   recorder.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};
-   recorder.onerror=()=>{failed=true;stopRecUi('● 重新录音');stream.getTracks().forEach(t=>t.stop());note('录音中断，请重新录音。',true)};
-   recorder.onstop=()=>{
-    clearTimeout(recordTimer);stopRecUi('● 重新录音');stream.getTracks().forEach(t=>t.stop());
-    if(!failed&&parts.length)setAudio(new Blob(parts,{type:recorder.mimeType}),'刚刚录制的语音',true);
-    else note('没有录到音频，请重新录音。',true);
-    recording=false;recorder=null;$('sendBtn').disabled=false;
-   };
-   recorder.start();recording=true;$('sendBtn').disabled=true;
-   $('record').classList.add('recording');$('record').textContent='■ 点击结束录音';
-   $('recTime').textContent='00:00 / 01:55';$('recBanner').hidden=false;
-   const t0=Date.now(),bars=[...$('recBars').children];
-   let analyser=null,freq=null;
-   const AC=window.AudioContext||window.webkitAudioContext;
-   if(AC){
-    try{
-     recMeterCtx=new AC();const src=recMeterCtx.createMediaStreamSource(stream);
-     analyser=recMeterCtx.createAnalyser();analyser.fftSize=64;src.connect(analyser);
-     freq=new Uint8Array(analyser.frequencyBinCount);
-     for(const bar of bars)bar.style.animation='none';
-    }catch{recMeterCtx=null;analyser=null;}
-   }
-   recUiTimer=setInterval(()=>{
-    const sec=Math.min(115,Math.floor((Date.now()-t0)/1000));
-    $('recTime').textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0')+' / 01:55';
-    if(analyser&&freq){
-     analyser.getByteFrequencyData(freq);
-     for(let i=0;i<bars.length;i++){
-      const v=Math.max(.22,Math.min(1,(freq[i*2+1]||0)/180));
-      bars[i].style.transform='scaleY('+v.toFixed(2)+')';
+  if(recStopFn){recStopFn();return}
+  let stream=null,ac=null;
+  try{
+   $('listen').pause();recording=true;$('sendBtn').disabled=true;$('record').disabled=true;
+   if(RecAC){
+    // Create AudioContext synchronously inside user gesture so iOS WKWebView / Scriptable unlocks capture cleanly
+    ac=new RecAC();ac.resume().catch(()=>{});
+    stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    await ac.resume().catch(()=>{});
+    const src=ac.createMediaStreamSource(stream),proc=ac.createScriptProcessor(4096,1,1),mute=ac.createGain();
+    mute.gain.value=0;
+    const inRate=ac.sampleRate||48000,chunks=[],maxSamples=24000*119;
+    let total=0,phase=0,sum=0,cnt=0,peak=0,stopped=false;
+    const finish=()=>{
+     if(stopped)return;stopped=true;recStopFn=null;clearTimeout(recordTimer);
+     try{proc.onaudioprocess=null;src.disconnect();proc.disconnect();mute.disconnect();}catch{}
+     try{ac.close().catch(()=>{})}catch{}
+     stream.getTracks().forEach(t=>t.stop());
+     stopRecUi('● 重新录音');recording=false;$('sendBtn').disabled=false;
+     if(total>0)setAudio(pcmToWav(chunks,total),'刚刚录制的语音',true);
+     else note('没有录到音频，请重新录音。',true);
+    };
+    proc.onaudioprocess=e=>{
+     if(stopped)return;
+     const samples=e.inputBuffer.getChannelData(0),out=new Int16Array(Math.ceil(samples.length*24000/inRate)+4);
+     let oi=0,pk=0;
+     for(let i=0;i<samples.length;i++){
+      const x=samples[i],ax=x<0?-x:x;if(ax>pk)pk=ax;
+      sum+=x;cnt++;phase+=24000;
+      if(phase>=inRate){
+       const v=Math.max(-1,Math.min(1,sum/cnt)),s16=Math.round(v*(v<0?32768:32767));
+       while(phase>=inRate){phase-=inRate;if(total<maxSamples){out[oi++]=s16;total++}}
+       sum=0;cnt=0;
+      }
      }
-    }
-   },120);
-   note('正在录音，点击红色「结束录音」即可试听或发送…');
-   recordTimer=setTimeout(()=>{if(recorder?.state==='recording')recorder.stop()},115000);
-  }catch{stopRecUi('● 开始录音');if(stream)stream.getTracks().forEach(t=>t.stop());recording=false;$('sendBtn').disabled=false;note('无法启动麦克风。请允许麦克风权限，并使用教室的 HTTPS 地址重试。',true)}finally{$('record').disabled=false}
+     peak=Math.max(peak*.55,pk);
+     if(oi>0)chunks.push(oi===out.length?out:out.subarray(0,oi));
+     if(total>=maxSamples)finish();
+    };
+    src.connect(proc);proc.connect(mute);mute.connect(ac.destination);
+    recStopFn=finish;
+    const track=stream.getAudioTracks()[0];if(track)track.onended=finish;
+    startRecUi(()=>{const p=peak;peak*=.75;return p});
+    note('正在录音，点击红色「结束录音」即可试听或发送…');
+    recordTimer=setTimeout(finish,115000);
+   }else{
+    stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    recorder=new MediaRecorder(stream);const parts=[];let failed=false;
+    recorder.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};
+    recorder.onerror=()=>{failed=true;recStopFn=null;stopRecUi('● 重新录音');stream.getTracks().forEach(t=>t.stop());recording=false;recorder=null;$('sendBtn').disabled=false;note('录音中断，请重新录音。',true)};
+    recorder.onstop=()=>{
+     clearTimeout(recordTimer);recStopFn=null;stopRecUi('● 重新录音');stream.getTracks().forEach(t=>t.stop());
+     if(!failed&&parts.length)setAudio(new Blob(parts,{type:recorder.mimeType}),'刚刚录制的语音',true);
+     else note('没有录到音频，请重新录音。',true);
+     recording=false;recorder=null;$('sendBtn').disabled=false;
+    };
+    recStopFn=()=>{if(recorder?.state==='recording')recorder.stop()};
+    recorder.start();startRecUi(null);
+    note('正在录音，点击红色「结束录音」即可试听或发送…');
+    recordTimer=setTimeout(()=>{if(recStopFn)recStopFn()},115000);
+   }
+  }catch{
+   recStopFn=null;stopRecUi('● 开始录音');
+   if(ac)try{ac.close().catch(()=>{})}catch{}
+   if(stream)stream.getTracks().forEach(t=>t.stop());
+   recording=false;recorder=null;$('sendBtn').disabled=false;
+   note('无法启动麦克风。请允许麦克风权限，并使用教室的 HTTPS 地址重试。',true);
+  }finally{$('record').disabled=false}
  };
 }
 else{$('audiohelp').textContent='当前页面无法使用麦克风。请使用可信的 HTTPS 教室地址，或使用独立版内置录音。'}
@@ -379,15 +438,37 @@ async function photo(f){
 }
 async function wav(file){
  if(!file)throw Error('请先录一段语音或选择录音文件。');if(file.size>24*1024*1024)throw Error('录音文件超过 24 MB，请先剪短。');
- const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;if(!Offline)throw Error('此浏览器无法转换音频，请换用系统浏览器。');
- let decoded;try{const ac=new Offline(1,1,24000);decoded=await ac.decodeAudioData(await file.arrayBuffer())}catch{throw Error('当前浏览器无法解码这段录音。请用系统浏览器打开，或另选 WAV、MP3 文件。')}
- if(decoded.duration>120||decoded.length===0)throw Error('每段语音最长 2 分钟，请剪短后再发送。');
- const rate=24000,len=decoded.length,buf=new ArrayBuffer(44+len*2),v=new DataView(buf);
- const tag=(at,s)=>{for(let i=0;i<s.length;i++)v.setUint8(at+i,s.charCodeAt(i))};
- tag(0,'RIFF');v.setUint32(4,36+len*2,true);tag(8,'WAVE');tag(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);tag(36,'data');v.setUint32(40,len*2,true);
+ const raw=await readBlobBytes(file);
+ if(raw.byteLength>44&&raw.byteLength<=44+24000*120*2){
+  const dv=new DataView(raw),eq=(o,s)=>s.split('').every((c,i)=>dv.getUint8(o+i)===c.charCodeAt(0));
+  if(eq(0,'RIFF')&&eq(8,'WAVE')&&eq(12,'fmt ')&&dv.getUint32(16,true)===16&&dv.getUint16(20,true)===1&&dv.getUint16(22,true)===1&&dv.getUint32(24,true)===24000&&dv.getUint16(34,true)===16&&eq(36,'data')&&dv.getUint32(40,true)===raw.byteLength-44){
+   return file instanceof Blob?file:new Blob([raw],{type:'audio/wav'});
+  }
+ }
+ const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext,AC=Offline||window.AudioContext||window.webkitAudioContext;
+ if(!AC)throw Error('此浏览器无法转换音频，请换用系统浏览器。');
+ let decoded,ac;
+ try{
+  ac=Offline?new Offline(1,1,24000):new AC();
+  decoded=await new Promise((ok,fail)=>{const p=ac.decodeAudioData(raw.slice(0),ok,fail);if(p&&typeof p.then==='function')p.then(ok,fail)});
+ }catch{throw Error('当前浏览器无法解码这段录音。请用系统浏览器打开，或另选 WAV、MP3 文件。')}
+ finally{if(ac&&typeof ac.close==='function')try{ac.close().catch(()=>{})}catch{}}
+ if(!decoded||decoded.duration>120||decoded.length===0)throw Error('每段语音最长 2 分钟，请剪短后再发送。');
+ const inRate=decoded.sampleRate||24000,rate=24000,inLen=decoded.length;
  const channels=Array.from({length:decoded.numberOfChannels},(_,i)=>decoded.getChannelData(i));
- for(let i=0;i<len;i++){let a=0;for(const ch of channels)a+=ch[i];a=Math.max(-1,Math.min(1,a/channels.length));v.setInt16(44+i*2,Math.round(a*(a<0?32768:32767)),true)}
- return new Blob([buf],{type:'audio/wav'});
+ const outLen=Math.min(rate*120,Math.max(1,Math.round(inLen*rate/inRate)));
+ const out=new Int16Array(outLen);
+ if(inRate===rate){
+  for(let i=0;i<outLen;i++){let a=0;for(const ch of channels)a+=ch[i];a=Math.max(-1,Math.min(1,a/channels.length));out[i]=Math.round(a*(a<0?32768:32767))}
+ }else{
+  const step=inRate/rate;
+  for(let i=0;i<outLen;i++){
+   const pos=i*step,idx=Math.floor(pos),frac=pos-idx,idx2=Math.min(inLen-1,idx+1);
+   let a=0;for(const ch of channels)a+=ch[idx]*(1-frac)+ch[idx2]*frac;
+   a=Math.max(-1,Math.min(1,a/channels.length));out[i]=Math.round(a*(a<0?32768:32767));
+  }
+ }
+ return pcmToWav([out],outLen);
 }
 async function sendContent(kind){
  if(micSession){note('请先结束实时讲话。',true);return}if(pending||recording||$('exit').disabled)return;const v=++version,controller=new AbortController();pending=controller;
@@ -503,7 +584,7 @@ $('voiceStop').onclick=async()=>{
  if(micSession){await endMic(micSession);return}
  await sceneButton(afterVoice()==='1'?'X':'S');
 };
-window.addEventListener('pagehide',()=>{if(micSession){micSession.closed=true;micCleanup(micSession)}});
+window.addEventListener('pagehide',()=>{if(recStopFn)recStopFn();if(micSession){micSession.closed=true;micCleanup(micSession)}});
 
 async function poll(force=false){if(!key||pollBusy||pending||(document.hidden&&force!==true))return;pollBusy=true;try{showState(await api('status'));showPanel(true)}catch(e){if(!key)note(e.message,true)}finally{pollBusy=false}}
 const taskNames={read:'朗读',text:'显示文字',photo:'图片',audio:'录音'};
