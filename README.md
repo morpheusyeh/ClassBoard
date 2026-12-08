@@ -119,7 +119,16 @@ flowchart LR
    # 若旧版本升级上来目录内尚无该脚本，可直接拉取运行：
    # curl -fsSL https://raw.githubusercontent.com/morpheusyeh/ClassBoard/main/Linux/setup-turn.sh | sudo bash
    ```
-   脚本会自动安装并启动 `coturn`、生成 `/opt/classboard-relay/state/turn.conf`，ClassBoard 服务端将自动为每次通话签发 1 小时动态 TURN 凭据。
+   脚本会自动安装并启动 `coturn`、生成 `/opt/classboard-relay/state/turn.conf`，ClassBoard 服务端将自动为每次通话签发 1 小时动态 TURN 凭据（TCP TURN 优先，兼顾电信/移动/联通运营商 UDP 限速场景）。
+
+**（推荐）一键启用 Nginx HTTP/2 反代 + BBR 内核调优（保留原非标准 HTTPS 端口）**
+
+> 为降低 4G/5G 蜂窝网与运营商 QoS 下的握手延迟、提升并发多路复用与 BBR 持续吞吐，推荐在服务端开启 Nginx 反向代理：对外仍使用现有非标准 HTTPS 端口（各白板与教师端**无需改任何配置**），后端 `classboard-relay` 自动切到本机 `127.0.0.1:18443` 复用长连接池，同时启用 `fq` + `bbr` + `tcp_slow_start_after_idle=0` + `tcp_mtu_probing=1` 并保留 TCP 80 供证书自动续期。
+
+```bash
+sudo bash /opt/classboard-relay/setup-nginx.sh
+# 可选指定外部端口与内部端口：sudo bash /opt/classboard-relay/setup-nginx.sh <外部HTTPS端口> 18443
+```
 
 <details>
 <summary>📌 常用 Linux 服务端维护命令</summary>

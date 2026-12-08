@@ -2,7 +2,7 @@
 #define LIMIT_DATA (64*1024*1024)
 #define HEADER_LIMIT 8192
 enum Action {A_PAIR,A_STATUS,A_TEXT,A_READ,A_PHOTO,A_AUDIO,A_HIDE,A_PLAN,A_ADDTASK,A_SCENE,A_READN};
-typedef struct {enum Action action;unsigned char *data;int size,revision;char result[160];uint64_t remoteLease,deadline;U cloudLease;char *details;} Command;
+typedef struct {enum Action action;unsigned char *data;int size,revision;char result[160];uint64_t remoteLease,deadline;U cloudLease;char *details;int detailsLen;} Command;
 static char sessionKey[33], pairPin[9];
 static int dispatch(Command *c);
 static const unsigned char phonePage[]={
@@ -38,6 +38,9 @@ static int jpeg_size(const unsigned char *p,int n,int *w,int *h){
 static unsigned int le32(const unsigned char *p){
     return (unsigned)p[0]|((unsigned)p[1]<<8)|((unsigned)p[2]<<16)|((unsigned)p[3]<<24);
 }
+static void put_le32(unsigned char *p,unsigned int v){
+    p[0]=(unsigned char)(v&255);p[1]=(unsigned char)((v>>8)&255);p[2]=(unsigned char)((v>>16)&255);p[3]=(unsigned char)((v>>24)&255);
+}
 static int bytes_eq(const unsigned char *a,const char *s,int n){
     for(int i=0;i<n;i++)if(a[i]!=(unsigned char)s[i])return 0;
     return 1;
@@ -47,6 +50,57 @@ static int valid_wav(const unsigned char *p,int n){
         &&bytes_eq(p+8,"WAVEfmt ",8)&&le32(p+16)==16&&le32(p+20)==0x00010001
         &&le32(p+24)==24000&&le32(p+28)==48000&&le32(p+32)==0x00100002
         &&bytes_eq(p+36,"data",4)&&le32(p+40)==(unsigned)n-44;
+}
+static int valid_cbad(const unsigned char *p,int n){
+    if(n<16||n>LIMIT_DATA||!bytes_eq(p,"CBAD",4))return 0;
+    unsigned rate=le32(p+4),samples=le32(p+8);
+    if(rate!=24000||!samples||samples>(unsigned)((LIMIT_DATA-44)/2))return 0;
+    if(p[14]>88||p[15]!=0)return 0;
+    return (unsigned)n==16u+(samples/2u);
+}
+static int valid_audio(const unsigned char *p,int n){
+    return valid_wav(p,n)||valid_cbad(p,n);
+}
+static unsigned char *decode_audio_wav(const unsigned char *p,int n,int *outLen){
+    if(valid_wav(p,n)){
+        unsigned char *w=malloc((size_t)n);if(!w)return 0;
+        memcpy(w,p,(size_t)n);if(outLen)*outLen=n;return w;
+    }
+    if(!valid_cbad(p,n))return 0;
+    static const int idxTab[16]={-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8};
+    static const int stepTab[89]={
+        7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,
+        50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,
+        337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,
+        2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,
+        15289,16818,18500,20350,22385,24623,27086,29794,32767
+    };
+    unsigned samples=le32(p+8);
+    int wavLen=44+(int)(samples*2u);
+    unsigned char *w=malloc((size_t)wavLen);if(!w)return 0;
+    memcpy(w,"RIFF",4);put_le32(w+4,(unsigned)wavLen-8u);
+    memcpy(w+8,"WAVEfmt ",8);put_le32(w+16,16);put_le32(w+20,0x00010001u);
+    put_le32(w+24,24000);put_le32(w+28,48000);put_le32(w+32,0x00100002u);
+    memcpy(w+36,"data",4);put_le32(w+40,samples*2u);
+    int pred=(int)(int16_t)(p[12]|(p[13]<<8)),idx=p[14];
+    w[44]=(unsigned char)(pred&255);w[45]=(unsigned char)((pred>>8)&255);
+    for(unsigned i=1;i<samples;i++){
+        unsigned byteIdx=16u+((i-1u)>>1);
+        int nib=((i-1u)&1u)?(p[byteIdx]>>4):(p[byteIdx]&15);
+        int step=stepTab[idx];
+        int diff=step>>3;
+        if(nib&1)diff+=step>>2;
+        if(nib&2)diff+=step>>1;
+        if(nib&4)diff+=step;
+        pred=(nib&8)?(pred-diff):(pred+diff);
+        if(pred>32767)pred=32767;else if(pred<-32768)pred=-32768;
+        idx+=idxTab[nib&15];
+        if(idx<0)idx=0;else if(idx>88)idx=88;
+        size_t off=44u+(size_t)i*2u;
+        w[off]=(unsigned char)(pred&255);w[off+1]=(unsigned char)((pred>>8)&255);
+    }
+    if(outLen)*outLen=wavLen;
+    return w;
 }
 static void send_all(Socket s,const char *p,int n){
     while(n>0){int k=net_send(s,p,n);if(k<=0)return;p+=k;n-=k;}
@@ -108,10 +162,11 @@ static void serve(Socket s){
     for(int at=initial;at<len;){int k=net_recv(s,(char *)body+at,len-at);if(k<=0){free(body);return;}at+=k;}
     body[len]=0;cmd.data=body;cmd.size=len;cmd.revision=rev;
     int width=0,height=0;
-    int ok=(cmd.action!=A_PHOTO||jpeg_size(body,len,&width,&height))&&(cmd.action!=A_AUDIO||valid_wav(body,len));
+    int ok=(cmd.action!=A_PHOTO||jpeg_size(body,len,&width,&height))&&(cmd.action!=A_AUDIO||valid_audio(body,len));
     if((cmd.action==A_TEXT||cmd.action==A_READ)&&(int)strlen((char *)body)!=len)ok=0;
     int code=ok?dispatch(&cmd):415;
     const char *result=cmd.details?cmd.details:cmd.result;
-    reply(s,code,"text/plain; charset=utf-8",result,(int)strlen(result));free(cmd.details);
+    int rlen=cmd.detailsLen>0?cmd.detailsLen:(int)strlen(result);
+    reply(s,code,cmd.detailsLen>0?"application/octet-stream":"text/plain; charset=utf-8",result,rlen);free(cmd.details);
     free(body);
 }

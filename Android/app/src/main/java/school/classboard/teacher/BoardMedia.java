@@ -38,6 +38,33 @@ final class BoardMedia {
         b.putShort((short)1).putShort((short)1).putInt(RATE).putInt(RATE*2).putShort((short)2).putShort((short)16);
         b.put(BoardApi.bytes("data")).putInt(pcm.length).put(pcm);return b.array();
     }
+    private static final int[] IMA_IDX={-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8};
+    private static final int[] IMA_STEP={7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767};
+    static byte[] encodeCbad(byte[] wav,int offset){
+        int len=wav.length-offset;
+        if(len<=44||wav[offset]!='R'||wav[offset+1]!='I'||wav[offset+2]!='F'||wav[offset+3]!='F')return null;
+        int samples=(len-44)>>1;
+        if(samples<1)return null;
+        byte[] dst=new byte[16+(samples>>1)];
+        dst[0]='C';dst[1]='B';dst[2]='A';dst[3]='D';
+        dst[4]=(byte)(RATE&255);dst[5]=(byte)((RATE>>8)&255);dst[6]=(byte)((RATE>>16)&255);dst[7]=(byte)((RATE>>24)&255);
+        dst[8]=(byte)(samples&255);dst[9]=(byte)((samples>>8)&255);dst[10]=(byte)((samples>>16)&255);dst[11]=(byte)((samples>>24)&255);
+        int pred=(short)((wav[offset+44]&255)|((wav[offset+45]&255)<<8)),idx=0;
+        dst[12]=(byte)(pred&255);dst[13]=(byte)((pred>>8)&255);dst[14]=0;dst[15]=0;
+        for(int i=1;i<samples;i++){
+            int o=offset+44+i*2;
+            int s=(short)((wav[o]&255)|((wav[o+1]&255)<<8));
+            int diff=s-pred,sign=diff<0?8:0;if(sign!=0)diff=-diff;
+            int step=IMA_STEP[idx],nib=sign,vp=step>>3;
+            if(diff>=step){nib|=4;diff-=step;vp+=step;}
+            step>>=1;if(diff>=step){nib|=2;diff-=step;vp+=step;}
+            step>>=1;if(diff>=step){nib|=1;vp+=step;}
+            pred=sign!=0?pred-vp:pred+vp;if(pred>32767)pred=32767;else if(pred<-32768)pred=-32768;
+            idx+=IMA_IDX[nib];if(idx<0)idx=0;else if(idx>88)idx=88;
+            int p=16+((i-1)>>1);if(((i-1)&1)!=0)dst[p]|=(byte)(nib<<4);else dst[p]=(byte)nib;
+        }
+        return dst;
+    }
     static byte[] record(AtomicBoolean running)throws Exception{
         recordPeak=0;
         int size=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);

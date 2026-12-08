@@ -55,14 +55,15 @@ static int config(CloudClient *c){
     if(!port||port>65535)return 0;
     c->port=(unsigned short)port;wide(c->host,c->whost,40);return 1;
 }
-static int cloud_call(CloudClient *c,const char *action,const char *body,int limit,unsigned char **out,int *size){
+static int cloud_call_n(CloudClient *c,const char *action,const void *body,int bodyLen,int limit,unsigned char **out,int *size){
     *out=0;*size=0;
-    char path[92],headers[220];W wh[220],wp[92];
+    char path[92],headers[240];W wh[240],wp[92];
     sprintf(path,"/b/%s/board/%s",c->room,action);wide(path,wp,92);
-    sprintf(headers,"X-Board-Features: plan1\r\nX-Device-Key: %s\r\nX-Device-Session: %s\r\nContent-Type: text/plain\r\n",c->key,c->epoch);if(!strcmp(action,"download")||!strcmp(action,"asrdownload"))sprintf(headers+strlen(headers),"X-Board-Revision: %d\r\n",c->updateOffset);wide(headers,wh,220);
+    const char *ctype=!strcmp(action,"ack")?"application/octet-stream":"text/plain";
+    sprintf(headers,"X-Board-Features: plan1\r\nX-Device-Key: %s\r\nX-Device-Session: %s\r\nContent-Type: %s\r\n",c->key,c->epoch,ctype);if(!strcmp(action,"download")||!strcmp(action,"asrdownload"))sprintf(headers+strlen(headers),"X-Board-Revision: %d\r\n",c->updateOffset);wide(headers,wh,240);
     H request=WinHttpOpenRequest(c->connection,L"POST",wp,0,0,0,0x00800000);
     if(!request)return 0;
-    U never=0,code=0,sz=4,n=(U)strlen(body);
+    U never=0,code=0,sz=4,n=(U)bodyLen;
     int ok=WinHttpSetOption(request,88,&never,4)&&WinHttpSendRequest(request,wh,(U)-1,(void *)body,n,n,0)&&WinHttpReceiveResponse(request,0)
         &&WinHttpQueryHeaders(request,0x20000013,0,&code,&sz,0);
     if(ok&&code==200){
@@ -85,13 +86,16 @@ static int cloud_call(CloudClient *c,const char *action,const char *body,int lim
     }
     WinHttpCloseHandle(request);return ok?(int)code:0;
 }
+static int cloud_call(CloudClient *c,const char *action,const char *body,int limit,unsigned char **out,int *size){
+    return cloud_call_n(c,action,body,(int)strlen(body),limit,out,size);
+}
 static int cloud_apply(CloudClient *c,unsigned char *buf,int size,uint64_t began,char *ack){
     int line=0;while(line<size&&line<80&&buf[line]!='\n')line++;
     if(line>=size||line>=80)return 0;
     buf[line]=0;char *fields[4]={(char *)buf,0,0,0};
     for(int i=1;i<4;i++){char *p=strchr(fields[i-1],'|');if(!p)return 0;*p=0;fields[i]=p+1;}
     Command cmd={0};int ttl=0;
-    if(!ishexstr(fields[0],16)||!decimal(fields[2],&cmd.revision)||!decimal(fields[3],&ttl)||ttl<1||ttl>8000)return 0;
+    if(!ishexstr(fields[0],16)||!decimal(fields[2],&cmd.revision)||!decimal(fields[3],&ttl)||ttl<1||ttl>120000)return 0;
     if(!strcmp(fields[1],"hide"))cmd.action=A_HIDE;else if(!strcmp(fields[1],"read"))cmd.action=A_READ;
     else if(!strcmp(fields[1],"text"))cmd.action=A_TEXT;else if(!strcmp(fields[1],"photo"))cmd.action=A_PHOTO;
     else if(!strcmp(fields[1],"audio"))cmd.action=A_AUDIO;else if(!strcmp(fields[1],"plan"))cmd.action=A_PLAN;
@@ -102,9 +106,19 @@ static int cloud_apply(CloudClient *c,unsigned char *buf,int size,uint64_t began
     int w=0,h=0,ok=cmd.action==A_HIDE?cmd.size==0:cmd.size>0;
     if(cmd.action==A_TEXT||cmd.action==A_READ)ok=ok&&cmd.size<=4000&&(int)strlen((char*)cmd.data)==cmd.size;
     if(cmd.action==A_PHOTO)ok=ok&&jpeg_size(cmd.data,cmd.size,&w,&h);
-    if(cmd.action==A_AUDIO)ok=ok&&valid_wav(cmd.data,cmd.size);
+    if(cmd.action==A_AUDIO)ok=ok&&valid_audio(cmd.data,cmd.size);
     int status=ok?dispatch(&cmd):415;
-    sprintf(ack,"%s|%d|%s",fields[0],status,cmd.details?cmd.details:cmd.result);free(cmd.details);return 1;
+    int hlen=sprintf(ack,"%s|%d|",fields[0],status);
+    if(cmd.details&&cmd.detailsLen>0){
+        if(hlen+cmd.detailsLen>2097216){free(cmd.details);return 0;}
+        memcpy(ack+hlen,cmd.details,(size_t)cmd.detailsLen);
+        int total=hlen+cmd.detailsLen;free(cmd.details);return total;
+    }
+    const char *res=cmd.details?cmd.details:cmd.result;
+    int rlen=(int)strlen(res);
+    if(hlen+rlen>2097216){free(cmd.details);return 0;}
+    memcpy(ack+hlen,res,(size_t)rlen);
+    free(cmd.details);return hlen+rlen;
 }
 static U cloud_thread(void *arg){
     CloudClient *c=arg;int last=-1;
@@ -126,9 +140,9 @@ static U cloud_thread(void *arg){
             if(code!=204&&code!=200){free(data);break;}
             if(last!=1){PostMessageW(home,CLOUD_UPDATE,c->generation,1);last=1;}
             if(code==200){
-                char *ack=malloc(2097216);int valid=ack&&cloud_apply(c,data,len,began,ack);free(data);
-                if(!valid){free(ack);break;}
-                code=cloud_call(c,"ack",ack,48,&data,&len);free(ack);free(data);if(code!=200)break;
+                char *ack=malloc(2097216);int ackLen=ack?cloud_apply(c,data,len,began,ack):0;free(data);
+                if(ackLen<=0){free(ack);break;}
+                code=cloud_call_n(c,"ack",ack,ackLen,48,&data,&len);free(ack);free(data);if(code!=200)break;
             }
         }
         if(c->epoch[0]&&c->generation!=__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)){

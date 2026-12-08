@@ -13,3 +13,6 @@ fi
 if systemctl is-active --quiet classboard-relay.service; then
     systemctl reload classboard-relay.service
 fi
+if systemctl is-active --quiet nginx; then
+    systemctl reload nginx
+fi

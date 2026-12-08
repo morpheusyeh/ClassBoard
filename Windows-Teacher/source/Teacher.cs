@@ -254,12 +254,48 @@ sealed partial class Teacher : Form {
     static byte[] Require(byte[] data,string msg){if(data==null)throw new Exception(msg);return data;}
     static Item Selected(ComboBox c){return c.SelectedItem as Item ?? throw new Exception("请先读取并选择项目。");}
     string TextValue(){string s=message.Text.Trim();if(s.Length==0||s.Length>600||s.Split('\n').Length>16)throw new Exception("请输入 1 至 600 个字符，最多 16 行。");return s;}
-    async Task<string> Post(string path,HttpContent data,string rev=null){
+    sealed class ApiException : Exception { public readonly int Code; public ApiException(int code,string msg):base(msg){Code=code;} }
+    bool cbadOk=true,hd2Ok=true;
+    static readonly int[] ImaIdx={-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8};
+    static readonly int[] ImaStep={7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767};
+    static byte[] EncodeCbad(byte[] wav,int offset=0){
+        int len=wav.Length-offset;
+        if(len<=44||wav[offset]!='R'||wav[offset+1]!='I'||wav[offset+2]!='F'||wav[offset+3]!='F')return null;
+        int samples=(len-44)>>1;
+        if(samples<1)return null;
+        var dst=new byte[16+(samples>>1)];
+        dst[0]=(byte)'C';dst[1]=(byte)'B';dst[2]=(byte)'A';dst[3]=(byte)'D';
+        Buffer.BlockCopy(BitConverter.GetBytes(24000),0,dst,4,4);
+        Buffer.BlockCopy(BitConverter.GetBytes(samples),0,dst,8,4);
+        int pred=BitConverter.ToInt16(wav,offset+44),idx=0;
+        dst[12]=(byte)(pred&255);dst[13]=(byte)((pred>>8)&255);dst[14]=0;dst[15]=0;
+        for(int i=1;i<samples;i++){
+            int s=BitConverter.ToInt16(wav,offset+44+i*2);
+            int diff=s-pred,sign=diff<0?8:0;if(sign!=0)diff=-diff;
+            int step=ImaStep[idx],nib=sign,vp=step>>3;
+            if(diff>=step){nib|=4;diff-=step;vp+=step;}
+            step>>=1;if(diff>=step){nib|=2;diff-=step;vp+=step;}
+            step>>=1;if(diff>=step){nib|=1;vp+=step;}
+            pred=sign!=0?pred-vp:pred+vp;if(pred>32767)pred=32767;else if(pred<-32768)pred=-32768;
+            idx+=ImaIdx[nib];if(idx<0)idx=0;else if(idx>88)idx=88;
+            int p=16+((i-1)>>1);if(((i-1)&1)!=0)dst[p]|=(byte)(nib<<4);else dst[p]=(byte)nib;
+        }
+        return dst;
+    }
+    async Task<byte[]> PostBytes(string path,HttpContent data,string rev=null){
         using(var req=new HttpRequestMessage(HttpMethod.Post,new Uri(origin,path))){req.Content=data;req.Headers.Add("X-Board-Client","1");
             if(key.Length>0)req.Headers.Add("X-Board-Key",key);if(rev!=null)req.Headers.Add("X-Board-Revision",rev);
-            using(var r=await http.SendAsync(req)){var body=await r.Content.ReadAsStringAsync();if(r.StatusCode!=HttpStatusCode.OK)
-                throw new Exception(body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");return body;}
+            using(var r=await http.SendAsync(req)){
+                if(r.StatusCode!=HttpStatusCode.OK){
+                    var body=await r.Content.ReadAsStringAsync();
+                    throw new ApiException((int)r.StatusCode,body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");
+                }
+                return await r.Content.ReadAsByteArrayAsync();
+            }
         }
+    }
+    async Task<string> Post(string path,HttpContent data,string rev=null){
+        return Encoding.UTF8.GetString(await PostBytes(path,data,rev));
     }
     async Task Login(){
         string address=host.Text.Trim();if(!address.Contains("://"))address="https://"+address;
@@ -281,12 +317,30 @@ sealed partial class Teacher : Form {
         rooms.SelectedItem=rooms.Items.Cast<Item>().FirstOrDefault(x=>x.Id==requestedRoom)??rooms.Items.Cast<Item>().FirstOrDefault(x=>before!=null&&x.Id==before.Id)??rooms.Items[0];requestedRoom="";
         try{File.WriteAllText(saved,origin.AbsoluteUri);}catch(IOException){}
     }
+    Task<byte[]> ApiBytes(string action,byte[] body=null,string rev=null,Item room=null){EnsureRoom();if(localRoom)return PostBytes("/api/"+action,new ByteArrayContent(body??new byte[0]),rev);return PostBytes("/b/"+(room??Selected(rooms)).Id+"/api/"+action,new ByteArrayContent(body??new byte[0]),rev);}
     Task<string> Api(string action,byte[] body=null,string rev=null,Item room=null){EnsureRoom();if(localRoom)return Post("/api/"+action,new ByteArrayContent(body??new byte[0]),rev);return Post("/b/"+(room??Selected(rooms)).Id+"/api/"+action,new ByteArrayContent(body??new byte[0]),rev);}
     async Task Send(string action,byte[] body,Item room=null){EnsureRoom();
         if(!localRoom && ttl.SelectedIndex>0 && new[]{"read","readn","text","photo","audio"}.Contains(action)){
             await Post("/b/"+(room??Selected(rooms)).Id+"/later/"+action,new ByteArrayContent(body),expirySeconds[ttl.SelectedIndex].ToString());status.Text="已加入有效期队列。";return;
         }
-        var fields=(await Api("status",room:room)).Split('|');if(fields.Length!=2||fields[0]=="offline")throw new Exception("白板离线或状态无效。");await Api(action,body,fields[1],room);status.Text="白板已确认接收。";}
+        var fields=(await Api("status",room:room)).Split('|');if(fields.Length!=2||fields[0]=="offline")throw new Exception("白板离线或状态无效。");
+        byte[] payload=body;
+        if(cbadOk&&body!=null&&body.Length>=65536){
+            if(action=="audio"){var c=EncodeCbad(body);if(c!=null)payload=c;}
+            else if(action=="scene"&&body.Length>46&&body[0]==(byte)'V'&&(body[1]==(byte)'0'||body[1]==(byte)'1')){
+                var c=EncodeCbad(body,2);
+                if(c!=null){payload=new byte[2+c.Length];payload[0]=body[0];payload[1]=body[1];Buffer.BlockCopy(c,0,payload,2,c.Length);}
+            }
+        }
+        try{await Api(action,payload,fields[1],room);}
+        catch(ApiException ex){
+            if(ex.Code==415&&payload!=body){
+                cbadOk=false;
+                var f2=(await Api("status",room:room)).Split('|');if(f2.Length!=2||f2[0]=="offline")throw new Exception("白板离线或状态无效。");
+                await Api(action,body,f2[1],room);
+            }else throw;
+        }
+        status.Text="白板已确认接收。";}
     Task Scene(string code){return Send("scene",Utf(code));}
     static string State(string raw){var k=raw.Split('|')[0];return k=="offline"?"白板离线":k=="idle"?"白板在线 · 待机":k=="read"?"白板正在朗读":k=="photo"?"正在展示图片":k=="audio"?"正在播放录音":"白板状态："+k;}
     void ResetImage(){var old=preview.Image;preview.Image=null;if(old!=null)old.Dispose();}
@@ -422,6 +476,7 @@ sealed partial class Teacher : Form {
             BindDrag(frame,()=>remoteCtrl);
             BindRemoteControl(frame,()=>room,()=>remoteCtrl,getMode,poke,onErr);
             form.Shown+=async(s,e)=>{
+                var frameHash=new[]{"00000000"};
                 while(open){
                     int delay=remoteCtrl?280:650;
                     try{
@@ -432,11 +487,11 @@ sealed partial class Teacher : Form {
                             if(lesson=="F1|idle"){var last=frame.Image;frame.Image=null;if(last!=null)last.Dispose();label.Text="当前没有课堂展示";await Task.Delay(800);continue;}
                             if(!lesson.StartsWith("F1|/9j/"))throw new IOException("未收到课堂展示图像。");
                             using(var mem=new MemoryStream(Convert.FromBase64String(lesson.Substring(3))))using(var src=Image.FromStream(mem))bmp=new Bitmap(src);
-                        }else bmp=await ReadDesktop(room);
-                        if(!open){bmp.Dispose();return;}
-                        var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();
+                        }else bmp=await ReadDesktop(room,frameHash);
+                        if(!open){if(bmp!=null)bmp.Dispose();return;}
+                        if(bmp!=null){var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();}
                         label.Text=localRoom?"当前课堂展示（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板 · Esc 关闭窗口":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片 · Esc 退出";
-                    }catch(Exception ex){if(ex.Message=="白板端已结束预览。"){if(open)form.Close();return;}if(open){var old=frame.Image;frame.Image=null;if(old!=null)old.Dispose();label.Text=ex.GetBaseException().Message+" · 3 秒后重试";delay=3000;}}
+                    }catch(Exception ex){if(ex.Message=="白板端已结束预览。"){if(open)form.Close();return;}if(open){frameHash[0]="00000000";var old=frame.Image;frame.Image=null;if(old!=null)old.Dispose();label.Text=ex.GetBaseException().Message+" · 3 秒后重试";delay=3000;}}
                     if(open){
                         using(var cts=new System.Threading.CancellationTokenSource()){
                             wake=cts;try{await Task.Delay(delay,cts.Token);}catch(TaskCanceledException){}finally{wake=null;}

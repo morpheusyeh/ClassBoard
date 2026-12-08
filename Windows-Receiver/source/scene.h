@@ -76,9 +76,8 @@ static int scene_command(Command *c){
         unsigned char *clip=0;Command audio={0};audio.data=p+2;audio.size=n-2;
         audio.action=p[0]=='V'?A_AUDIO:A_READ;
         if(audio.action==A_AUDIO){
-            if(!valid_wav(audio.data,audio.size))return 415;
-            clip=malloc(audio.size);if(!clip)return 503;
-            memcpy(clip,audio.data,audio.size);
+            if(!valid_audio(audio.data,audio.size))return 415;
+            int wavLen=0;clip=decode_audio_wav(audio.data,audio.size,&wavLen);if(!clip)return 503;
         }else{
             W words[601];if(!valid_task_data(A_READ,audio.data,audio.size))return 400;
             int count=MultiByteToWideChar(65001,8,(char*)audio.data,audio.size,words,600);

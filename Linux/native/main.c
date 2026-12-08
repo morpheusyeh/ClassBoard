@@ -159,9 +159,15 @@ static int headers(Request *r,char *buf){
         HEADER("X-Package-Version",pkg_ver)
         if(!strcasecmp(key,"X-Device-Session")&&!*v)continue;
         HEADER("X-Device-Session",epoch)
+        if(!strcasecmp(key,"X-Real-IP")&&!*v)continue;
+        HEADER("X-Real-IP",real_ip)
     }
     if(!*r->host||(!strcmp(r->method,"GET")&&r->length))return 400;
     return 200;
+}
+static int valid_ip(const char *s){
+    struct in_addr a4;struct in6_addr a6;
+    return inet_pton(AF_INET,s,&a4)==1||inet_pton(AF_INET6,s,&a6)==1;
 }
 static int handle(Client *c,int reuse,Reply *out,int *keep_alive){
     *keep_alive=0;
@@ -178,6 +184,7 @@ static int handle(Client *c,int reuse,Reply *out,int *keep_alive){
     size_t offset=(size_t)(end-head)+4;end[2]=0;
     Request r={0};snprintf(r.peer,sizeof r.peer,"%s",c->peer);
     int status=headers(&r,head);if(status!=200){*out=message(status,"header");return 1;}
+    if(!strcmp(c->peer,"127.0.0.1")&&r.real_ip[0]&&valid_ip(r.real_ip))snprintf(r.peer,sizeof r.peer,"%s",r.real_ip);
     if(r.length>8192&&!allowed_large(&r)){*out=message(403,"denied");return 1;}
     size_t got=used-offset;if(got>r.length){*out=message(400,"length");return 1;}
     pthread_mutex_lock(&budget_lock);

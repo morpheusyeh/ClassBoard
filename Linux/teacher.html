@@ -378,9 +378,11 @@ if(android){
 }
 function signed(yes){el('desk').hidden=el('out').hidden=!yes;el('login').hidden=yes}
 function logout(){closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
-async function post(path,body='',rev=null){
+async function post(path,body='',rev=null,raw=false){
  const headers={'X-Board-Client':'1'};if(token)headers['X-Board-Key']=token;if(rev!==null)headers['X-Board-Revision']=rev;
- const r=await fetch(path,{method:'POST',headers,body,redirect:'error',cache:'no-store'}),s=await r.text();
+ const r=await fetch(path,{method:'POST',headers,body,redirect:'error',cache:'no-store'});
+ if(raw&&r.ok)return new Uint8Array(await r.arrayBuffer());
+ const s=await r.text();
  if(!r.ok){const e=Error(s==='remote-stopped'?'白板端已停止远程桌面操控。':r.status===403?'账号、密码或教室权限无效。':s==='offline'?'白板离线':s==='quiet'?'正处于免打扰时段，可选择有效期或插播。':r.status===409?'白板状态已改变，请重试。':s==='unconfirmed'?'未收到白板确认。':'请求失败，请检查服务器或白板。');e.code=r.status;e.raw=s;throw e}return s;
 }
 const endpoint=(id,action)=>'/b/'+id+'/api/'+action;
@@ -391,7 +393,7 @@ async function state(room){
  return {kind,rev};
 }
 /* Live HD whiteboard preview & full remote desktop control from main workbench menu */
-let boardSeq=0,boardRoom=null,boardRotated=false,boardCtrl=false,boardClickMode='L',boardWake=null;
+let boardSeq=0,boardRoom=null,boardRotated=false,boardCtrl=false,boardClickMode='L',boardWake=null,boardFrameUrl='';
 let boardAudSys=false,boardAudMic=false,boardAudSeq=0,audCtx=null,audNextTime=0;
 let panDx=0,panDy=0,panSending=false,panX=0,panY=0,dragStart=null,lastTapTime=0,lastTapPt=null,dotTimer=0;
 function wakeBoard(){if(boardWake){const f=boardWake;boardWake=null;f();}}
@@ -469,6 +471,7 @@ function closeBoardModal(){
  const prevRoom=boardRoom;
  boardSeq++;boardRoom=null;panDx=panDy=0;boardRotated=false;setBoardCtrl(false);stopBoardAudio(prevRoom);
  el('boardModal').hidden=true;el('boardModal').classList.remove('rotated');
+ if(boardFrameUrl){URL.revokeObjectURL(boardFrameUrl);boardFrameUrl='';}
  el('boardImg').removeAttribute('src');
  document.querySelector('#boardModal .board-bar').hidden=false;el('boardHint').hidden=false;
  wakeBoard();
@@ -524,15 +527,36 @@ async function openBoardModal(room){
  el('boardModal').hidden=false;
  layoutBoardModal();
  const seq=++boardSeq;
+ let hd2Ok=true,lastHash='00000000';
  while(seq===boardSeq&&!el('boardModal').hidden&&!document.hidden){
   try{
-   const r=await post(endpoint(room.id,'plan'),'hdframe');
-   if(seq!==boardSeq||el('boardModal').hidden)break;
-   if(!r.startsWith('F2|/9j/'))throw Error(r==='F2|stopped'?'白板端已停止预览':'请更新白板端和服务端');
-   el('boardImg').src='data:image/jpeg;base64,'+r.slice(3);
-   el('boardStatus').textContent=boardCtrl?'远程操控中':'高清实时画面';
+   if(hd2Ok){
+    let b;
+    try{b=await post(endpoint(room.id,'plan'),'hdframe2|'+lastHash,null,true)}
+    catch(e){if(e.code===400||e.code===404){hd2Ok=false;continue}throw e}
+    if(seq!==boardSeq||el('boardModal').hidden)break;
+    if(b.length>=7&&b[0]===70&&b[1]===51&&b[2]===124){
+     if(b.length===7&&b[3]===115&&b[4]===97&&b[5]===109&&b[6]===101){
+      el('boardStatus').textContent=boardCtrl?'远程操控中':'高清实时画面';
+     }else if(b.length===10&&b[3]===115&&b[4]===116&&b[5]===111&&b[6]===112){
+      throw Error('白板端已停止预览');
+     }else if(b.length>12&&b[11]===124){
+      let h='';for(let i=3;i<11;i++)h+=String.fromCharCode(b[i]);lastHash=h;
+      const u=URL.createObjectURL(new Blob([b.subarray(12)],{type:'image/jpeg'}));
+      if(boardFrameUrl)URL.revokeObjectURL(boardFrameUrl);boardFrameUrl=u;
+      el('boardImg').src=u;
+      el('boardStatus').textContent=boardCtrl?'远程操控中':'高清实时画面';
+     }else{hd2Ok=false;continue}
+    }else{hd2Ok=false;continue}
+   }else{
+    const r=await post(endpoint(room.id,'plan'),'hdframe');
+    if(seq!==boardSeq||el('boardModal').hidden)break;
+    if(!r.startsWith('F2|/9j/'))throw Error(r==='F2|stopped'?'白板端已停止预览':'请更新白板端和服务端');
+    el('boardImg').src='data:image/jpeg;base64,'+r.slice(3);
+    el('boardStatus').textContent=boardCtrl?'远程操控中':'高清实时画面';
+   }
   }catch(e){
-   if(seq===boardSeq){el('boardImg').removeAttribute('src');el('boardStatus').textContent=e.message;el('boardHint').textContent='';}
+   if(seq===boardSeq){if(boardFrameUrl){URL.revokeObjectURL(boardFrameUrl);boardFrameUrl='';}el('boardImg').removeAttribute('src');el('boardStatus').textContent=e.message;el('boardHint').textContent='';}
    break;
   }
   await new Promise(resolve=>{const t=setTimeout(()=>{boardWake=null;resolve();},boardCtrl?280:650);boardWake=()=>{clearTimeout(t);resolve();}});
@@ -808,13 +832,36 @@ el('review').addEventListener('keydown',e=>{
  if(e.shiftKey&&document.activeElement===focusable[0]){e.preventDefault();focusable[focusable.length-1].focus()}
  else if(!e.shiftKey&&document.activeElement===focusable[focusable.length-1]){e.preventDefault();focusable[0].focus()}
 });document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!el('boardModal').hidden)closeBoardModal();else if(!busy)clearPreview()}});
+const IMA_IDX=[-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8];
+const IMA_STEP=[7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
+async function encodeCbad(wavBlob){
+ const raw=await wavBlob.arrayBuffer();if(raw.byteLength<=44)return wavBlob;
+ const samples=(raw.byteLength-44)>>1,wv=new DataView(raw),out=new Uint8Array(16+(samples>>1)),dv=new DataView(out.buffer);
+ out[0]=67;out[1]=66;out[2]=65;out[3]=68;dv.setUint32(4,24000,true);dv.setUint32(8,samples,true);
+ let pred=wv.getInt16(44,true),idx=0;dv.setInt16(12,pred,true);out[14]=0;out[15]=0;
+ for(let i=1;i<samples;i++){
+  const s=wv.getInt16(44+i*2,true);let diff=s-pred,sign=diff<0?8:0;if(sign)diff=-diff;
+  let step=IMA_STEP[idx],nib=sign,vp=step>>3;
+  if(diff>=step){nib|=4;diff-=step;vp+=step}
+  step>>=1;if(diff>=step){nib|=2;diff-=step;vp+=step}
+  step>>=1;if(diff>=step){nib|=1;vp+=step}
+  pred=sign?pred-vp:pred+vp;if(pred>32767)pred=32767;else if(pred<-32768)pred=-32768;
+  idx+=IMA_IDX[nib];if(idx<0)idx=0;else if(idx>88)idx=88;
+  const pos=16+((i-1)>>1);if((i-1)&1)out[pos]|=nib<<4;else out[pos]=nib;
+ }
+ return new Blob([out],{type:'application/octet-stream'});
+}
 el('confirmSend').onclick=()=>run(async()=>{
  const p=prepared;if(!p)return;clearPreview();const result=[];
+ const cbad=(!p.ttl&&p.kind==='audio'&&p.data&&p.data.size>=65536)?await encodeCbad(p.data):null;
  for(const room of p.targets){
   try{
    if(p.ttl){await post('/b/'+room.id+'/later/'+p.kind,p.data,p.ttl);result.push(room.name+' · 已加入有效期队列')}
    else{const s=await state(room);if(s.kind==='offline')throw Error('白板离线');
-    await post(endpoint(room.id,p.kind==='interrupt'?'scene':p.kind),p.kind==='interrupt'?new Blob(['I',p.data]):p.data,s.rev);
+    if(cbad){
+     try{await post(endpoint(room.id,'audio'),cbad,s.rev)}
+     catch(e){if(e.code===415){const s2=await state(room);await post(endpoint(room.id,'audio'),p.data,s2.rev)}else throw e}
+    }else await post(endpoint(room.id,p.kind==='interrupt'?'scene':p.kind),p.kind==='interrupt'?new Blob(['I',p.data]):p.data,s.rev);
     result.push(room.name+' · 白板已确认')}
   }catch(e){result.push(room.name+' · '+e.message)}
   el('msg').textContent=result.join('\n');

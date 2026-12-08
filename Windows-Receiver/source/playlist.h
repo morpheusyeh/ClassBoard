@@ -96,7 +96,7 @@ static __attribute__((noinline)) void plan_open(const char *host,const char *roo
 static int valid_task_data(U kind,unsigned char *data,U n){
     int w=0,h=0;
     if(kind==A_PHOTO)return jpeg_size(data,(int)n,&w,&h);
-    if(kind==A_AUDIO)return valid_wav(data,(int)n);
+    if(kind==A_AUDIO)return valid_audio(data,(int)n);
     if(!n||n>4000||(U)strlen((char*)data)!=n)return 0;
     W txt[601];int size=MultiByteToWideChar(65001,8,(char*)data,(int)n,txt,600),lines=1;
     for(int i=0;i<size;i++)if(txt[i]=='\n')lines++;

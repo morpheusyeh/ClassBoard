@@ -102,6 +102,7 @@ static void pop(void){
 #include "interrupt.h"
 #include "countdown.h"
 static int lesson_frame(Command *,int desktop);
+static int lesson_frame_bin(Command *,const char *);
 static int launch_call(char mode,const char *sid,Command *cmd);
 static int remote_input_command(Command *c);
 static int audmon_command(Command *cmd,int mask);
@@ -109,6 +110,11 @@ static void audmon_stop(void);
 static int handle_request(Command *c){
     if(c->cloudLease&&(c->cloudLease!=cloudGeneration||GetTickCount64()>=c->deadline)){sprintf(c->result,"expired");return 409;}
     if(c->remoteLease&&c->remoteLease!=mesh_state())return 403;
+    if(c->action==A_PLAN&&c->size==17&&bytes_eq(c->data,"hdframe2|",9)){
+        if(!c->cloudLease)return 403;
+        for(int i=9;i<17;i++){unsigned char ch=c->data[i];if(!((ch>='0'&&ch<='9')||(ch>='a'&&ch<='f')))return 400;}
+        return lesson_frame_bin(c,(const char*)c->data+9);
+    }
     if(c->action==A_PLAN&&c->size==7&&bytes_eq(c->data,"hdframe",7))return c->cloudLease?lesson_frame(c,2):403;
     if(c->action==A_PLAN&&c->size==8&&bytes_eq(c->data,"audmon|",7)&&c->data[7]>='0'&&c->data[7]<='3')
         return audmon_command(c,c->data[7]-'0');
@@ -193,7 +199,7 @@ static int handle_request(Command *c){
     if(c->action==A_HIDE)hide_message();
     else if(c->action!=A_STATUS){
         if(c->revision!=revision)return 409;
-        H newPic=0,newStream=0;unsigned char *newSound=0;W newText[604];U w=0,h=0;
+        H newPic=0,newStream=0;unsigned char *newSound=0;int wavLen=0;W newText[604];U w=0,h=0;
         if(c->action==A_TEXT||c->action==A_READ){
             int n=MultiByteToWideChar(65001,8,(char *)c->data,c->size,newText,600);if(n<=0)return 400;newText[n]=0;
             int lines=1;for(int i=0;i<n;i++)if(newText[i]=='\n')lines++;
@@ -209,7 +215,7 @@ static int handle_request(Command *c){
                 release_stream(newStream);return 415;
             }
         }else if(c->action==A_AUDIO){
-            newSound=malloc((size_t)c->size);if(!newSound)return 503;memcpy(newSound,c->data,(size_t)c->size);
+            newSound=decode_audio_wav(c->data,c->size,&wavLen);if(!newSound)return 503;
         }
         if(c->cloudLease&&GetTickCount64()>=c->deadline){
             if(newPic)GdipDisposeImage(newPic);
@@ -221,7 +227,7 @@ static int handle_request(Command *c){
             sound=newSound;
             if(!start_playback()){receipt_start(c,R_FAILED);hide_message();speechProblem=L"Windows 未能播放音频。请在系统声音设置中选择白板扬声器或 HDMI 音频输出。";sprintf(c->result,"sound");return 503;}
             remaining=repeats;receipt_start(c,R_PLAYING);
-            if(showing==A_AUDIO)asr_start_async(c->data,c->size,revision);
+            if(showing==A_AUDIO)asr_start_async(newSound,wavLen,revision);
         }
         if(showing==A_TEXT||showing==A_READ){
             int i=0;do{message[i]=newText[i];}while(newText[i++]!=0);

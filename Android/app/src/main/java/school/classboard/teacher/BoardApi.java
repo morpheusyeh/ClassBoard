@@ -67,20 +67,46 @@ final class BoardApi {
             }finally{if(!keep)c.disconnect();}
         }catch(Exception e){c.disconnect();throw e;}
     }
+    private volatile boolean hd2Ok=true, cbadOk=true;
     String room(String id,String action,byte[] body,String rev)throws Exception{
         if(!id.matches("[a-z0-9][a-z0-9-]{0,30}"))throw new IOException("教室编号无效");
         return post("/b/"+id+"/api/"+action,body,rev);
     }
-    android.graphics.Bitmap desktop(String room)throws Exception{
+    byte[] planBytes(String id,String text)throws Exception{
+        if(!id.matches("[a-z0-9][a-z0-9-]{0,30}"))throw new IOException("教室编号无效");
+        return exchange("/b/"+id+"/api/plan",bytes(text),null,null,false);
+    }
+    private static android.graphics.Bitmap decodeJpeg(byte[] buf,int off,int len)throws IOException{
+        android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inJustDecodeBounds=true;
+        android.graphics.BitmapFactory.decodeByteArray(buf,off,len,o);
+        if(o.outWidth<1||o.outHeight<1||o.outWidth>1920||o.outHeight>1920)throw new IOException("画面尺寸无效。");
+        android.graphics.Bitmap frame=android.graphics.BitmapFactory.decodeByteArray(buf,off,len);
+        if(frame==null)throw new IOException("图像解码失败。");return frame;
+    }
+    android.graphics.Bitmap desktop(String room)throws Exception{return desktop(room,null);}
+    android.graphics.Bitmap desktop(String room,String[] lastHash)throws Exception{
+        if(hd2Ok){
+            String h=(lastHash!=null&&lastHash.length>0&&lastHash[0]!=null&&lastHash[0].length()==8)?lastHash[0]:"00000000";
+            try{
+                byte[] raw=planBytes(room,"hdframe2|"+h);
+                if(raw.length>=7&&raw[0]=='F'&&raw[1]=='3'&&raw[2]=='|'){
+                    if(raw.length==7&&raw[3]=='s'&&raw[4]=='a'&&raw[5]=='m'&&raw[6]=='e')return null;
+                    if(raw.length==10&&raw[3]=='s'&&raw[4]=='t'&&raw[5]=='o'&&raw[6]=='p')throw new IOException("白板端已结束预览。");
+                    if(raw.length>12&&raw[11]=='|'){
+                        if(lastHash!=null&&lastHash.length>0)lastHash[0]=new String(raw,3,8,StandardCharsets.US_ASCII);
+                        return decodeJpeg(raw,12,raw.length-12);
+                    }
+                }
+                hd2Ok=false;
+            }catch(Failure f){
+                if(f.code==400||f.code==404)hd2Ok=false;else throw f;
+            }
+        }
         String reply=plan(room,"hdframe");
         if(reply.equals("F2|stopped"))throw new IOException("白板端已停止共享。");
         if(!reply.startsWith("F2|/9j/"))throw new IOException("请更新白板程序和服务端。");
         byte[] bytes=android.util.Base64.decode(reply.substring(3),android.util.Base64.DEFAULT);
-        android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inJustDecodeBounds=true;
-        android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);
-        if(o.outWidth<1||o.outHeight<1||o.outWidth>1920||o.outHeight>1920)throw new IOException("画面尺寸无效。");
-        android.graphics.Bitmap frame=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length);
-        if(frame==null)throw new IOException("图像解码失败。");return frame;
+        return decodeJpeg(bytes,0,bytes.length);
     }
     String plan(String id,String text)throws Exception{return room(id,"plan",bytes(text),null);}
     String status(String id)throws Exception{return room(id,"status",new byte[0],null);}
@@ -88,6 +114,23 @@ final class BoardApi {
         String[] state=status(id).split("\\|");
         if(state.length!=2||!state[1].matches("[0-9]+"))throw new IOException("白板状态无效");
         if("offline".equals(state[0]))throw new IOException("白板离线");
-        return room(id,action,data,state[1]);
+        byte[] payload=data;
+        if(cbadOk&&data!=null&&data.length>=65536){
+            if("audio".equals(action)){byte[] c=BoardMedia.encodeCbad(data,0);if(c!=null)payload=c;}
+            else if("scene".equals(action)&&data.length>46&&data[0]=='V'&&(data[1]=='0'||data[1]=='1')){
+                byte[] c=BoardMedia.encodeCbad(data,2);
+                if(c!=null){payload=new byte[2+c.length];payload[0]=data[0];payload[1]=data[1];System.arraycopy(c,0,payload,2,c.length);}
+            }
+        }
+        try{return room(id,action,payload,state[1]);}
+        catch(Failure f){
+            if(f.code==415&&payload!=data){
+                cbadOk=false;
+                String[] s2=status(id).split("\\|");
+                if(s2.length!=2||!s2[1].matches("[0-9]+")||"offline".equals(s2[0]))throw new IOException("白板离线");
+                return room(id,action,data,s2[1]);
+            }
+            throw f;
+        }
     }
 }

@@ -20,6 +20,7 @@ PACKAGE = ROOT / 'state/db/server.release'
 STAMP = ROOT / '.auto-release'
 ASSETS = ('admin.html', 'phone.html', 'teacher.html', 'call.html', 'downloads.html', 'pcm.js',
           'android.webmanifest', 'android-worker.js', 'android-192.png', 'android-512.png')
+SCRIPTS = ('setup-nginx.sh', 'setup-turn.sh', 'renew.sh')
 LIMIT = 128 * 1024 * 1024
 
 def probe(config):
@@ -70,6 +71,10 @@ def check(initial=False):
         names = {'classboard': 'Linux/bin/classboard-'+platform.machine()}
         names.update({name: 'Linux/'+name for name in ASSETS})
         entries = archive.namelist()
+        for name in SCRIPTS:
+            member = 'Linux/'+name
+            if entries.count(member) == 1:
+                names[name] = member
         changed = []
         for name, member in names.items():
             if entries.count(member) != 1 or archive.getinfo(member).file_size > 64*1024*1024:
@@ -83,7 +88,7 @@ def check(initial=False):
             changed.append(name)
             new = stage/name
             new.write_bytes(body)
-            new.chmod(0o755 if name=='classboard' else 0o644)
+            new.chmod(0o755 if (name=='classboard' or name in SCRIPTS) else 0o644)
             if dest.exists():
                 shutil.copy2(str(dest), str(stage/(name+'.old')))
         if changed:

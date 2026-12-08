@@ -483,14 +483,16 @@ public final class CallActivity extends Activity {
             if(previewOnly){
                 pollThread=Thread.currentThread();
                 runOnUiThread(()->{if(!isDestroyed()&&running)setTxBadge("HTTPS 画面",0x33007aff,0xff64d2ff);});
+                final String[] frameHash={"00000000"};
                 while(running){
                     try{
-                        final Bitmap frame=api.desktop(room);
-                        runOnUiThread(()->{if(!isDestroyed()&&foreground&&running){screen.setImageBitmap(frame);status.setText(remoteCtrl?"桌面操控中 · 点击画面操作白板":"白板主屏幕");}});
+                        final Bitmap frame=api.desktop(room,frameHash);
+                        runOnUiThread(()->{if(!isDestroyed()&&foreground&&running){if(frame!=null)screen.setImageBitmap(frame);status.setText(remoteCtrl?"桌面操控中 · 点击画面操作白板":"白板主屏幕");}});
                     }catch(Exception ex){
                         if(!running)break;
+                        frameHash[0]="00000000";
                         final String em=ex.getMessage()==null?"画面获取重试中…":ex.getMessage();
-                        if(em.contains("白板端已结束预览")){message=em;break;}
+                        if(em.contains("白板端已结束预览")||em.contains("白板端已停止共享")){message=em;break;}
                         runOnUiThread(()->{if(!isDestroyed()&&running)status.setText(em+" · 重试中");});
                     }
                     synchronized(pollWake){if(running)try{pollWake.wait(remoteCtrl?280:800);}catch(InterruptedException ignored){}}

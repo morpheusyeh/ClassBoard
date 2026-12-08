@@ -6,6 +6,7 @@
 typedef struct Job {
     char id[17], token[33], action[8], result[4096];
     char *frame;
+    size_t frame_len;
     const unsigned char *body;
     size_t length;
     int revision, taken, code;
@@ -81,9 +82,17 @@ int room_start_call(const char *room,const char *sid,int video){
     pthread_mutex_unlock(&c->lock);
     return ok;
 }
+static int is_hex_n(const char *s,size_t n){
+    for(size_t i=0;i<n;i++){
+        char ch=s[i];
+        if(!((ch>='0'&&ch<='9')||(ch>='a'&&ch<='f')))return 0;
+    }
+    return 1;
+}
 static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33]){
     char *body=(char*)r->body;
-    if(r->length>(!strcmp(action,"ack")?2097216u:180u)||strlen(body)!=r->length)return message(400,"size");
+    int is_ack=!strcmp(action,"ack");
+    if(r->length>(is_ack?2097216u:180u)||(!is_ack&&strlen(body)!=r->length))return message(400,"size");
     if(!strcmp(action,"connect")){
         char *sep=strchr(body,'|');
         if(!sep||strlen(sep+1)!=8||strspn(sep+1,"0123456789")!=8)return message(400,"registration");
@@ -131,10 +140,13 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
             wait_until(c,until);
         }
     }
-    if(!strcmp(action,"ack")){
-        char *first=strchr(body,'|'),*second=first?strchr(first+1,'|'):NULL;
+    if(is_ack){
+        char *first=memchr(body,'|',r->length);
+        char *second=first?memchr(first+1,'|',r->length-(size_t)(first+1-body)):NULL;
         if(!second)return message(400,"ack");
-        *first++=0;*second++=0;if(!is_hex(body,16)||strlen(first)!=3||strspn(first,"0123456789")!=3)return message(400,"ack");
+        *first++=0;*second++=0;
+        if(!is_hex(body,16)||strlen(first)!=3||strspn(first,"0123456789")!=3)return message(400,"ack");
+        size_t payload_len=r->length-(size_t)(second-body);
         if(c->call_jid[0]&&!strcmp(c->call_jid,body)){
             if(atoi(first)!=200)strcpy(abort_sid,c->call_active_sid);
             c->call_jid[0]=c->call_active_sid[0]=0;
@@ -144,13 +156,30 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
         for(Job *j=c->jobs;j;j=j->next)if(!strcmp(j->id,body)&&j->taken&&!j->code&&j->expires>now()){
             int code=atoi(first);char result[64];
             if(code==200&&plan_action(j->action)){
+                int hd2=!strcmp(j->action,"plan")&&j->length==17&&!memcmp(j->body,"hdframe2|",9)&&is_hex_n((const char*)j->body+9,8);
+                if(hd2){
+                    if(!permitted(j->token,c->id,0,NULL)){
+                        complete(j,403,"denied");pthread_cond_broadcast(&c->changed);break;
+                    }
+                    int ok_f3=payload_len>=7&&payload_len<=1572880u&&!memcmp(second,"F3|",3)&&(
+                        (payload_len==7&&!memcmp(second,"F3|same",7))||
+                        (payload_len==10&&!memcmp(second,"F3|stopped",10))||
+                        (payload_len>12&&is_hex_n(second+3,8)&&second[11]=='|')
+                    );
+                    if(!ok_f3)return message(400,"frame");
+                    j->frame=malloc(payload_len);
+                    if(j->frame){memcpy(j->frame,second,payload_len);j->frame_len=payload_len;}
+                    complete(j,j->frame?200:503,j->frame?"ok":"busy");
+                    c->seen=now();pthread_cond_broadcast(&c->changed);break;
+                }
+                if(memchr(second,0,payload_len))return message(400,"ack");
                 int hd=!strcmp(j->action,"plan")&&j->length==7&&!memcmp(j->body,"hdframe",7);
                 int desktop=hd||(!strcmp(j->action,"plan")&&j->length==7&&!memcmp(j->body,"desktop",7));
                 if(desktop||(!strcmp(j->action,"plan")&&j->length==7&&!memcmp(j->body,"display",7))){
                     if(desktop&&!permitted(j->token,c->id,0,NULL)){
                         complete(j,403,"denied");pthread_cond_broadcast(&c->changed);break;
                     }
-                    if(strncmp(second,desktop?"F2|":"F1|",3)||strlen(second)>(hd?2097155u:240003u))return message(400,"frame");
+                    if(strncmp(second,desktop?"F2|":"F1|",3)||payload_len>(hd?2097155u:240003u))return message(400,"frame");
                     j->frame=strdup(second);complete(j,j->frame?200:503,j->frame?"ok":"busy");
                     c->seen=now();pthread_cond_broadcast(&c->changed);break;
                 }
@@ -159,15 +188,16 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
                     if(!permitted(j->token,c->id,0,NULL)){
                         complete(j,403,"denied");pthread_cond_broadcast(&c->changed);break;
                     }
-                    if(strncmp(second,"A1|",3)||strlen(second)>65536u)return message(400,"audio");
+                    if(strncmp(second,"A1|",3)||payload_len>65536u)return message(400,"audio");
                     j->frame=strdup(second);complete(j,j->frame?200:503,j->frame?"ok":"busy");
                     c->seen=now();pthread_cond_broadcast(&c->changed);break;
                 }
                 int history=!strcmp(j->action,"plan")&&j->length==8&&!memcmp(j->body,"receipts",8);
                 int diag=!strcmp(j->action,"plan")&&j->length==4&&!memcmp(j->body,"diag",4);
-                if(strncmp(second,diag?"D1|":history?"H1|":"B1|",3)||strlen(second)>=sizeof j->result)return message(400,"plan");
+                if(strncmp(second,diag?"D1|":history?"H1|":"B1|",3)||payload_len>=sizeof j->result)return message(400,"plan");
                 c->seen=now();complete(j,200,second);pthread_cond_broadcast(&c->changed);break;
             }
+            if(memchr(second,0,payload_len))return message(400,"ack");
             if(code==200){if(!set_state(c,second))return message(400,"state");state(c,result);}
             else{
                 if(code!=400&&code!=403&&code!=409&&code!=413&&code!=415&&code!=503)return message(400,"ack");
@@ -210,7 +240,8 @@ static Reply phone(Request *r,Classroom *c,const char *action){
     while(!j.code&&now()<j.expires)wait_until(c,j.expires);
     if(!j.code)complete(&j,503,j.taken?"unconfirmed":"expired");
     Job **node=&c->jobs;while(*node!=&j)node=&(*node)->next;*node=j.next;
-    Reply answer=message(j.code,j.frame?j.frame:j.result);free(j.frame);return answer;
+    Reply answer=(j.frame&&j.frame_len)?bytes(j.code,"application/octet-stream",j.frame,j.frame_len):message(j.code,j.frame?j.frame:j.result);
+    free(j.frame);return answer;
 }
 Reply room_request(Request *r,const char *id,const char *channel,const char *action){
     int board=!strcmp(channel,"board");

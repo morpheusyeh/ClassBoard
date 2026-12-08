@@ -6,7 +6,12 @@ extern int GlobalUnlock(H);
 extern UP GlobalSize(H);
 extern int GdipCreateBitmapFromHBITMAP(H,H,H *);
 extern int GdipSaveImageToStream(H,H,const Guid *,void *);
-static int lesson_frame(Command *cmd,int desktop){
+static U fnv1a32(const unsigned char *p,size_t n){
+    U h=2166136261u;
+    for(size_t i=0;i<n;i++){h^=p[i];h*=16777619u;}
+    return h;
+}
+static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     Rect r={0};
     H owner=desktop?0:overlay;
     if(desktop){
@@ -41,14 +46,25 @@ static int lesson_frame(Command *cmd,int desktop){
     unsigned char *p=GlobalLock(global);if(!p)goto done;
     size_t n=count;
     while(n>2 && !(p[n-2]==255&&p[n-1]==217))n--;
-    if(n>2 && (cmd->details=malloc(4*((n+2)/3)+4))){
-        static const char abc[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        char *out=cmd->details;*out++='F';*out++=desktop?'2':'1';*out++='|';
-        for(size_t i=0;i<n;i+=3){
-            U v=((U)p[i]<<16)|(i+1<n?(U)p[i+1]<<8:0)|(i+2<n?p[i+2]:0);
-            *out++=abc[v>>18];*out++=abc[(v>>12)&63];*out++=i+1<n?abc[(v>>6)&63]:'=';*out++=i+2<n?abc[v&63]:'=';
+    if(n>2){
+        if(prevHex){
+            char hex[9];sprintf(hex,"%08x",fnv1a32(p,n));
+            if(bytes_eq((const unsigned char*)prevHex,hex,8)){
+                memcpy(cmd->result,"F3|same",8);result=200;
+            }else if((cmd->details=malloc(12+n))){
+                sprintf(cmd->details,"F3|%s|",hex);
+                memcpy(cmd->details+12,p,n);
+                cmd->detailsLen=(int)(12+n);result=200;
+            }
+        }else if((cmd->details=malloc(4*((n+2)/3)+4))){
+            static const char abc[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            char *out=cmd->details;*out++='F';*out++=desktop?'2':'1';*out++='|';
+            for(size_t i=0;i<n;i+=3){
+                U v=((U)p[i]<<16)|(i+1<n?(U)p[i+1]<<8:0)|(i+2<n?p[i+2]:0);
+                *out++=abc[v>>18];*out++=abc[(v>>12)&63];*out++=i+1<n?abc[(v>>6)&63]:'=';*out++=i+2<n?abc[v&63]:'=';
+            }
+            *out=0;result=200;
         }
-        *out=0;result=200;
     }
     GlobalUnlock(global);
 done:
@@ -56,3 +72,5 @@ done:
     free_surface(&src,&full);free_surface(&dst,&small);if(target)ReleaseDC(owner,target);
     return result;
 }
+static int lesson_frame(Command *cmd,int desktop){return lesson_frame_ex(cmd,desktop,0);}
+static int lesson_frame_bin(Command *cmd,const char *prevHex){return lesson_frame_ex(cmd,2,prevHex);}

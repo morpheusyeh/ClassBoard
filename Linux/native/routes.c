@@ -139,8 +139,13 @@ static Reply admin_api(Request *r,const char *action){
     }
     if(!strcmp(action,"ini")){
         const char *id=field(&f,"id");char key[65];if(!room_id(id)||!room_key(id,key))return message(404,"room");
+        int ext_port=0;const char *colon=strrchr(r->host,':');
+        if(colon&&colon[1]&&strlen(colon+1)<=5&&strspn(colon+1,"0123456789")==strlen(colon+1)){
+            int p=atoi(colon+1);if(p>0&&p<=65535)ext_port=p;
+        }
         char text[230];pthread_mutex_lock(&settings_lock);
-        snprintf(text,sizeof text,"[server]\r\nHost=%s\r\nPort=%d\r\nRoom=%s\r\nBoardKey=%s\r\n",network.public_ip,network.port,id,key);
+        int port=ext_port?ext_port:network.port;
+        snprintf(text,sizeof text,"[server]\r\nHost=%s\r\nPort=%d\r\nRoom=%s\r\nBoardKey=%s\r\n",network.public_ip,port,id,key);
         pthread_mutex_unlock(&settings_lock);return message(200,text);
     }
     return message(404,"route");

@@ -254,25 +254,28 @@ function saveKey(s){
 }
 $('remember').onchange=()=>saveKey(key);
 function showState(raw){const [kind,rev]=raw.split('|');const r=Number(rev);if(!(kind in labels)||!Number.isInteger(r))throw Error('白板返回了无法识别的状态。');if(r>=revision){revision=r;boardOffline=kind==='offline';$('screen').textContent=labels[kind];$('exit').textContent=kind==='read'?'停止朗读并退出':'退出全屏'}online(true)}
-async function api(path,body='',rev=null,signal=null){
+async function api(path,body='',rev=null,signal=null,raw=false){
  const ctrl=new AbortController(), stop=()=>ctrl.abort();
  if(signal){if(signal.aborted)throw new DOMException('aborted','AbortError');signal.addEventListener('abort',stop,{once:true})}
  const timer=setTimeout(stop,(path==='audio'||path==='scene'||path==='addtask'||path.startsWith('../later/'))?120000:30000);
  try{
   const headers={'X-Board-Client':'1'};if(key)headers['X-Board-Key']=key;if(rev!==null)headers['X-Board-Revision']=String(rev);
   const payload=body instanceof Blob?new Uint8Array(await readBlobBytes(body)):body;
-  const res=await fetch(apiBase+path,{method:'POST',headers,body:payload,signal:ctrl.signal,cache:'no-store'});const data=await res.text();
-  if(res.status===403){if(data==='remote-stopped')throw Error('白板端已停止远程桌面操控。');if(path!=='pair'){saveKey('');revision=0;showPanel(false)}throw Error(path==='pair'?'配对码有误，请核对电脑上的 8 位数字。':cloudMode?'登录失效或未获本教室授权，请联系管理员。':'配对已失效，请重新扫码或输入配对码。')}
+  const res=await fetch(apiBase+path,{method:'POST',headers,body:payload,signal:ctrl.signal,cache:'no-store'});
+  if(raw&&res.ok)return new Uint8Array(await res.arrayBuffer());
+  const data=await res.text();
+  if(res.status===403){if(data==='remote-stopped')throw Error('白板端已停止远程桌面操控。');if(path!=='pair'){saveKey('');revision=0;showPanel(false)}const e=Error(path==='pair'?'配对码有误，请核对电脑上的 8 位数字。':cloudMode?'登录失效或未获本教室授权，请联系管理员。':'配对已失效，请重新扫码或输入配对码。');e.status=403;throw e}
   if(!res.ok&&(path==='plan'||path==='addtask')){
    const reasons={'upgrade-board':'请更新此教室的 Windows 白板程序。','plan-changed':'其他操作已改变队列，已重新读取，请核对后再操作。','past':'该时间已过，请另选开始时间。','queue-full':'队列最多 24 项，总大小最多 48 MB。','storage':'白板无法读写定时任务，请检查 Windows 账户的本地存储。','volume-playback':'已保存设置，但当前音频未能调整。','offline':'白板离线，无法读取或保存任务。','unconfirmed':'尚未收到确认，请先刷新队列再决定是否重试。'};
-   const e=Error((res.status===400&&path==='plan'&&body==='list3'?'请更新 Windows 白板接收端后重试。':'')||reasons[data]||(res.status===404?'请更新服务器与白板程序。':'白板未完成操作，请刷新队列并核对内容。'));e.oldVoice=res.status===400&&body==='voices';e.oldPrefs=res.status===400&&body==='list4';e.planConflict=data==='plan-changed';throw e;
+   const e=Error((res.status===400&&path==='plan'&&body==='list3'?'请更新 Windows 白板接收端后重试。':'')||reasons[data]||(res.status===404?'请更新服务器与白板程序。':'白板未完成操作，请刷新队列并核对内容。'));e.status=res.status;e.oldVoice=res.status===400&&body==='voices';e.oldPrefs=res.status===400&&body==='list4';e.planConflict=data==='plan-changed';throw e;
   }
-  if(!res.ok&&data==='quiet')throw Error('当前处于免打扰时段。可选有效期等待补送，或使用插播。');
-  if(!res.ok)throw Error(({409:'白板状态已改变，如仍要展示，请再点一次发送。',413:'内容太大，请缩短录音或选择较小的图片。',415:'白板未能读取这个文件。',429:'尝试次数太多，请稍后再配对。',503:data==='offline'?'白板未连接服务器，消息未发送。':data==='unconfirmed'?'尚未收到白板确认，请查看状态后再操作。':data==='expired'?'消息已过期，请重新发送。':data==='voice'?'请在白板电脑上检查 Windows 朗读语音，再点“让白板朗读”。':data==='sound'?'电脑无法播放声音，请检查音频输出。':'白板暂时无法接收，请重试。'})[res.status]||'白板未能接收，请重试。');
+  if(!res.ok&&data==='quiet'){const e=Error('当前处于免打扰时段。可选有效期等待补送，或使用插播。');e.status=res.status;throw e}
+  if(!res.ok){const e=Error(({409:'白板状态已改变，如仍要展示，请再点一次发送。',413:'内容太大，请缩短录音或选择较小的图片。',415:'白板未能读取这个文件。',429:'尝试次数太多，请稍后再配对。',503:data==='offline'?'白板未连接服务器，消息未发送。':data==='unconfirmed'?'尚未收到白板确认，请查看状态后再操作。':data==='expired'?'消息已过期，请重新发送。':data==='voice'?'请在白板电脑上检查 Windows 朗读语音，再点“让白板朗读”。':data==='sound'?'电脑无法播放声音，请检查音频输出。':'白板暂时无法接收，请重试。'})[res.status]||'白板未能接收，请重试。');e.status=res.status;throw e}
   return data;
  }catch(e){if(e instanceof TypeError||(!signal?.aborted&&e.name==='AbortError')){online(false);throw Error(cloudMode?'无法连接本教室的服务器，请检查地址和网络。':remoteMode?'未能联系白板。请检查手机的 Tailscale 连接，并确认电脑已开启异地连接。':'未能联系白板，请检查 Wi-Fi 和电脑接收端，再重试。')}throw e}
  finally{clearTimeout(timer);if(signal)signal.removeEventListener('abort',stop)}
 }
+function apiRaw(path,body='',rev=null,signal=null){return api(path,body,rev,signal,true)}
 async function pair(pin){const data=await api('pair',pin);if(!/^[a-f0-9]{32}$/.test(data))throw Error('配对未完成，请重试。');saveKey(data);revision=0;showState(await api('status'));showPanel(true);note('')}
 $('pairForm').onsubmit=async e=>{e.preventDefault();try{if(cloudMode){
  const res=await fetch('/account/login',{method:'POST',headers:{'X-Board-Client':'1'},body:new URLSearchParams({user:$('username').value,password:$('pw').value}),redirect:'error'});
@@ -472,6 +475,28 @@ async function wav(file){
  }
  return pcmToWav([out],outLen);
 }
+const IMA_IDX=[-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8];
+const IMA_STEP=[7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
+let cbadOk=true;
+async function encodeCbad(wavBlob){
+ const raw=await readBlobBytes(wavBlob);
+ if(raw.byteLength<=44)return wavBlob;
+ const samples=(raw.byteLength-44)>>1;
+ const wv=new DataView(raw),out=new Uint8Array(16+(samples>>1)),dv=new DataView(out.buffer);
+ out[0]=67;out[1]=66;out[2]=65;out[3]=68;dv.setUint32(4,24000,true);dv.setUint32(8,samples,true);
+ let pred=wv.getInt16(44,true),idx=0;dv.setInt16(12,pred,true);out[14]=0;out[15]=0;
+ for(let i=1;i<samples;i++){
+  const s=wv.getInt16(44+i*2,true);let diff=s-pred,sign=diff<0?8:0;if(sign)diff=-diff;
+  let step=IMA_STEP[idx],nib=sign,vp=step>>3;
+  if(diff>=step){nib|=4;diff-=step;vp+=step}
+  step>>=1;if(diff>=step){nib|=2;diff-=step;vp+=step}
+  step>>=1;if(diff>=step){nib|=1;vp+=step}
+  pred=sign?pred-vp:pred+vp;if(pred>32767)pred=32767;else if(pred<-32768)pred=-32768;
+  idx+=IMA_IDX[nib];if(idx<0)idx=0;else if(idx>88)idx=88;
+  const p=16+((i-1)>>1);if((i-1)&1)out[p]|=nib<<4;else out[p]=nib;
+ }
+ return new Blob([out],{type:'application/octet-stream'});
+}
 async function sendContent(kind){
  if(micSession){note('请先结束实时讲话。',true);return}if(pending||recording||$('exit').disabled)return;const v=++version,controller=new AbortController();pending=controller;
  const text=$('message').value.trim(),pic=chosenPicture||$('picture').files[0],audio=audioBlob;
@@ -484,7 +509,13 @@ async function sendContent(kind){
   const data=kind==='photo'?await photo(pic):kind==='audio'?await wav(audio):count?String(count-1)+text:text;
   if(v!==version)return;
   if(cloudMode&&Number($('singleTTL').value)){await api('../later/'+action,data,Number($('singleTTL').value),controller.signal);if(count)$('messageCount').value='0';note('已加入有效期队列，过期后不会补播。');return}
-  note('正在发送…');showState(await api(action,data,rev,controller.signal));if(count)$('messageCount').value='0';if(v===version)note(count?'白板已接收，将朗读 '+count+' 遍。':kind==='read'?'朗读文字已发送到白板。':'白板已接收。');
+  note('正在发送…');
+  let sent;
+  if(kind==='audio'&&cbadOk&&data.size>=65536){
+   try{sent=await api(action,await encodeCbad(data),rev,controller.signal)}
+   catch(e){if(e.status===415){cbadOk=false;const s2=await api('status','',null,controller.signal);showState(s2);sent=await api(action,data,Number(s2.split('|')[1]),controller.signal)}else throw e}
+  }else sent=await api(action,data,rev,controller.signal);
+  showState(sent);if(count)$('messageCount').value='0';if(v===version)note(count?'白板已接收，将朗读 '+count+' 遍。':kind==='read'?'朗读文字已发送到白板。':'白板已接收。');
  }catch(e){if(v===version)note(e.message,true)}
  finally{if(v===version){pending=null;$('sendBtn').disabled=false}}
 }
@@ -517,7 +548,12 @@ $('voiceOver').onclick=async()=>{
  try{
   const file=audioBlob;if(!file)throw Error('请先选择语音文件或结束录音。');
   $('voiceOver').disabled=true;$('listen').pause();
-  const data=await wav(file);await sceneControl(new Blob(['V'+afterVoice(),data]));note('白板已开始播放讲解。');
+  const data=await wav(file);
+  if(cbadOk&&data.size>=65536){
+   try{await sceneControl(new Blob(['V'+afterVoice(),await encodeCbad(data)]))}
+   catch(e){if(e.status===415){cbadOk=false;await sceneControl(new Blob(['V'+afterVoice(),data]))}else throw e}
+  }else await sceneControl(new Blob(['V'+afterVoice(),data]));
+  note('白板已开始播放讲解。');
  }catch(e){note(e.message,true)}finally{$('voiceOver').disabled=false}
 };
 function micCleanup(s){
@@ -693,15 +729,18 @@ $('addTask').onclick=()=>planWork(async()=>{
  const hold=Number($('taskHold').value),kind=$('taskKind').value;
  if(!Number.isInteger(due)||due<=boardClock)throw Error('请选择未来的开始时间。');
  if(!Number.isInteger(hold)||hold<1||hold>3600)throw Error('显示时长为 1 至 3600 秒。');
- let data;
+ let data,rawAudio=null;
  if(kind==='photo')data=await photo($('taskPic').files[0]);
- else if(kind==='audio')data=await wav($('taskAudio').files[0]||audioBlob);
+ else if(kind==='audio'){rawAudio=await wav($('taskAudio').files[0]||audioBlob);data=(cbadOk&&rawAudio.size>=65536)?await encodeCbad(rawAudio):rawAudio}
  else{data=$('taskText').value.trim();if(!data||data.length>600||data.split(/\r\n|\r|\n/).length>16)throw Error('请填写最多 600 个字符、16 行的文字。')}
  const id=Array.from(crypto.getRandomValues(new Uint8Array(8)),v=>v.toString(16).padStart(2,'0')).join('');
  const dates=datesForTask(due);
- const packet=new Blob([[planVersion,id,dates[0],hold,dates.length>1?'~'+kind:kind].join('|')+'\n',dates.length>1?dates.slice(1).join(',')+'\n':'',data]);
+ const makePkt=d=>new Blob([[planVersion,id,dates[0],hold,dates.length>1?'~'+kind:kind].join('|')+'\n',dates.length>1?dates.slice(1).join(',')+'\n':'',d]);
+ let packet=makePkt(data);
  if(packet.size>7*1024*1024)throw Error('内容太大，请换一张较小的图片或剪短录音。');
- planNote('正在发送到白板…');renderPlan(await api('addtask',packet));
+ planNote('正在发送到白板…');
+ try{renderPlan(await api('addtask',packet))}
+ catch(e){if(rawAudio&&data!==rawAudio&&(e.status===415||e.status===400)){cbadOk=false;packet=makePkt(rawAudio);if(packet.size>7*1024*1024)throw Error('旧版白板仅支持未压缩 WAV，内容超过 7 MB，请更新白板端。');renderPlan(await api('addtask',packet))}else throw e}
  $('taskText').value='';$('taskPic').value='';$('taskAudio').value='';
  if(Array.from($('timeGroup').options).some(o=>o.value===String(due))){$('timeGroup').value=String(due);switchTime()}
  planNote('白板已保存 '+dates.length+' 次任务，首次 '+timeLabel(dates[0])+'。');
@@ -926,17 +965,38 @@ if(location.protocol==='https:'){
    full.textContent=wide?'返回':'横屏看白板';return rotated;
   }
   full.onclick=()=>{wide=!wide;layout()};window.addEventListener('resize',layout);
-  function stop(){seq++;dx=dy=0;wide=false;ctrl=false;downPt=null;styleCtrl();layout();img.removeAttribute('src');box.open=false}
+  let hd2Ok=typeof apiRaw==='function',lastHash='00000000',frameUrl='';
+  function clearFrame(){if(frameUrl){URL.revokeObjectURL(frameUrl);frameUrl=''}img.removeAttribute('src');lastHash='00000000'}
+  function stop(){seq++;dx=dy=0;wide=false;ctrl=false;downPt=null;styleCtrl();layout();clearFrame();box.open=false}
   box.ontoggle=async()=>{
    if(!box.open){stop();return}if(closeCurrent!==stop)closeCurrent();closeCurrent=stop;
-   const id=++seq;
+   const id=++seq;lastHash='00000000';
    while(seq===id&&box.open&&!document.hidden){
     if(!wide&&!box.offsetWidth){stop();break}
     try{
-     const r=await api('plan','hdframe');if(seq!==id||!box.open)break;
-     if(!r.startsWith('F2|/9j/'))throw Error(r==='F2|stopped'?'白板已停止预览':'请更新白板端和服务端');
-     img.src='data:image/jpeg;base64,'+r.slice(3);msg.textContent=ctrl?'桌面操控中 · 点击画面操作白板':drag?'拖动预览可移动白板图片':'';
-    }catch(e){if(seq===id){img.removeAttribute('src');msg.textContent=e.message}break}
+     if(hd2Ok){
+      let b;
+      try{b=await apiRaw('plan','hdframe2|'+lastHash)}
+      catch(e){if(e.status===400||e.status===404){hd2Ok=false;continue}throw e}
+      if(seq!==id||!box.open)break;
+      if(b.length>=7&&b[0]===70&&b[1]===51&&b[2]===124){
+       if(b.length===7&&b[3]===115&&b[4]===97&&b[5]===109&&b[6]===101){
+        msg.textContent=ctrl?'桌面操控中 · 点击画面操作白板':drag?'拖动预览可移动白板图片':'';
+       }else if(b.length===10&&b[3]===115&&b[4]===116&&b[5]===111&&b[6]===112){
+        throw Error('白板已停止预览');
+       }else if(b.length>12&&b[11]===124){
+        let h='';for(let i=3;i<11;i++)h+=String.fromCharCode(b[i]);lastHash=h;
+        const u=URL.createObjectURL(new Blob([b.subarray(12)],{type:'image/jpeg'}));
+        if(frameUrl)URL.revokeObjectURL(frameUrl);frameUrl=u;img.src=u;
+        msg.textContent=ctrl?'桌面操控中 · 点击画面操作白板':drag?'拖动预览可移动白板图片':'';
+       }else{hd2Ok=false;continue}
+      }else{hd2Ok=false;continue}
+     }else{
+      const r=await api('plan','hdframe');if(seq!==id||!box.open)break;
+      if(!r.startsWith('F2|/9j/'))throw Error(r==='F2|stopped'?'白板已停止预览':'请更新白板端和服务端');
+      img.src='data:image/jpeg;base64,'+r.slice(3);msg.textContent=ctrl?'桌面操控中 · 点击画面操作白板':drag?'拖动预览可移动白板图片':'';
+     }
+    }catch(e){if(seq===id){clearFrame();msg.textContent=e.message}break}
     await new Promise(r=>{wake=r;setTimeout(()=>{if(wake===r)wake=null;r()},ctrl?280:650)});
    }
   };

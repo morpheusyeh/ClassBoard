@@ -172,6 +172,7 @@ sealed partial class Teacher {
         var stageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
         stageHost.Controls.Add(image);
         var timer=new Timer{Interval=650};bool fetching=false;int generation=0;bool active=false,remoteCtrl=false;
+        var frameHash=new[]{"00000000"};
         FlowLayoutPanel deck=null;TextBox typeBox=null;Func<byte> getMode=null;
         Action<bool> setCtrl=on=>{
             remoteCtrl=on&&!localRoom&&active;
@@ -193,14 +194,14 @@ sealed partial class Teacher {
                     if(!lesson.StartsWith("F1|/9j/"))throw new IOException("未收到课堂展示图像。");
                     using(var m=new MemoryStream(Convert.FromBase64String(lesson.Substring(3))))using(var i=Image.FromStream(m))bitmap=new Bitmap(i);
                 }else{
-                    bitmap=await ReadDesktop(Selected(rooms));
+                    bitmap=await ReadDesktop(Selected(rooms),frameHash);
                 }
-                if(seq!=generation||!active){bitmap.Dispose();return;}
-                var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();
+                if(seq!=generation||!active){if(bitmap!=null)bitmap.Dispose();return;}
+                if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();}
                 hint.Text=localRoom?"课堂展示实时画面（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板（左键/双击/右键/拖拽/滚轮）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片；点击「桌面操控」可操作桌面";
             }catch(Exception ex){
                 if(seq==generation){
-                    generation++;active=false;setCtrl(false);timer.Stop();
+                    generation++;active=false;frameHash[0]="00000000";setCtrl(false);timer.Stop();
                     var old=image.Image;image.Image=null;if(old!=null)old.Dispose();
                     live.Text="开始查看实时画面";StylePrimary(live);
                     hint.Text=ex.GetBaseException().Message;status.Text=ex.GetBaseException().Message;
@@ -214,10 +215,10 @@ sealed partial class Teacher {
         deck=BuildRemoteDeck(()=>rooms.SelectedItem as Item,()=>{var _=fetchFrame();},onCtrlErr,out typeBox,out getMode,false);
         deck.Dock=DockStyle.Top;deck.Visible=false;
         tab.Controls.Add(stageHost);tab.Controls.Add(deck);tab.Controls.Add(bar);tab.Controls.Add(hint);
-        Action close=()=>{generation++;active=false;setCtrl(false);timer.Stop();var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="开始查看实时画面";StylePrimary(live);};
+        Action close=()=>{generation++;active=false;frameHash[0]="00000000";setCtrl(false);timer.Stop();var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="开始查看实时画面";StylePrimary(live);};
         Action open=()=>{
             if(rooms.SelectedItem==null||key.Length==0){status.Text="请先登录并选择教室。";return;}
-            active=true;live.Text="停止实时预览";StyleDanger(live);hint.Text="正在连接白板画面…";timer.Start();var _=fetchFrame();
+            frameHash[0]="00000000";active=true;live.Text="停止实时预览";StyleDanger(live);hint.Text="正在连接白板画面…";timer.Start();var _=fetchFrame();
         };
         live.Click+=(s,e)=>{if(active)close();else open();};
         ctrlBtn.Click+=(s,e)=>{
@@ -240,18 +241,35 @@ sealed partial class Teacher {
         var pop=ActionButton(topRow,"独立大窗 / 全屏",LessonView);
         var image=new PictureBox{Width=820,Height=460,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black,Visible=false,Margin=new Padding(0,8,0,0)};
         card.Controls.Add(image);
-        var timer=new Timer{Interval=700};bool fetching=false;int generation=0;
-        Action close=()=>{generation++;timer.Stop();image.Visible=false;var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="展开实时预览";};
-        live.Click+=(s,e)=>{if(image.Visible){close();return;}if(localRoom){status.Text="请用学校服务器账号查看主屏幕。";return;}image.Visible=true;live.Text="收起实时预览";timer.Start();};
+        var timer=new Timer{Interval=700};bool fetching=false;int generation=0;var frameHash=new[]{"00000000"};
+        Action close=()=>{generation++;frameHash[0]="00000000";timer.Stop();image.Visible=false;var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="展开实时预览";};
+        live.Click+=(s,e)=>{if(image.Visible){close();return;}if(localRoom){status.Text="请用学校服务器账号查看主屏幕。";return;}frameHash[0]="00000000";image.Visible=true;live.Text="收起实时预览";timer.Start();};
         image.VisibleChanged+=(s,e)=>{if(!image.Visible&&timer.Enabled)close();};rooms.SelectedIndexChanged+=(s,e)=>close();
         timer.Tick+=async(s,e)=>{if(fetching||!image.Visible||rooms.SelectedItem==null)return;fetching=true;int seq=generation;
-            try{var bitmap=await ReadDesktop(Selected(rooms));if(seq!=generation||!image.Visible){bitmap.Dispose();return;}var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();}
+            try{var bitmap=await ReadDesktop(Selected(rooms),frameHash);if(seq!=generation||!image.Visible){if(bitmap!=null)bitmap.Dispose();return;}if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();}}
             catch(Exception ex){if(seq==generation){close();status.Text=ex.GetBaseException().Message;}}finally{fetching=false;}
         };
         if(drag)BindDrag(image);
         FormClosed+=(s,e)=>{close();timer.Dispose();};
     }
-    async Task<Bitmap> ReadDesktop(Item room){
+    async Task<Bitmap> ReadDesktop(Item room,string[] lastHash=null){
+        if(hd2Ok){
+            string h=(lastHash!=null&&lastHash.Length>0&&!string.IsNullOrEmpty(lastHash[0]))?lastHash[0]:"00000000";
+            try{
+                byte[] raw=await ApiBytes("plan",Utf("hdframe2|"+h),room:room);
+                if(raw.Length>=7&&raw[0]==(byte)'F'&&raw[1]==(byte)'3'&&raw[2]==(byte)'|'){
+                    if(raw.Length==7&&raw[3]==(byte)'s'&&raw[4]==(byte)'a'&&raw[5]==(byte)'m'&&raw[6]==(byte)'e')return null;
+                    if(raw.Length==10&&raw[3]==(byte)'s'&&raw[4]==(byte)'t'&&raw[5]==(byte)'o'&&raw[6]==(byte)'p')throw new IOException("白板端已结束预览。");
+                    if(raw.Length>12&&raw[11]==(byte)'|'){
+                        if(lastHash!=null&&lastHash.Length>0)lastHash[0]=Encoding.ASCII.GetString(raw,3,8);
+                        using(var m=new MemoryStream(raw,12,raw.Length-12))using(var i=Image.FromStream(m))return new Bitmap(i);
+                    }
+                }
+                hd2Ok=false;
+            }catch(ApiException ex){
+                if(ex.Code==400||ex.Code==404)hd2Ok=false;else throw;
+            }
+        }
         string r=await Api("plan",Utf("hdframe"),room:room);
         if(r=="F2|stopped")throw new IOException("白板端已结束预览。");
         if(!r.StartsWith("F2|/9j/")||r.Length>2097155)throw new IOException("请更新白板端和服务端后查看高清主屏幕。");

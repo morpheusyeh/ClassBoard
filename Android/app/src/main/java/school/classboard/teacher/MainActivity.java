@@ -287,14 +287,14 @@ public class MainActivity extends Activity {
         box.addView(img,-1,stageH);
         TextView hint=text(box,"正在连接白板画面…（拖动画面可移动白板图片）",13,MUTED);
         final BoardApi client=api;final String id=room;
-        final boolean[] playing={true};
+        final boolean[] playing={true};final String[] frameHash={"00000000"};
         final Runnable refresh=new Runnable(){public void run(){
             if(!active||!playing[0]||!img.isShown()||api!=client||!room.equals(id))return;
-            executor.execute(()->{try{Bitmap b=client.desktop(id);runOnUiThread(()->{
+            executor.execute(()->{try{Bitmap b=client.desktop(id,frameHash);runOnUiThread(()->{
                 if(active&&playing[0]&&img.isShown()&&api==client&&room.equals(id)){
-                    img.setImageBitmap(b);hint.setText("实时高清主屏幕 · 拖动画面可移动白板图片");handler.postDelayed(this,650);
+                    if(b!=null)img.setImageBitmap(b);hint.setText("实时高清主屏幕 · 拖动画面可移动白板图片");handler.postDelayed(this,650);
                 }
-            });}catch(Exception e){runOnUiThread(()->{if(img.isShown()){playing[0]=false;hint.setText(e.getMessage());}});}});
+            });}catch(Exception e){frameHash[0]="00000000";runOnUiThread(()->{if(img.isShown()){playing[0]=false;hint.setText(e.getMessage());}});}});
         }};
         img.setContentDescription("在预览上拖动以移动白板图片");
         new PhotoDrag(img,client,id,executor,this::note);
@@ -304,7 +304,7 @@ public class MainActivity extends Activity {
         LinearLayout acts2=row(box);
         button(acts2,"暂停 / 恢复预览",false,()->{
             playing[0]=!playing[0];handler.removeCallbacks(refresh);
-            if(playing[0]){hint.setText("正在重新连接白板画面…");refresh.run();}
+            if(playing[0]){frameHash[0]="00000000";hint.setText("正在重新连接白板画面…");refresh.run();}
             else hint.setText("预览已暂停");
         });
         styledButton(acts2,"退出白板展示",RED_SOFT,RED,()->send("hide",new byte[0]));
@@ -322,16 +322,16 @@ public class MainActivity extends Activity {
         ImageView img=new ImageView(this);img.setScaleType(ImageView.ScaleType.FIT_CENTER);
         img.setBackground(rounded(0xff000000,12));img.setClipToOutline(true);
         box.addView(img,-1,dp(260));img.setVisibility(View.GONE);
-        final BoardApi client=api;final String id=room;
+        final BoardApi client=api;final String id=room;final String[] frameHash={"00000000"};
         final Runnable refresh=new Runnable(){public void run(){
             if(!active||!img.isShown()||api!=client||!room.equals(id))return;
-            executor.execute(()->{try{Bitmap b=client.desktop(id);runOnUiThread(()->{
-                if(active&&img.isShown()&&api==client&&room.equals(id)){img.setImageBitmap(b);handler.postDelayed(this,700);}
-            });}catch(Exception e){runOnUiThread(()->{if(img.isShown()){img.setVisibility(View.GONE);note(e.getMessage());}});}});
+            executor.execute(()->{try{Bitmap b=client.desktop(id,frameHash);runOnUiThread(()->{
+                if(active&&img.isShown()&&api==client&&room.equals(id)){if(b!=null)img.setImageBitmap(b);handler.postDelayed(this,700);}
+            });}catch(Exception e){frameHash[0]="00000000";runOnUiThread(()->{if(img.isShown()){img.setVisibility(View.GONE);note(e.getMessage());}});}});
         }};
         LinearLayout actions=row(box);
         button(actions,"展开 / 收起",false,()->{boolean show=img.getVisibility()!=View.VISIBLE;
-            img.setVisibility(show?View.VISIBLE:View.GONE);handler.removeCallbacks(refresh);if(show)refresh.run();});
+            frameHash[0]="00000000";img.setVisibility(show?View.VISIBLE:View.GONE);handler.removeCallbacks(refresh);if(show)refresh.run();});
         button(actions,"横屏看白板",true,()->openCall(true));
         styledButton(actions,"实时通话",GREEN,Color.WHITE,()->openCall(false));
         if(tab.equals("图片")){
