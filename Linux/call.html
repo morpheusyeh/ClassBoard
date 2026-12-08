@@ -164,15 +164,21 @@ button:disabled{opacity:.45;cursor:not-allowed;transform:none;filter:none}
 <script>
 'use strict';
 const el=id=>document.getElementById(id);
-const [room,source,bootTok]=location.hash.slice(1).split('/');
+const [room,source,bootTok,embedFlag]=location.hash.slice(1).split('/');
+const embedded=embedFlag==='embed'||embedFlag==='embeda';
 if(room&&source==='room'&&/^[a-f0-9]{32}$/.test(bootTok||'')){
   try{
     sessionStorage.setItem('classboard.key/b/'+room,bootTok);
-    history.replaceState(null,'','/call#'+room+'/room');
+    history.replaceState(null,'','/call#'+room+'/room'+(embedded?'/'+embedFlag:''));
   }catch(_){}
 }
 const token=(/^[a-f0-9]{32}$/.test(bootTok||'')?bootTok:'')||sessionStorage.getItem(source==='android'?'classboard.android.session':source==='room'?'classboard.key/b/'+room:'classboard.teacher.session');
 el('back').href=source==='android'?'/android':'/teacher';
+if(embedded){
+  el('back').hidden=true;
+  document.querySelector('main').style.padding='10px 14px 16px';
+  if(embedFlag==='embed')el('camera').checked=true;
+}
 el('back').onclick=()=>{if(source==='room'&&token){try{sessionStorage.setItem('classboard.teacher.session',token)}catch(_){}}};
 function showRoomLabel(label){
   el('room').textContent='当前教室 · '+(label&&label!==room?label+'（'+room+'）':room);
@@ -558,5 +564,7 @@ async function start(){
 }
 el('start').onclick=()=>{if(current)stop(current,'已结束通话。');else start()};
 window.addEventListener('pagehide',()=>{if(current)stop(current,'已离开通话页面。')});
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&current)stop(current,'页面进入后台，通话已结束。')});
+window.addEventListener('beforeunload',()=>{if(current)stop(current,'已离开通话页面。')});
+document.addEventListener('visibilitychange',()=>{if(!embedded&&document.hidden&&current)stop(current,'页面进入后台，通话已结束。')});
+if(embedded&&token)start();
 </script></html>

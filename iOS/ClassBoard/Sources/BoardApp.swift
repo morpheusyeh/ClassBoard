@@ -1725,7 +1725,7 @@ private enum RemotePacket {
                     }
                 }
             }
-            .navigationTitle((board.connection == nil ? "连接教室" : "课堂白板") + " · v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.6.6"))
+            .navigationTitle((board.connection == nil ? "连接教室" : "课堂白板") + " · v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.6.7"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { roomMenu }

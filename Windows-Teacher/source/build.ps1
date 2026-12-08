@@ -4,7 +4,43 @@ $csc = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirect
 # Use Roslyn for C# 7 (throw expressions, async event handlers).
 $roslyn = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio\2022\*\MSBuild\Current\Bin\Roslyn\csc.exe" | Select-Object -First 1
 if ($roslyn) { $csc = $roslyn.FullName } else { throw 'Install Visual Studio 2022 Build Tools with .NET desktop build tools.' }
+$wv2Ver = '1.0.2903.40'
+$wv2Dir = Join-Path ([IO.Path]::GetTempPath()) "ClassBoard-WebView2-$wv2Ver"
+$wv2Core = Join-Path $wv2Dir 'Microsoft.Web.WebView2.Core.dll'
+$wv2WinForms = Join-Path $wv2Dir 'Microsoft.Web.WebView2.WinForms.dll'
+$wv2Loader64 = Join-Path $wv2Dir 'WebView2Loader.x64.dll'
+$wv2Loader86 = Join-Path $wv2Dir 'WebView2Loader.x86.dll'
+if (-not ((Test-Path $wv2Core) -and (Test-Path $wv2WinForms) -and (Test-Path $wv2Loader64) -and (Test-Path $wv2Loader86))) {
+    New-Item -ItemType Directory -Force -Path $wv2Dir | Out-Null
+    $nupkg = Join-Path $wv2Dir "webview2-$wv2Ver.nupkg"
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$wv2Ver/microsoft.web.webview2.$wv2Ver.nupkg" -OutFile $nupkg
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($nupkg)
+    try {
+        $map = @{
+            'lib/net462/Microsoft.Web.WebView2.Core.dll' = $wv2Core
+            'lib/net462/Microsoft.Web.WebView2.WinForms.dll' = $wv2WinForms
+            'runtimes/win-x64/native/WebView2Loader.dll' = $wv2Loader64
+            'runtimes/win-x86/native/WebView2Loader.dll' = $wv2Loader86
+        }
+        foreach ($kv in $map.GetEnumerator()) {
+            $entry = $zip.GetEntry($kv.Key)
+            if (-not $entry) { throw "Missing WebView2 entry: $($kv.Key)" }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $kv.Value, $true)
+        }
+    } finally {
+        $zip.Dispose()
+        Remove-Item -Force -ErrorAction SilentlyContinue $nupkg
+    }
+}
 $extra = @(Get-ChildItem '*.dll' | ForEach-Object { "/reference:$($_.Name)"; "/resource:$($_.Name),$($_.Name)" })
+$extra += @(
+    "/reference:$wv2Core", "/resource:$wv2Core,Microsoft.Web.WebView2.Core.dll",
+    "/reference:$wv2WinForms", "/resource:$wv2WinForms,Microsoft.Web.WebView2.WinForms.dll",
+    "/resource:$wv2Loader64,WebView2Loader.x64.dll",
+    "/resource:$wv2Loader86,WebView2Loader.x86.dll"
+)
 $inputs = @(Get-ChildItem '*.cs' | ForEach-Object { $_.Name })
 $verFile = Join-Path $PSScriptRoot '..\..\VERSION'
 $ver = if (Test-Path $verFile) { (Get-Content $verFile -Raw).Trim() } else { '3.3.0' }

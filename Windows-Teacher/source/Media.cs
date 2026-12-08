@@ -13,7 +13,7 @@ using AForge.Video;
 using AForge.Video.DirectShow;
 
 sealed partial class Teacher {
-    bool streaming,closeAfterCall;
+    bool streaming,rtcActive,closeAfterCall;
     CancellationTokenSource streamStop;
     readonly PictureBox classroom=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black};
     readonly Label connectionNote=new Label{Dock=DockStyle.Bottom,Height=30,ForeColor=Color.FromArgb(108,108,112),TextAlign=ContentAlignment.MiddleLeft};
@@ -22,42 +22,47 @@ sealed partial class Teacher {
     Label popTxBadge;
     Panel callStageHost;
     Form callPopout;
+    Control poppedStageView;
+    Action resetCallUi=()=>{};
     void SetCallTx(string text,int kind){
         Color bg=kind==1?Color.FromArgb(255,243,224):kind==2?IosBlueSoft:Color.FromArgb(238,238,242);
         Color fg=kind==1?Color.FromArgb(178,80,0):kind==2?IosBlue:IosMuted;
         callTxBadge.Text=text;callTxBadge.BackColor=bg;callTxBadge.ForeColor=fg;
         if(popTxBadge!=null&&!popTxBadge.IsDisposed){popTxBadge.Text=text;popTxBadge.ForeColor=kind==1?Color.FromArgb(255,179,64):Color.FromArgb(180,210,255);}
     }
-    Task OpenBrowserWebRtc(){
-        EnsureRoom();
-        if(localRoom||origin==null||string.IsNullOrEmpty(key))throw new Exception("浏览器 WebRTC 通话需要先登录学校 HTTPS 服务器。");
-        var room=Selected(rooms);
-        var url=new Uri(origin,"/call#"+room.Id+"/room/"+key).AbsoluteUri;
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url){UseShellExecute=true});
-        connectionNote.Text="已在系统浏览器打开 "+room.Name+" 的 WebRTC 通话页（支持 P2P 直连 / TURN 中继 / HTTPS 自动保底）。";
-        return Task.CompletedTask;
+    void StopEmbeddedWebRtc(){
+        if(!rtcActive)return;
+        rtcActive=false;
+        if(callPopout!=null&&!callPopout.IsDisposed)callPopout.Close();
+        StopEmbeddedWebRtcCore();
+        SetCallTx("通道：未连接",0);
+        rooms.Enabled=true;
+        resetCallUi();
+        connectionNote.Text="内置 WebRTC 通话已结束。";
     }
     void AddCalls(){
         var tab=new TabPage("实时通话"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
         tabs.TabPages.Add(tab);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=IosCard,Padding=new Padding(12,8,12,8),Margin=Padding.Empty};
         bar.Paint+=(s,e)=>{using(var pen=new Pen(IosLine))e.Graphics.DrawRectangle(pen,0,0,bar.Width-1,bar.Height-1);};
-        var camBtn=new Button{Text="高清摄像头 + 语音",AutoSize=true};StylePrimary(camBtn);bar.Controls.Add(camBtn);
+        var rtcBtn=new Button{Text="WebRTC 视频通话",AutoSize=true};StylePrimary(rtcBtn);bar.Controls.Add(rtcBtn);
+        var camBtn=new Button{Text="HTTPS 视频 + 语音",AutoSize=true};StyleTint(camBtn);bar.Controls.Add(camBtn);
         var voiceBtn=new Button{Text="双向语音通话",AutoSize=true};StyleGreen(voiceBtn);bar.Controls.Add(voiceBtn);
-        var rtcBtn=ActionButton(bar,"浏览器 WebRTC 通话",OpenBrowserWebRtc);StyleTint(rtcBtn);
         var speakBtn=new Button{Text="单向实时讲话",AutoSize=true};StyleNeutral(speakBtn);bar.Controls.Add(speakBtn);
         var popBtn=new Button{Text="大窗 / 全屏画面",AutoSize=true};StyleTint(popBtn);popBtn.Click+=(s,e)=>ToggleCallPopout();bar.Controls.Add(popBtn);
         Action resetCallBtns=()=>{
-            camBtn.Text="高清摄像头 + 语音";StylePrimary(camBtn);camBtn.Enabled=true;
+            rtcBtn.Text="WebRTC 视频通话";StylePrimary(rtcBtn);rtcBtn.Enabled=true;
+            camBtn.Text="HTTPS 视频 + 语音";StyleTint(camBtn);camBtn.Enabled=true;
             voiceBtn.Text="双向语音通话";StyleGreen(voiceBtn);voiceBtn.Enabled=true;
             speakBtn.Text="单向实时讲话";StyleNeutral(speakBtn);speakBtn.Enabled=true;
-            rtcBtn.Enabled=true;
         };
+        resetCallUi=resetCallBtns;
         Func<Button,int,string,Func<Task>> bindToggle=(btn,mode,stopText)=>async()=>{
             if(streaming){CancelStream();return;}
+            if(rtcActive){StopEmbeddedWebRtc();return;}
             if(busy||mic!=null){status.Text="请先结束录音或等待当前操作完成。";return;}
             btn.Text=stopText;StyleSolidDanger(btn);
-            foreach(var other in new[]{camBtn,voiceBtn,speakBtn,rtcBtn})if(other!=btn)other.Enabled=false;
+            foreach(var other in new[]{rtcBtn,camBtn,voiceBtn,speakBtn})if(other!=btn)other.Enabled=false;
             rooms.Enabled=false;
             try{await Live(mode);}
             catch(Exception ex){status.Text=ex.GetBaseException().Message;connectionNote.Text=status.Text;}
@@ -66,17 +71,48 @@ sealed partial class Teacher {
         var onCam=bindToggle(camBtn,2,"■ 结束视频通话");camBtn.Click+=async(s,e)=>await onCam();
         var onVoice=bindToggle(voiceBtn,1,"■ 结束语音通话");voiceBtn.Click+=async(s,e)=>await onVoice();
         var onSpeak=bindToggle(speakBtn,0,"■ 结束实时讲话");speakBtn.Click+=async(s,e)=>await onSpeak();
+        rtcBtn.Click+=async(s,e)=>{
+            if(rtcActive){StopEmbeddedWebRtc();return;}
+            if(streaming){CancelStream();return;}
+            if(busy||mic!=null){status.Text="请先结束录音或等待当前操作完成。";return;}
+            try{
+                EnsureRoom();
+                if(localRoom||origin==null||string.IsNullOrEmpty(key))throw new Exception("内置 WebRTC 通话需要先登录学校 HTTPS 服务器。");
+                var room=Selected(rooms);
+                StopPreview();
+                rtcActive=true;
+                rtcBtn.Text="■ 结束 WebRTC 通话";StyleSolidDanger(rtcBtn);
+                foreach(var other in new[]{camBtn,voiceBtn,speakBtn})other.Enabled=false;
+                rooms.Enabled=false;
+                SetCallTx("通道：内置 WebRTC（P2P / TURN / HTTPS 保底）",2);
+                connectionNote.Text="正在窗口内启动 "+room.Name+" 的 WebRTC 实时音视频…";
+                await StartEmbeddedWebRtcAsync(room,true);
+            }catch(Exception ex){
+                rtcActive=false;
+                StopEmbeddedWebRtcCore();
+                SetCallTx("通道：未连接",0);
+                rooms.Enabled=true;
+                resetCallBtns();
+                string msg=ex.GetBaseException().Message;
+                status.Text="内置 WebRTC 未就绪（"+msg+"），自动切换内置 HTTPS 视频…";
+                connectionNote.Text=status.Text;
+                if(!localRoom&&origin!=null&&!string.IsNullOrEmpty(key)&&rooms.SelectedItem!=null){
+                    await onCam();
+                }
+            }
+        };
         bar.Controls.Add(callMic);
         bar.Controls.Add(callTxBadge);
         callStageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
         callStageHost.Controls.Add(classroom);
         connectionNote.BackColor=IosBg;
-        connectionNote.Text="内置通话使用 HTTPS 双通道；如需 WebRTC（P2P 直连 / TURN 中继）可点「浏览器 WebRTC 通话」。";
+        connectionNote.Text="「WebRTC 视频通话」直接在窗口内播放（自动选择 P2P / TURN / HTTPS 保底）；也可使用「HTTPS 视频 + 语音」。";
         tab.Controls.Add(callStageHost);tab.Controls.Add(bar);tab.Controls.Add(connectionNote);
-        FormClosed+=(s,e)=>{if(callPopout!=null&&!callPopout.IsDisposed)callPopout.Close();};
+        FormClosed+=(s,e)=>{if(callPopout!=null&&!callPopout.IsDisposed)callPopout.Close();DisposeWebRtcView();};
     }
     void ToggleCallPopout(){
         if(callPopout!=null&&!callPopout.IsDisposed){callPopout.Close();return;}
+        Control activeView=(rtcActive&&rtcHost!=null&&!rtcHost.IsDisposed)?(Control)rtcHost:classroom;
         var pop=new Form{Text="实时通话画面 · 大窗预览",ClientSize=new Size(1280,740),StartPosition=FormStartPosition.CenterParent,BackColor=Color.Black};
         var bar=new Panel{Dock=DockStyle.Bottom,Height=42,BackColor=Color.FromArgb(28,28,30),Padding=new Padding(12,6,12,6)};
         popTxBadge=new Label{Text=callTxBadge.Text,Dock=DockStyle.Left,AutoSize=true,ForeColor=Color.FromArgb(255,179,64),TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(4,6,8,0),Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Bold)};
@@ -86,17 +122,21 @@ sealed partial class Teacher {
         fs.Click+=(s,e)=>{isFs=!isFs;pop.FormBorderStyle=isFs?FormBorderStyle.None:FormBorderStyle.Sizable;pop.WindowState=isFs?FormWindowState.Maximized:FormWindowState.Normal;fs.Text=isFs?"退出全屏":"全屏切换";};
         back.Click+=(s,e)=>pop.Close();
         bar.Controls.Add(popTxBadge);bar.Controls.Add(back);bar.Controls.Add(fs);
-        callStageHost.Controls.Remove(classroom);
-        pop.Controls.Add(classroom);pop.Controls.Add(bar);
+        poppedStageView=activeView;
+        callStageHost.Controls.Remove(activeView);
+        pop.Controls.Add(activeView);pop.Controls.Add(bar);
         pop.FormClosed+=(s,e)=>{
-            pop.Controls.Remove(classroom);
-            if(!IsDisposed&&!callStageHost.IsDisposed)callStageHost.Controls.Add(classroom);
+            var v=poppedStageView;poppedStageView=null;
+            if(v!=null&&!v.IsDisposed){
+                pop.Controls.Remove(v);
+                if(!IsDisposed&&!callStageHost.IsDisposed){callStageHost.Controls.Add(v);v.BringToFront();}
+            }
             popTxBadge=null;
             callPopout=null;
         };
         callPopout=pop;pop.Show(this);
     }
-    void CancelStream(){if(streamStop!=null)streamStop.Cancel();}
+    void CancelStream(){if(streamStop!=null)streamStop.Cancel();if(rtcActive)StopEmbeddedWebRtc();}
     async Task<byte[]> Call(Item room,string action,string id,byte[] data,CancellationToken token,bool allow404=false){
         using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
             timeout.CancelAfter(5500);

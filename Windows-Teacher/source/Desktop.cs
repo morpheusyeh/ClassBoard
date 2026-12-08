@@ -273,7 +273,7 @@ sealed partial class Teacher {
     }
     async Task UpdateTeacher(){
         if(localRoom||origin==null||origin.Scheme!="https"||key.Length==0)throw new IOException("请先登录学校服务器。");
-        if(streaming||mic!=null)throw new IOException("请先结束录音或通话。");
+        if(streaming||rtcActive||mic!=null)throw new IOException("请先结束录音或通话。");
         string target=Environment.GetEnvironmentVariable("CLASSBOARD_TEACHER_LAUNCHER");
         if(String.IsNullOrEmpty(target)||!File.Exists(target))throw new IOException("请从发行包中的教师端程序启动后更新。");
         string meta=await Post("/account/teacher-release",new ByteArrayContent(new byte[0]));

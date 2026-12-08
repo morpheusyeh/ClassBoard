@@ -18,7 +18,7 @@ static class Program {
     [STAThread] static void Main() {
         AppDomain.CurrentDomain.AssemblyResolve += (s,e) => {
             string name=new AssemblyName(e.Name).Name;
-            if(!new[]{"NAudio","AForge","AForge.Video","AForge.Video.DirectShow","zxing"}.Contains(name))return null;
+            if(!new[]{"NAudio","AForge","AForge.Video","AForge.Video.DirectShow","zxing","Microsoft.Web.WebView2.Core","Microsoft.Web.WebView2.WinForms"}.Contains(name))return null;
             using(var src=Assembly.GetExecutingAssembly().GetManifestResourceStream(name+".dll"))
             using(var dst=new MemoryStream()){src.CopyTo(dst);return Assembly.Load(dst.ToArray());}
         };
@@ -65,7 +65,7 @@ sealed partial class Teacher : Form {
     sealed class Item { public string Id,Name; public long Due; public override string ToString(){return Name;} }
     static readonly Color IosBg=Color.FromArgb(242,242,247),IosCard=Color.White,IosLine=Color.FromArgb(229,229,234),IosInk=Color.FromArgb(28,28,30),IosMuted=Color.FromArgb(108,108,112),IosBlue=Color.FromArgb(0,122,255),IosBlueSoft=Color.FromArgb(232,242,255),IosGreen=Color.FromArgb(52,199,89),IosRed=Color.FromArgb(255,59,48),IosRedSoft=Color.FromArgb(255,236,235),IosFill=Color.FromArgb(238,238,242);
     public Teacher() {
-        Text="课堂白板 · Windows 教师工作台 3.6.6"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
+        Text="课堂白板 · Windows 教师工作台 3.6.7"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
         MinimumSize=new Size(860,580); Size=new Size(1160,790); StartPosition=FormStartPosition.CenterScreen;
         status.BackColor=Color.White;status.ForeColor=IosMuted;status.Height=44;status.Padding=new Padding(16,10,16,8);
         feedbackLine.BackColor=IosBlueSoft;feedbackLine.ForeColor=IosInk;
@@ -202,7 +202,7 @@ sealed partial class Teacher : Form {
         tabs.Appearance=TabAppearance.FlatButtons;tabs.SizeMode=TabSizeMode.Fixed;tabs.ItemSize=new Size(1,1);
         layout.Controls.Add(bottom,1,2);layout.Controls.Add(status,0,3);layout.SetColumnSpan(status,2);Controls.Add(layout);stopPanel=bottom;
         Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized)CancelStream();};
-        FormClosing+=(s,e)=>{if(streaming){e.Cancel=true;closeAfterCall=true;CancelStream();}};
+        FormClosing+=(s,e)=>{if(streaming){e.Cancel=true;closeAfterCall=true;CancelStream();}else if(rtcActive){StopEmbeddedWebRtc();}};
         Shown+=async(s,e)=>{await ResumeLogin();};
         ShowLogin(true);
     }
@@ -244,7 +244,7 @@ sealed partial class Teacher : Form {
     }
     Button ActionButton(Control parent,string name,Func<Task> action){
         var b=new Button{Text=name,AutoSize=true};StyleNeutral(b);parent.Controls.Add(b);
-        b.Click+=async(s,e)=>{if(busy||mic!=null||streaming){status.Text="请先结束录音或等待当前操作完成。";return;}
+        b.Click+=async(s,e)=>{if(busy||mic!=null||streaming||rtcActive){status.Text="请先结束录音或等待当前操作完成。";return;}
             busy=true;rooms.Enabled=false;status.Text="处理中…";
             try {await action();if(status.Text=="处理中…")status.Text="操作完成。";}catch(Exception ex){status.Text=ex.GetBaseException().Message;}
             finally {rooms.Enabled=true;busy=false;}
@@ -491,7 +491,7 @@ sealed partial class Teacher : Form {
         };
     }
     void StartRecord(){
-        if(busy||mic!=null||streaming)return;StopPreview();captured=new MemoryStream();mic=new WaveInEvent{WaveFormat=new WaveFormat(24000,16,1)};
+        if(busy||mic!=null||streaming||rtcActive)return;StopPreview();captured=new MemoryStream();mic=new WaveInEvent{WaveFormat=new WaveFormat(24000,16,1)};
         micPeak=0;recTick=0;Array.Clear(recHistory,0,recHistory.Length);recordStartedAt=DateTime.UtcNow;
         mic.DataAvailable+=(s,e)=>{
             int peak=0;

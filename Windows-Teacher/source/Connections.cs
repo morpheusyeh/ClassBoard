@@ -38,13 +38,13 @@ sealed partial class Teacher {
     void InitConnections(Control account){
         Add(account,"局域网白板配对码",pin);var pairBtn=ActionButton(account,"使用配对码直连",Pair);StyleTint(pairBtn);
         online.ForeColor=IosMuted;online.Margin=new Padding(8,6,4,0);
-        top.Controls.Add(online);poll.Tick+=async(s,e)=>{if(polling||busy||streaming||rooms.SelectedItem==null||key.Length==0)return;
+        top.Controls.Add(online);poll.Tick+=async(s,e)=>{if(polling||busy||streaming||rtcActive||rooms.SelectedItem==null||key.Length==0)return;
             var r=Selected(rooms);polling=true;try{string raw=await Api("status",room:r);if(rooms.SelectedItem!=r)return;online.Text=State(raw);
                 if(raw.StartsWith("offline|"))feedbackLine.Text="白板离线，暂时无法读取回应";
                 else await ReadFeedback(r);}
             catch{if(rooms.SelectedItem==r){online.Text="连接待确认";feedbackLine.Text="暂时无法读取回应";}}finally{polling=false;}
         };poll.Start();
-        tabs.SelectedIndexChanged+=(s,e)=>{if(streaming&&tabs.SelectedTab.Text!="实时讲话与通话")CancelStream();};
+        tabs.SelectedIndexChanged+=(s,e)=>{if((streaming||rtcActive)&&tabs.SelectedTab!=null&&tabs.SelectedTab.Text!="实时通话")CancelStream();};
     }
     async Task ReadFeedback(Item room){
         try{
