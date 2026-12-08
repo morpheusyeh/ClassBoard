@@ -20,11 +20,11 @@
 | 模块 | 能力说明 |
 | --- | --- |
 | **文字通知、语音播报与离线字幕** | 全屏展示文字并支持离线中文语音朗读（自定义字号、字体、颜色、语速、音量与播报次数），支持插播恢复、定时播报队列、每日免打扰与学生双选项回应；内置 **Sherpa-ONNX SenseVoice 离线语音转文字**，播放课堂语音时自动识别并同屏显示字幕，支持白板端一键从服务端下载模型 |
-| **高清图片与课堂语音** | 支持高分辨率图片展示、多图组切换（白板保留最近 9 张）、拼图展示及远程缩放/拖动；支持本地音频、录音发送、配图讲解与单向实时讲话 |
-| **高清白板预览、远程操控与双路监听** | 经学校 HTTPS 服务实时回传主屏幕（`hdframe`，长边最高 `1920px`），支持横屏预览、远程左键/双击/右键/拖拽/滚轮/快捷键与文字输入；白板端原生调用 **Windows WASAPI Loopback + Capture**，看画面时可直接独立开关 **「电脑声音」** 与 **「麦克风」**（支持双路实时混音），全程无弹窗、无文字提示，完全由控制端操作与停止 |
-| **WebRTC + HTTPS 双引擎实时通话** | 教师端随时免确认发起双向语音或 **1080p 高清摄像头 / 共享桌面**通话；发起即以 **HTTPS 音视频分离双通道**（Keep-Alive + `TCP_NODELAY`）秒开画面，后台自动升级至 **WebRTC（H.264 最高 2.5 Mbps + Opus）**，支持服务端动态签发 **TURN（coturn）** 凭据穿透校园网 NAT，清晰度优先自适应（`1080p → 720p → 540p → 480p` 保底） |
-| **全端下载中心与多端统一入口** | 服务端内置可视化下载中心（`/downloads`）与流式分发接口，直接提供全端 7 个程序包/模型下载；覆盖 Web/PWA、Windows 教师端（iOS 风格界面）、Android 原生 App、iPhone 原生 App 与 Scriptable 脚本 |
-| **自动化运维与热更新** | 原生 C11 + SQLite + OpenSSL 低开销中转服务，内置 Let's Encrypt IP 证书自动续期、7 槽位分块发布与校验、每 5 分钟服务端自动热更新（失败自动回滚）与白板开机异常恢复机制 |
+| **高清图片与课堂语音** | 支持高分辨率图片展示、多图组切换（白板保留最近 9 张）、拼图展示及远程缩放/拖动；支持本地音频、录音发送、配图讲解与单向实时讲话；全端配备醒目的 **正在录音动效**（红色脉冲按钮、红色横幅、实时音量条与计时），网页/脚本端采用 Web Audio 直接采集 **24 kHz 单声道 PCM WAV**，稳定兼容 iOS WKWebView / Scriptable |
+| **高清白板预览、远程操控与双路监听** | 经学校 HTTPS 服务实时回传主屏幕（`hdframe`，长边最高 `1920px`），支持横屏预览、远程左键/双击/右键/拖拽/滚轮/快捷键与文字输入；白板端原生调用 **Windows WASAPI Loopback + Capture**，看画面时可独立开关 **「电脑声音」** 与 **「麦克风」**（支持双路实时混音，Windows 教师端内嵌页与独立大窗均支持）；全程无弹窗、无文字提示，完全由控制端操作与停止 |
+| **WebRTC + HTTPS 双引擎实时通话** | 教师端随时免确认发起双向语音或高清摄像头/共享桌面通话，全端采用 **开始/结束单键切换** 并实时显示当前传输通道徽章（`WebRTC · P2P 直连` / `WebRTC · TURN 中继` / `HTTPS 双通道`）；发起即以 HTTPS 音视频分离双通道秒开画面，后台自动升级至 **WebRTC（H.264 15 fps / 1.2 Mbps + Opus）**，支持服务端动态签发 **TURN（coturn）** 凭据；内置 **3.5 秒断连宽限 + 7.5 秒画面停滞看门狗**，断流自动切回 HTTPS 视频并周期性自动恢复 WebRTC；**Windows 教师端已内置 Edge WebView2**，直接在窗口内播放 WebRTC 视频并支持弹出全屏 |
+| **全端下载中心与统一标识** | 服务端内置可视化下载中心（`/downloads`）与流式分发接口，提供全端 7 个程序包/模型下载并展示各包版本号；所有控制端统一显示 **教室名称 + 教室编号**（如 `八年级（1）班（class1）`）与程序版本号，全端按键配备按压缩放/波纹/触觉反馈 |
+| **自动化运维与热更新** | 原生 C11 + SQLite + OpenSSL 低开销中转服务，内置 Let's Encrypt IP 证书自动续期、7 槽位分块发布与 `X-Package-Version` 版本记录、每 5 分钟服务端自动热更新（失败自动回滚）与白板开机异常恢复机制 |
 
 ---
 
@@ -34,7 +34,7 @@
 flowchart LR
     subgraph Control["教师控制端（任选其一）"]
         W["Web 网页 / Android PWA"]
-        WT["Windows 教师端"]
+        WT["Windows 教师端<br/>（内置 WebView2 WebRTC）"]
         AN["Android 原生端"]
         IOS["iOS 原生 / Scriptable"]
     end
@@ -51,7 +51,7 @@ flowchart LR
     end
 
     W & WT & AN & IOS -- "HTTPS (教师账号 + 教室权限)" --> API
-    W & WT & AN & IOS -. "WebRTC 直连 / TURN 中继" .-> CALL
+    W & WT & AN & IOS -. "WebRTC P2P / TURN 中继" .-> CALL
     CALL -. "ICE / TURN" .-> TURN
     EXE -- "出站 HTTPS 长轮询 (BoardKey)" --> API
     EXE -- "按需拉起实时通话" --> CALL
@@ -66,14 +66,14 @@ flowchart LR
 | 目录 / 文件 | 用途说明 |
 | --- | --- |
 | [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.7`） |
-| [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、教师工作台（`teacher.html`）、下载中心（`downloads.html`）、实时通话页（`call.html`）、一键部署脚本（`deploy.sh`）、TURN 安装脚本（`setup-turn.sh`）及 `systemd` 单元 |
+| [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、教师工作台（`teacher.html`）、教室控制页（`phone.html`）、下载中心（`downloads.html`）、实时通话页（`call.html`，含嵌入式模式）、一键部署脚本（`deploy.sh`）、TURN 安装脚本（`setup-turn.sh`）及 `systemd` 单元 |
 | [`Windows-Receiver/`](Windows-Receiver/) | Windows x64 白板端源码（`source/`，含原生 WASAPI 音频监听 `audio_monitor.h`、远程键鼠 `remote_input.h`、离线语音识别 `asr.h`）、WebRTC/HTTPS 实时通话组件（`ClassBoardCall.py` / `StartCall.cmd`）及开机异常恢复脚本 |
-| [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`，含 NAudio 实时监听播放）及自更新外层启动器（`launcher/`） |
-| [`Android/`](Android/) | Android 原生教师端 Gradle 工程 |
-| [`iOS/`](iOS/) | iPhone 原生教师端 Xcode 工程（iOS 16+） |
-| [`Scriptable/`](Scriptable/) | iPhone Scriptable 控制脚本（支持看白板画面、远程操控、双路音频监听与实时通话） |
+| [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`，含内置 WebView2 WebRTC 宿主 `WebRtcView.cs`、NAudio 实时监听播放与录音波形横幅）及自更新外层启动器（`launcher/`） |
+| [`Android/`](Android/) | Android 原生教师端 Gradle 工程（支持 WebRTC / HTTPS 实时通话、白板预览操控与录音音量提示） |
+| [`iOS/`](iOS/) | iPhone 原生教师端 Xcode 工程（iOS 16+，SwiftUI） |
+| [`Scriptable/`](Scriptable/) | iPhone Scriptable 控制脚本（独立停靠不遮挡工具栏的横屏白板预览、远程操控、双路音频监听、实时通话与 24 kHz WAV 录音） |
 | [`tests/`](tests/) | 网页预览与拖动交互自动化测试（`web-preview.cjs`） |
-| [`.github/workflows/`](.github/workflows/) | GitHub Actions 全端构建与 Release 发布工作流（`package-all.yml`、`ios.yml` 等） |
+| [`.github/workflows/`](.github/workflows/) | GitHub Actions 全端按需构建与 Release 发布工作流（`package-all.yml`、`ios.yml` 等） |
 
 ---
 
@@ -187,23 +187,23 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 <tr>
 <td><b>🌐 网页端 / PWA</b></td>
 <td>
-无需安装。手机或电脑浏览器直接打开 <code>https://&lt;公网IPv4&gt;:&lt;端口&gt;/teacher</code>（安卓 PWA 入口为 <code>/android</code>），登录后可管理授权教室、点击 <b>「看白板画面」</b> 进行远程桌面操控与双路监听（电脑声音 / 麦克风），或点击 <b>「实时通话」</b> 进入 <code>/call</code>。
+无需安装。手机或电脑浏览器直接打开 <code>https://&lt;公网IPv4&gt;:&lt;端口&gt;/teacher</code>（安卓 PWA 入口为 <code>/android</code>），登录后可查看各教室名称与编号、点击 <b>「看白板画面」</b> 进行横屏预览、远程桌面操控与双路监听（电脑声音 / 麦克风），点击 <b>「实时通话」</b> 进入 <code>/call</code>（单键开始/结束并实时展示 P2P / TURN / HTTPS 通道徽章）；录音支持红色脉冲横幅与 5 根实时音量条。
 </td>
 </tr>
 <tr>
 <td><b>💻 Windows 教师端</b></td>
 <td>
 1. 从 <code>/downloads/teacher</code> 或 Release 下载并解压 <code>ClassBoard-Windows-Teacher.zip</code> 到当前用户可写目录。<br/>
-2. 确保系统具备 <b>.NET Framework 4.8</b>，双击 <code>ClassBoardTeacher.exe</code> 登录。<br/>
-3. 点击教室的 <b>「看白板画面」</b> 可随时开关 <b>「电脑声音」</b>、<b>「麦克风」</b> 与 <b>「桌面操控」</b>；在「实时讲话与通话」页可发起双向语音或高清摄像头音视频通话。
+2. 系统需具备 <b>.NET Framework 4.8</b>（以及 Windows 10/11 默认内置的 <b>Microsoft Edge WebView2 运行时</b>），双击 <code>ClassBoardTeacher.exe</code> 登录。<br/>
+3. <b>「白板画面」</b> 内嵌页与 <b>「独立大窗 / 全屏」</b> 均支持随时开关 <b>「电脑声音」</b>、<b>「麦克风」</b> 与 <b>「桌面操控」</b>；<b>「实时通话」</b> 页点击 <b>「WebRTC 视频通话」</b> 直接在窗口内播放并支持大窗/全屏（不跳转外部浏览器；若旧系统缺少 WebView2 运行时则自动切回内置 <b>「HTTPS 视频 + 语音」</b>）。
 </td>
 </tr>
 <tr>
 <td><b>🤖 Android 教师端</b></td>
 <td>
 1. 从 <code>/downloads/android</code> 或 Release 下载 <code>ClassBoardTeacher-android.apk</code> 安装（Android 7.0+）。<br/>
-2. 首次打开输入服务器 HTTPS 地址和教师账号登录。<br/>
-3. 主页面可查看/横屏预览白板画面、进行远程操控与音频监听，或点击 <b>「实时通话」</b>（支持通话前/通话中随时开关手机麦克风）。
+2. 首次打开输入服务器 HTTPS 地址和教师账号登录，页面顶部显示教室名称（含编号）与当前版本号。<br/>
+3. 支持横屏看白板与远程操控、带实时音量条的课堂录音，以及 <b>「实时通话」</b>（WebRTC / HTTPS 视频 / HTTPS 语音单键切换，通话中实时显示通道状态并可随时开关手机麦克风）。
 </td>
 </tr>
 <tr>
@@ -211,7 +211,7 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 <td>
 1. 在 App Store 安装 <b>Scriptable</b>。<br/>
 2. 从 <code>/downloads/scriptable</code> 或 Release 下载 <code>ClassBoard-iPhone-HD.scriptable</code> 导入 Scriptable。<br/>
-3. 运行脚本登录学校服务器账号，主菜单直达「看白板画面」（含远程操控、电脑声/麦克风监听）、「实时通话」、「发文字」与「图片与语音」。
+3. 运行脚本登录学校服务器账号，主菜单直达 <b>「看白板画面」</b>（底部工具栏独立停靠不遮挡白板并支持一键「隐藏 / 工具栏」切换，含远程操控与电脑声/麦克风监听）、<b>「实时通话」</b>、<b>「发文字」</b> 与 <b>「图片与语音」</b>（支持 24 kHz WAV 录音与实时音量条）。
 </td>
 </tr>
 <tr>
@@ -227,11 +227,11 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 
 ## 📦 下载中心与在线升级
 
-服务端提供 **可视化下载中心（`/downloads`）** 与 **7 个独立发布槽位**（管理后台分块上传 + SHA-256 校验，64 KB 零内存膨胀流式下载）：
+服务端提供 **可视化下载中心（`/downloads`）** 与 **7 个独立发布槽位**（管理后台分块上传 + SHA-256 校验 + `X-Package-Version` 版本号记录，64 KB 零内存膨胀流式下载）：
 
 | 下载路径 | 后台槽位 | 文件名 | 容量上限 | 说明与自动更新机制 |
 | --- | --- | --- | ---: | --- |
-| `/downloads/teacher` | `teacher` | `ClassBoard-Windows-Teacher.zip` | 128 MB | Windows 教师端在「播放设置」点 **「检查教师端更新」** 自动替换并重启 |
+| `/downloads/teacher` | `teacher` | `ClassBoard-Windows-Teacher.zip` | 128 MB | Windows 教师端在「播放设置」点 **「检查教师端更新」** 自动替换并重启（内含 WebView2 嵌入组件） |
 | `/downloads/receiver` | `release` | `ClassBoard-Windows-Receiver.zip` | 128 MB | 白板主窗口点 **「检查并安装更新」** 自动校验解压并重启（保留 `ClassBoard-server.ini`、`Voices/`、`.call-env/`、`asr/` 与密码） |
 | `/downloads/android` | `android` | `ClassBoardTeacher-android.apk` | 128 MB | 后台「移动端与脚本」页上传，手机浏览器直接下载安装 |
 | `/downloads/scriptable` | `scriptable` | `ClassBoard-iPhone-HD.scriptable` | 2 MB | 后台「移动端与脚本」页上传，iPhone 下载后共享导入 Scriptable |
@@ -240,19 +240,20 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 | `/downloads/server` | `server` | `ClassBoard-Linux-Server.zip` | 128 MB | 服务器 `classboard-auto-update.timer` **每 5 分钟**自动校验并热更新（失败自动回滚）；立即执行可运行 `sudo systemctl start classboard-auto-update.service` |
 
 > **版本号查看**：
-> - 服务端：访问 `GET /version`，或查看管理后台 / 下载中心顶部标题栏。
-> - Windows 白板端：主窗口右上角显示版本号，文件属性含 PE `VERSIONINFO`。
-> - Windows 教师端 / Android：分别在窗口标题栏与应用信息中查看。
+> - **服务端 / 网页端**：访问 `GET /version`，或查看管理后台、教师工作台、通话页、下载中心（`/downloads` 逐项展示 7 个包的版本号）。
+> - **Windows 白板端**：主窗口右上角显示版本号，文件属性含 PE `VERSIONINFO`。
+> - **Windows 教师端**：窗口标题栏及文件属性中查看。
+> - **Android / iOS 原生 / iOS Scriptable**：主界面顶部或教室栏旁直接显示 `v3.x.x`。
 
 ---
 
 ## ⚙️ GitHub Actions 构建与发版
 
-工作流 [`.github/workflows/package-all.yml`](.github/workflows/package-all.yml) 已调整为**按需构建**（避免日常文档/小提交浪费构建额度）：
+工作流 [`.github/workflows/package-all.yml`](.github/workflows/package-all.yml) 采用**按需构建**（日常代码提交默认不自动递增版本号、不打 `v*` 标签、不发布 Release）：
 
 - **日常分支推送（`push`）**：**不会**自动触发构建。
-- **手动定向编译**：在 Actions → `Package ClassBoard Clients` → `Run workflow`，可在 `target` 中指定单个端（`linux` / `receiver` / `teacher` / `android` / `ios`）或 `all`。
-- **正式发布 Release**：更新 [`VERSION`](VERSION) 等版本号后，推送 `v*` 标签（如 `git tag -a v3.6.4 -m "ClassBoard v3.6.4" && git push origin v3.6.4`），或在 `Run workflow` 勾选 `publish_release: true`，即自动全端构建并发布含 `SHA256SUMS.txt` 的完整 GitHub Release。
+- **手动定向编译**：在 Actions → `Package ClassBoard Clients` → `Run workflow`，可在 `target` 中指定单个端（`linux` / `receiver` / `teacher` / `android` / `ios`）或 `all`（`publish_release` 默认 `false`，仅产出 Artifacts 不发 Release）。
+- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（如 `git tag -a v3.6.7 -m "ClassBoard v3.6.7" && git push origin v3.6.7`），或在 `Run workflow` 勾选 `publish_release: true`，即自动全端构建并发布含 `SHA256SUMS.txt` 的完整 GitHub Release。
 
 ---
 
@@ -271,7 +272,7 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
   ```powershell
   ./Windows-Teacher/source/build.ps1
   ```
-  *(外层自更新启动器打包说明详见 [`HANDOFF.md`](HANDOFF.md) 与 [`Windows-Teacher/launcher/`](Windows-Teacher/launcher/)。)*
+  *(脚本首次构建会自动从 NuGet 拉取并缓存 `Microsoft.Web.WebView2` `1.0.2903.40` 并嵌入单文件资源；外层自更新启动器打包说明详见 [`HANDOFF.md`](HANDOFF.md) 与 [`Windows-Teacher/launcher/`](Windows-Teacher/launcher/)。)*
 - **Android 教师端**（JDK 17 + Gradle 8.9 + Android SDK 35）：
   ```bash
   cd Android && gradle --no-daemon :app:assembleDebug
@@ -288,16 +289,24 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 ## ❓ 常见问题排查
 
 <details>
-<summary><b>1. 实时通话始终显示“HTTPS 传输”而未切换 WebRTC？</b></summary>
+<summary><b>1. 实时通话始终显示“HTTPS 传输”或 WebRTC 偶发中断怎么办？</b></summary>
 
-- 先检查白板端是否已通过新版 `StartCall.cmd` 安装了 `aiortc` / `av` / `numpy`（升级白板后若 `.call-env` 为旧版本，重新双击一次 `StartCall.cmd` 即可自动补装）。
-- 若手机与教室白板处于不同网络或严格对称型 NAT 下，需在学校 Linux 服务端执行一次 `sudo bash /opt/classboard-relay/setup-turn.sh` 并放行 `3478/udp,tcp` 与 `49152-65535/udp`，开启 TURN 中继后即可稳定建立 WebRTC 通道。
-- 即使未开启 TURN，HTTPS 音视频分离双通道也会自动保底工作。
+- 先确认白板端已更新至最新版接收端，并通过新版 `StartCall.cmd` 安装了 `aiortc` / `av` / `numpy`（升级白板后若 `.call-env` 为旧版本，重新双击一次 `StartCall.cmd` 即可自动补装）。
+- 若控制端与教室白板处于不同网络或严格对称型 NAT 下，需在学校 Linux 服务端执行一次 `sudo bash /opt/classboard-relay/setup-turn.sh` 并放行 `3478/udp,tcp` 与 `49152-65535/udp`，开启 TURN 中继后即可稳定显示 `WebRTC · TURN 中继`。
+- 若中途网络波动导致 WebRTC 断流或画面停滞超过 7.5 秒，控制端会自动无缝切回 HTTPS 双通道恢复视频，并在 12 秒后自动尝试重新升级回 WebRTC。
 
 </details>
 
 <details>
-<summary><b>2. 看白板画面同时打开“电脑声音”和“麦克风”时有轻微回声？</b></summary>
+<summary><b>2. Windows 教师端点击「WebRTC 视频通话」提示未就绪并回退 HTTPS？</b></summary>
+
+- Windows 教师端通过内置 **Microsoft Edge WebView2** 在窗口内直接播放 WebRTC。Windows 10/11 通常已预装 WebView2 运行时；若老旧系统缺失，安装微软官方「Edge WebView2 常青引导程序」即可生效。
+- 未安装 WebView2 时程序会自动无缝降级为内置 **「HTTPS 视频 + 语音」**，不影响正常查看视频与通话。
+
+</details>
+
+<details>
+<summary><b>3. 看白板画面同时打开“电脑声音”和“麦克风”时有轻微回声？</b></summary>
 
 - 当白板音箱正在外放课件/视频声音时，教室麦克风会把音箱声音二次拾取进去，双路混音会产生轻微重影。
 - 建议按场景单独切换：听课件/视频声音时仅开 **「电脑声音」**，听教室现场发言时仅开 **「麦克风」**；需要同时听时可适当调低白板本地外放音量。
@@ -305,7 +314,7 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 </details>
 
 <details>
-<summary><b>3. 教师端发起实时通话提示“白板未在线、通话组件未就绪”</b></summary>
+<summary><b>4. 教师端发起实时通话提示“白板未在线、通话组件未就绪”</b></summary>
 
 - 确认白板端 `ClassBoard.exe` 已显示“服务器已连接”，且 `ClassBoard-server.ini` 中的 `Room` / `BoardKey` 与后台一致。
 - 确认白板端已至少运行过一次 `StartCall.cmd`（检查 `ClassBoard.exe` 同级目录下是否存在 `.call-env\Scripts\pythonw.exe` 和 `ClassBoardCall.py`）。
@@ -313,7 +322,7 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 </details>
 
 <details>
-<summary><b>4. 后台上传了服务端更新包，但网页端仍显示旧页面</b></summary>
+<summary><b>5. 后台上传了服务端更新包，但网页端仍显示旧页面</b></summary>
 
 - 检查自动更新定时器是否启用及运行日志：
   ```bash
@@ -325,7 +334,7 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 </details>
 
 <details>
-<summary><b>5. 如何备份与迁移服务器数据？</b></summary>
+<summary><b>6. 如何备份与迁移服务器数据？</b></summary>
 
 - 停止 `classboard-relay.service` 后备份 `/opt/classboard-relay/state/db`、`/opt/classboard-relay/tls`、`/opt/classboard-relay/state/boards` 与 `/opt/classboard-relay/state/turn.conf`（如已部署 TURN）。
 - **切勿**将真实教室 `ClassBoard-server.ini`、设备密钥、教师/管理员密码、TLS 私钥、签名材料或生产数据库提交到 Git 仓库。
