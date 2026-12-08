@@ -46,6 +46,39 @@ sealed partial class Teacher {
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    static async Task<bool> InstallEmbeddedWebView2Async() {
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClassBoardTeacher", "webview2");
+        Directory.CreateDirectory(dir);
+        string setupPath = Path.Combine(dir, "MicrosoftEdgeWebview2Setup.exe");
+        using (var src = Assembly.GetExecutingAssembly().GetManifestResourceStream("MicrosoftEdgeWebview2Setup.exe")) {
+            if (src == null) return false;
+            using (var dst = new FileStream(setupPath, FileMode.Create, FileAccess.Write, FileShare.Read)) {
+                src.CopyTo(dst);
+            }
+        }
+        return await Task.Run(() => {
+            try {
+                using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(setupPath, "/silent /install") {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                })) {
+                    if (p == null) return false;
+                    p.WaitForExit();
+                }
+                try {
+                    return !string.IsNullOrEmpty(CoreWebView2Environment.GetAvailableBrowserVersionString());
+                } catch {
+                    return false;
+                }
+            } catch {
+                return false;
+            } finally {
+                try { File.Delete(setupPath); } catch { }
+            }
+        });
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     async Task EnsureWebRtcViewAsync() {
         EnsureWebView2Loader();
         if (rtcHost == null || rtcHost.IsDisposed) {

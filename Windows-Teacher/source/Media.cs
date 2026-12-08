@@ -94,14 +94,35 @@ sealed partial class Teacher {
                 rooms.Enabled=true;
                 resetCallBtns();
                 string msg=ex.GetBaseException().Message;
-                status.Text="内置 WebRTC 未就绪（"+msg+"），自动切换内置 HTTPS 视频…";
-                connectionNote.Text=status.Text;
                 if(msg.Contains("WebView2")&&!askedWebView2Install){
                     askedWebView2Install=true;
-                    if(MessageBox.Show(this,"当前电脑未安装 Microsoft Edge WebView2 运行时，暂时无法在窗口内使用 WebRTC 视频通话。\n\n是否现在打开微软官方下载页面安装 WebView2 运行时？（约 2MB，安装后重启教师端即可）\n\n点「否」将继续使用内置 HTTPS 视频通话。","需要 Edge WebView2 运行时",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes){
-                        try{System.Diagnostics.Process.Start("https://go.microsoft.com/fwlink/p/?LinkId=2124703");}catch{}
+                    if(MessageBox.Show(this,"当前电脑未安装 Microsoft Edge WebView2 运行时，暂时无法在窗口内使用 WebRTC 视频通话。\n\n本程序已内置官方安装器，是否立即自动安装？（约 20–60 秒，装好后直接进入 WebRTC；点「否」则使用内置 HTTPS 视频）","自动安装 Edge WebView2 运行时",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes){
+                        foreach(var b in new[]{rtcBtn,camBtn,voiceBtn,speakBtn})b.Enabled=false;
+                        rooms.Enabled=false;
+                        status.Text="正在后台安装内置 Edge WebView2 运行时，请稍候…";
+                        connectionNote.Text=status.Text;
+                        bool ok=await InstallEmbeddedWebView2Async();
+                        if(ok&&!IsDisposed&&!localRoom&&origin!=null&&!string.IsNullOrEmpty(key)&&rooms.SelectedItem!=null){
+                            try{
+                                var r2=Selected(rooms);
+                                rtcActive=true;
+                                rtcBtn.Text="■ 结束 WebRTC 通话";StyleSolidDanger(rtcBtn);rtcBtn.Enabled=true;
+                                SetCallTx("通道：内置 WebRTC（P2P / TURN / HTTPS 保底）",2);
+                                connectionNote.Text="正在窗口内启动 "+r2.Name+" 的 WebRTC 实时音视频…";
+                                await StartEmbeddedWebRtcAsync(r2,true);
+                                return;
+                            }catch(Exception ex2){
+                                rtcActive=false;StopEmbeddedWebRtcCore();SetCallTx("通道：未连接",0);
+                                msg=ex2.GetBaseException().Message;
+                            }
+                        }else if(!ok){
+                            msg="Edge WebView2 自动安装未完成";
+                        }
+                        rooms.Enabled=true;resetCallBtns();
                     }
                 }
+                status.Text="内置 WebRTC 未就绪（"+msg+"），自动切换内置 HTTPS 视频…";
+                connectionNote.Text=status.Text;
                 if(!localRoom&&origin!=null&&!string.IsNullOrEmpty(key)&&rooms.SelectedItem!=null){
                     await onCam();
                 }

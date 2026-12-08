@@ -10,6 +10,7 @@ $wv2Core = Join-Path $wv2Dir 'Microsoft.Web.WebView2.Core.dll'
 $wv2WinForms = Join-Path $wv2Dir 'Microsoft.Web.WebView2.WinForms.dll'
 $wv2Loader64 = Join-Path $wv2Dir 'WebView2Loader.x64.dll'
 $wv2Loader86 = Join-Path $wv2Dir 'WebView2Loader.x86.dll'
+$wv2Setup = Join-Path $wv2Dir 'MicrosoftEdgeWebview2Setup.exe'
 if (-not ((Test-Path $wv2Core) -and (Test-Path $wv2WinForms) -and (Test-Path $wv2Loader64) -and (Test-Path $wv2Loader86))) {
     New-Item -ItemType Directory -Force -Path $wv2Dir | Out-Null
     $nupkg = Join-Path $wv2Dir "webview2-$wv2Ver.nupkg"
@@ -34,12 +35,18 @@ if (-not ((Test-Path $wv2Core) -and (Test-Path $wv2WinForms) -and (Test-Path $wv
         Remove-Item -Force -ErrorAction SilentlyContinue $nupkg
     }
 }
+if (-not (Test-Path $wv2Setup) -or (Get-Item $wv2Setup).Length -lt 500000) {
+    New-Item -ItemType Directory -Force -Path $wv2Dir | Out-Null
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $wv2Setup
+}
 $extra = @(Get-ChildItem '*.dll' | ForEach-Object { "/reference:$($_.Name)"; "/resource:$($_.Name),$($_.Name)" })
 $extra += @(
     "/reference:$wv2Core", "/resource:$wv2Core,Microsoft.Web.WebView2.Core.dll",
     "/reference:$wv2WinForms", "/resource:$wv2WinForms,Microsoft.Web.WebView2.WinForms.dll",
     "/resource:$wv2Loader64,WebView2Loader.x64.dll",
-    "/resource:$wv2Loader86,WebView2Loader.x86.dll"
+    "/resource:$wv2Loader86,WebView2Loader.x86.dll",
+    "/resource:$wv2Setup,MicrosoftEdgeWebview2Setup.exe"
 )
 $inputs = @(Get-ChildItem '*.cs' | ForEach-Object { $_.Name })
 $verFile = Join-Path $PSScriptRoot '..\..\VERSION'
