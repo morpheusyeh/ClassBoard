@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "release.h"
+#include "downloads_html.h"
 static int release_admin(Request *r);
 typedef struct {char *key,*v;} Field;
 typedef struct {Field fields[10];int count;} Form;
@@ -166,7 +167,12 @@ Reply dispatch(Request *r){
             return message(200,"3.3.0");
 #endif
         }
-        if(!strcmp(r->path,"/downloads")||!strcmp(r->path,"/downloads/"))return asset("downloads.html");
+        if(!strcmp(r->path,"/downloads")||!strcmp(r->path,"/downloads/")){
+            Reply page=asset("downloads.html");
+            if(page.code==200)return page;
+            free(page.data);
+            return bytes(200,"text/html; charset=utf-8",DOWNLOADS_HTML,sizeof(DOWNLOADS_HTML));
+        }
         if(!strcmp(r->path,"/downloads/list"))return downloads_list_json();
         if(!strncmp(r->path,"/downloads/",11)&&r->path[11]&&!strchr(r->path+11,'/'))return stream_download(r->path+11);
         if(!strcmp(r->path,"/")||!strcmp(r->path,"/admin")||!strcmp(r->path,"/admin/"))return asset("admin.html");

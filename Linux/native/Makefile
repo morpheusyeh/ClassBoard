@@ -4,8 +4,10 @@ CPPFLAGS += -D_GNU_SOURCE -DCB_VERSION=\"$(CB_VERSION)\"
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Wformat=2 -fstack-protector-strong
 LDLIBS ?= -lsqlite3 -lssl -lcrypto -pthread
-classboard: main.c routes.c calls.c relay.c storage.c board.h release.h
+classboard: main.c routes.c calls.c relay.c storage.c board.h release.h downloads_html.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) main.c routes.c calls.c relay.c storage.c -o $@ $(LDFLAGS) $(LDLIBS)
+downloads_html.h: ../downloads.html
+	python3 -c 'import pathlib; b=pathlib.Path("../downloads.html").read_bytes(); print("static const unsigned char DOWNLOADS_HTML[] = {" + ",".join(str(x) for x in b) + "};")' > $@
 clean:
-	rm -f classboard
+	rm -f classboard downloads_html.h
 .PHONY: clean

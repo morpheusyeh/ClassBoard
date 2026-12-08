@@ -18,7 +18,7 @@ import zipfile
 ROOT = Path('/opt/classboard-relay')
 PACKAGE = ROOT / 'state/db/server.release'
 STAMP = ROOT / '.auto-release'
-ASSETS = ('admin.html', 'phone.html', 'teacher.html', 'call.html', 'pcm.js',
+ASSETS = ('admin.html', 'phone.html', 'teacher.html', 'call.html', 'downloads.html', 'pcm.js',
           'android.webmanifest', 'android-worker.js', 'android-192.png', 'android-512.png')
 LIMIT = 128 * 1024 * 1024
 
@@ -78,13 +78,14 @@ def check(initial=False):
             if name == 'classboard' and body[:4] != b'\x7fELF':
                 raise ValueError('服务程序格式不正确')
             dest = ROOT/name
-            if dest.read_bytes() == body:
+            if dest.exists() and dest.read_bytes() == body:
                 continue
             changed.append(name)
             new = stage/name
             new.write_bytes(body)
             new.chmod(0o755 if name=='classboard' else 0o644)
-            shutil.copy2(str(dest), str(stage/(name+'.old')))
+            if dest.exists():
+                shutil.copy2(str(dest), str(stage/(name+'.old')))
         if changed:
             config = subprocess.check_output(['runuser','-u','classboard-relay','--','./classboard','show-network'], cwd=str(ROOT),timeout=10).decode().split()
             installed = []
@@ -96,7 +97,11 @@ def check(initial=False):
                 probe(config)
             except Exception:
                 for name in reversed(installed):
-                    os.replace(str(stage/(name+'.old')), str(ROOT/name))
+                    old = stage/(name+'.old')
+                    if old.exists():
+                        os.replace(str(old), str(ROOT/name))
+                    else:
+                        (ROOT/name).unlink(missing_ok=True)
                 subprocess.run(['systemctl','restart','classboard-relay.service'],check=True)
                 raise
         record(digest)
