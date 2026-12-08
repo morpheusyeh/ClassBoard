@@ -41,7 +41,8 @@ public final class CallActivity extends Activity {
     private ImageView screen;
     private TextView status, txBadge;
     private CheckBox micToggle;
-    private Button video,audio,rtcBtn,end,rotateBtn,ctrlBtn;
+    private Button video,audio,rtcBtn,end,rotateBtn,ctrlBtn,sysAudBtn,micAudBtn;
+    private final BoardAudioMonitor boardAudio = new BoardAudioMonitor();
     private HorizontalScrollView remoteDeck;
     private final Button[] modeBtns = new Button[4];
     private final int[] modeVals = new int[]{76,68,82,71};
@@ -112,6 +113,24 @@ public final class CallActivity extends Activity {
         if(remoteDeck!=null)remoteDeck.setVisibility(on?View.VISIBLE:View.GONE);
         if(on){status.setText("桌面操控已开启 · 点击画面操作白板");wakePoll();}
         else if(running)status.setText("白板主屏幕");
+    }
+    private void updateBoardAudioButtons(int mask){
+        if(sysAudBtn!=null){
+            boolean on=(mask&1)!=0;
+            sysAudBtn.setText(on?"电脑声音：开":"电脑声音：关");
+            sysAudBtn.setBackground(skin(on?0xff34c759:0xff3a3a3c,10));
+        }
+        if(micAudBtn!=null){
+            boolean on=(mask&2)!=0;
+            micAudBtn.setText(on?"教室麦：开":"教室麦：关");
+            micAudBtn.setBackground(skin(on?0xff34c759:0xff3a3a3c,10));
+        }
+    }
+    private void toggleBoardAudio(int bit){
+        boardAudio.toggle(bit,api,room,new BoardAudioMonitor.Listener(){
+            @Override public void onState(int mask){runOnUiThread(()->{if(!isDestroyed())updateBoardAudioButtons(mask);});}
+            @Override public void onError(String message){runOnUiThread(()->{if(!isDestroyed()&&status!=null&&message!=null)status.setText(message);});}
+        });
     }
     private void sendRemoteInput(byte[] pkt){
         if(pkt==null||!running)return;
@@ -278,9 +297,19 @@ public final class CallActivity extends Activity {
         // 实时通话：三个模式按钮即开始键，接通后当前按钮变成红色“结束通话”，不再单独放挂断键
         if(!previewOnly)rtcBtn=button(bar,"WebRTC通话",0xff5856d6,()->{if(working)hangup();else askWebRtc();});
         video=button(bar,previewOnly?"重新连接":"HTTPS视频",0xff007aff,()->{if(previewOnly)start(true);else if(working)hangup();else ask(true);});
-        if(previewOnly)ctrlBtn=button(bar,"桌面操控：关",0xff3a3a3c,()->setRemoteCtrl(!remoteCtrl));
+        if(previewOnly){
+            ctrlBtn=button(bar,"桌面操控：关",0xff3a3a3c,()->setRemoteCtrl(!remoteCtrl));
+            sysAudBtn=button(bar,"电脑声音：关",0xff3a3a3c,()->toggleBoardAudio(1));
+            micAudBtn=button(bar,"教室麦：关",0xff3a3a3c,()->toggleBoardAudio(2));
+        }
         audio=button(bar,"HTTPS语音",0xff34c759,()->{if(working)hangup();else ask(false);});
-        if(previewOnly){audio.setVisibility(View.GONE);end=button(bar,"结束预览",0xffff3b30,()->{hangup();finish();});end.setEnabled(false);}
+        if(previewOnly){
+            audio.setVisibility(View.GONE);
+            end=button(bar,"结束预览",0xffff3b30,()->{hangup();finish();});end.setEnabled(false);
+            for(Button b:new Button[]{video,ctrlBtn,sysAudBtn,micAudBtn,end}){
+                if(b!=null){b.setTextSize(12);b.setSingleLine(true);b.setPadding(dp(4),0,dp(4),0);}
+            }
+        }
         layout.addView(bottom,new LinearLayout.LayoutParams(-1,-2));
     }
     private void lockModeButtons(Button active){
@@ -309,6 +338,7 @@ public final class CallActivity extends Activity {
         }
     }
     @Override protected void onDestroy(){
+        boardAudio.stop(true);
         closeWebCall();
         inputExec.shutdownNow();
         super.onDestroy();
@@ -459,6 +489,7 @@ public final class CallActivity extends Activity {
     }
     private void hangup(){
         boolean wasWeb=(webCall!=null);
+        boardAudio.stop(true);updateBoardAudioButtons(0);
         closeWebCall();
         running=false;remoteCtrl=false;wakePoll();closeDevices();screen.setImageDrawable(null);if(end!=null)end.setEnabled(false);
         setTxBadge("",0,0);

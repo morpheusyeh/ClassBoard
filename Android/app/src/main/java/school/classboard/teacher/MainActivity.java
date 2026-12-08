@@ -29,6 +29,7 @@ public class MainActivity extends Activity {
     SharedPreferences pref;BoardApi api;LinearLayout page; TextView notice;ScrollView scroll;
     String room="",tab="文字",draft="";boolean busy,active;int count;
     byte[] photo,clip; MediaPlayer player;EditText editor;
+    final BoardAudioMonitor boardAudio=new BoardAudioMonitor();
     LinearLayout root, heading;
     TextView feedback;
     Spinner holdControl;
@@ -58,9 +59,9 @@ public class MainActivity extends Activity {
         out.putBoolean("read",readChecked);out.putBoolean("ask",askChecked);
         out.putString("first",firstChoice);out.putString("second",secondChoice);}
     @Override protected void onResume(){super.onResume();active=true;handler.removeCallbacks(poll);handler.post(poll);}
-    @Override protected void onPause(){active=false;handler.removeCallbacks(poll);super.onPause();}
-    @Override protected void onStop(){recording.set(false);stopPlayer();super.onStop();}
-    @Override protected void onDestroy(){recording.set(false);stopPlayer();presenceExecutor.shutdownNow();executor.shutdownNow();super.onDestroy();}
+    @Override protected void onPause(){active=false;handler.removeCallbacks(poll);boardAudio.stop(true);super.onPause();}
+    @Override protected void onStop(){recording.set(false);stopPlayer();boardAudio.stop(true);super.onStop();}
+    @Override protected void onDestroy(){recording.set(false);stopPlayer();boardAudio.stop(true);presenceExecutor.shutdownNow();executor.shutdownNow();super.onDestroy();}
     final ExecutorService presenceExecutor=Executors.newSingleThreadExecutor();
     boolean checkingPresence;
     final Runnable poll=new Runnable(){public void run(){
@@ -245,6 +246,7 @@ public class MainActivity extends Activity {
             }).setNeutralButton("教室列表",(d,w)->roomsScreen()).setNegativeButton("取消",null).show();
     }
     void roomScreen(){
+        boardAudio.stop(true);
         saveComposer();shell("");
         LinearLayout header=row(heading);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -308,6 +310,17 @@ public class MainActivity extends Activity {
             else hint.setText("预览已暂停");
         });
         styledButton(acts2,"退出白板展示",RED_SOFT,RED,()->send("hide",new byte[0]));
+        LinearLayout audRow=row(box);
+        final Button[] audBtns=new Button[2];
+        BoardAudioMonitor.Listener audListener=new BoardAudioMonitor.Listener(){
+            @Override public void onState(int mask){runOnUiThread(()->{
+                if(audBtns[0]!=null){boolean on=(mask&1)!=0;audBtns[0].setText(on?"电脑声音：开":"电脑声音：关");audBtns[0].setBackground(rounded(on?GREEN:FIELD,12));audBtns[0].setTextColor(on?Color.WHITE:INK);}
+                if(audBtns[1]!=null){boolean on=(mask&2)!=0;audBtns[1].setText(on?"教室麦：开":"教室麦：关");audBtns[1].setBackground(rounded(on?GREEN:FIELD,12));audBtns[1].setTextColor(on?Color.WHITE:INK);}
+            });}
+            @Override public void onError(String message){runOnUiThread(()->{if(message!=null&&!message.isEmpty())note(message);});}
+        };
+        audBtns[0]=styledButton(audRow,"电脑声音：关",FIELD,INK,()->boardAudio.toggle(1,client,id,audListener));
+        audBtns[1]=styledButton(audRow,"教室麦：关",FIELD,INK,()->boardAudio.toggle(2,client,id,audListener));
         LinearLayout fbBox=card("课堂状态与回应");
         feedback=text(fbBox,"正在读取学生回应…",15,INK);
         LinearLayout zoom=row(fbBox);
@@ -341,7 +354,7 @@ public class MainActivity extends Activity {
     }
     void openCall(boolean previewOnly){
         if(!movable())return;
-        stopPlayer();
+        stopPlayer();boardAudio.stop(true);
         startActivity(new Intent(this,CallActivity.class).putExtra("room",room)
             .putExtra("label",roomDisplay(room,names.get(ids.indexOf(room)))).putExtra("previewOnly",previewOnly));
     }
