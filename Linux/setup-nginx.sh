@@ -17,6 +17,7 @@ die() { echo "$1" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "请使用 sudo bash 运行此脚本。"
 [ -x "$root/classboard" ] || die "未找到 $root/classboard，请先完成 ClassBoard 服务端部署。"
 [ -s "$root/tls/server.pem" ] || die "未找到证书文件 $root/tls/server.pem，请先完成 ClassBoard 服务端部署。"
+cd "$root"
 
 read -r cur_bind cur_port public_ip < <(runuser -u "$account" -- "$root/classboard" show-network)
 [ -n "$public_ip" ] || die "无法读取当前网络配置。"
