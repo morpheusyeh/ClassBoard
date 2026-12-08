@@ -116,7 +116,7 @@ static Reply upload_release(Request *r,const char *op,int slot){
 #ifdef CB_VERSION
         snprintf(ver,sizeof ver,"%s",slot==3?"2024-07-17":CB_VERSION);
 #else
-        snprintf(ver,sizeof ver,"%s",slot==3?"2024-07-17":"3.6.5");
+        snprintf(ver,sizeof ver,"%s",slot==3?"2024-07-17":"3.6.6");
 #endif
     }
     snprintf(vpath,sizeof vpath,"state/db/%s.ver",s->id);
@@ -160,7 +160,7 @@ static Reply downloads_list_json(void){
 #ifdef CB_VERSION
                 snprintf(ver,sizeof ver,"%s",i==3?"2024-07-17":CB_VERSION);
 #else
-                snprintf(ver,sizeof ver,"%s",i==3?"2024-07-17":"3.6.5");
+                snprintf(ver,sizeof ver,"%s",i==3?"2024-07-17":"3.6.6");
 #endif
             }
         }
