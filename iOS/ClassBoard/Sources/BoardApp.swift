@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 import UIKit
 import AVFoundation
 import UserNotifications
+import WebRTC
 
 private struct BoardError: LocalizedError {
     let message: String
@@ -1204,10 +1205,83 @@ private final class CallMicrophonePackets {
     }
 }
 
+private final class NativeVideoHealth: NSObject, RTCVideoRenderer {
+    private let lock = NSLock()
+    private var lastFrame = ProcessInfo.processInfo.systemUptime
+
+    var stalled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return ProcessInfo.processInfo.systemUptime - lastFrame > 7.5
+    }
+
+    func setSize(_ size: CGSize) {}
+
+    func renderFrame(_ frame: RTCVideoFrame?) {
+        guard frame != nil else { return }
+        lock.lock()
+        lastFrame = ProcessInfo.processInfo.systemUptime
+        lock.unlock()
+    }
+}
+
+private struct NativeRTCVideo: UIViewRepresentable {
+    let track: RTCVideoTrack
+
+    final class Coordinator {
+        var track: RTCVideoTrack?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> RTCMTLVideoView {
+        let view = RTCMTLVideoView(frame: .zero)
+        view.videoContentMode = .scaleAspectFit
+        return view
+    }
+
+    func updateUIView(_ view: RTCMTLVideoView, context: Context) {
+        let current = context.coordinator.track
+        guard current !== track else { return }
+        current?.remove(view)
+        track.add(view)
+        context.coordinator.track = track
+    }
+
+    static func dismantleUIView(_ view: RTCMTLVideoView, coordinator: Coordinator) {
+        coordinator.track?.remove(view)
+    }
+}
+
+private struct NativeICE: Decodable {
+    struct Server: Decodable {
+        let urls: [String]
+        let username: String?
+        let credential: String?
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            if let list = try? fields.decode([String].self, forKey: .urls) { urls = list }
+            else { urls = [try fields.decode(String.self, forKey: .urls)] }
+            username = try fields.decodeIfPresent(String.self, forKey: .username)
+            credential = try fields.decodeIfPresent(String.self, forKey: .credential)
+        }
+
+        enum CodingKeys: String, CodingKey { case urls, username, credential }
+    }
+    let iceServers: [Server]
+}
+
+private struct NativeSignal: Codable {
+    let type: String
+    var sdp: String? = nil
+}
+
 @MainActor private final class NativeCall: ObservableObject {
     @Published private(set) var active = false
     @Published private(set) var microphone = false
     @Published private(set) var frame: UIImage?
+    @Published private(set) var rtcVideo: RTCVideoTrack?
     @Published private(set) var status = ""
     private let network = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
     private let engine = AVAudioEngine()
@@ -1219,6 +1293,14 @@ private final class CallMicrophonePackets {
     private var queuedSamples = 0
     private var playbackGeneration = 0
     private var ready = false
+    private var micTap = false
+    private var rtcConnected = false
+    private var rtcTask: Task<Void, Never>?
+    private var rtcConnection: RTCPeerConnection?
+    private var rtcAudio: RTCAudioTrack?
+    private var health: NativeVideoHealth?
+    private lazy var rtcFactory = RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(),
+                                                          decoderFactory: RTCDefaultVideoDecoderFactory())
 
     func start(room: Connection, video: Bool) {
         guard callTask == nil else { return }
@@ -1245,13 +1327,20 @@ private final class CallMicrophonePackets {
                 id = sessionID
                 try Task.checkCancellation()
                 ready = true
+                RTCAudioSession.sharedInstance().useManualAudio = true
+                RTCAudioSession.sharedInstance().isAudioEnabled = false
+                rtcTask = Task { await upgrade(room, id: sessionID, video: video) }
                 status = video ? "HTTPS 视频通话中" : "HTTPS 语音通话中"
                 if video {
                     videoTask = Task {
                         while !Task.isCancelled {
                             do {
+                                if rtcConnected {
+                                    try await Task.sleep(nanoseconds: 200_000_000)
+                                    continue
+                                }
                                 guard let picture = try await request(room, "video", id: sessionID) else { return }
-                                if !picture.isEmpty, let image = UIImage(data: picture) { frame = image }
+                                if !rtcConnected, !picture.isEmpty, let image = UIImage(data: picture) { frame = image }
                                 try await Task.sleep(nanoseconds: 70_000_000)
                             } catch {
                                 if Task.isCancelled { return }
@@ -1262,6 +1351,11 @@ private final class CallMicrophonePackets {
                 }
                 var split = true
                 while !Task.isCancelled {
+                    if rtcConnected {
+                        _ = try await request(room, split ? "audio" : "media", id: sessionID, body: Data([0, 0]))
+                        try await Task.sleep(nanoseconds: 900_000_000)
+                        continue
+                    }
                     let pcm = packets.take()
                     let payload = Data([UInt8(pcm.count >> 8), UInt8(pcm.count & 255)]) + pcm
                     var audio: Data?
@@ -1279,8 +1373,8 @@ private final class CallMicrophonePackets {
                     guard length.isMultiple(of: 2), length <= reply.count - 3 else {
                         throw BoardError("通话音频格式无效。")
                     }
-                    if length > 0 { play(reply.subdata(in: 3..<(3 + length))) }
-                    if video, !split, reply.count > 3 + length,
+                    if !rtcConnected, length > 0 { play(reply.subdata(in: 3..<(3 + length))) }
+                    if !rtcConnected, video, !split, reply.count > 3 + length,
                        let image = UIImage(data: reply.subdata(in: (3 + length)..<reply.count)) { frame = image }
                     try await Task.sleep(nanoseconds: 90_000_000)
                 }
@@ -1289,6 +1383,11 @@ private final class CallMicrophonePackets {
             }
             if Task.isCancelled { status = "通话已结束" }
             ready = false
+            rtcTask?.cancel()
+            closeRTC()
+            _ = await rtcTask?.value
+            rtcTask = nil
+            RTCAudioSession.sharedInstance().useManualAudio = false
             videoTask?.cancel()
             videoTask = nil
             disableMicrophone()
@@ -1317,6 +1416,15 @@ private final class CallMicrophonePackets {
         }
         guard ready, !microphone else { return }
         guard allowed else { status = "请在 iPhone 设置中允许使用麦克风。"; return }
+        enableMicrophone()
+    }
+
+    private func enableMicrophone() {
+        if rtcConnected {
+            rtcAudio?.isEnabled = true
+            microphone = true
+            return
+        }
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate >= 16000, inputFormat.channelCount > 0,
@@ -1328,17 +1436,171 @@ private final class CallMicrophonePackets {
         input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
             packetizer.consume(buffer, rate: inputFormat.sampleRate) { queue.append($0) }
         }
+        micTap = true
         microphone = true
-        status = "HTTPS 通话中 · 麦克风已开启"
     }
 
     private func disableMicrophone() {
-        if microphone {
+        if micTap {
             engine.inputNode.removeTap(onBus: 0)
-            microphone = false
-            if ready { status = "HTTPS 通话中 · 麦克风已静音" }
+            micTap = false
         }
+        rtcAudio?.isEnabled = false
+        microphone = false
         _ = packets.take()
+    }
+
+    private func upgrade(_ room: Connection, id: String, video: Bool) async {
+        for attempt in 0..<3 {
+            guard ready, !Task.isCancelled else { return }
+            if attempt != 0 { try? await Task.sleep(nanoseconds: 15_000_000_000) }
+            guard ready, !Task.isCancelled else { return }
+            do {
+                let peer = try await connectRTC(room, id: id, video: video)
+                try Task.checkCancellation()
+                let mic = microphone
+                disableMicrophone()
+                playbackGeneration += 1
+                queuedSamples = 0
+                player.stop()
+                engine.stop()
+
+                if video {
+                    guard let track = peer.transceivers.compactMap({ $0.receiver.track as? RTCVideoTrack }).first else {
+                        throw BoardError("白板 WebRTC 视频不可用。")
+                    }
+                    let tracker = NativeVideoHealth()
+                    track.add(tracker)
+                    health = tracker
+                    rtcVideo = track
+                }
+                rtcConnected = true
+                RTCAudioSession.sharedInstance().isAudioEnabled = true
+                if mic { enableMicrophone() }
+                status = "WebRTC 通话中"
+
+                var disconnectedSince: Date?
+                while ready && !Task.isCancelled {
+                    let state = peer.iceConnectionState
+                    if state == .failed || state == .closed || health?.stalled == true { break }
+                    if state == .disconnected {
+                        let now = Date()
+                        if let since = disconnectedSince, now.timeIntervalSince(since) > 3.5 { break }
+                        if disconnectedSince == nil { disconnectedSince = now }
+                    } else { disconnectedSince = nil }
+                    try await Task.sleep(nanoseconds: 400_000_000)
+                }
+            } catch {
+                if !ready || Task.isCancelled { return }
+            }
+            guard ready, !Task.isCancelled else { return }
+            let mic = microphone
+            if rtcConnected { disableMicrophone() }
+            closeRTC()
+            if !engine.isRunning {
+                do {
+                    try AVAudioSession.sharedInstance().setActive(true)
+                    try engine.start()
+                    player.play()
+                    if mic { enableMicrophone() }
+                } catch {
+                    status = "无法恢复 HTTPS 音频。"
+                }
+            }
+            if engine.isRunning { status = "HTTPS 通话中" }
+            if let payload = try? JSONEncoder().encode(NativeSignal(type: "fallback")) {
+                _ = try? await request(room, "signal", id: id, body: payload)
+            }
+        }
+    }
+
+    private func connectRTC(_ room: Connection, id: String, video: Bool) async throws -> RTCPeerConnection {
+        let config = RTCConfiguration()
+        config.sdpSemantics = .unifiedPlan
+        if let raw = try? await request(room, "ice", id: id),
+           let ice = try? JSONDecoder().decode(NativeICE.self, from: raw), !ice.iceServers.isEmpty {
+            config.iceServers = ice.iceServers.map {
+                RTCIceServer(urlStrings: $0.urls, username: $0.username, credential: $0.credential)
+            }
+        }
+        try Task.checkCancellation()
+        let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+        guard let peer = rtcFactory.peerConnection(with: config, constraints: constraints, delegate: nil) else {
+            throw BoardError("无法启动 WebRTC。")
+        }
+        rtcConnection = peer
+        let audio = rtcFactory.audioTrack(with: rtcFactory.audioSource(with: constraints), trackId: "iphone")
+        audio.isEnabled = false
+        rtcAudio = audio
+        let audioInit = RTCRtpTransceiverInit()
+        audioInit.direction = .sendRecv
+        _ = peer.addTransceiver(with: audio, init: audioInit)
+        if video {
+            let videoInit = RTCRtpTransceiverInit()
+            videoInit.direction = .recvOnly
+            _ = peer.addTransceiver(of: .video, init: videoInit)
+        }
+        let offer: RTCSessionDescription = try await withCheckedThrowingContinuation { continuation in
+            peer.offer(for: constraints) { description, error in
+                if let description { continuation.resume(returning: description) }
+                else { continuation.resume(throwing: error ?? BoardError("无法生成 WebRTC 握手。")) }
+            }
+        }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            peer.setLocalDescription(offer) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        let gatherUntil = Date().addingTimeInterval(2.5)
+        while peer.iceGatheringState != .complete && Date() < gatherUntil {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        guard let local = peer.localDescription else { throw BoardError("WebRTC 握手未就绪。") }
+        let payload = try JSONEncoder().encode(NativeSignal(type: "offer", sdp: local.sdp))
+        _ = try await request(room, "signal", id: id, body: payload)
+        let answerUntil = Date().addingTimeInterval(10)
+        var answer: RTCSessionDescription?
+        while answer == nil && Date() < answerUntil {
+            try Task.checkCancellation()
+            if let data = try await request(room, "signal", id: id) {
+                for line in String(decoding: data, as: UTF8.self).split(separator: "
+") {
+                    guard let reply = try? JSONDecoder().decode(NativeSignal.self, from: Data(line.utf8)) else { continue }
+                    if reply.type == "unavailable" { throw BoardError("白板未启用 WebRTC。") }
+                    if reply.type == "answer", let sdp = reply.sdp {
+                        answer = RTCSessionDescription(type: .answer, sdp: sdp)
+                        break
+                    }
+                }
+            }
+        }
+        guard let answer else { throw BoardError("WebRTC 握手超时。") }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            peer.setRemoteDescription(answer) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+            }
+        }
+        let connectUntil = Date().addingTimeInterval(6)
+        while Date() < connectUntil {
+            try Task.checkCancellation()
+            switch peer.iceConnectionState {
+            case .connected, .completed: return peer
+            case .failed, .closed: throw BoardError("无法建立 WebRTC 通道。")
+            default: try await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        throw BoardError("WebRTC 连接超时。")
+    }
+
+    private func closeRTC() {
+        if let health { rtcVideo?.remove(health) }
+        rtcVideo = nil
+        health = nil
+        rtcAudio = nil
+        rtcConnected = false
+        RTCAudioSession.sharedInstance().isAudioEnabled = false
+        rtcConnection?.close()
+        rtcConnection = nil
     }
 
     private func play(_ pcm: Data) {
@@ -1401,7 +1663,9 @@ private final class CallMicrophonePackets {
             VStack(spacing: 20) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 24).fill(Color(uiColor: .secondarySystemGroupedBackground))
-                    if let frame = call.frame {
+                    if let track = call.rtcVideo {
+                        NativeRTCVideo(track: track)
+                    } else if let frame = call.frame {
                         Image(uiImage: frame).resizable().scaledToFit()
                     } else {
                         VStack(spacing: 12) {

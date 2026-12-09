@@ -40,6 +40,23 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "000000000000000000000016";
 		};
+		"000000000000000000000018" = {
+			"isa" = "XCRemoteSwiftPackageReference";
+			"repositoryURL" = "https://github.com/stasel/WebRTC.git";
+			"requirement" = {
+				"kind" = "exactVersion";
+				"version" = "158.0.0";
+			};
+		};
+		"000000000000000000000019" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"package" = "000000000000000000000018";
+			"productName" = "WebRTC";
+		};
+		"00000000000000000000001A" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "000000000000000000000019";
+		};
 		"000000000000000000000008" = {
 			"isa" = "PBXFileReference";
 			"explicitFileType" = "wrapper.application";
@@ -87,7 +104,7 @@
 		"00000000000000000000000D" = {
 			"isa" = "PBXFrameworksBuildPhase";
 			"buildActionMask" = "2147483647";
-			"files" = ();
+			"files" = ("00000000000000000000001A");
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
 		"000000000000000000000002" = {
@@ -98,6 +115,7 @@
 			"dependencies" = ();
 			"name" = "ClassBoard";
 			"productName" = "ClassBoard";
+			"packageProductDependencies" = ("000000000000000000000019");
 			"productReference" = "000000000000000000000008";
 			"productType" = "com.apple.product-type.application";
 		};
@@ -119,6 +137,7 @@
 			"knownRegions" = ("zh-Hans", "en", "Base");
 			"mainGroup" = "000000000000000000000003";
 			"productRefGroup" = "000000000000000000000005";
+			"packageReferences" = ("000000000000000000000018");
 			"projectDirPath" = "";
 			"projectRoot" = "";
 			"targets" = ("000000000000000000000002");
