@@ -2421,7 +2421,8 @@ private enum RemotePacket {
     @State private var showCallSheet = false
     @State private var showInbox = false
     @State private var inlineTools = true
-    @FocusState private var writing: Bool
+    private enum NoticeField: Hashable { case message, firstChoice, secondChoice }
+    @FocusState private var noticeFocus: NoticeField?
 
     private func sendBoardRemote(_ data: Data) {
         Task {
@@ -2487,7 +2488,7 @@ private enum RemotePacket {
             }
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .onChange(of:tab) { _ in writing = false; if tab != 1 { remoteControl = false } }
+        .onChange(of:tab) { _ in noticeFocus = nil; if tab != 1 { remoteControl = false } }
         .fullScreenCover(isPresented:$viewport) { BoardViewport(board:board,desktop:desktopPreview,room:room) }
         .fullScreenCover(isPresented:$showCallSheet) { NativeCallSheet(room:room) }
         .sheet(isPresented:$group) { GroupPanel(board:board) }
@@ -2554,7 +2555,7 @@ private enum RemotePacket {
         return !value.isEmpty && value.utf16.count <= 600 && value.components(separatedBy:"\n").count <= 16
     }
     private func sendNotice() {
-        writing = false
+        noticeFocus = nil
         if plain { board.send(read:speak,count:speak ? count : 0) }
         else { board.quickNotice(hold,ask,speak,firstChoice,secondChoice) }
     }
@@ -2563,7 +2564,7 @@ private enum RemotePacket {
         Form {
             Section {
                 TextField("输入课堂通知，可换行",text:$board.text,axis:.vertical)
-                    .lineLimit(3...8).focused($writing).accessibilityLabel("通知正文")
+                    .lineLimit(3...8).focused($noticeFocus, equals: .message).accessibilityLabel("通知正文")
                 HStack {
                     Text(board.text.components(separatedBy:"\n").count > 16 ? "最多 16 行" : "通知内容")
                     Spacer()
@@ -2581,7 +2582,9 @@ private enum RemotePacket {
                 Toggle("请学生回应",isOn:$ask)
                 if ask {
                     TextField("选项一",text:$firstChoice)
+                        .focused($noticeFocus, equals: .firstChoice)
                     TextField("选项二",text:$secondChoice)
+                        .focused($noticeFocus, equals: .secondChoice)
                 }
                 if plain && room.base.scheme == "https" { ExpiryPicker(value:$board.expiry) }
             }
@@ -2592,26 +2595,47 @@ private enum RemotePacket {
             textTools
         }
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge:.bottom,spacing:0) {
-            Button(action:sendNotice) {
-                Label(plain && room.base.scheme == "https" && board.expiry > 0 ? "加入投递队列" : "发送到当前班级",systemImage:"paperplane.fill")
-                    .font(.headline).frame(maxWidth:.infinity,minHeight:36)
-            }.buttonStyle(.borderedProminent).disabled(!valid || board.busy)
-                .padding(.horizontal,16).padding(.vertical,6).background(.regularMaterial)
+        .onChange(of: ask) { enabled in
+            if !enabled && (noticeFocus == .firstChoice || noticeFocus == .secondChoice) {
+                noticeFocus = nil
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack(spacing: 10) {
+                if noticeFocus != nil {
+                    Button { noticeFocus = nil } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.title3)
+                            .frame(minWidth: 44, minHeight: 36)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("收起键盘")
+                }
+                Button(action: sendNotice) {
+                    Label(plain && room.base.scheme == "https" && board.expiry > 0 ? "加入投递队列" : "发送到当前班级", systemImage: "paperplane.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!valid || board.busy)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .background(.regularMaterial)
         }
     }
     private func preview(_ desktop:Bool) {
-        writing = false;desktopPreview = desktop;viewport = true
+        noticeFocus = nil;desktopPreview = desktop;viewport = true
     }
     private var textTools: some View {
         Section("文字工具") {
             LocalShelf(kind:"文字",current:{ Data(board.text.utf8) },choose:{ board.text=String(decoding:$0,as:UTF8.self) })
             Button("字体、音量与音色") { pane = 0;tab = 3 }
             Button("用这段文字安排任务") { taskDraft = board.text;pane = 1;tab = 3 }
-            if board.rooms.count > 1 { Button("多班级发送") { writing=false;group=true } }
+            if board.rooms.count > 1 { Button("多班级发送") { noticeFocus=nil;group=true } }
             DisclosureGroup("更多播报方式") {
-                Button("保留当前画面并朗读") { writing=false;board.send(read:true,scene:"T0") }
-                Button("插播朗读，结束后恢复") { writing=false;board.send(read:true,scene:"I") }
+                Button("保留当前画面并朗读") { noticeFocus=nil;board.send(read:true,scene:"T0") }
+                Button("插播朗读，结束后恢复") { noticeFocus=nil;board.send(read:true,scene:"I") }
             }
         }.disabled(board.busy)
     }
