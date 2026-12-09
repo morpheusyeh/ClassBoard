@@ -626,7 +626,7 @@ $('voiceStop').onclick=async()=>{
 window.addEventListener('pagehide',()=>{if(recStopFn)recStopFn();if(micSession){micSession.closed=true;micCleanup(micSession)}});
 
 async function poll(force=false){if(!key||pollBusy||pending||(document.hidden&&force!==true))return;pollBusy=true;try{showState(await api('status'));showPanel(true)}catch(e){if(!key)note(e.message,true)}finally{pollBusy=false}}
-const taskNames={read:'朗读',text:'显示文字',photo:'图片',audio:'录音'};
+const taskNames={read:'朗读',text:'显示文字',photo:'图片',audio:'录音',readfeedback:'朗读与反馈',feedback:'文字与反馈',photofeedback:'图片与反馈',audiofeedback:'录音与反馈'};
 let planVersion=0, planWorking=false, boardClock=0, planTasks=[];
 function planNote(s,bad=false){$('planNote').textContent=s;$('planNote').classList.toggle('err',bad)}
 function timeLabel(seconds){return new Date(seconds*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})}

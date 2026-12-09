@@ -1458,6 +1458,8 @@ private struct NativeSignal: Codable {
             do {
                 let peer = try await connectRTC(room, id: id, video: video)
                 try Task.checkCancellation()
+                let track = peer.transceivers.compactMap { $0.receiver.track as? RTCVideoTrack }.first
+                if video && track == nil { throw BoardError("白板 WebRTC 视频不可用。") }
                 let mic = microphone
                 disableMicrophone()
                 playbackGeneration += 1
@@ -1465,10 +1467,7 @@ private struct NativeSignal: Codable {
                 player.stop()
                 engine.stop()
 
-                if video {
-                    guard let track = peer.transceivers.compactMap({ $0.receiver.track as? RTCVideoTrack }).first else {
-                        throw BoardError("白板 WebRTC 视频不可用。")
-                    }
+                if video, let track {
                     let tracker = NativeVideoHealth()
                     track.add(tracker)
                     health = tracker
