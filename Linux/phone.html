@@ -164,7 +164,8 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 <fieldset id="taskForm" disabled><legend>添加定时任务</legend>
 <label>开始方式<select id="timeGroup"><option value="">指定日期和时间</option></select></label>
 <label>循环方式<select id="repeatWeeks"><option value="">仅此次</option><option value="all">每周</option><option value="odd">单周（起始周为第 1 周）</option><option value="even">双周（起始周为第 1 周）</option></select></label><div id="seriesOptions" hidden><div id="weekdays" class="row"><label><input type="checkbox" value="1" >周一</label><label><input type="checkbox" value="2" >周二</label><label><input type="checkbox" value="3" >周三</label><label><input type="checkbox" value="4" >周四</label><label><input type="checkbox" value="5" >周五</label><label><input type="checkbox" value="6" >周六</label><label><input type="checkbox" value="0" >周日</label></div><label>截止日期<input id="repeatEnd" type="date"></label><label>跳过日期<input id="skipDays" placeholder="例如 2027-01-01 2027-01-02"></label></div><label id="whenRow">开始时间（手机本地时间）<input type="datetime-local" step="1" id="taskWhen"></label>
-<div class="planGrid"><label>任务内容<select id="taskKind"><option value="read">显示并朗读文字</option><option value="text">只显示文字</option><option value="photo">全屏显示图片</option><option value="audio">播放录音</option></select></label>
+<button type="button" id="boardInbox">查看白板消息与任务反馈</button><pre id="boardInboxItems" hidden style="white-space:pre-wrap"></pre>
+<div class="planGrid"><label>任务内容<select id="taskKind"><option value="read">显示并朗读文字</option><option value="text">只显示文字</option><option value="readfeedback">朗读并请学生反馈</option><option value="feedback">展示并请学生反馈</option><option value="photo">全屏显示图片</option><option value="audio">播放录音</option></select></label>
 <label>最少显示秒数<input id="taskHold" type="number" min="1" max="3600" value="10" inputmode="numeric"></label></div>
 <label id="taskTextRow">文字<textarea id="taskText" maxlength="600" rows="3" placeholder="例如：请开始第一轮听写。"></textarea></label>
 <label id="taskPicRow" hidden>选择图片<input id="taskPic" type="file" accept="image/*"></label>
@@ -630,7 +631,7 @@ let planVersion=0, planWorking=false, boardClock=0, planTasks=[];
 function planNote(s,bad=false){$('planNote').textContent=s;$('planNote').classList.toggle('err',bad)}
 function timeLabel(seconds){return new Date(seconds*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})}
 function switchTime(){$('whenRow').hidden=!!$('timeGroup').value}
-function switchKind(){const k=$('taskKind').value;$('taskTextRow').hidden=k!=='text'&&k!=='read';$('taskPicRow').hidden=k!=='photo';$('taskAudioRow').hidden=k!=='audio'}
+function switchKind(){const k=$('taskKind').value;$('taskTextRow').hidden=k==='photo'||k==='audio';$('taskPicRow').hidden=k!=='photo';$('taskAudioRow').hidden=k!=='audio'}
 function renderPlan(s){
  const lines=s.trimEnd().split('\n'),head=lines.shift().split('|');
  if(head[0]!=='B1'||(head.length!==7&&head.length!==9&&head.length!==10&&head.length!==11))throw Error('此白板尚未支持定时任务，请更新接收端。');
@@ -723,6 +724,16 @@ async function readReceipts(){
 $('refreshReceipts').onclick=readReceipts;
 setInterval(()=>{if(!document.hidden)readReceipts()},5000);
 
+$('boardInbox').onclick=async()=>{
+ const items=$('boardInboxItems');items.hidden=false;
+ try{
+   const raw=await api('inbox');
+   items.textContent=raw.trim()?raw.trim().split('\n').map(row=>{
+     const [,stamp,body]=row.split('	');
+     return new Date(Number(stamp)*1000).toLocaleString()+'  '+body;
+   }).join('\n'):'暂无白板消息或任务反馈。';
+ }catch(_){items.textContent='无法读取白板消息，请检查服务器版本和教室权限。'}
+};
 $('planner').ontoggle=()=>{if($('planner').open&&key){refreshPlan();readReceipts()}};
 $('addTask').onclick=()=>planWork(async()=>{
  const due=$('timeGroup').value?Number($('timeGroup').value):Math.floor(new Date($('taskWhen').value).getTime()/1000);

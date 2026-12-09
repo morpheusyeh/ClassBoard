@@ -683,7 +683,20 @@ async function load(){
   call.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,labelText]));location.href='/call#'+id+(android?'/android':'')};
   const open=document.createElement('button');open.type='button';open.textContent='进入控制';
   open.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,labelText]));location.href='/b/'+id+(android?'/#android':'/#teacher')};
-  topRow.append(label,status);actions.append(view,call,open);li.append(topRow,actions);list.append(li);rooms.push(roomObj);
+  const inbox=document.createElement('button'), messages=document.createElement('div');
+  inbox.type='button';inbox.textContent='白板消息';messages.hidden=true;messages.style.whiteSpace='pre-wrap';
+  inbox.onclick=async()=>{
+   if(!messages.hidden){messages.hidden=true;return}
+   messages.hidden=false;messages.textContent='正在读取…';
+   try{
+    const raw=await post(endpoint(id,'inbox'));
+    messages.textContent=raw.trim()?raw.trim().split('\n').map(row=>{
+     const [,stamp,body]=row.split('\t');
+     return new Date(Number(stamp)*1000).toLocaleString()+'  '+body;
+    }).join('\n'):'暂无白板消息或任务反馈。';
+   }catch(e){messages.textContent=e.message}
+  };
+  topRow.append(label,status);actions.append(view,call,open,inbox);li.append(topRow,actions,messages);list.append(li);rooms.push(roomObj);
  }
  el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;signed(true);
  syncSelection();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}

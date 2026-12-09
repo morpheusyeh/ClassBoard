@@ -134,6 +134,14 @@ static U cloud_thread(void *arg){
         int code=c->connection?cloud_call(c,"connect",registration,100,&data,&len):0;
         if(code==200&&data&&ishexstr((char *)data,32)){memcpy(c->epoch,data,33);connected=1;}free(data);
         while(connected&&c->generation==__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)){
+            BoardEvent event={0};
+            while(SendMessageW(home,APP_OUTBOX,c->generation,(IP)&event)){
+                code=cloud_call(c,"event",event.wire,48,&data,&len);
+                free(data);data=0;
+                if(code!=200)break;
+                SendMessageW(home,APP_OUTBOX,c->generation,(IP)&event);
+                event.wire[0]=0;
+            }
             Command state={0};state.action=A_STATUS;if(dispatch(&state)!=200)break;
             uint64_t began=GetTickCount64();data=0;
             code=cloud_call(c,"poll",state.result,LIMIT_DATA+100,&data,&len);
@@ -158,7 +166,7 @@ static U cloud_thread(void *arg){
 }
 static void toggle_cloud(void){
     if(cloudGeneration&1){
-        __atomic_add_fetch(&cloudGeneration,1,__ATOMIC_RELEASE);cloudStatus=0;
+        __atomic_add_fetch(&cloudGeneration,1,__ATOMIC_RELEASE);cloudStatus=0;outboxCount=0;
         SetWindowTextW(cloudButton,L"连接我的服务器");
     }else{
         CloudClient *c=malloc(sizeof(*c));if(!c)return;memset(c,0,sizeof(*c));

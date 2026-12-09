@@ -400,6 +400,7 @@ public class MainActivity extends Activity {
         button(extra,"朗读音色",false,()->work("正在读取…",()->api.plan(room,"voices"),this::voices));
         button(extra,"插播朗读，结束后恢复",false,this::interrupt);button(extra,"多班级播报",false,this::groupRead);
         button(extra,"添加定时朗读",false,this::schedule);
+        button(extra,"白板消息与任务反馈",false,this::inbox);
     }
     void interrupt(){try{send("scene",BoardApi.bytes("I"+validText()));
     }catch(IOException e){note(e.getMessage());}}
@@ -412,7 +413,22 @@ public class MainActivity extends Activity {
             work("正在逐班发送…",()->{StringBuilder result=new StringBuilder();for(int i:targets){result.append(names.get(i)).append(" · ");try{api.send(ids.get(i),c==0?"read":"readn",BoardApi.bytes(c==0?s:(c-1)+s));result.append("已确认");}catch(Exception e){result.append(error(e));}result.append("\n");}return result.toString().trim();},this::note);
         }).show();
     }
+    void inbox(){
+        work("正在读取白板消息…",()->api.room(room,"inbox",new byte[0],null),raw->{
+            StringBuilder items=new StringBuilder();
+            for(String row:raw.split("\n")){
+                String[] fields=row.split("\t",3);
+                if(fields.length==3)items.append(DateFormat.getDateTimeInstance().format(new Date(Long.parseLong(fields[1])*1000)))
+                    .append("  ").append(fields[2]).append("\n\n");
+            }
+            new AlertDialog.Builder(this).setTitle("白板消息与任务反馈").setMessage(items.length()==0?"暂无消息":items.toString()).setPositiveButton("关闭",null).show();
+        });
+    }
     void schedule(){
+        new AlertDialog.Builder(this).setTitle("定时朗读")
+            .setItems(new String[]{"直接朗读","朗读并请学生反馈"},(dialog,index)->schedule(index==1)).show();
+    }
+    void schedule(boolean feedback){
         final String s;try{s=validText();}catch(Exception e){note(error(e));return;}
         Calendar time=Calendar.getInstance();time.add(Calendar.MINUTE,2);
         new DatePickerDialog(this,(d,y,m,day)->{time.set(y,m,day);new TimePickerDialog(this,(t,h,min)->{
@@ -420,7 +436,7 @@ public class MainActivity extends Activity {
             long due=time.getTimeInMillis()/1000;
             work("正在保存定时朗读…",()->{String[] h1=planHead(api.plan(room,"list4"));if(due<=Long.parseLong(h1[4]))throw new IOException("请选择晚于白板当前时间的时刻");
                 String id=UUID.randomUUID().toString().replace("-","").substring(0,16);
-                return api.room(room,"addtask",BoardApi.bytes(h1[1]+"|"+id+"|"+due+"|10|read\n"+s),null);
+                return api.room(room,"addtask",BoardApi.bytes(h1[1]+"|"+id+"|"+due+"|"+(feedback?"30|readfeedback":"10|read")+"\n"+s),null);
             },ok->note("白板已保存定时朗读 · "+DateFormat.getDateTimeInstance().format(time.getTime())));
         },time.get(Calendar.HOUR_OF_DAY),time.get(Calendar.MINUTE),true).show();},time.get(Calendar.YEAR),time.get(Calendar.MONTH),time.get(Calendar.DAY_OF_MONTH)).show();
     }

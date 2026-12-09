@@ -194,6 +194,7 @@ Reply dispatch(Request *r){
         if(strcmp(r->client,"1")||!permitted(r->token,"",0,NULL))return message(403,"denied");
         return read_release(r,!strcmp(r->path,"/account/teacher-release"),1);
     }
+    if(!strcmp(r->path,"/account/push"))return push_register(r);
     if(!strcmp(r->path,"/account/who")&&!strcmp(r->client,"1")){char user[32];if(permitted(r->token,"",0,user))return message(200,user);return message(403,"denied");}
     if(!strcmp(r->path,"/account/rooms")&&!strcmp(r->client,"1")){
         char user[32];if(!permitted(r->token,"",0,user))return message(403,"denied");
@@ -205,6 +206,15 @@ Reply dispatch(Request *r){
         int is_asr=!strncmp(action,"asr",3);
         int is_meta=!strcmp(action,"release")||!strcmp(action,"asrrelease");
         return read_release(r,is_meta,is_asr?2:0);
+    }
+    if(parts(r->path,room,channel,action)&&!strcmp(action,"event")&&!strcmp(channel,"board")){
+        char key[65];
+        if(!room_key(room,key)||!constant_equal(key,r->device))return message(403,"denied");
+        return board_event(r,room);
+    }
+    if(parts(r->path,room,channel,action)&&!strcmp(action,"inbox")&&!strcmp(channel,"api")){
+        if(strcmp(r->client,"1")||!permitted(r->token,room,0,NULL))return message(403,"denied");
+        return room_inbox(room);
     }
     if(parts(r->path,room,channel,action)&&(!strcmp(channel,"station")||!strcmp(channel,"call")))return call_request(r,room,channel,action);
     if(parts(r->path,room,channel,action))return room_request(r,room,channel,action);

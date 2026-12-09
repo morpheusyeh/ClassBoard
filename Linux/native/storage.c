@@ -54,6 +54,12 @@ int storage_open(void){
         "CREATE TABLE IF NOT EXISTS tokens(hash TEXT PRIMARY KEY,uid TEXT REFERENCES users(id),expires INTEGER);"
         "CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY,uid TEXT NOT NULL,room TEXT NOT NULL,action TEXT NOT NULL,body BLOB NOT NULL,expires INTEGER NOT NULL);"
         "CREATE TABLE IF NOT EXISTS quiet(room TEXT PRIMARY KEY,start INTEGER,end INTEGER,tz INTEGER);"
+        "CREATE TABLE IF NOT EXISTS inbox(seq INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT NOT NULL,event TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(room,event));"
+        "CREATE INDEX IF NOT EXISTS inbox_room ON inbox(room,seq DESC);"
+        "CREATE TABLE IF NOT EXISTS push_devices(device TEXT PRIMARY KEY,session TEXT NOT NULL REFERENCES tokens(hash) ON DELETE CASCADE);"
+        "CREATE TABLE IF NOT EXISTS push_queue(seq INTEGER NOT NULL REFERENCES inbox(seq) ON DELETE CASCADE,device TEXT NOT NULL REFERENCES push_devices(device) ON DELETE CASCADE,attempts INTEGER NOT NULL DEFAULT 0,next INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(seq,device));"
+        "CREATE TRIGGER IF NOT EXISTS inbox_push AFTER INSERT ON inbox BEGIN "
+        "INSERT INTO push_queue(seq,device) SELECT new.seq,d.device FROM push_devices d JOIN tokens t ON t.hash=d.session JOIN grants g ON g.uid=t.uid AND g.room=new.room WHERE t.expires>new.created; END;"
         "CREATE INDEX IF NOT EXISTS token_user ON tokens(uid);"
         "CREATE TABLE IF NOT EXISTS network(id INTEGER PRIMARY KEY,ip TEXT NOT NULL,port INTEGER NOT NULL,publicip TEXT NOT NULL);");
 }
@@ -241,4 +247,59 @@ Reply quiet_setting(Request *r,const char *room){
         out=s&&done(s)?message(200,"ok"):message(500,"storage");
     }else out=message(400,"time");
     pthread_mutex_unlock(&lock);return out;
+}
+
+Reply board_event(Request *r,const char *room){
+    if(r->length<34||r->length>1233||r->body[32]!='\n'||memchr(r->body,0,r->length))
+        return message(400,"event");
+    char id[33];memcpy(id,r->body,32);id[32]=0;
+    if(!is_hex(id,32))return message(400,"event");
+    char text[1201];size_t n=r->length-33;
+    memcpy(text,r->body+33,n);text[n]=0;
+    for(size_t i=0;i<n;i++)if((unsigned char)text[i]<32||text[i]==127)return message(400,"event");
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("INSERT OR IGNORE INTO inbox(room,event,body,created) VALUES(?,?,?,CAST(strftime('%s','now') AS INTEGER))");
+    int ok=0;
+    if(s){bindstr(s,1,room);bindstr(s,2,id);bindstr(s,3,text);ok=done(s);}
+    if(ok){
+        s=statement("DELETE FROM inbox WHERE room=? AND seq<(SELECT seq FROM inbox WHERE room=? ORDER BY seq DESC LIMIT 1 OFFSET 199)");
+        if(s){bindstr(s,1,room);bindstr(s,2,room);done(s);}
+    }
+    pthread_mutex_unlock(&lock);
+    return message(ok?200:503,ok?"ok":"storage");
+}
+
+Reply room_inbox(const char *room){
+    char *text=NULL;size_t n=0;
+    FILE *out=open_memstream(&text,&n);
+    if(!out)return message(503,"storage");
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("SELECT seq,created,body FROM inbox WHERE room=? ORDER BY seq DESC LIMIT 30");
+    int rc=SQLITE_ERROR;
+    if(s){
+        bindstr(s,1,room);
+        while((rc=sqlite3_step(s))==SQLITE_ROW)
+            fprintf(out,"%s\t%s\t%s\n",value(s,0),value(s,1),value(s,2));
+        sqlite3_finalize(s);
+    }
+    pthread_mutex_unlock(&lock);
+    int ok=fclose(out)==0&&rc==SQLITE_DONE;
+    Reply res=ok?bytes(200,"text/plain; charset=utf-8",text,n):message(503,"storage");
+    free(text);
+    return res;
+}
+
+Reply push_register(Request *r){
+    if(strcmp(r->client,"1")||!permitted(r->token,"",0,NULL))return message(403,"denied");
+    if(r->length<32||r->length>256||r->length%2||memchr(r->body,0,r->length))return message(400,"token");
+    char device[257],digest[65];
+    memcpy(device,r->body,r->length);device[r->length]=0;
+    if(!is_hex(device,r->length))return message(400,"token");
+    token_digest(r->token,digest);
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("INSERT INTO push_devices VALUES(?,?) ON CONFLICT(device) DO UPDATE SET session=excluded.session");
+    int ok=0;
+    if(s){bindstr(s,1,device);bindstr(s,2,digest);ok=done(s);}
+    pthread_mutex_unlock(&lock);
+    return message(ok?200:503,ok?"ok":"storage");
 }

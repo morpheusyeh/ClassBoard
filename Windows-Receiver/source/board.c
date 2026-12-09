@@ -10,6 +10,7 @@ static int net_recv(Socket s,char *p,int n){return recv(s,p,n,0);}
 #define APP_CMD 0x8041
 #define APP_ASR 0x8043
 #define APP_ASR_UI 0x8044
+#define APP_OUTBOX 0x8045
 #define INVALID_SOCKET_VALUE ((UP)-1)
 static H instance,home,overlay,passwordButton,nextButton,remoteButton,asrButton,displayFont;
 static volatile U cloudGeneration;
@@ -27,6 +28,40 @@ static int timedRev,questionRev,answer;
 static uint64_t expiresAt;
 static char questionTitle[100],answerText[2][49];
 static W answerLabel[2][17];
+static char questionTask[17];
+static U questionDue;
+static H messageEdit;
+typedef struct {char wire[1250];} BoardEvent;
+static BoardEvent outbox[32];
+static unsigned outboxCount;
+
+/* The window thread owns the outgoing queue. Retries reuse the same event ID. */
+static int queue_event(const char *text){
+    if(!text[0]||outboxCount==32)return 0;
+    unsigned char random[16];
+    if(BCryptGenRandom(0,random,sizeof random,2)<0)return 0;
+    char *wire=outbox[outboxCount++].wire;
+    for(unsigned i=0;i<sizeof random;i++)sprintf(wire+2*i,"%02x",random[i]);
+    sprintf(wire+32,"\n%.1200s",text);
+    return 1;
+}
+static void open_question(const W *first,const W *second,const char *one,const char *two){
+    _snwprintf(answerLabel[0],17,L"%ls",first);
+    _snwprintf(answerLabel[1],17,L"%ls",second);
+    sprintf(answerText[0],"%.48s",one);sprintf(answerText[1],"%.48s",two);
+    questionRev=revision;answer=0;questionTask[0]=0;questionDue=0;
+    int n=0;while(n<20&&message[n])n++;
+    if(n&&message[n-1]>=0xd800&&message[n-1]<=0xdbff)n--;
+    int bytes=WideCharToMultiByte(65001,0,message,n,questionTitle,95,0,0);
+    questionTitle[bytes]=0;
+}
+static void report_task_answer(const char *response){
+    if(!questionTask[0])return;
+    char event[285];
+    sprintf(event,"定时任务 %s · %s · %s（%u）",questionTask,questionTitle,response,questionDue);
+    if(cloudGeneration&1)queue_event(event);
+    questionTask[0]=0;
+}
 static const int holds[]={0,10,30,60,180};
 
 static const char *kind_name(void){
@@ -74,6 +109,7 @@ static void release_stream(H st){if(st){Dispatch *obj=(Dispatch *)st;obj->vt->re
 #include "gallery.h"
 static void clear_countdown(void);
 static void stop_media(void){
+    report_task_answer("未作答");
     clear_countdown();
     gestureKind=0;exitAfter=0;zoom=ZOOM_FIT;panX=panY=dragging=0;live_close();release_playback();activeTask[0]=0;taskEnd=0;
     if(picture){release_photo_cache();GdipDisposeImage(picture);picture=0;}
@@ -170,12 +206,7 @@ static int handle_request(Command *c){
         int rc=handle_request(&sub);memcpy(c->result,sub.result,sizeof c->result);
         if(rc==200){
             timedRev=revision;expiresAt=duration?GetTickCount64()+1000u*holds[duration]:0;
-            if(ask){memcpy(answerLabel,wideLabels,sizeof answerLabel);memcpy(answerText,labels,sizeof answerText);questionRev=revision;answer=0;
-                int n=0;while(message[n]&&n<20)n++;
-                if(n&&message[n-1]>=0xd800&&message[n-1]<=0xdbff)n--;
-                int bytes=WideCharToMultiByte(65001,0,message,n,questionTitle,95,0,0);
-                questionTitle[bytes]=0;
-            }
+            if(ask)open_question(wideLabels[0],wideLabels[1],labels[0],labels[1]);
             InvalidateRect(overlay,0,0);
         }
         return rc;
@@ -319,13 +350,19 @@ static void draw_overlay(H dc,Rect r){
     label(dc,L"课堂白板",rect(margin,dp(12),w/2,dp(54)),dp(17),600,RGB(174,174,178),4|32);
     Rect body=rect(margin,top,w-margin,h-dp(35));
     if(questionRev==revision&&(showing==A_TEXT||showing==A_READ)){
-        int bottom=h-dp(22),y=bottom-dp(72);
+        int bottom=h-dp(22),y=bottom-dp(82);
+        label(dc,answer?L"反馈已记录":L"请点击下方按钮反馈",rect(margin,y-dp(33),w-margin,y),dp(17),600,RGB(202,211,227),1|4|32);
         answerArea[0]=rect(margin,y,w/2-dp(8),bottom);answerArea[1]=rect(w/2+dp(8),y,w-margin,bottom);
         for(int i=0;i<2;i++){
-            solid(dc,&answerArea[i],answer==i+1?RGB(0,122,255):RGB(44,44,46));
-            label(dc,answerLabel[i],answerArea[i],dp(24),600,0xffffff,1|4|32);
+            Rect a=answerArea[i];
+            U color=answer&&answer!=i+1?RGB(58,63,73):i?RGB(132,62,12):RGB(19,94,194);
+            H brush=CreateSolidBrush(color),old=SelectObject(dc,brush),pen=SelectObject(dc,GetStockObject(8));
+            RoundRect(dc,a.left,a.top,a.right,a.bottom,dp(24),dp(24));
+            SelectObject(dc,pen);SelectObject(dc,old);DeleteObject(brush);
+            W caption[24];_snwprintf(caption,24,answer==i+1?L"✓ %ls":L"%ls",answerLabel[i]);
+            label(dc,caption,a,dp(27),700,0xffffff,1|4|32);
         }
-        body.bottom=y-dp(8);
+        body.bottom=y-dp(38);
     }if(body.bottom<=top||body.right<=body.left)return;
     if(showing==A_TEXT||showing==A_READ)paint_message(dc,body);
     else if(showing==A_PHOTO&&picture){
@@ -440,6 +477,16 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         return 0;
     }
     if(msg==APP_CMD)return handle((Command *)lp);
+    if(msg==APP_OUTBOX){
+        if((U)wp!=cloudGeneration||!outboxCount)return 0;
+        BoardEvent *event=(BoardEvent *)lp;
+        if(!event->wire[0]){*event=outbox[0];return 1;}
+        if(!strncmp(event->wire,outbox[0].wire,32)){
+            for(unsigned i=1;i<outboxCount;i++)outbox[i-1]=outbox[i];
+            outboxCount--;
+        }
+        return 0;
+    }
     if(msg==APP_ASR){
         W *txt=(W *)lp;
         if(showing==A_AUDIO&&(int)wp==revision){
@@ -478,6 +525,17 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     }
     if(msg==20)return 1;
     if(msg==0x111&&hwnd==home){
+        if((wp&65535)==112){
+            W text[301];char utf8[1201];
+            int n=GetWindowTextW(messageEdit,text,301);
+            for(int i=0;i<n;i++)if(text[i]<32||text[i]==127)text[i]=' ';
+            int bytes=WideCharToMultiByte(65001,0,text,n,utf8,1200,0,0);
+            utf8[bytes]=0;
+            if(!(cloudGeneration&1)||!bytes||!queue_event(utf8))
+                MessageBoxW(home,L"请连接学校服务器并填写消息。待发送队列满时，请稍后重试。",L"发给教师",0x30);
+            else SetWindowTextW(messageEdit,L"");
+            return 0;
+        }
         if((wp&65535)==109&&(wp>>16)==1){
             IP index=SendMessageW(voiceBox,0x147,0,0);
             if(index>=0&&index<=voiceCount){
@@ -542,7 +600,7 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     if(hwnd==overlay&&(msg==0x202||msg==0x100)){
         int x=(short)(lp&65535),y=(short)((lp>>16)&65535);
         if(msg==0x202&&questionRev==revision&&!answer&&(showing==A_TEXT||showing==A_READ)){
-            for(int i=0;i<2;i++){Rect a=answerArea[i];if(x>=a.left&&x<a.right&&y>=a.top&&y<a.bottom){answer=i+1;InvalidateRect(overlay,0,0);return 0;}}
+            for(int i=0;i<2;i++){Rect a=answerArea[i];if(x>=a.left&&x<a.right&&y>=a.top&&y<a.bottom){answer=i+1;report_task_answer(answerText[i]);InvalidateRect(overlay,0,0);return 0;}}
         }
         if(msg==0x202&&showing==A_PHOTO&&slideCount>1){
             for(int i=0;i<slideCount;i++){Rect a=slideAreas[i];if(a.right-a.left>=dp(16)-1&&x>=a.left&&x<a.right&&y>=a.top&&y<a.bottom){choose_slide(i);return 0;}}
@@ -578,7 +636,7 @@ void entry(void){
     int lanReady=start_network();
     CloudClient configured={0};int hasCloud=config(&configured);
     if(!lanReady&&!hasCloud)fail(L"本地接收端无法启动。请检查端口 18765，或放入本教室的服务器配置文件。");
-    home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(640),0,0,instance,0);
+    home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(702),0,0,instance,0);
     overlay=CreateWindowExW(0x08000088,cls.name,L"课堂白板 · 消息",0x80000000,0,0,1,1,0,0,instance,0);
     if(!home||!overlay)fail(L"无法创建白板窗口。");
     tray_init(cls.icon);
@@ -614,6 +672,12 @@ void entry(void){
         if(savedVoice[0]&&!lstrcmpiW(savedVoice,chineseVoices[i].id))chosenVoice=i;
     }
     SendMessageW(voiceBox,0x14e,chosenVoice+1,0);
+    messageEdit=CreateWindowExW(0x200,L"EDIT",L"",0x50810080,dp(25),dp(588),dp(410),dp(36),home,0,instance,0);
+    SendMessageW(messageEdit,0xc5,300,0);
+    SendMessageW(messageEdit,0x1501,1,(IP)L"输入发给本教室教师的消息");
+    H sendMessage=CreateWindowExW(0,L"BUTTON",L"发给教师",0x50010000,dp(448),dp(588),dp(156),dp(36),home,(H)(UP)112,instance,0);
+    SendMessageW(messageEdit,0x30,(UP)displayFont,1);
+    SendMessageW(sendMessage,0x30,(UP)displayFont,1);
     asrButton=CreateWindowExW(0,L"BUTTON",asr_find_model()?L"更新语音转文字模型（已就绪）":L"一键下载语音转文字模型",0x50010000,dp(25),dp(536),dp(579),dp(40),home,(H)(UP)111,instance,0);
     SendMessageW(asrButton,0x30,(UP)displayFont,1);
     SendMessageW(callButton,0x30,(UP)displayFont,1);

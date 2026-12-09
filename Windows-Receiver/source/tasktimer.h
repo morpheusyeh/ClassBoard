@@ -27,7 +27,7 @@ static void tick_queue(void){
     if(!commit_plan())return;
     if(missed){if(!again)discard_slot(t.slot);return;}
     char name[20];slot_name(name,t.slot);unsigned char *data=malloc(t.bytes+1);
-    int code=503;Command cmd={0};cmd.action=(enum Action)t.kind;cmd.revision=revision;cmd.data=data;cmd.size=(int)t.bytes;
+    int code=503;Command cmd={0};cmd.action=t.kind==TASK_FEEDBACK?A_TEXT:t.kind==TASK_READ_FEEDBACK?A_READ:(enum Action)t.kind;cmd.revision=revision;cmd.data=data;cmd.size=(int)t.bytes;
     if(data&&read_file(name,data,t.bytes)==1){
         data[t.bytes]=0;if(valid_task_data(t.kind,data,t.bytes)){scheduledId=t.id;code=handle(&cmd);scheduledId=0;}
     }
@@ -35,6 +35,12 @@ static void tick_queue(void){
     if(code!=200){
         candidate=plan;sprintf(candidate.last,"%s",!strcmp(cmd.result,"voice")?"voice":!strcmp(cmd.result,"sound")?"sound":"failed");
         commit_plan();return;
+    }
+    if(task_feedback(t.kind)){
+        open_question(L"已收到",L"需要讲解","已收到","需要讲解");
+        memcpy(questionTask,t.id,sizeof t.id);
+        questionDue=t.due;
+        InvalidateRect(overlay,0,1);
     }
     memcpy(activeTask,t.id,sizeof t.id);
     uint64_t ms=t.hold*1000u;

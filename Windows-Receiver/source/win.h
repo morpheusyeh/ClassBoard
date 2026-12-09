@@ -42,6 +42,7 @@ REF H LoadCursorW(H,const W *);REF H LoadIconW(H,const W *);REF int MessageBoxW(
 REF H BeginPaint(H,Paint *);REF int EndPaint(H,Paint *);REF int GetClientRect(H,Rect *);REF int FillRect(H,const Rect *,H);REF int DrawTextW(H,const W *,int,Rect *,U);
 REF int InvalidateRect(H,const Rect *,int);REF void PostQuitMessage(int);REF int DestroyWindow(H);REF int SetProcessDPIAware(void);
 REF H MonitorFromWindow(H,U);REF int GetMonitorInfoW(H,MonitorInfo *);REF int SetWindowPos(H,H,int,int,int,int,U);
+REF int GetWindowTextW(H,W *,int);REF int RoundRect(H,int,int,int,int,int,int);
 REF int SetWindowTextW(H,const W *);REF H GetDC(H);REF int ReleaseDC(H,H);REF int GetDeviceCaps(H,int);
 REF H CreateFontW(int,int,int,int,int,U,U,U,U,U,U,U,U,const W *);
 REF H SelectObject(H,H);REF int DeleteObject(H);REF H CreateSolidBrush(U);REF U SetTextColor(H,U);REF int SetBkMode(H,int);

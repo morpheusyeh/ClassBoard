@@ -52,7 +52,9 @@ static int read_file(const char *name,void *data,U size){
     U got=0,high=0;int ok=GetFileSize(f,&high)==size&&!high&&ReadFile(f,data,size,&got,0)&&got==size;
     CloseHandle(f);return ok?1:-1;
 }
-static int task_kind(U k){return k==A_READ||k==A_TEXT||k==A_PHOTO||k==A_AUDIO;}
+enum { TASK_FEEDBACK=100, TASK_READ_FEEDBACK=101 };
+static int task_feedback(U kind){return kind==TASK_FEEDBACK||kind==TASK_READ_FEEDBACK;}
+static int task_kind(U k){return k==A_READ||k==A_TEXT||k==A_PHOTO||k==A_AUDIO||task_feedback(k);}
 static int task_id(const char *s){
     for(int i=0;i<16;i++)if(!((s[i]>='0'&&s[i]<='9')||(s[i]>='a'&&s[i]<='f')))return 0;
     return !s[16];
@@ -111,7 +113,18 @@ static int fields(char *line,char **out,int count){
     out[0]=line;for(int i=1;i<count;i++){char *p=strchr(out[i-1],'|');if(!p)return 0;*p=0;out[i]=p+1;}
     return !strchr(out[count-1],'|');
 }
+static U task_type(const char *name){
+    if(!strcmp(name,"text"))return A_TEXT;
+    if(!strcmp(name,"read"))return A_READ;
+    if(!strcmp(name,"photo"))return A_PHOTO;
+    if(!strcmp(name,"audio"))return A_AUDIO;
+    if(!strcmp(name,"feedback"))return TASK_FEEDBACK;
+    if(!strcmp(name,"readfeedback"))return TASK_READ_FEEDBACK;
+    return 0;
+}
 static const char *task_label(U kind){
+    if(kind==TASK_FEEDBACK)return "feedback";
+    if(kind==TASK_READ_FEEDBACK)return "readfeedback";
     if(kind==A_TEXT)return "text";
     if(kind==A_READ)return "read";
     if(kind==A_AUDIO)return "audio";
@@ -155,11 +168,9 @@ static int add_task(Command *c){
     d[pos++]=0;char *f[5];U version,at,hold;
     if(!fields((char*)d,f,5)||!unsigned_field(f[0],&version)||!task_id(f[1])||
        !unsigned_field(f[2],&at)||!unsigned_field(f[3],&hold)||!hold||hold>3600)return 400;
-    U kind=!strcmp(f[4],"text")?A_TEXT:!strcmp(f[4],"read")?A_READ:!strcmp(f[4],"photo")?A_PHOTO:!strcmp(f[4],"audio")?A_AUDIO:0;
+    U kind=task_type(f[4]+(*f[4]=='~'));
     Series series={0};
     if(*f[4]=='~'){
-        const char *label=f[4]+1;
-        kind=!strcmp(label,"text")?A_TEXT:!strcmp(label,"read")?A_READ:!strcmp(label,"audio")?A_AUDIO:!strcmp(label,"photo")?A_PHOTO:0;
         U prev=at;
         for(;;){
             U begin=pos;while(pos<(U)c->size&&pos-begin<=10&&d[pos]>='0'&&d[pos]<='9')pos++;
@@ -186,7 +197,7 @@ static int add_task(Command *c){
     U i=candidate.count++;while(i&&candidate.tasks[i-1].due>at){candidate.tasks[i]=candidate.tasks[i-1];i--;}
     BoardTask *t=&candidate.tasks[i];memset(t,0,sizeof *t);
     memcpy(t->id,f[1],17);t->due=at;t->kind=kind;t->hold=hold;t->slot=slot;t->bytes=n;
-    if(kind==A_READ||kind==A_TEXT){
+    if(kind==A_READ||kind==A_TEXT||task_feedback(kind)){
         U limit=n<64?n:64;while(limit<n&&limit&&(d[pos+limit]&0xc0)==0x80)limit--;
         for(U j=0;j<limit;j++){unsigned char ch=d[pos+j];t->preview[j]=(ch<32||ch=='|')?' ':ch;}
     }

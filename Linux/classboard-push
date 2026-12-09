@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Deliver pending classroom alerts using the school's APNs signing key."""
+import base64
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+
+TOPIC = os.environ.get('CLASSBOARD_APNS_TOPIC', 'org.classboard.localremote')
+ENVIRONMENT = os.environ.get('CLASSBOARD_APNS_ENVIRONMENT', 'production')
+TEAM = os.environ.get('CLASSBOARD_APNS_TEAM', '')
+KEY_ID = os.environ.get('CLASSBOARD_APNS_KEY_ID', '')
+KEY = os.environ.get('CLASSBOARD_APNS_KEY_FILE', '')
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b'=')
+
+
+def authorization():
+    head = json.dumps({'alg': 'ES256', 'kid': KEY_ID}).encode()
+    claims = json.dumps({'iss': TEAM, 'iat': int(time.time())}).encode()
+    message = b64(head) + b'.' + b64(claims)
+    signature = subprocess.check_output(
+        ['openssl', 'dgst', '-sha256', '-sign', KEY], input=message, timeout=5)
+    if signature[:2] != bytes((48, len(signature) - 2)):
+        raise ValueError('Unexpected signature encoding')
+    pos = 2
+    values = []
+    for _ in range(2):
+        kind, size = signature[pos:pos+2]
+        end = pos + 2 + size
+        if kind != 2 or end > len(signature) or not 1 <= size <= 33:
+            raise ValueError('Unexpected signature integer')
+        values.append(int.from_bytes(signature[pos+2:end], 'big').to_bytes(32, 'big'))
+        pos = end
+    if pos != len(signature):
+        raise ValueError('Trailing signature data')
+    return (message + b'.' + b64(b''.join(values))).decode()
+
+
+def send(jwt, seq, device):
+    host = 'api.push.apple.com' if ENVIRONMENT == 'production' else 'api.sandbox.push.apple.com'
+    body = json.dumps({
+        'aps': {'alert': {'title': '课堂白板', 'body': '有新的白板消息或定时任务反馈'}, 'sound': 'default'}
+    })
+    config = '\n'.join((
+        f'url = "https://{host}/3/device/{device}"',
+        f'header = "authorization: bearer {jwt}"',
+        f'header = "apns-topic: {TOPIC}"',
+        'header = "apns-push-type: alert"',
+        f'header = "apns-collapse-id: classboard-{seq}"',
+        f'header = "apns-expiration: {int(time.time()) + 3600}"',
+    ))
+    result = subprocess.run(
+        ['curl', '--silent', '--show-error', '--http2', '--max-time', '6',
+         '--request', 'POST', '--config', '-', '--data-raw', body, '--write-out', '\n%{http_code}'],
+        input=config, text=True, capture_output=True, timeout=8)
+    if result.returncode:
+        return 0, 'transport'
+    response, _, status = result.stdout.rpartition('\n')
+    try:
+        reason = json.loads(response).get('reason', '') if response else ''
+    except (AttributeError, ValueError):
+        reason = 'response'
+    return int(status), reason
+
+
+def pending(db):
+    return db.execute('''
+        SELECT p.seq,p.device,p.attempts,d.session
+        FROM push_queue p
+        JOIN inbox i ON i.seq=p.seq
+        JOIN push_devices d ON d.device=p.device
+        JOIN tokens t ON t.hash=d.session
+        JOIN users u ON u.id=t.uid AND u.enabled=1 AND u.admin=0
+        JOIN grants g ON g.uid=t.uid AND g.room=i.room
+        WHERE p.next<=? AND t.expires>? AND i.created>?
+        ORDER BY p.seq,p.device LIMIT 40
+        ''', (time.time(), time.time(), time.time()-86400)).fetchall()
+
+
+def main():
+    if (not re.fullmatch('[A-Z0-9]{10}', TEAM) or not re.fullmatch('[A-Z0-9]{10}', KEY_ID)
+            or not re.fullmatch('[A-Za-z0-9.-]+', TOPIC) or not os.path.isfile(KEY)
+            or ENVIRONMENT not in ('production', 'development')):
+        sys.exit('Invalid APNs configuration')
+    with sqlite3.connect('state/db/classboard.db', timeout=5) as db:
+        db.execute('PRAGMA foreign_keys=ON')
+        db.execute('DELETE FROM push_queue WHERE seq IN (SELECT seq FROM inbox WHERE created<=?)',
+                   (time.time()-86400,))
+        db.commit()
+        jwt = None
+        for seq, device, attempts, session in pending(db):
+            if not re.fullmatch('[a-f0-9]{32,256}', device):
+                continue
+            # Recheck the grant and enrollment immediately before sending.
+            active = db.execute('''
+                SELECT 1 FROM push_devices d JOIN tokens t ON t.hash=d.session
+                JOIN users u ON u.id=t.uid AND u.enabled=1
+                JOIN inbox i ON i.seq=? JOIN grants g ON g.uid=t.uid AND g.room=i.room
+                WHERE d.device=? AND d.session=? AND t.expires>?
+                ''', (seq, device, session, time.time())).fetchone()
+            if not active:
+                continue
+            jwt = jwt or authorization()
+            try:
+                status, reason = send(jwt, seq, device)
+            except subprocess.TimeoutExpired:
+                status, reason = 0, 'timeout'
+            if status == 410:
+                db.execute('DELETE FROM push_devices WHERE device=? AND session=?', (device, session))
+            elif status == 200 or attempts >= 8:
+                db.execute('DELETE FROM push_queue WHERE seq=? AND device=?', (seq, device))
+            else:
+                db.execute('UPDATE push_queue SET attempts=attempts+1,next=? WHERE seq=? AND device=?',
+                           (int(time.time()) + min(3600, 15 * 2**attempts), seq, device))
+            db.commit()
+            if status not in (200, 410):
+                print('APNs HTTP {} {}'.format(status, reason), file=sys.stderr)
+
+
+if __name__ == '__main__':
+    main()

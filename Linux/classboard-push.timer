@@ -1,0 +1,10 @@
+[Unit]
+Description=Check pending ClassBoard Apple notifications
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=10s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

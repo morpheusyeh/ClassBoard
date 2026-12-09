@@ -1,0 +1,14 @@
+[Unit]
+Description=Deliver ClassBoard messages to APNs
+After=network-online.target classboard-relay.service
+ConditionPathExists=/etc/classboard-apns.conf
+
+[Service]
+Type=oneshot
+User=classboard-relay
+Group=classboard-relay
+WorkingDirectory=/opt/classboard-relay
+EnvironmentFile=/etc/classboard-apns.conf
+ExecStart=/usr/local/sbin/classboard-push
+UMask=0077
+NoNewPrivileges=true
