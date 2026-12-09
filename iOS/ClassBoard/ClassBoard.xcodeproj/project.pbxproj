@@ -23,6 +23,23 @@
 			"path" = "Info.plist";
 			"sourceTree" = "<group>";
 		};
+		"000000000000000000000015" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "text.plist.strings";
+			"name" = "zh-Hans";
+			"path" = "zh-Hans.lproj/InfoPlist.strings";
+			"sourceTree" = "<group>";
+		};
+		"000000000000000000000016" = {
+			"isa" = "PBXVariantGroup";
+			"children" = ("000000000000000000000015");
+			"name" = "InfoPlist.strings";
+			"sourceTree" = "<group>";
+		};
+		"000000000000000000000017" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "000000000000000000000016";
+		};
 		"000000000000000000000008" = {
 			"isa" = "PBXFileReference";
 			"explicitFileType" = "wrapper.application";
@@ -45,7 +62,7 @@
 		};
 		"000000000000000000000004" = {
 			"isa" = "PBXGroup";
-			"children" = ("000000000000000000000006", "000000000000000000000007", "000000000000000000000014");
+			"children" = ("000000000000000000000006", "000000000000000000000007", "000000000000000000000014", "000000000000000000000016");
 			"path" = "Sources";
 			"sourceTree" = "<group>";
 		};
@@ -64,7 +81,7 @@
 		"00000000000000000000000C" = {
 			"isa" = "PBXResourcesBuildPhase";
 			"buildActionMask" = "2147483647";
-			"files" = ("00000000000000000000000A");
+			"files" = ("00000000000000000000000A", "000000000000000000000017");
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
 		"00000000000000000000000D" = {
@@ -97,7 +114,7 @@
 			};
 			"buildConfigurationList" = "00000000000000000000000E";
 			"compatibilityVersion" = "Xcode 14.0";
-			"developmentRegion" = "zh-Hans";
+			"developmentRegion" = "en";
 			"hasScannedForEncodings" = "0";
 			"knownRegions" = ("zh-Hans", "en", "Base");
 			"mainGroup" = "000000000000000000000003";
