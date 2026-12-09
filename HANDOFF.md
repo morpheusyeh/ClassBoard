@@ -2,7 +2,7 @@
 
 基线为 2026-12-05 的多端高清版。Windows 教师端 3.2、安卓 2.5、白板接收端原生更新、Linux 教师端发布入口及高清桌面预览均已合并进源码目录。聊天中间曾输出多个分支压缩包，以此项目目录和 Git 初始提交为继续开发的起点。
 
-## 入口与协议
+## 初始基线的入口与协议
 
 - Linux 从 `native/main.c` 启动，`routes.c` 负责账号、管理与下载路由，`relay.c` 排队、转发指令及等待白板回执，`storage.c` 处理 SQLite，`calls.c` 处理现场通话，`release.h` 实现各客户端发布包。
 - 教师以教室授权访问 `/b/{room}/api/...`。白板使用 `ClassBoard-server.ini` 的 `[server]` 配置和设备密钥访问 `/b/{room}/board/...`。部署后台独立登录。设备配置由管理后台生成。
@@ -36,3 +36,9 @@
 - 各端入口：Web 教师工作台 `Linux/teacher.html`（`#boardCtrlBtn`/`#boardDeck`）、单教室页 `Linux/phone.html` 的 `screenPanel()`、Windows 教师端 `Desktop.cs`/`Teacher.cs`（主菜单“看白板画面”页 `AddBoardHomePage()` 和全屏 `LessonView()`）、安卓 `BoardApi.java`/`PhotoDrag.java`/`CallActivity.java`、iOS `BoardApp.swift`（`RemoteDeckBar`、`BoardViewport`）、Scriptable `ClassBoard-iPhone-HD.scriptable` 的 `previewScreen()`。
 - 其他改动：“看白板画面”入口移到主菜单；各端界面改成接近 iOS 的风格；实时通话默认不开麦克风；屏幕和摄像头画面放大。
 - 验证情况：本地 `make -C Linux/native`（-Wall -Wextra）零告警，白板 `build.py` 构建通过，JS `node --check` 通过，`node tests/web-preview.cjs` 通过，CI 五端构建通过。**尚未做真机联调**：远程点击、拖动、文本输入的坐标精度（尤其是旋转和多显示器）、各端在实体白板上的延迟。
+
+## 当前源码（3.6.8）
+
+- 高清预览支持 `plan hdframe2|<8 位小写十六进制帧标识>`。首次请求用 `00000000`。画面变化时返回 `F3|<新帧标识>|` 加二进制 JPEG，未变化时返回 `F3|same`。旧接口 `plan hdframe` 继续返回 `F2|` 加 Base64 JPEG。维护时可对照接收端 `lessonpreview.h`、服务端 `relay.c` 和网页、Windows、Android 的回退逻辑。
+- 白板监听使用 WASAPI 抓取电脑声音和教室麦克风。Android 在横屏预览工具栏提供「电脑声音」和「教室麦」两个开关，拉流播放位于 `CallActivity.java`。Windows 教师端的 WebView2 安装提示和 HTTPS 回退位于 `Media.cs`，运行时检查及应用内安装位于 `WebRtcView.cs`。
+- 如已运行 `Linux/setup-nginx.sh`，Nginx 监听公网 HTTPS，ClassBoard 监听回环地址。服务端在线更新由 `classboard-auto-update.timer` 每 5 分钟触发。安装参数和验收步骤见 [README](README.md)。

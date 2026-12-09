@@ -21,8 +21,8 @@
 | --- | --- |
 | **文字通知、语音播报与离线字幕** | 全屏展示文字并支持离线中文语音朗读（自定义字号、字体、颜色、语速、音量与播报次数），支持插播恢复、定时播报队列、每日免打扰与学生双选项回应；内置 **Sherpa-ONNX SenseVoice 离线语音转文字**，播放课堂语音时自动识别并同屏显示字幕，支持白板端一键从服务端下载模型 |
 | **高清图片与课堂语音** | 支持高分辨率图片展示、多图组切换（白板保留最近 9 张）、拼图展示及远程缩放/拖动；支持本地音频、录音发送、配图讲解与单向实时讲话；全端配备醒目的 **正在录音动效**（红色脉冲按钮、红色横幅、实时音量条与计时），网页/脚本端采用 Web Audio 直接采集 **24 kHz 单声道 PCM WAV**，稳定兼容 iOS WKWebView / Scriptable |
-| **高清白板预览、远程操控与双路监听** | 经学校 HTTPS 服务实时回传主屏幕（`hdframe`，长边最高 `1920px`），支持横屏预览、远程左键/双击/右键/拖拽/滚轮/快捷键与文字输入；白板端原生调用 **Windows WASAPI Loopback + Capture**，看画面时可独立开关 **「电脑声音」** 与 **「麦克风」**（支持双路实时混音，Windows 教师端内嵌页与独立大窗均支持）；全程无弹窗、无文字提示，完全由控制端操作与停止 |
-| **WebRTC + HTTPS 双引擎实时通话** | 教师端随时免确认发起双向语音或高清摄像头/共享桌面通话，全端采用 **开始/结束单键切换** 并实时显示当前传输通道徽章（`WebRTC · P2P 直连` / `WebRTC · TURN 中继` / `HTTPS 双通道`）；发起即以 HTTPS 音视频分离双通道秒开画面，后台自动升级至 **WebRTC（H.264 15 fps / 1.2 Mbps + Opus）**，支持服务端动态签发 **TURN（coturn）** 凭据；内置 **3.5 秒断连宽限 + 7.5 秒画面停滞看门狗**，断流自动切回 HTTPS 视频并周期性自动恢复 WebRTC；**Windows 教师端已内置 Edge WebView2**，直接在窗口内播放 WebRTC 视频并支持弹出全屏 |
+| **高清白板预览、远程操控与双路监听** | 经学校 HTTPS 服务实时回传主屏幕（长边最高 `1920px`，支持二进制 JPEG 和重复帧去重），支持横屏预览、远程左键/双击/右键/拖拽/滚轮/快捷键与文字输入；白板端原生调用 **Windows WASAPI Loopback + Capture**，看画面时可独立开关 **「电脑声音」** 与 **「麦克风」**（支持双路实时混音，Windows 教师端内嵌页与独立大窗均支持）；全程无弹窗、无文字提示，完全由控制端操作与停止 |
+| **WebRTC + HTTPS 双引擎实时通话** | 教师端随时免确认发起双向语音或高清摄像头/共享桌面通话，全端采用 **开始/结束单键切换** 并实时显示当前传输通道徽章（`WebRTC · P2P 直连` / `WebRTC · TURN 中继` / `HTTPS 双通道`）；发起即以 HTTPS 音视频分离双通道秒开画面，后台自动升级至 **WebRTC（H.264 15 fps / 1.2 Mbps + Opus）**，支持服务端动态签发 **TURN（coturn）** 凭据；内置 **3.5 秒断连宽限 + 7.5 秒画面停滞看门狗**，断流自动切回 HTTPS 视频并周期性自动恢复 WebRTC；**Windows 教师端通过 Edge WebView2 运行时**在窗口内播放 WebRTC 视频并支持弹出全屏，缺少运行时时可在应用内启动微软官方安装器 |
 | **全端下载中心与统一标识** | 服务端内置可视化下载中心（`/downloads`）与流式分发接口，提供全端 7 个程序包/模型下载并展示各包版本号；所有控制端统一显示 **教室名称 + 教室编号**（如 `八年级（1）班（class1）`）与程序版本号，全端按键配备按压缩放/波纹/触觉反馈 |
 | **自动化运维与热更新** | 原生 C11 + SQLite + OpenSSL 低开销中转服务，内置 Let's Encrypt IP 证书自动续期、7 槽位分块发布与 `X-Package-Version` 版本记录、每 5 分钟服务端自动热更新（失败自动回滚）与白板开机异常恢复机制 |
 
@@ -66,7 +66,7 @@ flowchart LR
 | 目录 / 文件 | 用途说明 |
 | --- | --- |
 | [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.8`） |
-| [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、教师工作台（`teacher.html`）、教室控制页（`phone.html`）、下载中心（`downloads.html`）、实时通话页（`call.html`，含嵌入式模式）、一键部署脚本（`deploy.sh`）、TURN 安装脚本（`setup-turn.sh`）及 `systemd` 单元 |
+| [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、教师工作台（`teacher.html`）、教室控制页（`phone.html`）、下载中心（`downloads.html`）、实时通话页（`call.html`，含嵌入式模式）、一键部署脚本（`deploy.sh`）、TURN 安装脚本（`setup-turn.sh`）、Nginx 反代脚本（`setup-nginx.sh`）及 `systemd` 单元 |
 | [`Windows-Receiver/`](Windows-Receiver/) | Windows x64 白板端源码（`source/`，含原生 WASAPI 音频监听 `audio_monitor.h`、远程键鼠 `remote_input.h`、离线语音识别 `asr.h`）、WebRTC/HTTPS 实时通话组件（`ClassBoardCall.py` / `StartCall.cmd`）及开机异常恢复脚本 |
 | [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`，含内置 WebView2 WebRTC 宿主 `WebRtcView.cs`、NAudio 实时监听播放与录音波形横幅）及自更新外层启动器（`launcher/`） |
 | [`Android/`](Android/) | Android 原生教师端 Gradle 工程（支持 WebRTC / HTTPS 实时通话、白板预览操控与录音音量提示） |
@@ -93,10 +93,12 @@ flowchart LR
 
 1. 下载并解压 `ClassBoard-Linux-Server.zip` 到服务器临时目录，执行部署脚本：
    ```bash
+   # 在 GitHub Release 下载文件所在的目录校验服务端安装包
+   sha256sum --ignore-missing --check SHA256SUMS.txt
    unzip ClassBoard-Linux-Server.zip -d classboard-setup
    cd classboard-setup
-   sudo bash Linux/deploy.sh <公网IPv4> 0.0.0.0 <HTTPS端口>
-   # 示例：sudo bash Linux/deploy.sh 203.0.113.10 0.0.0.0 8443
+   # 将示例 IP 和端口替换为服务器的公网 IPv4 与 HTTPS 端口
+   sudo bash Linux/deploy.sh 203.0.113.10 0.0.0.0 8443
    ```
 2. 按终端提示输入证书通知邮箱完成 HTTPS 证书签发。
 3. **保存初始管理员密码**：首次安装时终端会打印 `admin` 的随机初始密码（仅显示一次）。
@@ -142,7 +144,7 @@ sudo journalctl -u classboard-relay -n 40 --no-pager
 systemctl list-timers classboard-renew.timer classboard-auto-update.timer
 sudo systemctl status coturn
 
-# 查看或修改监听地址与端口
+# 查看或修改直连部署的监听地址与端口
 cd /opt/classboard-relay
 sudo -u classboard-relay ./classboard show-network
 sudo -u classboard-relay ./classboard set-network 0.0.0.0 8443
@@ -153,9 +155,10 @@ cd /opt/classboard-relay
 sudo -u classboard-relay ./classboard reset-admin
 
 # 检查服务健康、版本号与下载清单
-curl https://<公网IPv4>:<HTTPS端口>/health
-curl https://<公网IPv4>:<HTTPS端口>/version
-curl https://<公网IPv4>:<HTTPS端口>/downloads/list
+base_url="https://203.0.113.10:8443"  # 替换为实际服务地址
+curl -fsS "$base_url/health"
+curl -fsS "$base_url/version"
+curl -fsS "$base_url/downloads/list"
 ```
 
 </details>
@@ -203,8 +206,8 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 <td><b>💻 Windows 教师端</b></td>
 <td>
 1. 从 <code>/downloads/teacher</code> 或 Release 下载并解压 <code>ClassBoard-Windows-Teacher.zip</code> 到当前用户可写目录。<br/>
-2. 系统需具备 <b>.NET Framework 4.8</b>（以及 Windows 10/11 默认内置的 <b>Microsoft Edge WebView2 运行时</b>），双击 <code>ClassBoardTeacher.exe</code> 登录。<br/>
-3. <b>「白板画面」</b> 内嵌页与 <b>「独立大窗 / 全屏」</b> 均支持随时开关 <b>「电脑声音」</b>、<b>「麦克风」</b> 与 <b>「桌面操控」</b>；<b>「实时通话」</b> 页点击 <b>「WebRTC 视频通话」</b> 直接在窗口内播放并支持大窗/全屏（不跳转外部浏览器；若旧系统缺少 WebView2 运行时则自动切回内置 <b>「HTTPS 视频 + 语音」</b>）。
+2. 系统需具备 <b>.NET Framework 4.8</b>，双击 <code>ClassBoardTeacher.exe</code> 登录。应用内 WebRTC 视频通话需要 <b>Microsoft Edge WebView2 运行时</b>。<br/>
+3. <b>「白板画面」</b> 内嵌页与 <b>「独立大窗 / 全屏」</b> 均支持随时开关 <b>「电脑声音」</b>、<b>「麦克风」</b> 与 <b>「桌面操控」</b>；<b>「实时通话」</b> 页点击 <b>「WebRTC 视频通话」</b> 直接在窗口内播放并支持大窗/全屏。缺少 WebView2 运行时时，按应用提示联网安装，成功后会自动重试 WebRTC。跳过安装或安装未完成时会尝试切换到内置 <b>「HTTPS 视频 + 语音」</b>。
 </td>
 </tr>
 <tr>
@@ -212,7 +215,7 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 <td>
 1. 从 <code>/downloads/android</code> 或 Release 下载 <code>ClassBoardTeacher-android.apk</code> 安装（Android 7.0+）。<br/>
 2. 首次打开输入服务器 HTTPS 地址和教师账号登录，页面顶部显示教室名称（含编号）与当前版本号。<br/>
-3. 支持横屏看白板与远程操控、带实时音量条的课堂录音，以及 <b>「实时通话」</b>（WebRTC / HTTPS 视频 / HTTPS 语音单键切换，通话中实时显示通道状态并可随时开关手机麦克风）。
+3. 从 <b>「看白板画面」</b> 进入横屏预览，可操作白板桌面并独立开关 <b>「电脑声音」</b> 与 <b>「教室麦」</b>。支持带实时音量条的课堂录音，以及 <b>「实时通话」</b>（WebRTC / HTTPS 视频 / HTTPS 语音单键切换，通话中实时显示通道状态并可随时开关手机麦克风）。
 </td>
 </tr>
 <tr>
@@ -231,6 +234,13 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 </td>
 </tr>
 </table>
+
+### 4. 首次部署验收
+
+1. 从教师实际使用的网络打开 `/health` 和 `/teacher`，确认 HTTPS 可访问，教师登录后只显示已授权的教室。
+2. 确认白板显示「服务器已连接」，向测试教室发送一条文字通知，并在白板上确认收到。
+3. 在教师端打开「看白板画面」，确认预览正常。若要使用监听，分别开启电脑声音和教室麦克风，确认两路均可播放。
+4. 若已配置实时通话，用测试教室发起一次通话，检查画面、声音和通道状态，结束后确认白板退出通话。
 
 ---
 
@@ -309,8 +319,8 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
 <details>
 <summary><b>2. Windows 教师端点击「WebRTC 视频通话」提示未就绪并回退 HTTPS？</b></summary>
 
-- Windows 教师端通过内置 **Microsoft Edge WebView2** 在窗口内直接播放 WebRTC。Windows 10/11 通常已预装 WebView2 运行时；若老旧系统缺失，安装微软官方「Edge WebView2 常青引导程序」即可生效。
-- 未安装 WebView2 时程序会自动无缝降级为内置 **「HTTPS 视频 + 语音」**，不影响正常查看视频与通话。
+- 在「实时通话」页点击「WebRTC 视频通话」。若弹出「自动安装 Edge WebView2 运行时」，确认电脑可联网后点「是」，等待安装完成并自动重新发起通话。
+- 若跳过安装或安装未完成，教师端会尝试切换到内置「HTTPS 视频 + 语音」。也可手动安装微软官方的 Evergreen 运行时，再重新打开教师端。[Microsoft Edge WebView2 下载](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
 
 </details>
 
@@ -338,7 +348,7 @@ curl https://<公网IPv4>:<HTTPS端口>/downloads/list
   sudo systemctl status classboard-auto-update.timer
   sudo journalctl -u classboard-auto-update.service -n 30 --no-pager
   ```
-- 若之前安装版本较旧，建议执行一次 `sudo classboard-update` 刷新 `/etc/systemd/system/` 中的 5 分钟定时器与最新脚本；之后即可每 5 分钟自动更新。
+- 可运行 `sudo systemctl start classboard-auto-update.service` 立即检查。若旧部署缺少该定时器，解压新版服务端包后，用原公网 IP 重新运行包内 `Linux/deploy.sh`，以更新定时器与部署脚本。
 
 </details>
 
