@@ -42,7 +42,7 @@ int config_store(const Network *cfg);
 int change_listener(const char *ip,const char *port,char *why,size_t size);
 Reply board_event(Request *r,const char *room);
 Reply room_inbox(const char *room);
-Reply push_register(Request *r);
+Reply bark_settings(Request *r);
 Reply dispatch(Request *r);
 Reply room_request(Request *r,const char *room,const char *channel,const char *action);
 int call_auth(Request *,const char *,const char *);

@@ -194,7 +194,7 @@ Reply dispatch(Request *r){
         if(strcmp(r->client,"1")||!permitted(r->token,"",0,NULL))return message(403,"denied");
         return read_release(r,!strcmp(r->path,"/account/teacher-release"),1);
     }
-    if(!strcmp(r->path,"/account/push"))return push_register(r);
+    if(!strcmp(r->path,"/account/bark"))return bark_settings(r);
     if(!strcmp(r->path,"/account/who")&&!strcmp(r->client,"1")){char user[32];if(permitted(r->token,"",0,user))return message(200,user);return message(403,"denied");}
     if(!strcmp(r->path,"/account/rooms")&&!strcmp(r->client,"1")){
         char user[32];if(!permitted(r->token,"",0,user))return message(403,"denied");

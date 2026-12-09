@@ -6,7 +6,6 @@ import ImageIO
 import UniformTypeIdentifiers
 import UIKit
 import AVFoundation
-import UserNotifications
 import WebRTC
 
 private struct BoardError: LocalizedError {
@@ -172,6 +171,35 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private var operation: Task<Void, Never>?
     private var generation = 0
     private let network = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+
+    func barkSettings(_ room: Connection, command: String) async throws -> Bool {
+        guard room.base.scheme == "https", !room.token.isEmpty,
+              var origin = URLComponents(url: room.base, resolvingAgainstBaseURL: false) else {
+            throw BoardError("请先登录学校教师账号。")
+        }
+        origin.path = "/account/bark"
+        guard let url = origin.url else { throw BoardError("服务器地址无效。") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.httpBody = Data(command.utf8)
+        request.setValue("1", forHTTPHeaderField: "X-Board-Client")
+        request.setValue(room.token, forHTTPHeaderField: "X-Board-Key")
+        let (data, response) = try await network.data(for: request)
+        try Task.checkCancellation()
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200:
+            switch String(decoding: data, as: UTF8.self) {
+            case "enabled": return true
+            case "disabled": return false
+            default: break
+            }
+        case 400: throw BoardError("Bark 推送地址无效。")
+        case 403: throw BoardError("请重新登录学校账号。")
+        case 404: throw BoardError("请更新学校服务器以启用 Bark。")
+        default: break
+        }
+        throw BoardError("无法读取或保存 Bark 设置。")
+    }
 
     func call(_ board: Connection, _ action: String, _ text: String = "", revision: Int? = nil, payload: Data? = nil, channel: String = "api", observing: Bool = false) async throws -> String {
         let url = board.base.appendingPathComponent(channel).appendingPathComponent(action)
@@ -2172,76 +2200,17 @@ private enum RemotePacket {
     }
 }
 
-@MainActor private final class ClassBoardPush: NSObject, UIApplicationDelegate, ObservableObject, UNUserNotificationCenterDelegate {
-    @Published private(set) var deviceToken: String?
-    @Published private(set) var status = ""
-
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        UNUserNotificationCenter.current().delegate = self
-        Task {
-            let settings = await UNUserNotificationCenter.current().notificationSettings()
-            if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
-                application.registerForRemoteNotifications()
-            }
-        }
-        return true
-    }
-
-    func requestPermission() async {
-        do {
-            if try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) {
-                status = "正在向 Apple 注册通知…"
-                UIApplication.shared.registerForRemoteNotifications()
-            } else {
-                status = "可在 iPhone 设置中允许课堂白板通知。"
-            }
-        } catch { status = "无法启用通知，请稍后重试。" }
-    }
-
-    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken data: Data) {
-        deviceToken = data.map { String(format: "%02x", $0) }.joined()
-    }
-
-    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        status = "Apple 推送注册失败，请确认应用具有推送签名权限。"
-    }
-
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
-    }
-
-    func register(room: Connection, token device: String) async {
-        guard room.base.scheme == "https", !room.token.isEmpty,
-              var origin = URLComponents(url: room.base, resolvingAgainstBaseURL: false) else { return }
-        origin.path = "/account/push"
-        guard let url = origin.url else { return }
-        var request = URLRequest(url: url, timeoutInterval: 10)
-        request.httpMethod = "POST"
-        request.httpBody = Data(device.utf8)
-        request.setValue("1", forHTTPHeaderField: "X-Board-Client")
-        request.setValue(room.token, forHTTPHeaderField: "X-Board-Key")
-        do {
-            let client = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
-            defer { client.finishTasksAndInvalidate() }
-            let (_, response) = try await client.data(for: request)
-            try Task.checkCancellation()
-            status = (response as? HTTPURLResponse)?.statusCode == 200
-                ? "此设备已注册课堂通知"
-                : "服务器暂时无法注册推送。"
-        } catch {
-            if !Task.isCancelled { status = "无法注册推送，请检查网络后重试。" }
-        }
-    }
-}
-
 @MainActor private struct NativeInbox: View {
     @ObservedObject var board: BoardControl
     let room: Connection
-    @EnvironmentObject private var push: ClassBoardPush
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [InboxEntry] = []
     @State private var error = ""
     @State private var loading = true
+    @State private var barkAddress = ""
+    @State private var barkEnabled: Bool?
+    @State private var barkBusy = false
+    @State private var barkStatus = ""
 
     private struct InboxEntry: Identifiable {
         let id: String
@@ -2252,14 +2221,25 @@ private enum RemotePacket {
     var body: some View {
         NavigationStack {
             List {
-                Section("Apple 通知") {
-                    Button { Task {
-                        if let token = push.deviceToken { await push.register(room: room, token: token) }
-                        else { await push.requestPermission() }
-                    } } label: {
-                        Label(push.deviceToken == nil ? "启用推送通知" : "重新注册推送", systemImage: "bell")
+                Section {
+                    if let barkEnabled {
+                        Label(barkEnabled ? "Bark 已配置" : "Bark 未配置", systemImage: barkEnabled ? "bell.badge" : "bell.slash")
                     }
-                    if !push.status.isEmpty { Text(push.status).font(.footnote).foregroundStyle(.secondary) }
+                    SecureField("粘贴 Bark 推送地址", text: $barkAddress)
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button(barkEnabled == true ? "更新推送地址" : "启用 Bark") {
+                        Task { await saveBark() }
+                    }.disabled(barkBusy || barkAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if barkEnabled == true {
+                        Button("关闭 Bark", role: .destructive) { Task { await updateBark("disable") } }
+                            .disabled(barkBusy)
+                    }
+                    if barkBusy { ProgressView() }
+                    if !barkStatus.isEmpty { Text(barkStatus).font(.footnote).foregroundStyle(.secondary) }
+                } header: {
+                    Text("Bark 通知")
+                } footer: {
+                    Text("在 Bark App 复制 api.day.app 的推送地址。设置应用于本学校账号的所有已授权教室。")
                 }
                 Section("本教室的消息与定时反馈") {
                     if loading { ProgressView("正在读取") }
@@ -2275,8 +2255,35 @@ private enum RemotePacket {
             }
             .navigationTitle("白板消息")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .task { await updateBark("status") }
             .task { await refresh() }
             .refreshable { await refresh() }
+        }
+    }
+
+    private func saveBark() async {
+        let input = barkAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URLComponents(string: input), url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "api.day.app", url.port == nil || url.port == 443,
+              url.user == nil, url.password == nil,
+              let key = url.percentEncodedPath.split(separator: "/").first,
+              key.range(of: "^[A-Za-z0-9_-]{8,128}$", options: .regularExpression) != nil else {
+            barkStatus = "请粘贴 Bark 提供的 https://api.day.app/ 推送地址。"
+            return
+        }
+        await updateBark("set\n" + String(key))
+    }
+
+    private func updateBark(_ command: String) async {
+        guard !barkBusy else { return }
+        barkBusy = true
+        barkStatus = ""
+        defer { barkBusy = false }
+        do {
+            barkEnabled = try await board.barkSettings(room, command: command)
+            if command != "status" { barkAddress = "" }
+        } catch {
+            if !Task.isCancelled { barkStatus = error.localizedDescription }
         }
     }
 
@@ -2299,7 +2306,6 @@ private enum RemotePacket {
 @MainActor private struct ControlView: View {
     @StateObject private var board = BoardControl()
     @State private var managing = false
-    @EnvironmentObject private var push: ClassBoardPush
     @State private var scanner = false
 
     var body: some View {
@@ -2370,11 +2376,6 @@ private enum RemotePacket {
 
         }
         .tint(Color(red: 0.07, green: 0.39, blue: 0.70))
-        .task(id: (board.connection?.token ?? "") + (push.deviceToken ?? "")) {
-            if let room = board.connection, let token = push.deviceToken {
-                await push.register(room: room, token: token)
-            }
-        }
     }
     private var roomMenu: some View {
         Menu {
@@ -2655,6 +2656,5 @@ private enum RemotePacket {
 }
 
 @main struct ClassBoardApp: App {
-    @UIApplicationDelegateAdaptor(ClassBoardPush.self) private var push
-    var body: some Scene { WindowGroup { ControlView().environmentObject(push) } }
+    var body: some Scene { WindowGroup { ControlView() } }
 }

@@ -18,7 +18,7 @@ team = p['TeamIdentifier'][0]
 bundle = ent['application-identifier'].split('.', 1)[1]
 if '*' in bundle or not p.get('ProvisionedDevices') or ent.get('get-task-allow') or p['ExpirationDate'] <= datetime.datetime.utcnow():
     sys.exit('Use a valid Ad Hoc profile with an explicit App ID and registered iPhones.')
-for key, value in [('team',team),('bundle',bundle),('uuid',p['UUID']),('apns',ent.get('aps-environment',''))]:
+for key, value in [('team',team),('bundle',bundle),('uuid',p['UUID'])]:
     (root/key).write_text(value)
 opts = dict(method='release-testing', signingStyle='manual',teamID=team,
             signingCertificate='Apple Distribution',provisioningProfiles={bundle:p['UUID']})
@@ -27,11 +27,6 @@ PY
 team=$(cat "$tmp/team")
 bundle=$(cat "$tmp/bundle")
 uuid=$(cat "$tmp/uuid")
-apns=$(cat "$tmp/apns")
-push_settings=()
-if [ "$apns" = production ] || [ "$apns" = development ]; then
-  push_settings=(CODE_SIGN_ENTITLEMENTS=Sources/ClassBoard.entitlements CLASSBOARD_APNS_ENVIRONMENT="$apns")
-fi
 security create-keychain -p "$password" "$keychain"
 security unlock-keychain -p "$password" "$keychain"
 security set-keychain-settings -lut 3600 "$keychain"
@@ -45,5 +40,5 @@ done
 xcodebuild -project ClassBoard/ClassBoard.xcodeproj -scheme ClassBoard -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$tmp/Board.xcarchive" \
   DEVELOPMENT_TEAM="$team" PRODUCT_BUNDLE_IDENTIFIER="$bundle" CODE_SIGN_STYLE=Manual \
-  CODE_SIGN_IDENTITY='Apple Distribution' PROVISIONING_PROFILE_SPECIFIER="$uuid" ${push_settings[@]+"${push_settings[@]}"} archive
+  CODE_SIGN_IDENTITY='Apple Distribution' PROVISIONING_PROFILE_SPECIFIER="$uuid" archive
 xcodebuild -exportArchive -archivePath "$tmp/Board.xcarchive" -exportOptionsPlist "$tmp/Export.plist" -exportPath export

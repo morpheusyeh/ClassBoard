@@ -1,5 +1,5 @@
 [Unit]
-Description=Check pending ClassBoard Apple notifications
+Description=Check pending ClassBoard Bark notifications
 
 [Timer]
 OnBootSec=15s

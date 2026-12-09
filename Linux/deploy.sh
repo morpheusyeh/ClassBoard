@@ -82,7 +82,7 @@ if [ "$source_dir" != "$root" ]; then
     for file in install_address.py quick-cert.py admin.html phone.html teacher.html call.html downloads.html pcm.js android.webmanifest android-worker.js android-192.png android-512.png requirements.txt publish_cert.py renew.sh deploy.sh setup-turn.sh setup-nginx.sh \
                 classboard-relay.service classboard-renew.service classboard-renew.timer \
                 classboard-auto-update classboard-auto-update.service classboard-auto-update.timer \
-                classboard-push classboard-push.service classboard-push.timer; do
+                classboard-bark classboard-bark.service classboard-bark.timer; do
         install -m 0644 "$source_dir/$file" "$root/$file"
     done
 fi
@@ -139,8 +139,8 @@ done
 install -D -m 0755 "$source_dir/classboard-update" /usr/local/sbin/classboard-update
 install -m 0755 /usr/local/sbin/classboard-update "$root/classboard-update"
 install -D -m 0755 "$source_dir/classboard-auto-update" /usr/local/sbin/classboard-auto-update
-install -D -m 0755 "$source_dir/classboard-push" /usr/local/sbin/classboard-push
-for unit in classboard-auto-update.service classboard-auto-update.timer classboard-push.service classboard-push.timer; do
+install -D -m 0755 "$source_dir/classboard-bark" /usr/local/sbin/classboard-bark
+for unit in classboard-auto-update.service classboard-auto-update.timer classboard-bark.service classboard-bark.timer; do
     install -m 0644 "$source_dir/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
@@ -171,4 +171,8 @@ echo "浏览器管理后台 https://$public_ip:$effective_port/admin"
 
 /usr/local/sbin/classboard-auto-update --baseline
 systemctl enable --now classboard-auto-update.timer
-if [ -f /etc/classboard-apns.conf ]; then systemctl enable --now classboard-push.timer; fi
+if [ -f /etc/systemd/system/classboard-push.timer ]; then
+    systemctl disable --now classboard-push.timer
+    systemctl stop classboard-push.service
+fi
+systemctl enable --now classboard-bark.timer

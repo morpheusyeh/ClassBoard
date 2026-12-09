@@ -1,14 +1,13 @@
 [Unit]
-Description=Deliver ClassBoard messages to APNs
+Description=Deliver ClassBoard notifications through Bark
 After=network-online.target classboard-relay.service
-ConditionPathExists=/etc/classboard-apns.conf
+Requisite=classboard-relay.service
 
 [Service]
 Type=oneshot
 User=classboard-relay
 Group=classboard-relay
 WorkingDirectory=/opt/classboard-relay
-EnvironmentFile=/etc/classboard-apns.conf
-ExecStart=/usr/local/sbin/classboard-push
+ExecStart=/usr/local/sbin/classboard-bark
 UMask=0077
 NoNewPrivileges=true

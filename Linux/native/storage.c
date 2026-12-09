@@ -56,10 +56,13 @@ int storage_open(void){
         "CREATE TABLE IF NOT EXISTS quiet(room TEXT PRIMARY KEY,start INTEGER,end INTEGER,tz INTEGER);"
         "CREATE TABLE IF NOT EXISTS inbox(seq INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT NOT NULL,event TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(room,event));"
         "CREATE INDEX IF NOT EXISTS inbox_room ON inbox(room,seq DESC);"
-        "CREATE TABLE IF NOT EXISTS push_devices(device TEXT PRIMARY KEY,session TEXT NOT NULL REFERENCES tokens(hash) ON DELETE CASCADE);"
-        "CREATE TABLE IF NOT EXISTS push_queue(seq INTEGER NOT NULL REFERENCES inbox(seq) ON DELETE CASCADE,device TEXT NOT NULL REFERENCES push_devices(device) ON DELETE CASCADE,attempts INTEGER NOT NULL DEFAULT 0,next INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(seq,device));"
-        "CREATE TRIGGER IF NOT EXISTS inbox_push AFTER INSERT ON inbox BEGIN "
-        "INSERT INTO push_queue(seq,device) SELECT new.seq,d.device FROM push_devices d JOIN tokens t ON t.hash=d.session JOIN grants g ON g.uid=t.uid AND g.room=new.room WHERE t.expires>new.created; END;"
+        "DROP TRIGGER IF EXISTS inbox_push;"
+        "CREATE TABLE IF NOT EXISTS bark_subscriptions(uid TEXT PRIMARY KEY REFERENCES users(id),device_key TEXT NOT NULL);"
+        "CREATE TABLE IF NOT EXISTS bark_queue(seq INTEGER NOT NULL REFERENCES inbox(seq) ON DELETE CASCADE,uid TEXT NOT NULL REFERENCES bark_subscriptions(uid) ON DELETE CASCADE,attempts INTEGER NOT NULL DEFAULT 0,next INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(seq,uid));"
+        "CREATE TRIGGER IF NOT EXISTS inbox_bark AFTER INSERT ON inbox BEGIN "
+        "INSERT INTO bark_queue(seq,uid) SELECT new.seq,b.uid FROM bark_subscriptions b JOIN users u ON u.id=b.uid AND u.enabled=1 JOIN grants g ON g.uid=b.uid AND g.room=new.room; END;"
+        "CREATE TRIGGER IF NOT EXISTS bark_changed AFTER UPDATE OF device_key ON bark_subscriptions WHEN new.device_key<>old.device_key BEGIN "
+        "DELETE FROM bark_queue WHERE uid=old.uid; END;"
         "CREATE INDEX IF NOT EXISTS token_user ON tokens(uid);"
         "CREATE TABLE IF NOT EXISTS network(id INTEGER PRIMARY KEY,ip TEXT NOT NULL,port INTEGER NOT NULL,publicip TEXT NOT NULL);");
 }
@@ -289,17 +292,36 @@ Reply room_inbox(const char *room){
     return res;
 }
 
-Reply push_register(Request *r){
-    if(strcmp(r->client,"1")||!permitted(r->token,"",0,NULL))return message(403,"denied");
-    if(r->length<32||r->length>256||r->length%2||memchr(r->body,0,r->length))return message(400,"token");
-    char device[257],digest[65];
-    memcpy(device,r->body,r->length);device[r->length]=0;
-    if(!is_hex(device,r->length))return message(400,"token");
-    token_digest(r->token,digest);
+Reply bark_settings(Request *r){
+    char user[32];
+    if(strcmp(r->client,"1")||!permitted(r->token,"",0,user))return message(403,"denied");
+    if(!r->length||r->length>132||memchr(r->body,0,r->length))return message(400,"bark-request");
+    char request[133];memcpy(request,r->body,r->length);request[r->length]=0;
+    int status=!strcmp(request,"status"),disable=!strcmp(request,"disable");
+    const char *key=NULL;
+    if(!status&&!disable){
+        if(strncmp(request,"set\n",4))return message(400,"bark-request");
+        key=request+4;
+        size_t n=strlen(key);
+        if(n<8||n>128||strspn(key,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")!=n)
+            return message(400,"bark-key");
+    }
     pthread_mutex_lock(&lock);
-    sqlite3_stmt *s=statement("INSERT INTO push_devices VALUES(?,?) ON CONFLICT(device) DO UPDATE SET session=excluded.session");
-    int ok=0;
-    if(s){bindstr(s,1,device);bindstr(s,2,digest);ok=done(s);}
+    sqlite3_stmt *s=statement(status?"SELECT 1 FROM bark_subscriptions WHERE uid=?":
+        disable?"DELETE FROM bark_subscriptions WHERE uid=?":
+        "INSERT INTO bark_subscriptions(uid,device_key) VALUES(?,?) ON CONFLICT(uid) DO UPDATE SET device_key=excluded.device_key");
+    int ok=0,enabled=key!=NULL;
+    if(s){
+        bindstr(s,1,user);
+        if(status){
+            int rc=sqlite3_step(s);
+            ok=rc==SQLITE_ROW||rc==SQLITE_DONE;enabled=rc==SQLITE_ROW;
+            sqlite3_finalize(s);
+        }else{
+            if(key)bindstr(s,2,key);
+            ok=done(s);
+        }
+    }
     pthread_mutex_unlock(&lock);
-    return message(ok?200:503,ok?"ok":"storage");
+    return message(ok?200:503,!ok?"storage":enabled?"enabled":"disabled");
 }
