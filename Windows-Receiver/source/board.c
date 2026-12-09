@@ -1,4 +1,6 @@
 #include "win.h"
+extern int _snwprintf(W *,size_t,const W *,...);
+extern int WideCharToMultiByte(U,U,const W *,int,char *,int,const char *,int *);
 typedef UP Socket;
 static int net_send(Socket s,const char *p,int n){return send(s,p,n,0);}
 static int net_recv(Socket s,char *p,int n){return recv(s,p,n,0);}
@@ -32,17 +34,21 @@ static char questionTask[17];
 static U questionDue;
 static H messageEdit;
 typedef struct {char wire[1250];} BoardEvent;
-static BoardEvent outbox[32];
-static unsigned outboxCount;
+typedef struct {unsigned count;BoardEvent events[32];} Outbox;
+static Outbox outbox;
+static int hasServer;
+static int save_outbox(const Outbox *box);
 
 /* The window thread owns the outgoing queue. Retries reuse the same event ID. */
 static int queue_event(const char *text){
-    if(!text[0]||outboxCount==32)return 0;
+    if(!text[0]||outbox.count==32)return 0;
     unsigned char random[16];
     if(BCryptGenRandom(0,random,sizeof random,2)<0)return 0;
-    char *wire=outbox[outboxCount++].wire;
+    char *wire=outbox.events[outbox.count++].wire;
     for(unsigned i=0;i<sizeof random;i++)sprintf(wire+2*i,"%02x",random[i]);
     sprintf(wire+32,"\n%.1200s",text);
+    if(!save_outbox(&outbox)){outbox.count--;return 0;}
+    InvalidateRect(home,0,0);
     return 1;
 }
 static void open_question(const W *first,const W *second,const char *one,const char *two){
@@ -59,7 +65,7 @@ static void report_task_answer(const char *response){
     if(!questionTask[0])return;
     char event[285];
     sprintf(event,"定时任务 %s · %s · %s（%u）",questionTask,questionTitle,response,questionDue);
-    if(cloudGeneration&1)queue_event(event);
+    if(hasServer)queue_event(event);
     questionTask[0]=0;
 }
 static const int holds[]={0,10,30,60,180};
@@ -102,6 +108,17 @@ static int speech_rate(void);
 #include "speech.h"
 #include "asr.h"
 #include "playlist.h"
+static int save_outbox(const Outbox *box){return planReady&&write_atomic("outbox.dat",box,sizeof *box);}
+static void load_outbox(void){
+    if(!planReady||read_file("outbox.dat",&outbox,sizeof outbox)!=1||outbox.count>32){
+        outbox.count=0;return;
+    }
+    for(unsigned i=0;i<outbox.count;i++){
+        char *wire=outbox.events[i].wire;
+        wire[sizeof outbox.events[i].wire-1]=0;
+        if(strlen(wire)<34||wire[32]!='\n'){outbox.count=0;return;}
+    }
+}
 static int speech_rate(void){return ((int)plan.rateIndex-2)*2;}
 #include "scene.h"
 #include "gesture.h"
@@ -349,7 +366,7 @@ static void draw_overlay(H dc,Rect r){
     label(dc,L"退出全屏",closeArea,dp(17),600,RGB(245,245,247),1|4|32);
     label(dc,L"课堂白板",rect(margin,dp(12),w/2,dp(54)),dp(17),600,RGB(174,174,178),4|32);
     Rect body=rect(margin,top,w-margin,h-dp(35));
-    if(questionRev==revision&&(showing==A_TEXT||showing==A_READ)){
+    if(questionRev==revision&&showing!=A_HIDE){
         int bottom=h-dp(22),y=bottom-dp(82);
         label(dc,answer?L"反馈已记录":L"请点击下方按钮反馈",rect(margin,y-dp(33),w-margin,y),dp(17),600,RGB(202,211,227),1|4|32);
         answerArea[0]=rect(margin,y,w/2-dp(8),bottom);answerArea[1]=rect(w/2+dp(8),y,w-margin,bottom);
@@ -382,7 +399,7 @@ static void draw_overlay(H dc,Rect r){
     }else if(showing==A_AUDIO){
         if(audioCaptionState==2&&message[0]){
             label(dc,L"课堂语音 · 同步转写",rect(margin,top,w-margin,top+dp(36)),dp(20),600,RGB(10,132,255),1|4|32);
-            Rect capBody=rect(margin,top+dp(46),w-margin,h-dp(42));
+            Rect capBody=rect(margin,top+dp(46),w-margin,body.bottom);
             if(capBody.bottom>capBody.top)paint_message(dc,capBody);
         }else{
             label(dc,L"课堂语音",rect(0,h/2-dp(78),w,h/2+dp(15)),dp(62),650,RGB(245,245,247),1|4|32);
@@ -400,6 +417,10 @@ static void draw_home(H dc,Rect r){
     W ver[32];wide("v" CB_VERSION,ver,32);
     label(dc,ver,rect(pad,dp(24),r.right-pad,dp(56)),dp(15),600,accent,2|4|32);
 #endif
+    if(outbox.count){
+        W pending[45];_snwprintf(pending,45,L"待发送给教师：%u 条",outbox.count);
+        label(dc,pending,rect(pad,dp(630),r.right-pad,dp(655)),dp(15),500,accent,4|32);
+    }
     label(dc,(cloudGeneration&1)?(cloudStatus==1?L"服务器已连接。iPhone 请使用下方地址和老师账号登录。":cloudStatus==3?L"服务器拒绝设备密钥。请核对本教室的配置文件。":cloudStatus==4?L"此教室已有电脑在线。请为每台电脑分配不同的教室。":L"正在连接服务器。请检查网络、HTTPS 证书和配置。"):(U)mesh_state()?L"异地连接已开启。手机连上 Tailscale，扫码或输入下方地址。":L"同一网络可直接扫码。手机在外地时，请先开启异地连接。",rect(pad,dp(65),r.right-pad,dp(97)),dp(15),400,muted,4|32);
     if(!address[0]){label(dc,L"尚未找到局域网地址。可连接 Wi-Fi 后重启，或连接 Tailscale 后点击“开启异地连接”。",rect(pad,dp(120),r.right-pad,dp(265)),dp(20),600,ink,16);return;}
     int cell=dp(5);int left=pad,top=dp(113);
@@ -419,7 +440,6 @@ extern H CreateEventW(void *,int,int,const W *);
 extern U GetCurrentProcessId(void);
 extern U WaitForSingleObject(H,U);
 extern U GetSystemDirectoryW(W *,U);
-extern int _snwprintf(W *,size_t,const W *,...);
 static H updateExit;
 #include "receiver_update.h"
 static int launch_call(char mode,const char *sid,Command *cmd){
@@ -478,14 +498,17 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     }
     if(msg==APP_CMD)return handle((Command *)lp);
     if(msg==APP_OUTBOX){
-        if((U)wp!=cloudGeneration||!outboxCount)return 0;
+        if((U)wp!=cloudGeneration||!outbox.count)return 0;
         BoardEvent *event=(BoardEvent *)lp;
-        if(!event->wire[0]){*event=outbox[0];return 1;}
-        if(!strncmp(event->wire,outbox[0].wire,32)){
-            for(unsigned i=1;i<outboxCount;i++)outbox[i-1]=outbox[i];
-            outboxCount--;
-        }
-        return 0;
+        if(!event->wire[0]){*event=outbox.events[0];return 1;}
+        if(strncmp(event->wire,outbox.events[0].wire,32))return 0;
+        Outbox remaining=outbox;
+        for(unsigned i=1;i<remaining.count;i++)remaining.events[i-1]=remaining.events[i];
+        memset(&remaining.events[--remaining.count],0,sizeof remaining.events[0]);
+        if(!save_outbox(&remaining))return 0;
+        outbox=remaining;
+        InvalidateRect(home,0,0);
+        return 1;
     }
     if(msg==APP_ASR){
         W *txt=(W *)lp;
@@ -585,6 +608,17 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         if((wp&65535)==102&&ipCount){ipIndex=(ipIndex+1)%ipCount;update_address();InvalidateRect(home,0,0);}
         return 0;
     }
+    if(hwnd==overlay&&questionRev==revision&&msg==0x202){
+        int x=(short)(lp&65535),y=(short)((lp>>16)&65535);
+        for(int i=0;i<2;i++){
+            Rect a=answerArea[i];
+            if(x>=a.left&&x<a.right&&y>=a.top&&y<a.bottom){
+                dragging=0;
+                if(!answer){answer=i+1;report_task_answer(answerText[i]);InvalidateRect(overlay,0,0);}
+                return 0;
+            }
+        }
+    }
     if(hwnd==overlay&&showing==A_PHOTO&&msg==0x119&&picture_gesture(hwnd,(H)lp))return 0;
     if(hwnd==overlay&&showing==A_PHOTO){
         if(gestureKind&&(msg==0x200||msg==0x201||msg==0x202))return 0;
@@ -599,9 +633,6 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     if(hwnd==overlay&&showing==A_PHOTO&&msg==0x20a){set_zoom((short)(wp>>16)>0?25:-25);return 0;}
     if(hwnd==overlay&&(msg==0x202||msg==0x100)){
         int x=(short)(lp&65535),y=(short)((lp>>16)&65535);
-        if(msg==0x202&&questionRev==revision&&!answer&&(showing==A_TEXT||showing==A_READ)){
-            for(int i=0;i<2;i++){Rect a=answerArea[i];if(x>=a.left&&x<a.right&&y>=a.top&&y<a.bottom){answer=i+1;report_task_answer(answerText[i]);InvalidateRect(overlay,0,0);return 0;}}
-        }
         if(msg==0x202&&showing==A_PHOTO&&slideCount>1){
             for(int i=0;i<slideCount;i++){Rect a=slideAreas[i];if(a.right-a.left>=dp(16)-1&&x>=a.left&&x<a.right&&y>=a.top&&y<a.bottom){choose_slide(i);return 0;}}
         }
@@ -634,14 +665,15 @@ void entry(void){
     WClass cls={0};cls.size=sizeof(cls);cls.proc=window_proc;cls.instance=instance;cls.cursor=LoadCursorW(0,(W *)(UP)32512);cls.icon=LoadIconW(instance,(W *)(UP)1);cls.name=L"ClassBoardLocalWindowV1";
     if(!RegisterClassExW(&cls))fail(L"无法创建接收窗口。");
     int lanReady=start_network();
-    CloudClient configured={0};int hasCloud=config(&configured);
+    CloudClient configured={0};int hasCloud=config(&configured);hasServer=hasCloud;
     if(!lanReady&&!hasCloud)fail(L"本地接收端无法启动。请检查端口 18765，或放入本教室的服务器配置文件。");
-    home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(702),0,0,instance,0);
+    home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(728),0,0,instance,0);
     overlay=CreateWindowExW(0x08000088,cls.name,L"课堂白板 · 消息",0x80000000,0,0,1,1,0,0,instance,0);
     if(!home||!overlay)fail(L"无法创建白板窗口。");
     tray_init(cls.icon);
     enable_photo_gestures(overlay);
     plan_open(hasCloud?configured.host:"",hasCloud?configured.room:"");
+    if(hasCloud)load_outbox();
     if(!SetTimer(home,PLAN_TIMER,250,0))planReady=0;
     displayFont=font(dp(17),500);
     passwordButton=CreateWindowExW(0,L"BUTTON",L"设置教师管理密码",0x50010000,dp(25),dp(330),dp(210),dp(45),home,(H)(UP)101,instance,0);

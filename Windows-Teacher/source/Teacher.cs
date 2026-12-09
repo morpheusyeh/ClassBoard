@@ -150,7 +150,7 @@ sealed partial class Teacher : Form {
 
         var plan=Page("定时播报","安排定时文字朗读、图片或音频播报队列");
         var planCard=Card(plan,"新建定时任务");
-        taskKind.Items.AddRange(new object[]{"朗读文字","展示文字","所选图片","所选语音","朗读并请学生反馈","展示并请学生反馈"});taskKind.SelectedIndex=0;
+        taskKind.Items.AddRange(new object[]{"朗读文字","展示文字","所选图片","所选语音","朗读并请学生反馈","展示并请学生反馈","展示图片并请学生反馈","播放语音并请学生反馈"});taskKind.SelectedIndex=0;
         Add(planCard,"任务内容（取自文字、图片或语音页）",taskKind);Add(planCard,"开始时间",due);
         var saveTask=ActionButton(planCard,"保存定时任务",AddTask);StylePrimary(saveTask);
         var queueCard=Card(plan,"待执行队列");
@@ -583,7 +583,7 @@ sealed partial class Teacher : Form {
         await Plan(string.Join("|","prefs4",version,size.Value,volume.Value,face.SelectedIndex,ink.ToArgb()&0xffffff,repeat.Value,speed.SelectedIndex));await RefreshPlan();status.Text="白板已保存播放设置。";}
     async Task VoiceList(string cmd){var rows=(await Plan(cmd)).TrimEnd().Split('\n');var h=rows[0].Split('|');if(h.Length!=3||h[1]!="voices")throw new Exception("白板未返回音色。");
         voices.Items.Clear();foreach(var row in rows.Skip(1)){var v=row.Split('|');if(v.Length==2){int i=voices.Items.Add(new Item{Id=v[0],Name=v[1]});if(h[2]==v[0])voices.SelectedIndex=i;}}}
-    async Task AddTask(){var kind=new[]{"read","text","photo","audio","readfeedback","feedback"}[taskKind.SelectedIndex];var data=kind=="photo"?Require(photo,"请先选图"):kind=="audio"?Require(audio,"请先选择语音"):Utf(TextValue());
+    async Task AddTask(){var kind=new[]{"read","text","photo","audio","readfeedback","feedback","photofeedback","audiofeedback"}[taskKind.SelectedIndex];var data=kind.StartsWith("photo")?Require(photo,"请先选图"):kind.StartsWith("audio")?Require(audio,"请先选择语音"):Utf(TextValue());
         if(due.Value<=DateTime.Now)throw new Exception("请选择未来的时间。");var dates=Occurrences();await RefreshPlan();
         var header=version+"|"+Guid.NewGuid().ToString("N").Substring(0,16)+"|"+dates[0]+"|"+hold.Value+"|"+(dates.Count>1?"~":"")+kind+"\n";
         if(dates.Count>1)header+=string.Join(",",dates.Skip(1))+"\n";

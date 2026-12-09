@@ -52,8 +52,17 @@ static int read_file(const char *name,void *data,U size){
     U got=0,high=0;int ok=GetFileSize(f,&high)==size&&!high&&ReadFile(f,data,size,&got,0)&&got==size;
     CloseHandle(f);return ok?1:-1;
 }
-enum { TASK_FEEDBACK=100, TASK_READ_FEEDBACK=101 };
-static int task_feedback(U kind){return kind==TASK_FEEDBACK||kind==TASK_READ_FEEDBACK;}
+enum { TASK_FEEDBACK=100, TASK_READ_FEEDBACK, TASK_PHOTO_FEEDBACK, TASK_AUDIO_FEEDBACK };
+static int task_feedback(U kind){return kind>=TASK_FEEDBACK&&kind<=TASK_AUDIO_FEEDBACK;}
+static enum Action task_content(U kind){
+    switch(kind){
+    case TASK_FEEDBACK:return A_TEXT;
+    case TASK_READ_FEEDBACK:return A_READ;
+    case TASK_PHOTO_FEEDBACK:return A_PHOTO;
+    case TASK_AUDIO_FEEDBACK:return A_AUDIO;
+    default:return (enum Action)kind;
+    }
+}
 static int task_kind(U k){return k==A_READ||k==A_TEXT||k==A_PHOTO||k==A_AUDIO||task_feedback(k);}
 static int task_id(const char *s){
     for(int i=0;i<16;i++)if(!((s[i]>='0'&&s[i]<='9')||(s[i]>='a'&&s[i]<='f')))return 0;
@@ -96,7 +105,7 @@ static __attribute__((noinline)) void plan_open(const char *host,const char *roo
     lastTick=plan_time();planReady=1;
 }
 static int valid_task_data(U kind,unsigned char *data,U n){
-    int w=0,h=0;
+    int w=0,h=0;kind=task_content(kind);
     if(kind==A_PHOTO)return jpeg_size(data,(int)n,&w,&h);
     if(kind==A_AUDIO)return valid_audio(data,(int)n);
     if(!n||n>4000||(U)strlen((char*)data)!=n)return 0;
@@ -120,11 +129,15 @@ static U task_type(const char *name){
     if(!strcmp(name,"audio"))return A_AUDIO;
     if(!strcmp(name,"feedback"))return TASK_FEEDBACK;
     if(!strcmp(name,"readfeedback"))return TASK_READ_FEEDBACK;
+    if(!strcmp(name,"photofeedback"))return TASK_PHOTO_FEEDBACK;
+    if(!strcmp(name,"audiofeedback"))return TASK_AUDIO_FEEDBACK;
     return 0;
 }
 static const char *task_label(U kind){
     if(kind==TASK_FEEDBACK)return "feedback";
     if(kind==TASK_READ_FEEDBACK)return "readfeedback";
+    if(kind==TASK_PHOTO_FEEDBACK)return "photofeedback";
+    if(kind==TASK_AUDIO_FEEDBACK)return "audiofeedback";
     if(kind==A_TEXT)return "text";
     if(kind==A_READ)return "read";
     if(kind==A_AUDIO)return "audio";
@@ -197,7 +210,7 @@ static int add_task(Command *c){
     U i=candidate.count++;while(i&&candidate.tasks[i-1].due>at){candidate.tasks[i]=candidate.tasks[i-1];i--;}
     BoardTask *t=&candidate.tasks[i];memset(t,0,sizeof *t);
     memcpy(t->id,f[1],17);t->due=at;t->kind=kind;t->hold=hold;t->slot=slot;t->bytes=n;
-    if(kind==A_READ||kind==A_TEXT||task_feedback(kind)){
+    if(task_content(kind)==A_READ||task_content(kind)==A_TEXT){
         U limit=n<64?n:64;while(limit<n&&limit&&(d[pos+limit]&0xc0)==0x80)limit--;
         for(U j=0;j<limit;j++){unsigned char ch=d[pos+j];t->preview[j]=(ch<32||ch=='|')?' ':ch;}
     }

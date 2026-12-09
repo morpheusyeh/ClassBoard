@@ -139,7 +139,7 @@ static U cloud_thread(void *arg){
                 code=cloud_call(c,"event",event.wire,48,&data,&len);
                 free(data);data=0;
                 if(code!=200)break;
-                SendMessageW(home,APP_OUTBOX,c->generation,(IP)&event);
+                if(!SendMessageW(home,APP_OUTBOX,c->generation,(IP)&event))break;
                 event.wire[0]=0;
             }
             Command state={0};state.action=A_STATUS;if(dispatch(&state)!=200)break;
@@ -166,7 +166,7 @@ static U cloud_thread(void *arg){
 }
 static void toggle_cloud(void){
     if(cloudGeneration&1){
-        __atomic_add_fetch(&cloudGeneration,1,__ATOMIC_RELEASE);cloudStatus=0;outboxCount=0;
+        __atomic_add_fetch(&cloudGeneration,1,__ATOMIC_RELEASE);cloudStatus=0;
         SetWindowTextW(cloudButton,L"连接我的服务器");
     }else{
         CloudClient *c=malloc(sizeof(*c));if(!c)return;memset(c,0,sizeof(*c));

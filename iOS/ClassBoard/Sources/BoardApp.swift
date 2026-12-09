@@ -911,9 +911,10 @@ private struct PlannedItem: Identifiable {
                         Text("朗读文字").tag("read"); Text("展示文字").tag("text")
                         Text("朗读并请学生反馈").tag("readfeedback"); Text("展示并请学生反馈").tag("feedback")
                         Text("已选图片").tag("photo"); Text("已选语音").tag("audio")
+                        Text("图片并请学生反馈").tag("photofeedback"); Text("语音并请学生反馈").tag("audiofeedback")
                     }
-                    if kind != "photo" && kind != "audio" { TextField("通知内容", text: $message, axis: .vertical) }
-                    else { Text(kind == "photo" ? (photo == nil ? "请先到媒体页选图" : "已选择图片") : (sound == nil ? "请先到媒体页选择或录制语音" : "已选择语音")) }
+                    if !kind.hasPrefix("photo") && !kind.hasPrefix("audio") { TextField("通知内容", text: $message, axis: .vertical) }
+                    else { Text(kind.hasPrefix("photo") ? (photo == nil ? "请先到媒体页选图" : "已选择图片") : (sound == nil ? "请先到媒体页选择或录制语音" : "已选择语音")) }
                     DatePicker("首次时间", selection: $due)
                     Stepper("至少展示 \(hold) 秒", value: $hold, in: 1...3600)
                     Picker("循环", selection: $cycle) {
@@ -1035,8 +1036,8 @@ private struct PlannedItem: Identifiable {
     func add() async throws {
         let data: Data
         switch kind {
-        case "photo": guard let photo else { throw BoardError("请先到媒体页选择图片。") }; data = photo
-        case "audio": guard let sound else { throw BoardError("请先选择或录制音频。") }; data = sound
+        case "photo", "photofeedback": guard let photo else { throw BoardError("请先到媒体页选择图片。") }; data = photo
+        case "audio", "audiofeedback": guard let sound else { throw BoardError("请先选择或录制音频。") }; data = sound
         default:
             let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty, text.utf16.count <= 600, text.components(separatedBy:"\n").count <= 16 else { throw BoardError("请输入 1 至 600 个字符，最多 16 行。") }
@@ -1351,7 +1352,7 @@ private final class CallMicrophonePackets {
             queuedSamples = 0
         }
         buffer.frameLength = AVAudioFrameCount(count)
-        pcm.withUnsafeBytes { source in
+        pcm.withUnsafeBytes { (source: UnsafeRawBufferPointer) in
             for i in 0..<count {
                 let bitPattern = UInt16(source[2*i]) | (UInt16(source[2*i+1]) << 8)
                 destination[i] = Float(Int16(bitPattern: bitPattern)) / 32768
@@ -2046,7 +2047,15 @@ private enum RemotePacket {
                     ClassroomDesk(board: board, room: room).id(room.base)
                 } else {
                     Form {
-                    Section("连接白板") {
+                    Section {
+                        VStack(alignment: .leading, spacing: 9) {
+                            Image(systemName: "display")
+                                .font(.system(size: 31)).foregroundStyle(.tint)
+                            Text("连接教室").font(.title.bold())
+                            Text("使用学校账号登录，或在局域网内配对白板。").font(.subheadline).foregroundStyle(.secondary)
+                        }.padding(.vertical, 8)
+                    }
+                    Section("连接方式") {
                         TextField("HTTPS 服务器地址或局域网白板地址", text: $board.address)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         if board.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("https://") {

@@ -14,7 +14,7 @@ extern int KillTimer(H,UP);
 static H pixelsDC,pixelsBitmap,backDC,backBitmap;
 static int backWidth,backHeight,pixelsAttempted,photoMoving;
 static Rect photo_body(Rect r){
-    int margin=r.right/24;return rect(margin,dp(68),r.right-margin,r.bottom-dp(35));
+    int margin=r.right/24;return rect(margin,dp(68),r.right-margin,r.bottom-dp(questionRev==revision?142:35));
 }
 static void free_surface(H *dc,H *bitmap){
     if(*dc)DeleteDC(*dc);
