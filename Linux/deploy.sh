@@ -80,7 +80,9 @@ if [ "$source_dir" != "$root" ]; then
     install -d -m 0755 "$root/vendor/acme"
     install -m 0644 "$source_dir"/vendor/acme/{acme.sh,LICENSE.md} "$root/vendor/acme/"
     for file in install_address.py quick-cert.py admin.html phone.html teacher.html call.html downloads.html pcm.js android.webmanifest android-worker.js android-192.png android-512.png requirements.txt publish_cert.py renew.sh deploy.sh setup-turn.sh setup-nginx.sh \
-                classboard-relay.service classboard-renew.service classboard-renew.timer; do
+                classboard-relay.service classboard-renew.service classboard-renew.timer \
+                classboard-auto-update classboard-auto-update.service classboard-auto-update.timer \
+                classboard-push classboard-push.service classboard-push.timer; do
         install -m 0644 "$source_dir/$file" "$root/$file"
     done
 fi

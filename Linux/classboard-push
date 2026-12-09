@@ -79,7 +79,7 @@ def pending(db):
         JOIN users u ON u.id=t.uid AND u.enabled=1 AND u.admin=0
         JOIN grants g ON g.uid=t.uid AND g.room=i.room
         WHERE p.next<=? AND t.expires>? AND i.created>?
-        ORDER BY p.seq,p.device LIMIT 40
+        ORDER BY p.seq,p.device LIMIT 10
         ''', (time.time(), time.time(), time.time()-86400)).fetchall()
 
 

@@ -1562,8 +1562,7 @@ private struct NativeSignal: Codable {
         while answer == nil && Date() < answerUntil {
             try Task.checkCancellation()
             if let data = try await request(room, "signal", id: id) {
-                for line in String(decoding: data, as: UTF8.self).split(separator: "
-") {
+                for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
                     guard let reply = try? JSONDecoder().decode(NativeSignal.self, from: Data(line.utf8)) else { continue }
                     if reply.type == "unavailable" { throw BoardError("白板未启用 WebRTC。") }
                     if reply.type == "answer", let sdp = reply.sdp {
