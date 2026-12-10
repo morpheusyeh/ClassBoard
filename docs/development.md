@@ -12,7 +12,7 @@
 | Windows 教师端 | `Windows-Teacher/source/Teacher.cs` 管理主界面与请求，`Desktop.cs` 管理画面，`Media.cs` 与 `WebRtcView.cs` 管理通话 | `source/build.ps1` 编译 WinForms，`launcher/build_launcher.py` 生成可自更新的发布包 |
 | Android 原生端 | `Android/app/src/main/java/school/classboard/teacher/` 下的 `MainActivity.java`、`BoardApi.java`、`CallActivity.java` 与 `BoardAudioMonitor.java` | Gradle 配置、原生 APK 与网页 PWA 的测试范围 |
 | iOS 原生端 | `iOS/ClassBoard/Sources/BoardApp.swift`、`Info.plist` 及 Xcode 项目 | `NativeCall`、`BoardViewport`、`BoardListening`、`NativeInbox`，以及 IPA 内的名称、本地化和 WebRTC 框架 |
-| iPhone Scriptable | `Scriptable/ClassBoard-iPhone-HD.scriptable` 的 JSON `script` 字段 | 原生 iOS App 与脚本独立打包。脚本部分页面还会加载服务端网页 |
+| iPhone Scriptable | `Scriptable/ClassBoard-iPhone-HD.scriptable` 的 JSON `script` 字段 | v3.6.10 后停止打包脚本。脚本部分页面还会加载服务端网页 |
 
 ## 各端本地构建
 
@@ -79,9 +79,9 @@ xcodebuild -project ClassBoard/ClassBoard.xcodeproj -scheme ClassBoard \
 
 如需个人侧载包，将目标改为 `generic/platform=iOS`。把 `build/Build/Products/Release-iphoneos/ClassBoard.app` 复制到空的 `Payload/`，压缩为 IPA。务必保留 `Frameworks/WebRTC.framework`。IPA 内 `CFBundleName` 和默认 `CFBundleDisplayName` 为 `ClassroomWhiteboard`，中文显示名由 `zh-Hans.lproj/InfoPlist.strings` 提供。个人侧载用 `org.classboard.localremote`。学校签名版使用所选描述文件对应的显式 App ID，详见 [安装与签名说明](../iOS/安装说明.md)。
 
-### Scriptable
+### Scriptable（历史版本）
 
-在 iPhone 的 Scriptable 导入 `ClassBoard-iPhone-HD.scriptable`。源码为 JSON，修改时保留 `script` 字段、图标和其余元数据。可用 Node 检查脚本语法，登录、权限和本地 WebView 桥接需在 Scriptable 真机验证。
+v3.6.10 为最终发行版。后续 iPhone 开发、编译和验收使用上方原生 iOS 工程。
 
 ## 修改、提交与发布
 

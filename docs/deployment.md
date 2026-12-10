@@ -17,7 +17,7 @@
 | Windows 教师端 ZIP | 教师端更新 | `/downloads/teacher`，教师端「播放设置」检查更新 |
 | Android APK | 移动端与脚本 | `/downloads/android`，核对正式签名和应用 ID |
 | iOS IPA | 移动端与脚本 | `/downloads/ios`，解包检查 Bundle ID、名称和 WebRTC |
-| Scriptable | 移动端与脚本 | `/downloads/scriptable`，导入后核对脚本版本 |
+| Scriptable（历史 v3.6.10） | 移动端与脚本 | `/downloads/scriptable`，导入后核对脚本版本 |
 | SenseVoice 模型包 | 语音转文字模型 | `/downloads/asr`，从白板端一键下载安装 |
 
 GitHub Actions 在用户明确要求时执行。只需要编译时，按组件运行 `package-all.yml`（`publish_release=false`）或对应单端工作流。iOS 个人包也可运行 `personal.yml`。产物验收通过后，按用户要求决定是否打标签、发 GitHub Release 或上传学校服务器。Tag `v*` 会触发全端发布工作流。发布前核对根目录 `VERSION`、客户端版本、文件名与 `SHA256SUMS.txt`。

@@ -78,7 +78,7 @@ jobs:
                 Windows-Receiver/*) receiver=true ;;
                 Windows-Teacher/*) teacher=true ;;
                 Android/*) android=true ;;
-                iOS/*|Scriptable/*) ios=true ;;
+                iOS/*) ios=true ;;
               esac
             done <<< "$FILES"
           fi
@@ -278,7 +278,7 @@ jobs:
           if-no-files-found: error
 
   ios-personal:
-    name: Package iOS Personal IPA & Scriptable
+    name: Package iOS Personal IPA
     needs: detect
     if: needs.detect.outputs.ios == 'true'
     runs-on: macos-15
@@ -297,10 +297,8 @@ jobs:
           unzip -tq ClassBoardTeacher.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassBoard-iOS-and-Scriptable
-          path: |
-            iOS/ClassBoardTeacher.ipa
-            Scriptable/ClassBoard-iPhone-HD.scriptable
+          name: ClassBoard-iOS
+          path: iOS/ClassBoardTeacher.ipa
           if-no-files-found: error
 
   release:
@@ -322,8 +320,7 @@ jobs:
           cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoardTeacher.exe release-assets/
           cp raw-artifacts/ClassBoard-Android-APK/app-debug.apk release-assets/ClassBoardTeacher-android.apk
-          cp raw-artifacts/ClassBoard-iOS-and-Scriptable/iOS/ClassBoardTeacher.ipa release-assets/ClassBoardTeacher-ios.ipa
-          cp raw-artifacts/ClassBoard-iOS-and-Scriptable/Scriptable/ClassBoard-iPhone-HD.scriptable release-assets/
+          cp raw-artifacts/ClassBoard-iOS/ClassBoardTeacher.ipa release-assets/ClassBoardTeacher-ios.ipa
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           ls -lh release-assets/
       - name: Create or update GitHub Release
@@ -356,7 +353,6 @@ jobs:
           - \`ClassBoardTeacher.exe\`：Windows x64 教师端完整自更新单程序
           - \`ClassBoardTeacher-android.apk\`：Android 教师端安装包
           - \`ClassBoardTeacher-ios.ipa\`：iOS 教师端个人签安装包
-          - \`ClassBoard-iPhone-HD.scriptable\`：iPhone Scriptable 快捷脚本
           - \`SHA256SUMS.txt\`：所有文件 SHA-256 校验值
           EOF
           )

@@ -41,6 +41,8 @@
 
 ## 当前源码（3.6.10）
 
+v3.6.10 发布后停止维护 Scriptable；后续 iPhone 需求进入原生端。
+
 本版新增跨端班级消息提醒、Bark 正文、白板管理入口密码与下载卡片版本修复。升级 Bark 脚本需运行新版 Linux/deploy.sh。真机验收进度见 [PROGRESS.md](PROGRESS.md)。
 
 - 高清预览支持 `plan hdframe2|<8 位小写十六进制帧标识>`。首次请求用 `00000000`。画面变化时返回 `F3|<新帧标识>|` 加二进制 JPEG，未变化时返回 `F3|same`。旧接口 `plan hdframe` 继续返回 `F2|` 加 Base64 JPEG。维护时可对照接收端 `lessonpreview.h`、服务端 `relay.c` 和网页、Windows、Android 的回退逻辑。

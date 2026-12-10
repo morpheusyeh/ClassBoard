@@ -71,7 +71,7 @@ flowchart LR
 | [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`，含内置 WebView2 WebRTC 宿主 `WebRtcView.cs`、NAudio 实时监听播放与录音波形横幅）及自更新外层启动器（`launcher/`） |
 | [`Android/`](Android/) | Android 原生教师端 Gradle 工程（支持 WebRTC / HTTPS 实时通话、白板预览操控与录音音量提示） |
 | [`iOS/`](iOS/) | iPhone 原生教师端 Xcode 工程（iOS 16+，SwiftUI） |
-| [`Scriptable/`](Scriptable/) | iPhone Scriptable 控制脚本（独立停靠不遮挡工具栏的横屏白板预览、远程操控、双路音频监听、实时通话与 24 kHz WAV 录音） |
+| [`Scriptable/`](Scriptable/) | 历史 iPhone 脚本（最终版本 v3.6.10，已停止维护；独立停靠不遮挡工具栏的横屏白板预览、远程操控、双路音频监听、实时通话与 24 kHz WAV 录音） |
 | [`tests/`](tests/) | 网页预览与拖动交互自动化测试（`web-preview.cjs`） |
 | [`.github/workflows/`](.github/workflows/) | GitHub Actions 全端按需构建与 Release 发布工作流（`package-all.yml`、`ios.yml` 等） |
 
@@ -205,7 +205,7 @@ curl -fsS "$base_url/downloads/list"
 <tr>
 <td><b>💻 Windows 教师端</b></td>
 <td>
-1. 从 <code>/downloads/teacher</code> 或 Release 下载并解压 <code>ClassBoard-Windows-Teacher.zip</code> 到当前用户可写目录。<br/>
+1. 从 <code>/downloads/teacher</code> 或从 [v3.6.10 历史发行页](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.10) 下载并解压 <code>ClassBoard-Windows-Teacher.zip</code> 到当前用户可写目录。<br/>
 2. 系统需具备 <b>.NET Framework 4.8</b>，双击 <code>ClassBoardTeacher.exe</code> 登录。应用内 WebRTC 视频通话需要 <b>Microsoft Edge WebView2 运行时</b>。<br/>
 3. <b>「白板画面」</b> 内嵌页与 <b>「独立大窗 / 全屏」</b> 均支持随时开关 <b>「电脑声音」</b>、<b>「麦克风」</b> 与 <b>「桌面操控」</b>；<b>「实时通话」</b> 页点击 <b>「WebRTC 视频通话」</b> 直接在窗口内播放并支持大窗/全屏。缺少 WebView2 运行时时，按应用提示联网安装，成功后会自动重试 WebRTC。跳过安装或安装未完成时会尝试切换到内置 <b>「HTTPS 视频 + 语音」</b>。
 </td>
@@ -213,23 +213,23 @@ curl -fsS "$base_url/downloads/list"
 <tr>
 <td><b>🤖 Android 教师端</b></td>
 <td>
-1. 从 <code>/downloads/android</code> 或 Release 下载 <code>ClassBoardTeacher-android.apk</code> 安装（Android 7.0+）。<br/>
+1. 从 <code>/downloads/android</code> 或从 [v3.6.10 历史发行页](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.10) 下载 <code>ClassBoardTeacher-android.apk</code> 安装（Android 7.0+）。<br/>
 2. 首次打开输入服务器 HTTPS 地址和教师账号登录，页面顶部显示教室名称（含编号）与当前版本号。<br/>
 3. 从 <b>「看白板画面」</b> 进入横屏预览，可操作白板桌面并独立开关 <b>「电脑声音」</b> 与 <b>「教室麦」</b>。支持带实时音量条的课堂录音，以及 <b>「实时通话」</b>（WebRTC / HTTPS 视频 / HTTPS 语音单键切换，通话中实时显示通道状态并可随时开关手机麦克风）。
 </td>
 </tr>
 <tr>
-<td><b>📱 iPhone Scriptable</b></td>
+<td><b>📱 iPhone Scriptable（已停止维护）</b></td>
 <td>
 1. 在 App Store 安装 <b>Scriptable</b>。<br/>
-2. 从 <code>/downloads/scriptable</code> 或 Release 下载 <code>ClassBoard-iPhone-HD.scriptable</code> 导入 Scriptable。<br/>
+2. 从 <code>/downloads/scriptable</code> 或从 [v3.6.10 历史发行页](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.10) 下载 <code>ClassBoard-iPhone-HD.scriptable</code> 导入 Scriptable。<br/>
 3. 运行脚本登录学校服务器账号，主菜单直达 <b>「看白板画面」</b>（底部工具栏独立停靠不遮挡白板并支持一键「隐藏 / 工具栏」切换，含远程操控与电脑声/麦克风监听）、<b>「实时通话」</b>、<b>「发文字」</b> 与 <b>「图片与语音」</b>（支持 24 kHz WAV 录音与实时音量条）。
 </td>
 </tr>
 <tr>
 <td><b>🍎 iPhone 原生 App</b></td>
 <td>
-1. <b>个人侧载</b>：从 <code>/downloads/ios</code> 或 Release 下载 <code>ClassBoardTeacher-ios.ipa</code>，使用 AltStore / SideStore 签名安装（iOS 16+）。<br/>
+1. <b>个人侧载</b>：从 <code>/downloads/ios</code> 或从 [v3.6.10 历史发行页](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.10) 下载 <code>ClassBoardTeacher-ios.ipa</code>，使用 AltStore / SideStore 签名安装（iOS 16+）。<br/>
 2. <b>企业 / Ad Hoc 正式签名</b>：在仓库 Settings → Secrets 配置 <code>IOS_P12_BASE64</code>、<code>IOS_P12_PASSWORD</code>、<code>IOS_PROFILE_BASE64</code>，手动运行 <code>.github/workflows/ios.yml</code>（选择 <code>signed-ipa</code>），详见 <a href="iOS/安装说明.md"><code>iOS/安装说明.md</code></a>。<br/>
 3. <b>「看白板」</b>和<b>「白板画面」</b>均可独立开启 <b>「电脑声音」</b> 与 <b>「教室麦克风」</b>，两路同时开启时混音播放。监听使用白板的音频设备，无需开启 iPhone 麦克风。<br/>
 4. 在<b>「实时通话」</b>接通视频后点画面内的<b>「全屏」</b>进入横屏，点右上角的退出图标返回，通话继续。

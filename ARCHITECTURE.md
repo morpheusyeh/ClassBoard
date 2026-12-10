@@ -6,10 +6,12 @@ ClassBoard 以教室为资源边界。教师控制端选择教室并发出请求
 
 | 模块 | 职责与源码入口 |
 | --- | --- |
-| 教师控制端 | [原生 iOS](iOS/ClassBoard/Sources/BoardApp.swift)、[Android](Android)、[Windows](Windows-Teacher)、[浏览器](Linux/teacher.html) 和 [Scriptable](Scriptable) 提供各自的操作界面，共用教室操作语义。iOS 预览页与全屏页共享监听、鼠标模式和操控状态。 |
+| 教师控制端 | [原生 iOS](iOS/ClassBoard/Sources/BoardApp.swift)、[Android](Android)、[Windows](Windows-Teacher)、[浏览器](Linux/teacher.html) 提供各自的操作界面，共用教室操作语义。iOS 预览页与全屏页共享监听、鼠标模式和操控状态。 |
 | 学校 Linux 服务 | [路由](Linux/native/routes.c) 处理账号与教室接口，[中转](Linux/native/relay.c) 管理白板设备会话、命令和回执，[存储](Linux/native/storage.c) 管理 SQLite，[通话](Linux/native/calls.c) 管理信令与媒体中转。 |
 | Windows 白板 | [主进程](Windows-Receiver/source/board.c) 管理展示与桌面入口，[云连接](Windows-Receiver/source/cloud.h) 主动连接学校服务器，[直连服务](Windows-Receiver/source/server.h) 接受局域网操作。任务和待发送事件保存在白板本地。 |
 | 白板消息窗口 | [独立窗口](Windows-Receiver/source/message_window.h) 与接收端共用进程、设备连接和发件队列。[桌面快捷方式](Windows-Receiver/source/startup.h) 通过 `--message` 打开窗口。 |
+
+[Scriptable](Scriptable) 保留 v3.6.10 历史源码。后续 iPhone 控制端由原生 iOS App 提供。
 
 ## 主要通信路径
 
