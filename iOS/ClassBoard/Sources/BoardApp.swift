@@ -14,6 +14,19 @@ private struct BoardError: LocalizedError {
     init(_ message: String) { self.message = message }
 }
 
+private enum PreviewFailure: Error {
+    case unsupported
+    case denied
+    case invalidFrame
+}
+
+private enum PreviewFrame {
+    case image(UIImage, hash: String?)
+    case unchanged
+    case idle
+    case stopped
+}
+
 private struct Connection: Codable {
     var base: URL
     var pin: String
@@ -202,6 +215,42 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 
     func call(_ board: Connection, _ action: String, _ text: String = "", revision: Int? = nil, payload: Data? = nil, channel: String = "api", observing: Bool = false) async throws -> String {
+        let data = try await exchange(board, action, text, revision: revision, payload: payload,
+                                      channel: channel, observing: observing)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func previewFrame(for room: Connection, hash: String?) async throws -> PreviewFrame {
+        let remote = room.base.scheme == "https"
+        if remote, let hash {
+            let data = try await exchange(room, "plan", "hdframe2|" + hash, observing: true, preview: true)
+            if data == Data("F3|same".utf8) { return .unchanged }
+            if data == Data("F3|stopped".utf8) { return .stopped }
+            guard data.starts(with: "F3|".utf8) else { throw PreviewFailure.unsupported }
+            guard data.count > 12, data.count - 12 <= 1572864, data[11] == 124 else {
+                throw PreviewFailure.invalidFrame
+            }
+            let bytes = data[3..<11]
+            guard bytes.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  let image = UIImage(data: Data(data.dropFirst(12))) else {
+                throw PreviewFailure.invalidFrame
+            }
+            return .image(image, hash: String(decoding: bytes, as: UTF8.self))
+        }
+
+        let data = try await exchange(room, "plan", remote ? "hdframe" : "display", observing: true, preview: true)
+        if data == Data("F2|stopped".utf8) { return .stopped }
+        if data == Data("F1|idle".utf8) { return .idle }
+        let prefix = remote ? "F2|/9j/" : "F1|/9j/"
+        guard data.count <= 2097155, data.starts(with: prefix.utf8),
+              let jpeg = Data(base64Encoded: Data(data.dropFirst(3))),
+              let image = UIImage(data: jpeg) else { throw PreviewFailure.invalidFrame }
+        return .image(image, hash: nil)
+    }
+
+    private func exchange(_ board: Connection, _ action: String, _ text: String, revision: Int? = nil,
+                          payload: Data? = nil, channel: String = "api", observing: Bool,
+                          preview: Bool = false) async throws -> Data {
         let url = board.base.appendingPathComponent(channel).appendingPathComponent(action)
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: observing ? 4 : 20)
         req.httpMethod = "POST"
@@ -213,9 +262,14 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         try Task.checkCancellation()
         let (data, response) = try await network.data(for: req)
         try Task.checkCancellation()
+        let code = (response as? HTTPURLResponse)?.statusCode
+        if code == 200 { return data }
+        if preview && code == 403 { throw PreviewFailure.denied }
+        if preview && text.hasPrefix("hdframe2|") && (code == 400 || code == 404) {
+            throw PreviewFailure.unsupported
+        }
         let reply = String(decoding: data, as: UTF8.self)
-        switch (response as? HTTPURLResponse)?.statusCode {
-        case 200: return reply
+        switch code {
         case 403 where reply == "remote-stopped":
             throw BoardError("白板端已停止远程桌面操控。")
         case 403:
@@ -1305,6 +1359,172 @@ private struct NativeSignal: Codable {
     var sdp: String? = nil
 }
 
+private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    guard !pcm.isEmpty, pcm.count.isMultiple(of: 2) else { return nil }
+    let count = pcm.count / 2
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+          let destination = buffer.floatChannelData?[0] else { return nil }
+    buffer.frameLength = AVAudioFrameCount(count)
+    pcm.withUnsafeBytes { (source: UnsafeRawBufferPointer) in
+        for i in 0..<count {
+            let bits = UInt16(source[2 * i]) | (UInt16(source[2 * i + 1]) << 8)
+            destination[i] = Float(Int16(bitPattern: bits)) / 32768
+        }
+    }
+    return buffer
+}
+
+@MainActor private final class BoardListening: ObservableObject {
+    @Published private(set) var mask = 0
+    @Published private(set) var status = ""
+    private let engine = AVAudioEngine()
+    private let player = AVAudioPlayerNode()
+    private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
+    private var worker: Task<Void, Never>?
+    private var cycle = 0
+    private var playbackGeneration = 0
+    private var queuedSamples = 0
+    private var audioActive = false
+
+    func toggle(_ source: Int, board: BoardControl, room: Connection) {
+        mask ^= source
+        status = ""
+        if mask == 0 {
+            stop()
+        } else {
+            resetPlayback(resume: audioActive)
+            start(board: board, room: room)
+        }
+    }
+
+    func stop() {
+        mask = 0
+        cycle += 1
+        resetPlayback(resume: false)
+        if audioActive {
+            engine.stop()
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            audioActive = false
+        }
+    }
+
+    private func start(board: BoardControl, room: Connection) {
+        guard worker == nil else { return }
+        let generation = cycle
+        worker = Task {
+            var requestedAudio = false
+            do {
+                if generation == cycle, mask != 0 {
+                    try startPlayback()
+                    var failures = 0
+                    while generation == cycle, mask != 0 {
+                        let requested = mask
+                        requestedAudio = true
+                        let reply: String
+                        do {
+                            reply = try await board.call(room, "plan", "audmon|\(requested)", observing: true)
+                            failures = 0
+                        } catch {
+                            if generation != cycle { break }
+                            failures += 1
+                            if failures == 3 { throw error }
+                            try await Task.sleep(nanoseconds: 500_000_000)
+                            continue
+                        }
+                        guard generation == cycle else { break }
+                        guard requested == mask else { continue }
+                        guard reply.hasPrefix("A1|") else { throw BoardError("请更新白板端和学校服务器以启用声音监听。") }
+                        if reply == "A1|stopped" { throw BoardError("白板声音监听已停止。") }
+                        if reply.count > 3 {
+                            guard let pcm = Data(base64Encoded: String(reply.dropFirst(3))),
+                                  pcm.count <= 32000, pcm.count.isMultiple(of: 2) else {
+                                throw BoardError("白板返回的音频格式无效。")
+                            }
+                            play(pcm)
+                        }
+                        try await Task.sleep(nanoseconds: 120_000_000)
+                    }
+                }
+            } catch {
+                if generation == cycle {
+                    status = error.localizedDescription
+                    stop()
+                }
+            }
+            if requestedAudio { _ = try? await board.call(room, "plan", "audmon|0", observing: true) }
+            worker = nil
+            if mask != 0 { start(board: board, room: room) }
+        }
+    }
+
+    private func startPlayback() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default)
+        try session.setActive(true)
+        audioActive = true
+        if player.engine == nil {
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: format)
+        }
+        try engine.start()
+        player.play()
+    }
+
+    private func resetPlayback(resume: Bool) {
+        playbackGeneration += 1
+        queuedSamples = 0
+        guard player.engine != nil else { return }
+        player.stop()
+        if resume { player.play() }
+    }
+
+    private func play(_ pcm: Data) {
+        guard let buffer = makeVoicePCMBuffer(pcm, format: format) else { return }
+        if queuedSamples + Int(buffer.frameLength) > 19200 { resetPlayback(resume: true) }
+        if queuedSamples < 480, queuedSamples + Int(buffer.frameLength) + 4000 <= 19200,
+           let silence = makeVoicePCMBuffer(Data(count: 8000), format: format) {
+            schedule(silence)
+        }
+        schedule(buffer)
+    }
+
+    private func schedule(_ buffer: AVAudioPCMBuffer) {
+        let generation = playbackGeneration
+        let count = Int(buffer.frameLength)
+        queuedSamples += count
+        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.playbackGeneration == generation else { return }
+                self.queuedSamples = max(0, self.queuedSamples - count)
+            }
+        }
+    }
+}
+
+@MainActor private struct BoardListeningControls: View {
+    @ObservedObject var listening: BoardListening
+    let board: BoardControl
+    let room: Connection
+
+    var body: some View {
+        HStack(spacing: 8) {
+            sourceButton("电脑声音", icon: "speaker.wave.2", source: 1)
+            sourceButton("教室麦克风", icon: "mic", source: 2)
+        }
+        .controlSize(.small)
+    }
+
+    private func sourceButton(_ title: String, icon: String, source: Int) -> some View {
+        let enabled = listening.mask & source != 0
+        return Button { listening.toggle(source, board: board, room: room) } label: {
+            Label(title, systemImage: enabled ? icon + ".fill" : icon)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(enabled ? .green : .gray)
+        .accessibilityValue(enabled ? "开" : "关")
+    }
+}
+
 @MainActor private final class NativeCall: ObservableObject {
     @Published private(set) var active = false
     @Published private(set) var microphone = false
@@ -1630,21 +1850,13 @@ private struct NativeSignal: Codable {
     }
 
     private func play(_ pcm: Data) {
-        let count = pcm.count / 2
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
-              let destination = buffer.floatChannelData?[0] else { return }
+        guard let buffer = makeVoicePCMBuffer(pcm, format: format) else { return }
+        let count = Int(buffer.frameLength)
         if queuedSamples > 9600 {
             playbackGeneration += 1
             player.stop()
             player.play()
             queuedSamples = 0
-        }
-        buffer.frameLength = AVAudioFrameCount(count)
-        pcm.withUnsafeBytes { (source: UnsafeRawBufferPointer) in
-            for i in 0..<count {
-                let bitPattern = UInt16(source[2*i]) | (UInt16(source[2*i+1]) << 8)
-                destination[i] = Float(Int16(bitPattern: bitPattern)) / 32768
-            }
         }
         let generation = playbackGeneration
         queuedSamples += count
@@ -1707,77 +1919,111 @@ private struct NativeSignal: Codable {
     }
 
     private var fullScreenVideo: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            if hasVideo {
-                videoPicture.frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea()
-            } else {
-                ProgressView("正在接收画面…").tint(.white).foregroundStyle(.white)
+        GeometryReader { geometry in
+            let size = geometry.size
+            let portrait = size.height > size.width
+            ZStack {
+                if hasVideo {
+                    videoPicture.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ProgressView("正在接收画面…").tint(.white).foregroundStyle(.white)
+                }
             }
-        }
-        .overlay(alignment: .topTrailing) {
-            Button { expandedVideo = false } label: {
-                Image(systemName: "arrow.down.right.and.arrow.up.left")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(.white)
-                    .background(.black.opacity(0.7), in: Circle())
+            .frame(width: portrait ? size.height : size.width, height: portrait ? size.width : size.height)
+            .overlay(alignment: .topTrailing) {
+                Button { expandedVideo = false } label: {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .foregroundStyle(.white)
+                        .background(.black.opacity(0.7), in: Circle())
+                }
+                .accessibilityLabel("退出全屏")
+                .padding(12)
             }
-            .accessibilityLabel("退出全屏")
-            .padding(12)
+            .rotationEffect(.degrees(portrait ? 90 : 0))
+            .position(x: size.width / 2, y: size.height / 2)
         }
+        .background(Color.black.ignoresSafeArea())
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
     }
 
     private var callControls: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 24).fill(Color(uiColor: .secondarySystemGroupedBackground))
-                    if hasVideo {
-                        videoPicture
-                    } else {
-                        VStack(spacing: 12) {
-                            Image(systemName: video ? "video" : "waveform")
-                                .font(.system(size: 42, weight: .medium)).foregroundStyle(.tint)
-                            Text(call.active ? "正在通话" : room.label).font(.headline)
-                        }.padding()
-                    }
-                }
-                .frame(maxHeight: 420)
-                .clipShape(RoundedRectangle(cornerRadius: 24))
-                .overlay(alignment: .bottomTrailing) {
-                    if hasVideo {
-                        Button { expandedVideo = true } label: {
-                            Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(room.label)
+                        .font(.title2.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    ZStack {
+                        Color.black
+                        if hasVideo {
+                            videoPicture
+                        } else {
+                            VStack(spacing: 10) {
+                                Image(systemName: video ? "video" : "waveform").font(.largeTitle)
+                                Text(call.active ? "正在接通" : video ? "等待视频" : "语音通话")
+                                    .font(.subheadline)
+                            }
+                            .foregroundStyle(.white.opacity(0.8))
+                            .padding(16)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .padding(12)
+                    }
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                    .overlay(alignment: .bottomTrailing) {
+                        if hasVideo {
+                            Button { expandedVideo = true } label: {
+                                Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(9)
+                                    .foregroundStyle(.white)
+                                    .background(.black.opacity(0.75), in: Capsule())
+                            }
+                            .padding(12)
+                        }
+                    }
+                    if !call.active {
+                        Picker("通话模式", selection: $video) {
+                            Text("视频通话").tag(true)
+                            Text("语音通话").tag(false)
+                        }.pickerStyle(.segmented)
+                    }
+                    if !call.status.isEmpty {
+                        Label(call.status, systemImage: "waveform")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                Picker("通话模式", selection: $video) {
-                    Text("视频通话").tag(true)
-                    Text("语音通话").tag(false)
-                }.pickerStyle(.segmented).disabled(call.active)
-                if !call.status.isEmpty {
-                    Text(call.status).font(.footnote).foregroundStyle(.secondary)
-                }
-                if call.active {
-                    Button { Task { await call.toggleMicrophone() } } label: {
-                        Label(call.microphone ? "麦克风已开启" : "麦克风已静音", systemImage: call.microphone ? "mic.fill" : "mic.slash")
-                    }.buttonStyle(.bordered)
-                }
-                Button {
-                    if call.active { call.stop() } else { call.start(room: room, video: video) }
-                } label: {
-                    Label(call.active ? "结束通话" : "开始通话", systemImage: call.active ? "phone.down.fill" : "phone.fill")
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                }
-                .buttonStyle(.borderedProminent).tint(call.active ? .red : .accentColor)
+                .frame(maxWidth: 680)
+                .padding(18)
+                .frame(maxWidth: .infinity)
             }
-            .padding(20)
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .background(Color(uiColor: .systemGroupedBackground))
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack(spacing: 10) {
+                    if call.active {
+                        Button { Task { await call.toggleMicrophone() } } label: {
+                            Label(call.microphone ? "关闭麦克风" : "开启麦克风",
+                                  systemImage: call.microphone ? "mic.fill" : "mic.slash")
+                                .labelStyle(.iconOnly).frame(minWidth: 32, minHeight: 32)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityValue(call.microphone ? "开" : "关")
+                    }
+                    Button {
+                        if call.active { call.stop() } else { call.start(room: room, video: video) }
+                    } label: {
+                        Label(call.active ? "结束通话" : "开始通话",
+                              systemImage: call.active ? "phone.down.fill" : "phone.fill")
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(call.active ? .red : .accentColor)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 10)
+                .background(.regularMaterial)
+            }
             .navigationTitle("实时通话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2017,6 +2263,7 @@ private enum RemotePacket {
     var onRemoteSend: ((Data) -> Void)? = nil
     @State private var image: UIImage?
     @State private var note = "正在连接教室…"
+    @State private var recovering = false
     @Environment(\.scenePhase) private var phase
     @State private var last = CGSize.zero
     @State private var pending = CGSize.zero
@@ -2030,7 +2277,14 @@ private enum RemotePacket {
             ZStack {
                 Color.black
                 if let image { Image(uiImage:image).resizable().scaledToFit() }
-                else { Text(note).foregroundColor(.white).multilineTextAlignment(.center) }
+                else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "display").font(.title2)
+                        Text(note).font(.footnote).multilineTextAlignment(.center)
+                    }
+                    .foregroundStyle(.white.opacity(0.82))
+                    .padding(20)
+                }
                 if let ripplePos {
                     Circle()
                         .stroke(Color.blue, lineWidth: 2.5)
@@ -2039,12 +2293,25 @@ private enum RemotePacket {
                         .position(ripplePos)
                         .allowsHitTesting(false)
                 }
-            }.contentShape(Rectangle())
+            }
+            .overlay(alignment: .topLeading) {
+                if recovering && image != nil {
+                    Label("正在重连", systemImage: "arrow.clockwise")
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.black.opacity(0.75), in: Capsule())
+                        .padding(10)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: remoteControl ? 0 : 3).onChanged { v in
                 if remoteControl { return }
-                guard interactive, image != nil else {return}
+                guard !recovering, interactive, image != nil else { return }
                 move(v.translation,size:geo.size)
             }.onEnded { v in
+                guard !recovering else { last = .zero; return }
                 if remoteControl {
                     handleRemoteGesture(v, size: geo.size)
                     return
@@ -2052,21 +2319,56 @@ private enum RemotePacket {
                 if interactive, image != nil {move(v.translation,size:geo.size)}
                 last = .zero
             })
-        }.task(id:phase) {
-            guard phase == .active else { image=nil;return }
+        }
+        .task(id: phase) {
+            guard phase == .active else { image = nil; recovering = false; return }
+            var hash: String? = room.base.scheme == "https" ? "00000000" : nil
+            var failures = 0
+            var unchangedFrames = 0
             while !Task.isCancelled {
                 do {
-                    let r=try await board.call(room,"plan",room.base.scheme=="https" ? "hdframe":"display",observing:true)
+                    let frame = try await board.previewFrame(for: room, hash: hash)
                     try Task.checkCancellation()
-                    if r=="F2|stopped" {image=nil;note="白板端已停止共享";return}
-                    if r=="F1|idle" {image=nil;note="白板当前没有课堂展示";try await Task.sleep(nanoseconds:850_000_000);continue}
-                    guard r.hasPrefix(room.base.scheme=="https" ? "F2|/9j/":"F1|/9j/"),r.utf8.count<=2097155,
-                          let data=Data(base64Encoded:String(r.dropFirst(3))),let img=UIImage(data:data)
-                    else { throw BoardError("请更新白板程序和服务端。") }
-                    image=img;try await Task.sleep(nanoseconds: remoteControl ? 300_000_000 : 650_000_000)
-                } catch {if !Task.isCancelled {image=nil;note=error.localizedDescription};return}
+                    failures = 0
+                    recovering = false
+                    switch frame {
+                    case let .image(next, nextHash):
+                        image = next
+                        hash = nextHash
+                        unchangedFrames = 0
+                    case .unchanged:
+                        unchangedFrames = min(unchangedFrames + 1, 3)
+                    case .idle:
+                        image = nil
+                        note = "白板当前没有课堂展示"
+                        try await Task.sleep(nanoseconds: 850_000_000)
+                        continue
+                    case .stopped:
+                        image = nil
+                        note = "白板端已停止共享"
+                        return
+                    }
+                    let viewingDelay: UInt64 = unchangedFrames == 3 ? 750_000_000 : 450_000_000
+                    try await Task.sleep(nanoseconds: remoteControl ? 220_000_000 : viewingDelay)
+                } catch PreviewFailure.unsupported {
+                    hash = nil
+                } catch PreviewFailure.denied {
+                    guard !Task.isCancelled else { return }
+                    image = nil
+                    recovering = false
+                    note = "请重新登录并核对这个教室的访问权限"
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    failures = min(failures + 1, 3)
+                    recovering = true
+                    note = error is PreviewFailure ? "画面数据异常，正在重试" : error.localizedDescription
+                    let retry = [600_000_000, 1_200_000_000, 2_400_000_000][failures - 1]
+                    do { try await Task.sleep(nanoseconds: UInt64(retry)) } catch { return }
+                }
             }
-        }.onDisappear { image=nil;pending = .zero;ripplePos = nil }
+        }
+        .onDisappear { image = nil; pending = .zero; ripplePos = nil; recovering = false }
     }
     private func mapPoint(_ pt: CGPoint, size: CGSize) -> (UInt16, UInt16)? {
         guard let image, image.size.width > 0, image.size.height > 0, size.width > 0, size.height > 0 else { return nil }
@@ -2135,28 +2437,17 @@ private enum RemotePacket {
 }
 @MainActor private struct BoardViewport: View {
     @ObservedObject var board:BoardControl
-    var desktop=false
-    let room:Connection
-    @State private var showBar=true
-    @State private var remoteControl=false
-    @State private var clickMode: UInt8 = 76
-    @State private var remoteStatus = ""
+    @ObservedObject var listening: BoardListening
+    let room: Connection
+    @Binding var remoteControl: Bool
+    @Binding var clickMode: UInt8
+    @Binding var remoteStatus: String
+    let sendRemote: (Data) -> Void
+    @State private var showBar = true
     @State private var showTextAlert = false
     @State private var textDraft = ""
     @Environment(\.dismiss) private var dismiss
     private var canRemote: Bool { room.base.scheme == "https" }
-    private func sendRemote(_ data: Data) {
-        Task {
-            do {
-                _ = try await board.call(room, "scene", payload: data)
-                if remoteStatus.contains("已停止") { remoteStatus = "" }
-            } catch {
-                let msg = error.localizedDescription
-                remoteStatus = msg
-                if msg.contains("已停止远程桌面操控") { remoteControl = false }
-            }
-        }
-    }
     var body:some View {
         GeometryReader { g in
             let portrait=g.size.height>g.size.width
@@ -2180,10 +2471,12 @@ private enum RemotePacket {
                         if remoteControl {
                             RemoteDeckBar(clickMode: $clickMode, send: sendRemote, onText: { showTextAlert = true })
                         }
-                        HStack(spacing: 10) {
-                            if !remoteStatus.isEmpty {
-                                Text(remoteStatus).font(.caption).foregroundStyle(.white).lineLimit(1)
-                            }
+                        if !listening.status.isEmpty || !remoteStatus.isEmpty {
+                            Text(listening.status.isEmpty ? remoteStatus : listening.status)
+                                .font(.caption).foregroundStyle(.white).lineLimit(1)
+                        }
+                        HStack(spacing: 8) {
+                            if canRemote { BoardListeningControls(listening: listening, board: board, room: room) }
                             Spacer(minLength: 0)
                             if canRemote {
                                 Button(remoteControl ? "操控：开" : "桌面操控") {
@@ -2222,8 +2515,13 @@ private enum RemotePacket {
     @Binding var feedback: String
     @State private var label = "正在查询白板状态…"
     var body: some View {
-        Label(label, systemImage: "display")
-            .font(.subheadline)
+        HStack(spacing: 6) {
+            Circle()
+                .fill(label.hasPrefix("白板在线") ? Color.green : Color.secondary)
+                .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
+            Text(label).font(.footnote)
+        }
             .task(id: phase) {
                 guard phase == .active else { return }
                 label = "正在查询白板状态…"
@@ -2399,7 +2697,7 @@ private extension BoardControl {
                     }
                 }
             }
-            .navigationTitle((board.connection == nil ? "连接教室" : "课堂白板") + " · v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.6.8"))
+            .navigationTitle((board.connection == nil ? "连接教室" : "课堂白板") + " · v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.6.9"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { roomMenu }
@@ -2513,6 +2811,8 @@ private extension BoardControl {
 
 @MainActor private struct ClassroomDesk: View {
     @ObservedObject var board: BoardControl
+    @StateObject private var listening = BoardListening()
+    @Environment(\.scenePhase) private var phase
     let room: Connection
     @State private var tab = 0
     @State private var taskDraft = ""
@@ -2525,7 +2825,6 @@ private extension BoardControl {
     @State private var count = 0
     @State private var feedback = "正在读取回应…"
     @State private var viewport = false
-    @State private var desktopPreview = false
     @State private var group = false
     @State private var photo: Data?
     @State private var sound: Data?
@@ -2553,39 +2852,62 @@ private extension BoardControl {
         }
     }
 
-    var body: some View {
-        VStack(spacing:0) {
-            HStack(alignment:.center,spacing:8) {
-                VStack(alignment:.leading,spacing:3) {
-                    Text(room.label).font(.title3.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
-                    RoomPresence(room:room,board:board,feedback:$feedback).font(.caption)
-                        .foregroundStyle(.secondary)
+    private var roomHeading: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(room.label).font(.title3.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            RoomPresence(room: room, board: board, feedback: $feedback)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var roomActions: some View {
+        HStack(spacing: 8) {
+            if room.roomId != nil {
+                Button { noticeFocus = nil; showInbox = true } label: {
+                    Label("白板消息", systemImage: "tray")
+                        .labelStyle(.iconOnly).frame(minWidth: 28, minHeight: 36)
                 }
-                Spacer()
-                if room.base.scheme == "https", room.roomId != nil {
-                    Button { showInbox = true } label: {
-                        Image(systemName: "tray").font(.body.weight(.semibold)).frame(minWidth: 32, minHeight: 36)
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                    .accessibilityLabel("白板消息")
-                    Button { showCallSheet = true } label: {
-                        Label("通话",systemImage:"video.fill")
-                            .font(.subheadline.weight(.semibold)).labelStyle(.iconOnly).frame(minWidth: 32, minHeight: 36)
-                    }
-                    .buttonStyle(.bordered).tint(.accentColor).buttonBorderShape(.capsule).controlSize(.small)
-                    .disabled(board.busy)
+                .buttonStyle(.bordered)
+                Button { noticeFocus = nil; listening.stop(); showCallSheet = true } label: {
+                    Label("实时通话", systemImage: "video")
+                        .labelStyle(.iconOnly).frame(minWidth: 28, minHeight: 36)
                 }
-                Button { preview(true) } label: {
-                    Label("看白板",systemImage:"display")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.small)
+                .buttonStyle(.bordered)
                 .disabled(board.busy)
             }
-            .padding(.horizontal, 16).padding(.vertical, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.background, in: RoundedRectangle(cornerRadius: 20))
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            Button(action: preview) {
+                Label("看白板", systemImage: "display")
+                    .font(.subheadline.weight(.semibold)).frame(minHeight: 36)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(board.busy)
+        }
+        .buttonBorderShape(.roundedRectangle(radius: 12))
+    }
+
+    private var classroomHeader: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                roomHeading.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                roomActions
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                roomHeading
+                roomActions
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            classroomHeader
             if board.busy || !board.status.isEmpty {
                 HStack(spacing:8) {
                     if board.busy { ProgressView().controlSize(.small) }
@@ -2604,8 +2926,23 @@ private extension BoardControl {
             }
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .onChange(of:tab) { _ in noticeFocus = nil; if tab != 1 { remoteControl = false } }
-        .fullScreenCover(isPresented:$viewport) { BoardViewport(board:board,desktop:desktopPreview,room:room) }
+        .onChange(of: tab) { activeTab in
+            noticeFocus = nil
+            if activeTab != 1 { resetPreview() }
+        }
+        .onChange(of: phase) { if $0 == .background { listening.stop() } }
+        .onDisappear { if !viewport { listening.stop() } }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
+            if notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
+                listening.stop()
+            }
+        }
+        .fullScreenCover(isPresented: $viewport, onDismiss: {
+            if tab != 1 { resetPreview() }
+        }) {
+            BoardViewport(board: board, listening: listening, room: room, remoteControl: $remoteControl,
+                          clickMode: $clickMode, remoteStatus: $remoteStatus, sendRemote: sendBoardRemote)
+        }
         .fullScreenCover(isPresented:$showCallSheet) { NativeCallSheet(room:room) }
         .sheet(isPresented:$group) { GroupPanel(board:board) }
         .sheet(isPresented:$showInbox) { NativeInbox(board: board, room: room) }
@@ -2620,49 +2957,70 @@ private extension BoardControl {
     }
 
     private var boardScreen: some View {
-        VStack(spacing:10) {
-            HDCanvas(board:board,room:room,interactive:true,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendBoardRemote)
-                .frame(maxWidth:.infinity,maxHeight:.infinity)
-                .clipShape(RoundedRectangle(cornerRadius:14,style:.continuous))
-                .padding(.horizontal,8).padding(.top,8)
+        VStack(spacing: 10) {
+            ZStack {
+                Color.black
+                if tab == 1 && !viewport && !showCallSheet {
+                    HDCanvas(board: board, room: room, interactive: true, remoteControl: remoteControl,
+                             clickMode: clickMode, onRemoteSend: sendBoardRemote)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .padding(.horizontal, 12).padding(.top, 8)
             if remoteControl && inlineTools {
                 RemoteDeckBar(clickMode: $clickMode, send: sendBoardRemote, onText: { showRemoteText = true })
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 12)
             }
-            VStack(spacing:10) {
-                HStack {
-                    Text(remoteStatus.isEmpty ? (remoteControl ? "桌面操控已开启 · 点击画面操作白板" : feedback) : remoteStatus)
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Spacer()
-                    if remoteControl {
-                        Button(inlineTools ? "隐藏工具栏" : "显示工具栏") { inlineTools.toggle() }
-                            .font(.footnote.weight(.semibold))
-                    }
+            VStack(alignment: .leading, spacing: 10) {
+                if room.base.scheme == "https" {
+                    BoardListeningControls(listening: listening, board: board, room: room)
                 }
-                HStack(spacing:10) {
+                let status = listening.status.isEmpty ? remoteStatus : listening.status
+                if !status.isEmpty {
+                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 6) {
                     if room.base.scheme == "https" {
                         Button {
                             remoteControl.toggle()
-                            if remoteControl { remoteStatus = "" }
+                            remoteStatus = ""
+                            if remoteControl { inlineTools = true }
                         } label: {
-                            Text(remoteControl ? "操控：开" : "桌面操控")
-                                .font(.subheadline.weight(.semibold)).frame(minHeight:34)
-                        }.buttonStyle(.borderedProminent).tint(remoteControl ? .green : .secondary)
+                            Label("桌面操控", systemImage: "cursorarrow")
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(remoteControl ? .accentColor : .secondary)
+                        .accessibilityValue(remoteControl ? "开" : "关")
                     }
-                    Button { preview(true) } label: {
-                        Label("横屏全屏",systemImage:"arrow.up.left.and.arrow.down.right")
-                            .font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity,minHeight:34)
-                    }.buttonStyle(.borderedProminent)
-                    Button(role:.destructive) { board.stop() } label: {
-                        Text("退出展示").font(.subheadline.weight(.semibold)).frame(minHeight:34)
-                    }.buttonStyle(.bordered)
-                }.disabled(board.busy)
+                    if remoteControl {
+                        Button { inlineTools.toggle() } label: {
+                            Label(inlineTools ? "隐藏工具栏" : "显示工具栏", systemImage: "slider.horizontal.3")
+                                .labelStyle(.iconOnly)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Spacer(minLength: 0)
+                    Button(action: preview) {
+                        Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Menu {
+                        Button("退出展示", role: .destructive) { board.stop() }
+                    } label: {
+                        Label("更多", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                            .frame(minWidth: 32, minHeight: 32)
+                    }
+                }
+                .controlSize(.small)
+                .disabled(board.busy)
             }
-            .padding(14)
-            .background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:16,style:.continuous))
-            .padding(.horizontal,10).padding(.bottom,10)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, 12).padding(.bottom, 10)
         }
-        .background(Color(uiColor:.systemGroupedBackground))
+        .background(Color(uiColor: .systemGroupedBackground))
     }
 
     private var plain: Bool { hold == 0 && !ask }
@@ -2740,8 +3098,16 @@ private extension BoardControl {
             .background(.regularMaterial)
         }
     }
-    private func preview(_ desktop:Bool) {
-        noticeFocus = nil;desktopPreview = desktop;viewport = true
+    private func preview() {
+        noticeFocus = nil
+        viewport = true
+    }
+
+    private func resetPreview() {
+        remoteControl = false
+        clickMode = 76
+        remoteStatus = ""
+        listening.stop()
     }
     private var textTools: some View {
         Section("文字工具") {

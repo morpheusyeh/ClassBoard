@@ -31,12 +31,13 @@ static void tray_hide(void){
 static void tray_menu(void){
     H menu=CreatePopupMenu();if(!menu){tray_restore();return;}
     AppendMenuW(menu,0,1,L"打开课堂白板");
+    AppendMenuW(menu,0,4,L"发给教师…");
     AppendMenuW(menu,0,3,L"隐藏托盘图标…");
     AppendMenuW(menu,0,2,L"退出接收端（需要密码）…");
     Point at={0};GetCursorPos(&at);SetForegroundWindow(home);
     int choice=TrackPopupMenu(menu,0x102,at.x,at.y,0,home,0);
     DestroyMenu(menu);PostMessageW(home,0,0,0);
-    if(choice==1)tray_restore();else if(choice==3)management(HIDE_ICON);else if(choice==2)management(EXIT_RECEIVER);
+    if(choice==1)tray_restore();else if(choice==4)open_message_window();else if(choice==3)management(HIDE_ICON);else if(choice==2)management(EXIT_RECEIVER);
 }
 static void tray_init(H icon){
     tray.size=sizeof tray;tray.window=home;tray.id=1;tray.flags=7;

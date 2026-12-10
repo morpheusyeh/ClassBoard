@@ -13,6 +13,7 @@ static int net_recv(Socket s,char *p,int n){return recv(s,p,n,0);}
 #define APP_ASR 0x8043
 #define APP_ASR_UI 0x8044
 #define APP_OUTBOX 0x8045
+#define APP_OPEN_MESSAGE 0x8046
 #define INVALID_SOCKET_VALUE ((UP)-1)
 static H instance,home,overlay,passwordButton,nextButton,remoteButton,asrButton,displayFont;
 static volatile U cloudGeneration;
@@ -32,7 +33,7 @@ static char questionTitle[100],answerText[2][49];
 static W answerLabel[2][17];
 static char questionTask[17];
 static U questionDue;
-static H messageEdit;
+static H messageWindow;
 typedef struct {char wire[1250];} BoardEvent;
 typedef struct {unsigned count;BoardEvent events[32];} Outbox;
 static Outbox outbox;
@@ -49,6 +50,7 @@ static int queue_event(const char *text){
     sprintf(wire+32,"\n%.1200s",text);
     if(!save_outbox(&outbox)){outbox.count--;return 0;}
     InvalidateRect(home,0,0);
+    if(messageWindow)InvalidateRect(messageWindow,0,0);
     return 1;
 }
 static void open_question(const W *first,const W *second,const char *one,const char *two){
@@ -470,6 +472,7 @@ static void call_panel(void){
     if(GetFileAttributesW(path)==(U)-1||(IP)ShellExecuteW(home,L"open",path,0,0,1)<=32)
         MessageBoxW(home,L"请把新版 Windows 文件夹中的 StartCall.cmd 和 ClassBoardCall.py 放到白板程序旁。",L"实时通话",0x40);
 }
+#include "message_window.h"
 #include "tray.h"
 static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     if(hwnd==home&&home){
@@ -479,6 +482,7 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
                (msg==0x112&&((wp&0xfff0)==0xf060||(wp&0xfff0)==0xf120||(wp&0xfff0)==0xf020))||
                (msg==5&&wp==1))return 0;
         }
+        if(msg==APP_OPEN_MESSAGE){open_message_window();return 0;}
         if(shellRestart&&msg==shellRestart&&trayHidden){tray_hide();return 0;}
         if(msg==TRAY_OPEN){tray_restore();return 0;}
         if(msg==0x10||(msg==0x112&&(wp&0xfff0)==0xf020)||(msg==5&&wp==1)){
@@ -508,6 +512,7 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         if(!save_outbox(&remaining))return 0;
         outbox=remaining;
         InvalidateRect(home,0,0);
+        if(messageWindow)InvalidateRect(messageWindow,0,0);
         return 1;
     }
     if(msg==APP_ASR){
@@ -535,7 +540,14 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         return 0;
     }
     if(msg==0x113&&hwnd==home&&wp==PLAN_TIMER){if(updateExit&&!handlingCommand&&WaitForSingleObject(updateExit,0)==0){DestroyWindow(home);return 0;}if(!handlingCommand&&timedRev==revision&&expiresAt&&GetTickCount64()>=expiresAt){expiresAt=0;hide_message();}if(!handlingCommand)task_tick();if(showing!=A_HIDE&&lastCallTop!=call_strip_top())pop();return 0;}
-    if(msg==CLOUD_UPDATE){if((U)wp==cloudGeneration){cloudStatus=(int)lp;InvalidateRect(home,0,0);}return 0;}
+    if(msg==CLOUD_UPDATE){
+        if((U)wp==cloudGeneration){
+            cloudStatus=(int)lp;
+            InvalidateRect(home,0,0);
+            if(messageWindow)InvalidateRect(messageWindow,0,0);
+        }
+        return 0;
+    }
     if(msg==15){
         Paint ps;H dc=BeginPaint(hwnd,&ps);Rect r;GetClientRect(hwnd,&r);
         if(hwnd==overlay){
@@ -548,17 +560,7 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     }
     if(msg==20)return 1;
     if(msg==0x111&&hwnd==home){
-        if((wp&65535)==112){
-            W text[301];char utf8[1201];
-            int n=GetWindowTextW(messageEdit,text,301);
-            for(int i=0;i<n;i++)if(text[i]<32||text[i]==127)text[i]=' ';
-            int bytes=WideCharToMultiByte(65001,0,text,n,utf8,1200,0,0);
-            utf8[bytes]=0;
-            if(!(cloudGeneration&1)||!bytes||!queue_event(utf8))
-                MessageBoxW(home,L"请连接学校服务器并填写消息。待发送队列满时，请稍后重试。",L"发给教师",0x30);
-            else SetWindowTextW(messageEdit,L"");
-            return 0;
-        }
+        if((wp&65535)==112){open_message_window();return 0;}
         if((wp&65535)==109&&(wp>>16)==1){
             IP index=SendMessageW(voiceBox,0x147,0,0);
             if(index>=0&&index<=voiceCount){
@@ -641,18 +643,31 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     }
     if(hwnd==overlay&&msg==0x21)return 3; /* MA_NOACTIVATE: keep the lesson window in focus. */
     if(msg==0x10){if(hwnd==overlay)hide_message();else DestroyWindow(hwnd);return 0;}
-    if(msg==2&&hwnd==home){if(trayHidden)Shell_NotifyIconW(2,&tray);PostQuitMessage(0);return 0;}
+    if(msg==2&&hwnd==home){if(messageWindow)DestroyWindow(messageWindow);if(trayHidden)Shell_NotifyIconW(2,&tray);PostQuitMessage(0);return 0;}
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 static int unattendedStartup;
+static void activate_running_receiver(enum LaunchMode mode){
+    if(mode==LAUNCH_LOGIN)return;
+    H existing=0;
+    for(int attempt=0;!existing&&attempt<40;attempt++){
+        existing=FindWindowW(L"ClassBoardLocalWindowV1",L"课堂白板 · 电脑接收端");
+        if(!existing)Sleep(50);
+    }
+    if(!existing){if(mode==LAUNCH_MESSAGE)MessageBoxW(0,L"接收端正在启动，请稍后重试。",L"发给教师",0x30);return;}
+    U process=0;GetWindowThreadProcessId(existing,&process);
+    if(process)AllowSetForegroundWindow(process);
+    PostMessageW(existing,mode==LAUNCH_MESSAGE?APP_OPEN_MESSAGE:TRAY_OPEN,0,0);
+}
 static void fail(const W *s){if(!unattendedStartup)MessageBoxW(0,s,L"课堂白板",0x10);ExitProcess(1);}
 void entry(void){
     update_mode();
-    int autoStart=launched_at_login();unattendedStartup=autoStart;
+    enum LaunchMode mode=launch_mode();
+    int autoStart=mode==LAUNCH_LOGIN;unattendedStartup=autoStart;
     H singleton=CreateMutexW(0,0,L"Local\\ClassBoardReceiverDesktopV1");
     if(!singleton)fail(L"无法创建白板接收端。");
     if(GetLastError()==183){
-        if(!autoStart){H existing=FindWindowW(L"ClassBoardLocalWindowV1",L"课堂白板 · 电脑接收端");if(existing){PostMessageW(existing,TRAY_OPEN,0,0);}}
+        activate_running_receiver(mode);
         CloseHandle(singleton);ExitProcess(0);
     }
     unsigned char secret[20];static const char hex[]="0123456789abcdef";
@@ -667,7 +682,7 @@ void entry(void){
     int lanReady=start_network();
     CloudClient configured={0};int hasCloud=config(&configured);hasServer=hasCloud;
     if(!lanReady&&!hasCloud)fail(L"本地接收端无法启动。请检查端口 18765，或放入本教室的服务器配置文件。");
-    home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(728),0,0,instance,0);
+    home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(716),0,0,instance,0);
     overlay=CreateWindowExW(0x08000088,cls.name,L"课堂白板 · 消息",0x80000000,0,0,1,1,0,0,instance,0);
     if(!home||!overlay)fail(L"无法创建白板窗口。");
     tray_init(cls.icon);
@@ -704,12 +719,9 @@ void entry(void){
         if(savedVoice[0]&&!lstrcmpiW(savedVoice,chineseVoices[i].id))chosenVoice=i;
     }
     SendMessageW(voiceBox,0x14e,chosenVoice+1,0);
-    messageEdit=CreateWindowExW(0x200,L"EDIT",L"",0x50810080,dp(25),dp(588),dp(410),dp(36),home,0,instance,0);
-    SendMessageW(messageEdit,0xc5,300,0);
-    SendMessageW(messageEdit,0x1501,1,(IP)L"输入发给本教室教师的消息");
-    H sendMessage=CreateWindowExW(0,L"BUTTON",L"发给教师",0x50010000,dp(448),dp(588),dp(156),dp(36),home,(H)(UP)112,instance,0);
-    SendMessageW(messageEdit,0x30,(UP)displayFont,1);
-    SendMessageW(sendMessage,0x30,(UP)displayFont,1);
+    H composeButton=CreateWindowExW(0,L"BUTTON",L"发给教师…",0x50010000,dp(25),dp(588),dp(210),dp(38),home,(H)(UP)112,instance,0);
+    SendMessageW(composeButton,0x30,(UP)displayFont,1);
+    message_shortcut();
     asrButton=CreateWindowExW(0,L"BUTTON",asr_find_model()?L"更新语音转文字模型（已就绪）":L"一键下载语音转文字模型",0x50010000,dp(25),dp(536),dp(579),dp(40),home,(H)(UP)111,instance,0);
     SendMessageW(asrButton,0x30,(UP)displayFont,1);
     SendMessageW(callButton,0x30,(UP)displayFont,1);
@@ -720,12 +732,16 @@ void entry(void){
     SendMessageW(passwordButton,0x30,(UP)displayFont,1);SendMessageW(nextButton,0x30,(UP)displayFont,1);update_address();
     if(lanReady){H thread=CreateThread(0,0,server_loop,0,0,0);if(!thread)fail(L"无法开始接收，请重启软件。");CloseHandle(thread);}
     load_management();
-    if(hasCloud&&(autoStart||!lanReady||classroomLocked))toggle_cloud();
+    if(hasCloud&&(mode!=LAUNCH_HOME||!lanReady||classroomLocked))toggle_cloud();
     if(classroomLocked){trayHidden=1;}
-    else if(autoStart&&((cloudGeneration&1)||lanReady))tray_hide();else ShowWindow(home,5);
+    else if(mode!=LAUNCH_HOME&&((cloudGeneration&1)||lanReady))tray_hide();else ShowWindow(home,5);
     UpdateWindow(home);
-    if(planReady&&!hasPassword&&!autoStart&&!classroomLocked)management(SET_PASSWORD);
-    Msg msg;while(GetMessageW(&msg,0,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
+    if(mode==LAUNCH_MESSAGE)open_message_window();
+    else if(planReady&&!hasPassword&&!autoStart&&!classroomLocked)management(SET_PASSWORD);
+    Msg msg;while(GetMessageW(&msg,0,0,0)>0){
+        if(composer_keyboard(&msg))continue;
+        TranslateMessage(&msg);DispatchMessageW(&msg);
+    }
     closesocket(listener);stop_media();audmon_stop();
     for(int i=0;i<voiceCount;i++)release_object(chineseVoices[i].token);
     unload_asr();

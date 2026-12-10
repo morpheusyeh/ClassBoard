@@ -21,7 +21,7 @@
 | --- | --- |
 | **文字通知、语音播报与离线字幕** | 全屏展示文字并支持离线中文语音朗读（自定义字号、字体、颜色、语速、音量与播报次数），支持插播恢复、定时播报队列、每日免打扰与学生双选项回应；内置 **Sherpa-ONNX SenseVoice 离线语音转文字**，播放课堂语音时自动识别并同屏显示字幕，支持白板端一键从服务端下载模型 |
 | **高清图片与课堂语音** | 支持高分辨率图片展示、多图组切换（白板保留最近 9 张）、拼图展示及远程缩放/拖动；支持本地音频、录音发送、配图讲解与单向实时讲话；全端配备醒目的 **正在录音动效**（红色脉冲按钮、红色横幅、实时音量条与计时），网页/脚本端采用 Web Audio 直接采集 **24 kHz 单声道 PCM WAV**，稳定兼容 iOS WKWebView / Scriptable |
-| **高清白板预览、远程操控与双路监听** | 经学校 HTTPS 服务实时回传主屏幕（长边最高 `1920px`，支持二进制 JPEG 和重复帧去重），支持横屏预览、远程左键/双击/右键/拖拽/滚轮/快捷键与文字输入；白板端原生调用 **Windows WASAPI Loopback + Capture**，看画面时可独立开关 **「电脑声音」** 与 **「麦克风」**（支持双路实时混音，Windows 教师端内嵌页与独立大窗均支持）；全程无弹窗、无文字提示，完全由控制端操作与停止 |
+| **高清白板预览、远程操控与双路监听** | 经学校 HTTPS 服务实时回传主屏幕（长边最高 `1920px`，支持二进制 JPEG 和重复帧去重），支持横屏预览、远程左键/双击/右键/拖拽/滚轮/快捷键与文字输入；白板端原生调用 **Windows WASAPI Loopback + Capture**，看画面时可独立开关 **「电脑声音」** 与 **「麦克风」**（支持双路实时混音，Windows 和 iOS 原生教师端的普通预览与全屏预览均支持）；全程无弹窗、无文字提示，完全由控制端操作与停止 |
 | **WebRTC + HTTPS 双引擎实时通话** | 教师端随时免确认发起双向语音或高清摄像头/共享桌面通话，全端采用 **开始/结束单键切换** 并实时显示当前传输通道徽章（`WebRTC · P2P 直连` / `WebRTC · TURN 中继` / `HTTPS 双通道`）；发起即以 HTTPS 音视频分离双通道秒开画面，后台自动升级至 **WebRTC（H.264 15 fps / 1.2 Mbps + Opus）**，支持服务端动态签发 **TURN（coturn）** 凭据；内置 **3.5 秒断连宽限 + 7.5 秒画面停滞看门狗**，断流自动切回 HTTPS 视频并周期性自动恢复 WebRTC；**Windows 教师端通过 Edge WebView2 运行时**在窗口内播放 WebRTC 视频并支持弹出全屏，缺少运行时时可在应用内启动微软官方安装器 |
 | **全端下载中心与统一标识** | 服务端内置可视化下载中心（`/downloads`）与流式分发接口，提供全端 7 个程序包/模型下载并展示各包版本号；所有控制端统一显示 **教室名称 + 教室编号**（如 `八年级（1）班（class1）`）与程序版本号，全端按键配备按压缩放/波纹/触觉反馈 |
 | **自动化运维与热更新** | 原生 C11 + SQLite + OpenSSL 低开销中转服务，内置 Let's Encrypt IP 证书自动续期、7 槽位分块发布与 `X-Package-Version` 版本记录、每 5 分钟服务端自动热更新（失败自动回滚）与白板开机异常恢复机制 |
@@ -65,7 +65,7 @@ flowchart LR
 
 | 目录 / 文件 | 用途说明 |
 | --- | --- |
-| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.8`） |
+| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.9`） |
 | [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、教师工作台（`teacher.html`）、教室控制页（`phone.html`）、下载中心（`downloads.html`）、实时通话页（`call.html`，含嵌入式模式）、一键部署脚本（`deploy.sh`）、TURN 安装脚本（`setup-turn.sh`）、Nginx 反代脚本（`setup-nginx.sh`）及 `systemd` 单元 |
 | [`Windows-Receiver/`](Windows-Receiver/) | Windows x64 白板端源码（`source/`，含原生 WASAPI 音频监听 `audio_monitor.h`、远程键鼠 `remote_input.h`、离线语音识别 `asr.h`）、WebRTC/HTTPS 实时通话组件（`ClassBoardCall.py` / `StartCall.cmd`）及开机异常恢复脚本 |
 | [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`，含内置 WebView2 WebRTC 宿主 `WebRtcView.cs`、NAudio 实时监听播放与录音波形横幅）及自更新外层启动器（`launcher/`） |
@@ -230,18 +230,20 @@ curl -fsS "$base_url/downloads/list"
 <td><b>🍎 iPhone 原生 App</b></td>
 <td>
 1. <b>个人侧载</b>：从 <code>/downloads/ios</code> 或 Release 下载 <code>ClassBoardTeacher-ios.ipa</code>，使用 AltStore / SideStore 签名安装（iOS 16+）。<br/>
-2. <b>企业 / Ad Hoc 正式签名</b>：在仓库 Settings → Secrets 配置 <code>IOS_P12_BASE64</code>、<code>IOS_P12_PASSWORD</code>、<code>IOS_PROFILE_BASE64</code>，手动运行 <code>.github/workflows/ios.yml</code>（选择 <code>signed-ipa</code>），详见 <a href="iOS/安装说明.md"><code>iOS/安装说明.md</code></a>。
+2. <b>企业 / Ad Hoc 正式签名</b>：在仓库 Settings → Secrets 配置 <code>IOS_P12_BASE64</code>、<code>IOS_P12_PASSWORD</code>、<code>IOS_PROFILE_BASE64</code>，手动运行 <code>.github/workflows/ios.yml</code>（选择 <code>signed-ipa</code>），详见 <a href="iOS/安装说明.md"><code>iOS/安装说明.md</code></a>。<br/>
+3. <b>「看白板」</b>和<b>「白板画面」</b>均可独立开启 <b>「电脑声音」</b> 与 <b>「教室麦克风」</b>，两路同时开启时混音播放。监听使用白板的音频设备，无需开启 iPhone 麦克风。<br/>
+4. 在<b>「实时通话」</b>接通视频后点画面内的<b>「全屏」</b>进入横屏，点右上角的退出图标返回，通话继续。
 </td>
 </tr>
 </table>
 
 ### 白板消息与定时反馈
 
-在 Windows 白板接收端输入消息，点击「发给教师」。消息经学校服务器送达有该教室权限的教师账号，网络中断时由白板保留待发送队列。各教师端可从「白板消息」或「白板消息与任务反馈」查看记录。
+在 Windows 桌面打开「课堂白板 - 发给教师」，或从接收端主窗口、托盘菜单打开独立发件窗口。填写内容后点「发送」或按 Ctrl+Enter。消息经学校服务器送达有该教室权限的教师账号，网络中断时由白板保留待发送队列。各教师端可从「白板消息」或「白板消息与任务反馈」查看记录。
 
 创建定时任务时，选择带「请学生反馈」的任务类型。任务执行时，白板会展示「已收到」「需要讲解」两个按钮。教师可查看应答或未作答结果。局域网直连可读取当前白板的最近反馈，历史消息和 Bark 通知需要学校 HTTPS 服务器。
 
-iOS 原生端可在「看白板」的普通预览和全屏预览中收起操控工具栏。在「白板消息」可配置 Bark 通知。[Bark 配置说明](iOS/安装说明.md#bark-通知)
+iOS 原生端的「看白板」支持收起操控工具栏。App 在前台时，新白板消息和定时反馈会弹窗显示。后台提醒可从「白板消息」配置 Bark。[Bark 配置说明](iOS/安装说明.md#bark-通知)
 
 ### 4. 首次部署验收
 
@@ -276,15 +278,27 @@ iOS 原生端可在「看白板」的普通预览和全屏预览中收起操控�
 
 ## ⚙️ GitHub Actions 构建与发版
 
-工作流 [`.github/workflows/package-all.yml`](.github/workflows/package-all.yml) 采用**按需构建**（日常代码提交默认不自动递增版本号、不打 `v*` 标签、不发布 Release）：
+工作流 [`.github/workflows/package-all.yml`](.github/workflows/package-all.yml) 采用**按需构建**。仅在用户明确要求时运行 GitHub Actions。日常代码提交沿用当前版本号。
 
 - **日常分支推送（`push`）**：**不会**自动触发构建。
 - **手动定向编译**：在 Actions → `Package ClassBoard Clients` → `Run workflow`，可在 `target` 中指定单个端（`linux` / `receiver` / `teacher` / `android` / `ios`）或 `all`（`publish_release` 默认 `false`，仅产出 Artifacts 不发 Release）。
-- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（如 `git tag -a v3.6.8 -m "ClassBoard v3.6.8" && git push origin v3.6.8`），或在 `Run workflow` 勾选 `publish_release: true`，即自动全端构建并发布含 `SHA256SUMS.txt` 的完整 GitHub Release。
+- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（如 `git tag -a v3.6.9 -m "ClassBoard v3.6.9" && git push origin v3.6.9`），或在 `Run workflow` 勾选 `publish_release: true`，即自动全端构建并发布含 `SHA256SUMS.txt` 的完整 GitHub Release。
 
 ---
 
 ## 🛠 本地编译与测试
+
+开发者可从以下文档查阅完整流程。
+
+| 文档 | 内容 |
+| --- | --- |
+| [开发与构建](docs/development.md) | 各端源码入口、工具链、编译命令和产物 |
+| [接口与兼容性](docs/protocol.md) | 鉴权、画面、监听、通话、定时任务与消息格式 |
+| [实时性能与 XHTTP](docs/network-performance.md) | 传输设计对比、iOS 白板预览优化与测量方式 |
+| [部署与发布](docs/deployment.md) | 部署、服务端在线升级、发布槽位、Bark、备份与回退 |
+| [测试与验收](docs/verification.md) | 跨端回归、iOS 验包和设备联调记录 |
+| [开发约定](AGENTS.md) · [交接记录](HANDOFF.md) | 仓库操作约定与当前维护信息 |
+
 
 - **Linux 服务端**（Ubuntu / Debian）：
   ```bash

@@ -1,5 +1,7 @@
 # ClassBoard 交接记录
 
+当前开发入口见 [开发与构建](docs/development.md)。以下保留历史基线和当前实现摘要。历史版本与生产状态需以对应发布记录和实际部署为准。
+
 基线为 2026-12-05 的多端高清版。Windows 教师端 3.2、安卓 2.5、白板接收端原生更新、Linux 教师端发布入口及高清桌面预览均已合并进源码目录。聊天中间曾输出多个分支压缩包，以此项目目录和 Git 初始提交为继续开发的起点。
 
 ## 初始基线的入口与协议
@@ -16,11 +18,11 @@
 
 - 基线通过 Linux 服务端 HTTPS 模拟测试，包括发布、分段下载、权限、高清包和拖动指令。白板更新文件替换与回滚以模拟本机文件操作验证。
 - 安卓 2.5 已打包并验证签名，迁移源码未携带签名材料。Windows 白板和教师端的外层启动器曾生成 x64 EXE。WinForms 首次运行编译、白板升级全过程、各端连实体白板、iOS 原生真机签名和画面流畅度尚待实测。
-- Windows 教师端的常规开发用 `source/build.ps1`。 `launcher/` 保留当前发行启动器及其打包脚本，打包脚本依赖 LLVM 19 和 Windows x64 PE 链接工具。当前交接不含上一环境特有的中间链接文件。
+- Windows 教师端的常规开发用 `source/build.ps1`。 `launcher/` 保留当前发行启动器及其打包脚本，打包脚本依赖 LLVM 19 和 Windows x64 PE 链接工具。完整包的外层启动器生成命令见 [开发与构建](docs/development.md#windows-教师端)。
 - 旧白板如果点击更新就闪退，首次需手动退出并覆盖新版白板，再检查程序内更新是否正常。随后重点测试断网、旧版本、WinForms 首次启动及托盘模式下重启。
 - 生产服务器地址、账号和签名配置需来自部署者。使用旧版 Windows 白板发布包内的 `Voices/` 复用语音模型与运行库，程序仍有 Windows 中文语音路径。
 
-## 已发布的构建产物
+## 历史构建产物
 
 - [Linux x86_64 服务端](https://chatgpt.com/library?file_id=libfile_6b21198491dc8191a60c8996a2db605c&account_id=personal)
 - [Windows 白板接收端和语音资源](https://chatgpt.com/library?file_id=libfile_bbb5c4c785508191b34ebfed786ce645&account_id=personal)
@@ -37,8 +39,16 @@
 - 其他改动：“看白板画面”入口移到主菜单；各端界面改成接近 iOS 的风格；实时通话默认不开麦克风；屏幕和摄像头画面放大。
 - 验证情况：本地 `make -C Linux/native`（-Wall -Wextra）零告警，白板 `build.py` 构建通过，JS `node --check` 通过，`node tests/web-preview.cjs` 通过，CI 五端构建通过。**尚未做真机联调**：远程点击、拖动、文本输入的坐标精度（尤其是旋转和多显示器）、各端在实体白板上的延迟。
 
-## 当前源码（3.6.8）
+## 当前源码（3.6.9）
 
 - 高清预览支持 `plan hdframe2|<8 位小写十六进制帧标识>`。首次请求用 `00000000`。画面变化时返回 `F3|<新帧标识>|` 加二进制 JPEG，未变化时返回 `F3|same`。旧接口 `plan hdframe` 继续返回 `F2|` 加 Base64 JPEG。维护时可对照接收端 `lessonpreview.h`、服务端 `relay.c` 和网页、Windows、Android 的回退逻辑。
 - 白板监听使用 WASAPI 抓取电脑声音和教室麦克风。Android 在横屏预览工具栏提供「电脑声音」和「教室麦」两个开关，拉流播放位于 `CallActivity.java`。Windows 教师端的 WebView2 安装提示和 HTTPS 回退位于 `Media.cs`，运行时检查及应用内安装位于 `WebRtcView.cs`。
 - 如已运行 `Linux/setup-nginx.sh`，Nginx 监听公网 HTTPS，ClassBoard 监听回环地址。服务端在线更新由 `classboard-auto-update.timer` 每 5 分钟触发。安装参数和验收步骤见 [README](README.md)。
+
+### iOS 原生预览与通话
+
+- `BoardApp.swift` 的 `BoardListening` 和 `BoardListeningControls` 同时用于教室「白板画面」和全屏 `BoardViewport`。音频轮询独立于视频帧，经教室 HTTPS 接口 `POST /b/{room}/api/plan` 请求 `audmon|<mask>`。位 1 选择 WASAPI 电脑声音，位 2 选择教室麦克风，掩码 3 由白板端混音。白板端实现见 `Windows-Receiver/source/audio_monitor.h`。
+- 音频回复为 `A1|` 加 Base64 PCM，格式为 16 kHz、16 位小端单声道。iOS 约每 120 毫秒拉取一次，使用 AVAudioEngine 播放，缓冲不足时预留 250 毫秒，积压超过约 1.2 秒时清空旧音频。最后一路关闭、退出预览、切换教室或 App 退到后台时停止本机播放，并在在途请求结束后发送 `audmon|0`。当前白板协议的监听掩码按教室共享。
+- 实时通话全屏与普通界面复用同一个 `NativeCall` 实例，WebRTC 和 HTTPS 都使用同一全屏布局。若视口仍为竖屏，全屏视图旋转 90 度，设备已经横屏时直接铺开。
+- 真机验收请分别测试只开电脑声音、只开教室麦克风、同时开启、关闭最后一路和退到后台。再分别用 WebRTC 和 HTTPS 视频，确认竖持与横持 iPhone 均可进入横屏全屏，退出后音视频通话继续。
+- GitHub Actions 仅在用户明确要求时触发。日常本地验证与 iPhone 真机验收分别记录。

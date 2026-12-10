@@ -2,7 +2,7 @@
 
 一、初次安装
 
-这套软件由 Linux 中转服务、Windows 白板接收端和教师控制端组成，教师可通过浏览器、Windows、Android 或 iPhone 接入。Linux 的 HTTPS 接入、账号验证、权限判断、教室管理、网络设置和指令中转均用 C 编写。SQLite 存储教室、账号及配置，OpenSSL 处理 TLS 和密码派生。消息和录音只在投递期间放在内存中。systemd 负责启动服务，Python 仅用于证书工具及安装检查。
+这套软件由 Linux 中转服务、Windows 白板接收端和教师控制端组成，教师可通过浏览器、Windows、Android 或 iPhone 接入。Linux 的 HTTPS 接入、账号验证、权限判断、教室管理、网络设置和指令中转均用 C 编写。SQLite 存储教室、账号及配置，OpenSSL 处理 TLS 和密码派生。即时媒体主要在投递期间保留，离线待投递内容、白板收件箱与 Bark 队列使用 SQLite。systemd 负责启动服务和定时任务，Python 用于部署、续期、在线检查与 Bark 投递。
 
 在服务器终端运行 uname -m。显示 x86_64 时会直接安装包内的 C 服务端，支持使用 systemd 的 64 位 Intel / AMD Linux。首次安装使用系统 Python 3.6 或以上的标准库、curl、openssl 和系统 CA 证书。无需安装编译器、Python venv 或 pip 包。使用固定公网 IPv4；云平台做地址映射时，公网 IP 可以与本机网卡地址不同。
 
@@ -30,7 +30,7 @@
 三、教师端接入
 
 在浏览器打开 https://你的公网IPv4:8443/teacher，或访问 /downloads 获取 Windows、Android、iOS 和 Scriptable 教师端。iPhone 安装方式见源码仓库 iOS/安装说明.md。在 App 输入 https://你的公网IPv4:8443，使用分配的手机账号登录。首次连接会选中第一间已授权的教室，发送前核对教室名称。也可直接输入某间教室地址，例如 https://你的公网IPv4:8443/b/class2。
-输入“请大家翻到课本第 42 页”，点「让白板朗读」，该白板会全屏显示并使用 Windows 桌面语音朗读。点「停止朗读并退出」会结束当前媒体并关闭全屏。只显示文字、发送图片、选择录音都从同一 App 操作。群发朗读与群体停止在「多教室朗读或停止」中勾选目标，每间教室分别确认。离线期间的通知不会在恢复连接后补播。
+输入“请大家翻到课本第 42 页”，点「让白板朗读」，该白板会全屏显示并使用 Windows 桌面语音朗读。点「停止朗读并退出」会结束当前媒体并关闭全屏。只显示文字、发送图片、选择录音都从同一 App 操作。群发朗读与群体停止在「多教室朗读或停止」中勾选目标，每间教室分别确认。需要离线补投时，在教师端选择通知的投递有效期。
 浏览器也可直接打开具体教室地址，使用手机账号登录，单独控制该间教室。管理员后台与手机控制页有各自的登录入口。
 
 四、修改监听地址或端口
@@ -74,10 +74,20 @@
 
 服务端更新
 首次从旧版升级，请解压本包到临时目录，从该目录执行 Linux/deploy.sh，使用原公网 IPv4、监听地址和端口。
-此后在后台「服务端更新」上传部署 ZIP。系统每 5 分钟自动检查本机已发布文件，按当前 CPU 架构更新中转程序和网页。首次启用时忽略先前已暂存的包；内容相同不重启。更新后 HTTPS 健康检查失败会恢复替换前的程序和页面。涉及 systemd、证书脚本、安装器或数据库迁移的版本仍需手动部署。查看定时器：systemctl list-timers classboard-auto-update.timer。查看记录：journalctl -u classboard-auto-update.service -n 30。
+此后在后台「服务端更新」上传部署 ZIP。系统每 5 分钟自动检查本机已发布文件，按当前 CPU 架构更新中转程序和网页。首次启用时忽略先前已暂存的包；内容相同不重启。更新后 HTTPS 健康检查失败会恢复替换前的程序和页面。新增 systemd 单元、调整安装器或需要专项迁移时，应使用新版安装脚本。查看定时器：systemctl list-timers classboard-auto-update.timer。查看记录：journalctl -u classboard-auto-update.service -n 30。
 
 七、可选的网络组件
 
 • 实时通话需要 TURN 中继时，在防火墙和云安全组放行 3478/TCP、3478/UDP 及 49152–65535/UDP，再执行 sudo bash /opt/classboard-relay/setup-turn.sh。
 • 需要 Nginx HTTP/2 反代时，执行 sudo bash /opt/classboard-relay/setup-nginx.sh。默认沿用现有公网 HTTPS 端口，ClassBoard 默认改为监听 127.0.0.1:18443。保留公网 TCP 80 供证书续期。
 • 配置完成后，从校外网络访问 https://你的公网IPv4:端口/health 和 /teacher，确认健康检查与教师登录可用。
+
+八、Bark 通知
+
+首次部署 Bark 时，运行新版包里的 Linux/deploy.sh。新版部署脚本会安装 classboard-bark.service 和 classboard-bark.timer。后台的服务端更新包可以替换程序和网页，首次启用 Bark 需要部署脚本安装定时服务。
+服务器需能出站访问 https://api.day.app。教师在新版 iOS 教师端的「白板消息 → Bark 通知」填写地址，保存后由白板发送一条新消息验证。
+
+   systemctl status classboard-bark.timer --no-pager
+   sudo journalctl -u classboard-bark.service -n 30 --no-pager
+
+完整开发指引见 docs/development.md，部署、发布槽位和回退见 docs/deployment.md。

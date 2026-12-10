@@ -181,4 +181,5 @@ static void toggle_cloud(void){
         CloseHandle(thread);cloudStatus=0;SetWindowTextW(cloudButton,L"断开服务器");
     }
     update_address();InvalidateRect(home,0,0);
+    if(messageWindow)InvalidateRect(messageWindow,0,0);
 }

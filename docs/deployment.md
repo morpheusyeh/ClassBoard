@@ -1,0 +1,50 @@
+# 部署、升级与发布
+
+## 环境与上线顺序
+
+1. 准备 Debian 或 Ubuntu、systemd、固定公网 IPv4，以及可访问的 HTTPS 端口。TCP 80 用于公网 IP 证书签发和续期。若部署 Nginx，确认公网端口由 Nginx 监听，上游绑定到回环地址。
+2. 从已校验的 Linux 服务端 ZIP 解压运行 `Linux/deploy.sh`。已部署服务器使用原公网 IP。随机初始管理密码仅在首次创建管理员时输出。
+3. 访问 `/admin` 建立测试教室和教师账号。下载该教室的 `ClassBoard-server.ini`，放在 Windows 白板 EXE 旁。设备密钥只交给对应设备。
+4. 确认白板显示已连接，再用教师账号从 `/teacher` 或原生端登录。先完成测试教室验收，再分发给其他教室。
+5. 需要低延迟跨网通话时可运行 `setup-turn.sh` 配置 coturn。参考 [README 的安装部分](../README.md) 确认防火墙端口。
+
+## 发布包与后台槽位
+
+| 组件 | 后台位置 | 验证方式 |
+| --- | --- | --- |
+| Linux 服务端 ZIP | 服务端更新 | `/downloads/server`，部署后检查 `/health`、`/version` |
+| Windows 白板完整 ZIP | 白板更新 | `/downloads/receiver`，白板界面内手动检查并安装 |
+| Windows 教师端 ZIP | 教师端更新 | `/downloads/teacher`，教师端「播放设置」检查更新 |
+| Android APK | 移动端与脚本 | `/downloads/android`，核对正式签名和应用 ID |
+| iOS IPA | 移动端与脚本 | `/downloads/ios`，解包检查 Bundle ID、名称和 WebRTC |
+| Scriptable | 移动端与脚本 | `/downloads/scriptable`，导入后核对脚本版本 |
+| SenseVoice 模型包 | 语音转文字模型 | `/downloads/asr`，从白板端一键下载安装 |
+
+GitHub Actions 在用户明确要求时执行。只需要编译时，按组件运行 `package-all.yml`（`publish_release=false`）或对应单端工作流。iOS 个人包也可运行 `personal.yml`。产物验收通过后，按用户要求决定是否打标签、发 GitHub Release 或上传学校服务器。Tag `v*` 会触发全端发布工作流。发布前核对根目录 `VERSION`、客户端版本、文件名与 `SHA256SUMS.txt`。
+
+## 更新与 Bark 首次安装
+
+- 网页后台上传服务端包后，`classboard-auto-update.timer` 大约每五分钟检查。更新程序会替换中转二进制、网页和受支持的脚本，重启服务并做 HTTPS 健康检查。失败时回退更新过的文件。
+- 新增或修改 systemd 服务时，运行新版包内 `Linux/deploy.sh`。首次接入 Bark 属于此类升级。部署脚本会停用旧 Apple 推送定时服务并启用 `classboard-bark.timer`。
+- Bark 工作节点从续用的 SQLite 收件箱读取待发事件，需要服务器可出站访问 `https://api.day.app`。安装新版 iOS App 后在「白板消息 → Bark 通知」保存地址，再从白板发送一条新消息验证。地址视同密码，不要放入截图、日志或版本控制。
+- 白板发件和定时任务反馈需要带相关功能的 Windows 接收端。升级接收端后要确认 INI 保留、白板重新上线以及本地定时任务仍在。
+
+## 运行状态与故障定位
+
+```bash
+systemctl status classboard-relay --no-pager
+systemctl list-timers classboard-renew.timer classboard-auto-update.timer classboard-bark.timer
+sudo journalctl -u classboard-relay -u classboard-auto-update.service -n 60 --no-pager
+sudo journalctl -u classboard-bark.service -n 30 --no-pager
+```
+
+- 管理页能打开但客户端失败时，分开核对公网证书、端口与账号教室权限。Nginx 场景在服务端同时确认本机上游的监听地址。
+- 白板连不上时，先核对该教室的配置来源、接收端连接状态和服务器日志。避免使用同一教室配置同时连两台白板。
+- 收件箱有新消息但未收到 Bark，检查 timer 和 service、Bark App 的通知权限与服务端出站。日志只需提供状态和错误码。
+- 如需查看服务器当前监听配置，在安装目录运行 `sudo -u classboard-relay ./classboard show-network`。改端口前核对反代和防火墙，使用测试入口确认新端口可用。
+
+## 数据备份与回退
+
+备份 `/opt/classboard-relay/state/db`（含登录、权限、收件箱、Bark 配置和发布暂存数据）、`state/boards`、`tls`，以及环境启用的 `state/turn.conf` 与 Nginx 配置。停止服务后备份 SQLite 目录，或使用 SQLite 在线备份。文件和签名材料都应限定读取权限。接收端本地任务、音频素材及白板发件队列需另在对应 Windows 用户下备份。
+
+在线更新回退只复原被替换文件。做跨版本回退时还要确认旧程序兼容升级后的数据库和白板任务格式。优先在测试环境恢复一次备份，再对生产环境执行已确认的回退。

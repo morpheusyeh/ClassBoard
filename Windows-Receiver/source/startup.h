@@ -1,4 +1,4 @@
-/* Per-user Startup folder shortcut. Created and removed by the receiver's setting. */
+/* Per-user shortcuts in the Startup folder and on the desktop. */
 extern L SHGetFolderPathW(H,int,H,U,W *);
 extern U GetFileAttributesW(const W *);
 extern int DeleteFileW(const W *);
@@ -10,13 +10,15 @@ extern H LocalFree(H);
 extern H CreateMutexW(void *,int,const W *);
 extern H FindWindowW(const W *,const W *);
 extern int SetForegroundWindow(H);
+extern U GetWindowThreadProcessId(H,U *);
+extern int AllowSetForegroundWindow(U);
 typedef struct ShellLink ShellLink;
 typedef struct PersistFile PersistFile;
 struct ShellLink { struct {
     L (*query)(ShellLink*,const Guid*,void**);void *add;U (*release)(ShellLink*);
     L (*getPath)(ShellLink*,W*,int,void*,U);void *getId,*setId,*getDescription;
     L (*setDescription)(ShellLink*,const W*);void *getDirectory;
-    L (*setDirectory)(ShellLink*,const W*);void *getArguments;
+    L (*setDirectory)(ShellLink*,const W*);L (*getArguments)(ShellLink*,W*,int);
     L (*setArguments)(ShellLink*,const W*);void *getHotkey,*setHotkey,*getShowCmd,*setShowCmd;
     void *getIcon,*setIcon,*relative,*resolve;L (*setPath)(ShellLink*,const W*);
 } *vt;};
@@ -28,17 +30,18 @@ static const Guid linkClass={0x00021401,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const Guid linkInterface={0x000214f9,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const Guid fileInterface={0x0000010b,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static H startupButton;
-static int startup_path(W out[320],int create){
-    if(SHGetFolderPathW(0,7|(create?0x8000:0),0,0,out)<0)return 0;
+static int shortcut_path(W out[320],int folder,int create,const W *leaf){
+    if(SHGetFolderPathW(0,folder|(create?0x8000:0),0,0,out)<0)return 0;
     int n=0;while(n<260&&out[n])n++;if(!n||n>=260)return 0;
-    const W *suffix=L"\\ClassBoard-Receiver.lnk";
-    do{out[n++]=*suffix;}while(*suffix++);
+    do{out[n++]=*leaf;}while(*leaf++);
     return 1;
 }
-static int startup_shortcut(int write){
-    W shortcut[320],exe[1024],directory[1024];int ok=0;
-    if(!comReady||!startup_path(shortcut,write))return 0;
-    if(!write && GetFileAttributesW(shortcut)==(U)-1)return 0;
+static int startup_path(W out[320],int create){
+    return shortcut_path(out,7,create,L"\\ClassBoard-Receiver.lnk");
+}
+static int shell_shortcut(const W *shortcut,int write,const W *arguments,const W *description){
+    W exe[1024],directory[1024];int ok=0;
+    if(!comReady||(!write&&GetFileAttributesW(shortcut)==(U)-1))return 0;
     U n=GetModuleFileNameW(0,exe,1024);if(!n||n>=1024)return 0;
     ShellLink *link=0;PersistFile *file=0;
     if(CoCreateInstance(&linkClass,0,1,&linkInterface,(void**)&link)<0)return 0;
@@ -50,24 +53,39 @@ static int startup_shortcut(int write){
             W temp[332];int at=0;while(shortcut[at]){temp[at]=shortcut[at];at++;}
             const W *suffix=L".new.lnk";do{temp[at++]=*suffix;}while(*suffix++);
             ok=link->vt->setPath(link,exe)>=0 && link->vt->setDirectory(link,directory)>=0 &&
-                link->vt->setArguments(link,L"--autostart")>=0 &&
-                link->vt->setDescription(link,L"课堂白板接收端：登录后自动连接教室")>=0 &&
+                link->vt->setArguments(link,arguments)>=0 && link->vt->setDescription(link,description)>=0 &&
                 file->vt->save(file,temp,1)>=0 && MoveFileExW(temp,shortcut,1|8);
             if(!ok)DeleteFileW(temp);
         }else{
-            W target[1024]={0};
+            W target[1024]={0},actual[32]={0};
             ok=file->vt->load(file,shortcut,0)>=0 && link->vt->getPath(link,target,1024,0,0)>=0 &&
-                !lstrcmpiW(target,exe);
+                !lstrcmpiW(target,exe) && link->vt->getArguments(link,actual,32)>=0 &&
+                !lstrcmpiW(actual,arguments);
         }
         file->vt->release(file);
     }
     link->vt->release(link);return ok;
 }
-static int launched_at_login(void){
+static int startup_shortcut(int write){
+    W shortcut[320];
+    return startup_path(shortcut,write)&&shell_shortcut(shortcut,write,L"--autostart",L"课堂白板接收端：登录后自动连接教室");
+}
+static int message_shortcut(void){
+    W shortcut[320];
+    if(!shortcut_path(shortcut,0x10,1,L"\\课堂白板 - 发给教师.lnk"))return 0;
+    return shell_shortcut(shortcut,0,L"--message",L"")||
+        shell_shortcut(shortcut,1,L"--message",L"向本教室教师发送消息");
+}
+enum LaunchMode { LAUNCH_HOME, LAUNCH_LOGIN, LAUNCH_MESSAGE };
+static enum LaunchMode launch_mode(void){
     int argc=0;W **argv=CommandLineToArgvW(GetCommandLineW(),&argc);
-    int yes=argv&&argc==2&&!lstrcmpiW(argv[1],L"--autostart");
+    enum LaunchMode mode=LAUNCH_HOME;
+    if(argv&&argc==2){
+        if(!lstrcmpiW(argv[1],L"--autostart"))mode=LAUNCH_LOGIN;
+        if(!lstrcmpiW(argv[1],L"--message"))mode=LAUNCH_MESSAGE;
+    }
     if(argv)LocalFree(argv);
-    return yes;
+    return mode;
 }
 static void set_startup_caption(void){
     SetWindowTextW(startupButton,startup_shortcut(0)?L"关闭开机自启":L"启用开机自启");

@@ -1,0 +1,59 @@
+# 接口、数据格式与兼容性
+
+本页列出开发时需要跨端对齐的主要协议。实际请求校验以 [routes.c](../Linux/native/routes.c)、[relay.c](../Linux/native/relay.c) 和 [calls.c](../Linux/native/calls.c) 为准。
+
+## 连接与鉴权
+
+| 用途 | 路径与请求 | 凭据及用途 |
+| --- | --- | --- |
+| 教师登录 | `POST /account/login`，表单字段 `user`、`password` | `X-Board-Client: 1`，成功返回十六进制会话令牌 |
+| 账号与教室列表 | `POST /account/who`、`POST /account/rooms` | `X-Board-Client: 1` 与 `X-Board-Key`，教室列表为编号与名称组成的 TSV |
+| 教室操作 | `POST /b/{room}/api/{action}` | 教师令牌和当前教室授权，普通媒体命令使用 `X-Board-Revision` 防止覆盖已变化的状态 |
+| 白板设备 | `POST /b/{room}/board/connect`、`poll`、`ack`、`bye` | `X-Device-Key` 取自本教室 INI。注册后使用 `X-Device-Session` 维持本次设备连接 |
+| 管理后台 | `/admin` 与 `POST /admin/{action}` | 独立管理员登录和安全 Cookie。管理请求还带 `X-ClassBoard-Admin: 1` |
+| 局域网直连 | 白板 HTTP `/api/{action}` | 使用白板配对码换取直连会话。云端预览、监听、收件箱与 Bark 使用学校 HTTPS |
+
+设备轮询正文是白板状态，例如 `idle|1`。服务器下发 `jobID|action|revision|ttl毫秒`、换行和二进制正文。白板执行后返回 `jobID|HTTP状态|结果`。没有命令时可返回 204。设备会话无效时重新连接，教师请求被拒时根据错误区分权限失效、白板离线和并发修改。
+
+## 画面、输入与声音
+
+| 操作 | 请求正文 | 回复 |
+| --- | --- | --- |
+| 白板内展示内容 | `plan: display` | `F1|` 加 Base64 JPEG，空闲时为 `F1|idle` |
+| 高清主屏幕 | `plan: hdframe` | `F2|` 加 Base64 JPEG，停止时为 `F2|stopped` |
+| 主屏幕二进制帧 | `plan: hdframe2|00000000` 或带上之前的 8 位小写十六进制帧标识 | `F3|<帧标识>|` 加二进制 JPEG，相同帧返回 `F3|same`，协议接受的停止回执为 `F3|stopped` |
+| 双路音频监听 | `plan: audmon|0` 至 `audmon|3` | `A1|` 加 Base64 PCM。掩码为 0 时返回 `A1|stopped` |
+| 远程输入 | `scene` 二进制正文以 `M` 开头，含操作码和参数 | 成功返回白板状态。`403 remote-stopped` 表示本次操作停止 |
+
+- 二进制帧客户端需兼容旧版 `hdframe`。iOS 原生端在学校 HTTPS 模式优先使用 `hdframe2`。支持 `hdframe2` 的控制端保留 `hdframe` 回退路径。
+- 远程输入坐标以实际视频内容区域归一化至 0–65535，音频掩码 1 为电脑声音、2 为教室麦克风、3 为两路混音。音频为 16 kHz、16 位小端 PCM 单声道，音频轮询与图像轮询独立。
+- 监听掩码目前由白板按教室维护。关闭发送掩码 0，另一个控制端继续轮询时可再次设置掩码。客户端不要把停止监听或桌面操控当作教师账号登出。
+- 白板执行远程操控时，教师端以已有教室授权操作。白板现场无需确认。
+
+## 实时通话
+
+`POST /b/{room}/call/start` 用 `A` 发起语音、`V` 发起视频。后续请求携带返回的会话 ID。白板侧使用 `/b/{room}/station/{action}`。
+
+- `audio` 与 `video` 分通道传输，`media` 为兼容通道。教师发出的音频数据以两字节大端长度开头，后接 16 kHz 单声道 16 位小端 PCM。接收音频以一字节状态和两字节大端长度开头。合并通道可在音频后附 JPEG。
+- `signal` 交换 SDP offer、answer 和 fallback 消息，`ice` 返回 ICE 服务器配置。启用 TURN 时服务端按会话签发短期凭据。WebRTC 自动协商，失败时可继续 HTTPS 通话。
+- `end` 结束会话。全屏界面只调整视频布局，仍应使用原有 call session 和播放器状态。
+
+## 定时任务、反馈与白板发件
+
+- `plan` 的 `list4` 读取当前任务版本、播放设置和任务列表。发起 `addtask` 时正文首行为 `版本|任务ID|Unix开始秒|展示秒数|类型`，换行后是媒体或文本。重复任务使用 `~` 前缀，并增加一行逗号分隔的后续发生时间。
+- 普通类型为 `read`、`text`、`photo`、`audio`。反馈类型为 `readfeedback`、`feedback`、`photofeedback`、`audiofeedback`。定时任务由 Windows 白板本地持久化和执行。学生可点「已收到」或「需要讲解」，未作答结束也有反馈。
+- `POST /b/{room}/board/event` 的正文由 32 位十六进制事件 ID、换行及 UTF-8 消息组成。白板重试保持事件 ID，服务端按教室和事件 ID 去重。
+- 教师从 `POST /b/{room}/api/inbox` 读取最近 30 项。每行包含 `序号<TAB>Unix秒<TAB>正文`，按新到旧排列。iOS 以各教室最高已提示序号避免重复弹窗，首次读取时建立基线。
+- `POST /account/bark` 接受 `status`、`disable` 或 `set\n<设备键>`。每个学校账号保存一个 Bark 设备键。服务器仅向 `https://api.day.app/push` 发送通用提醒，消息正文留在 ClassBoard 收件箱。Bark 服务为后台提醒，iOS 前台消息通过收件箱轮询显示。
+
+## 错误处理与发布接口
+
+| 错误 | 处理方式 |
+| --- | --- |
+| `403 denied` / `403 account` | 重新检查登录状态与教室授权 |
+| `409 changed` / `409 plan-changed` | 重新读取状态或任务列表，再按最新版本提交 |
+| `410 reconnect` | 白板重新注册设备连接 |
+| `503 offline` | 检查接收端与服务器的连接 |
+| `503 unconfirmed` | 查当前状态或回执，再决定是否重试 |
+
+管理后台对发布包使用 `begin → chunk → publish`，按字节偏移上传并在提交时检查 SHA-256。下载通过 `/downloads/list` 查看元数据、通过 `/downloads/{id}` 获取文件。更新流程与验证见 [部署与发布](deployment.md)。

@@ -1,22 +1,15 @@
-课堂白板教师端 · Android 原生版 2.4
+ClassBoard 教师端 · Android 原生版（Android 7.0 及以上）
 
 安装与构建
-本包为源码。在 Android Studio 打开解压后的目录，安装 Android SDK 35，使用 JDK 17、Gradle 8.9 构建 app。命令：gradle :app:assembleDebug。安装文件位于 app/build/outputs/apk/debug/app-debug.apk。
-没有本地开发环境时，可把本包的内容放到自己的 GitHub 仓库根目录，保留 .github/workflows/build-apk.yml。在 Actions 中选择 Build ClassBoard Android APK → Run workflow，构建成功后下载 ClassBoardTeacher-2.4-debug，解压得到测试 APK。工作流的测试签名可能随运行而变化。要覆盖已有正式版本并保留手机数据，须以与旧版相同的发布密钥签名。
+从学校服务器 /downloads 或 GitHub Release 获取 APK。源码构建需要 JDK 17、Gradle 8.9、Android SDK 35。在 Android 目录运行 gradle :app:assembleDebug，产物位于 app/build/outputs/apk/debug/app-debug.apk。
+需要通过 Actions 编译时，使用 Package ClassBoard Clients 的 android 目标。调试与正式 APK 覆盖安装需保持应用 ID 和签名一致。
+开发过程、测试矩阵和发布步骤见 docs/development.md、docs/verification.md 与 docs/deployment.md。
+
 教室操作
-首次用教师账号登录；以后进入上次班级。在顶部看班级和在线状态，点“切换班级”可选择授权班级。底部的文字、图片、语音、设置可以直接切换。
-文字页直接发送通知，支持选择时长、朗读、两项自定义回应，以及插播、群发、定时、保存和载入常用文字。手动结束且不要求学生回应时，可以指定本条朗读遍数。查看白板、结束展示和最近一次学生回应在“课堂状态”中。
-图片页支持相册、文件、拍照、组合图和缩放。语音页可直接录音、试听、保存 WAV，或在白板保留图片的同时播放。播放回执、定时任务列表与实时通话在“设置”页。
-课堂白板 · 安卓原生视频通话 2.3
+输入学校服务器地址并使用教师账号登录。选择教室后可发送文字、图片和语音，或创建定时朗读任务。带反馈的定时朗读会在白板展示「已收到」「需要讲解」。结果从「白板消息与任务反馈」查看。
 
-更新白板
-关闭正在运行的“现场通话”窗口，将 ClassBoardCall.py 和 StartCall.cmd 复制到原有 ClassBoard.exe 所在目录。保留原来的 ClassBoard-server.ini。首次使用需安装带 py 启动器和 Tk 的 Windows x64 Python 3.12，并允许接收端使用麦克风与摄像头。首次运行 StartCall.cmd 会安装音视频组件。
+查看白板
+打开「看白板画面」进入横屏预览，可启用桌面操控并分别开关「电脑声音」和「教室麦」。查看画面或监听白板时无需开启手机麦克风。
 
-上课前
-老师在白板打开“现场通话设置”，勾选“本次也允许教师请求摄像头画面”，点“开启本节课通话（45 分钟）”。此时设备关闭，状态栏显示会话截止时间。选择“允许下一次通话”则沿用单次模式。
-
-手机接入
-安装课堂白板教师端 2.3，首次输入学校服务器地址并登录。此版可与 2.0 并排安装。选择已授权教室，点“教室实时通话”，选“视频通话”或“仅语音通话”。允许手机麦克风后即可双向讲话。画面来自白板默认摄像头。使用耳机可减少回声。
-
-结束
-安卓挂断或进入后台会结束这次通话。课时仍有效时，等白板显示等待接通，获授权的教师即可再接入。同一教室一次接入一位教师。白板端点“结束”、关闭通话窗口或到达截止时间，整节课的授权即结束。下节课由现场老师重新开启。设备故障或异常退出时请检查现场状态后重新开放。
+实时通话
+白板首次使用实时通话前，需安装带 py 启动器的 Windows x64 Python 3.12，并运行 StartCall.cmd 初始化组件。之后教师从 Android App 选择教室，在「实时通话」中选择 WebRTC、HTTPS 视频或 HTTPS 语音。白板在线且组件就绪时，教师可直接发起通话。需要说话时开启手机麦克风。点「结束通话」断开会话。
