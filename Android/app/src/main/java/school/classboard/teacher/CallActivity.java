@@ -27,7 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** A foreground-only teacher endpoint for an attended classroom session. */
-public final class CallActivity extends Activity {
+public final class CallActivity extends AppearanceActivity {
     private final Object devices = new Object();
     private volatile boolean running, micEnabled = false, remoteCtrl = false;
     private volatile Thread pollThread;
@@ -223,6 +223,7 @@ public final class CallActivity extends Activity {
     }
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         previewOnly=getIntent().getBooleanExtra("previewOnly",false); autoStart=previewOnly;
         landscape=previewOnly;
         if(previewOnly)setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);

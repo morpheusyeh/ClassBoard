@@ -1,0 +1,6 @@
+<resources>
+    <string name="shortcut_inbox">白板消息</string>
+    <string name="shortcut_preview">查看白板</string>
+    <string name="shortcut_switch_class">切换班级</string>
+    <string name="shortcut_send_text">发送文字</string>
+</resources>
