@@ -262,7 +262,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                           payload: Data? = nil, channel: String = "api", observing: Bool,
                           preview: Bool = false) async throws -> Data {
         let url = board.base.appendingPathComponent(channel).appendingPathComponent(action)
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: observing ? 4 : 20)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: observing ? (action == "scene" ? 10 : 4) : 20)
         req.httpMethod = "POST"
         req.httpBody = payload ?? Data(text.utf8)
         req.setValue("1", forHTTPHeaderField: "X-Board-Client")
@@ -292,6 +292,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         case 429: throw BoardError("配对尝试太多，请稍后再试。")
         case 503 where reply == "offline": throw BoardError("本教室白板离线，消息未发送。")
         case 503 where reply == "unconfirmed": throw BoardError("未收到白板确认，请先查看状态。")
+        case 503 where reply == "input-blocked": throw BoardError("Windows 拒绝了这次操作。请检查白板是否处于锁屏或管理员窗口。")
         case 503 where reply == "sound": throw BoardError("请在 Windows 声音设置中选择白板扬声器或 HDMI 输出。")
         case 503 where reply == "voice": throw BoardError("请在白板点“测试中文朗读”，检查是否安装了中文文本转语音。")
         default: throw BoardError("白板未能完成操作，请重试。")
@@ -2355,44 +2356,35 @@ private enum RemotePacket {
     @Binding var clickMode: UInt8
     let send: (Data) -> Void
     let onText: () -> Void
-    private let modes: [(String, UInt8)] = [("左键", 76), ("双击", 68), ("右键", 82), ("拖拽", 71)]
-    private let keys: [(String, UInt8)] = [("← 上页", 37), ("→ 下页", 39), ("空格", 32), ("回车", 13), ("Esc", 27), ("F5", 116)]
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(modes, id: \.1) { item in
-                    Button(item.0) { clickMode = item.1 }
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(clickMode == item.1 ? Color.blue : Color(white: 0.24), in: Capsule())
-                        .foregroundStyle(.white)
-                }
-                ForEach(keys, id: \.1) { item in
-                    Button(item.0) { send(RemotePacket.key(item.1)) }
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Color(white: 0.24), in: Capsule())
-                        .foregroundStyle(.white)
-                }
-                Button("↑ 滚") { send(RemotePacket.wheel(32768, 32768, 240)) }
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Color(white: 0.24), in: Capsule())
-                    .foregroundStyle(.white)
-                Button("↓ 滚") { send(RemotePacket.wheel(32768, 32768, -240)) }
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Color(white: 0.24), in: Capsule())
-                    .foregroundStyle(.white)
-                Button("输入文字") { onText() }
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Color.blue.opacity(0.85), in: Capsule())
-                    .foregroundStyle(.white)
+        HStack(spacing: 8) {
+            Picker("鼠标模式", selection: $clickMode) {
+                Text("左键").tag(UInt8(76))
+                Text("双击").tag(UInt8(68))
+                Text("右键").tag(UInt8(82))
+                Text("拖拽").tag(UInt8(71))
             }
-            .padding(.horizontal, 10).padding(.vertical, 6)
+            .pickerStyle(.segmented)
+            .colorScheme(.dark)
+            Menu {
+                Button("上一页") { send(RemotePacket.key(37)) }
+                Button("下一页") { send(RemotePacket.key(39)) }
+                Button("向上滚动") { send(RemotePacket.wheel(32768, 32768, 240)) }
+                Button("向下滚动") { send(RemotePacket.wheel(32768, 32768, -240)) }
+                Button("输入文字", action: onText)
+                Button("空格") { send(RemotePacket.key(32)) }
+                Button("回车") { send(RemotePacket.key(13)) }
+                Button("Esc") { send(RemotePacket.key(27)) }
+                Button("F5") { send(RemotePacket.key(116)) }
+            } label: {
+                Label("键盘和滚动", systemImage: "keyboard")
+                    .labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 36)
+            }
+            .buttonStyle(.bordered).tint(.white)
         }
-        .background(.ultraThinMaterial, in: Capsule())
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -2401,6 +2393,8 @@ private enum RemotePacket {
     let room: Connection
     var interactive = false
     var rotated = false
+    var localViewport = false
+    var showZoomControls = true
     var remoteControl = false
     var clickMode: UInt8 = 76
     var onRemoteSend: ((Data) -> Void)? = nil
@@ -2411,15 +2405,22 @@ private enum RemotePacket {
     @State private var last = CGSize.zero
     @State private var pending = CGSize.zero
     @State private var sending = false
-    @State private var lastTapTime: Date = .distantPast
-    @State private var lastTapPos: CGPoint = .zero
+    @State private var zoom = CGFloat(1)
+    @GestureState private var pinch = CGFloat(1)
+    @State private var pan = CGSize.zero
+    @GestureState private var translation = CGSize.zero
     @State private var ripplePos: CGPoint? = nil
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 Color.black
-                if let image { Image(uiImage:image).resizable().scaledToFit() }
+                if let image {
+                    let frame = pictureRect(image, in: geo.size)
+                    Image(uiImage: image).resizable()
+                        .frame(width: frame.width, height: frame.height)
+                        .position(x: frame.midX, y: frame.midY)
+                }
                 else {
                     VStack(spacing: 10) {
                         Image(systemName: "display").font(.title2)
@@ -2448,20 +2449,52 @@ private enum RemotePacket {
                         .allowsHitTesting(false)
                 }
             }
+            .clipped()
             .contentShape(Rectangle())
-            .simultaneousGesture(DragGesture(minimumDistance: remoteControl ? 0 : 3).onChanged { v in
-                if remoteControl { return }
-                guard !recovering, interactive, image != nil else { return }
-                move(v.translation,size:geo.size)
-            }.onEnded { v in
-                guard !recovering else { last = .zero; return }
-                if remoteControl {
-                    handleRemoteGesture(v, size: geo.size)
-                    return
+            .gesture(DragGesture(minimumDistance: remoteControl ? 0 : 3)
+                .updating($translation) { value, current, _ in
+                    if localViewport && !remoteControl { current = value.translation }
                 }
-                if interactive, image != nil {move(v.translation,size:geo.size)}
-                last = .zero
-            })
+                .onChanged { value in
+                    if !localViewport && !remoteControl && interactive && !recovering && image != nil {
+                        move(value.translation, size: geo.size)
+                    }
+                }
+                .onEnded { value in
+                    if remoteControl {
+                        if !recovering { handleRemoteGesture(value, size: geo.size) }
+                    } else if localViewport, let image {
+                        pan = clampedPan(CGSize(width: pan.width + value.translation.width,
+                                               height: pan.height + value.translation.height),
+                                         image: image, size: geo.size, scale: zoom)
+                    } else if interactive && !recovering && image != nil {
+                        move(value.translation, size: geo.size)
+                    }
+                    last = .zero
+                })
+            .simultaneousGesture(MagnificationGesture()
+                .updating($pinch) { value, current, _ in current = value }
+                .onEnded {
+                    zoom = min(4, max(1, zoom * $0))
+                    if let image { pan = clampedPan(pan, image: image, size: geo.size, scale: zoom) }
+                }, including: localViewport && !remoteControl ? .all : .none)
+            .overlay(alignment: .bottomLeading) {
+                if localViewport && showZoomControls && !remoteControl && image != nil {
+                    HStack(spacing: 2) {
+                        Button { changeZoom(zoom / 1.25, size: geo.size) } label: {
+                            Image(systemName: "minus").frame(minWidth: 40, minHeight: 40)
+                        }.accessibilityLabel("缩小画面")
+                        Button { changeZoom(1, size: geo.size) } label: {
+                            Text("适应").font(.footnote).frame(minWidth: 44, minHeight: 40)
+                        }.accessibilityLabel("适应屏幕")
+                        Button { changeZoom(zoom * 1.25, size: geo.size) } label: {
+                            Image(systemName: "plus").frame(minWidth: 40, minHeight: 40)
+                        }.accessibilityLabel("放大画面")
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.white)
+                    .background(.black.opacity(0.74), in: Capsule()).padding(8)
+                }
+            }
         }
         .task(id: phase) {
             guard phase == .active else { image = nil; recovering = false; return }
@@ -2513,16 +2546,42 @@ private enum RemotePacket {
         }
         .onDisappear { image = nil; pending = .zero; ripplePos = nil; recovering = false }
     }
-    private func mapPoint(_ pt: CGPoint, size: CGSize) -> (UInt16, UInt16)? {
-        guard let image, image.size.width > 0, image.size.height > 0, size.width > 0, size.height > 0 else { return nil }
-        let scale = min(size.width / image.size.width, size.height / image.size.height)
-        let dw = image.size.width * scale, dh = image.size.height * scale
-        let ox = (size.width - dw) / 2, oy = (size.height - dh) / 2
-        let nx = (pt.x - ox) / dw, ny = (pt.y - oy) / dh
-        guard nx >= 0, nx <= 1, ny >= 0, ny <= 1 else { return nil }
-        let ax = UInt16(max(0, min(65535, Int((nx * 65535).rounded()))))
-        let ay = UInt16(max(0, min(65535, Int((ny * 65535).rounded()))))
-        return (ax, ay)
+    private func fittedSize(_ image: UIImage, in size: CGSize, zoom: CGFloat) -> CGSize {
+        let scale = min(size.width / image.size.width, size.height / image.size.height) * zoom
+        return CGSize(width: image.size.width * scale, height: image.size.height * scale)
+    }
+
+    private func clampedPan(_ offset: CGSize, image: UIImage, size: CGSize, scale: CGFloat) -> CGSize {
+        let fitted = fittedSize(image, in: size, zoom: scale)
+        let x = max(0, (fitted.width - size.width) / 2)
+        let y = max(0, (fitted.height - size.height) / 2)
+        return CGSize(width: min(x, max(-x, offset.width)), height: min(y, max(-y, offset.height)))
+    }
+
+    private func pictureRect(_ image: UIImage, in size: CGSize) -> CGRect {
+        let scale = min(4, max(1, zoom * pinch))
+        let fitted = fittedSize(image, in: size, zoom: scale)
+        let offset = clampedPan(CGSize(width: pan.width + translation.width, height: pan.height + translation.height),
+                               image: image, size: size, scale: scale)
+        return CGRect(x: (size.width - fitted.width) / 2 + offset.width,
+                      y: (size.height - fitted.height) / 2 + offset.height,
+                      width: fitted.width, height: fitted.height)
+    }
+
+    private func changeZoom(_ requested: CGFloat, size: CGSize) {
+        guard let image else { return }
+        zoom = min(4, max(1, requested))
+        pan = clampedPan(pan, image: image, size: size, scale: zoom)
+    }
+
+    private func mapPoint(_ pt: CGPoint, size: CGSize, clamp: Bool = false) -> (UInt16, UInt16)? {
+        guard let image, image.size.width > 0, image.size.height > 0 else { return nil }
+        let rect = pictureRect(image, in: size)
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        let nx = (pt.x - rect.minX) / rect.width, ny = (pt.y - rect.minY) / rect.height
+        guard clamp || (nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1) else { return nil }
+        return (UInt16((min(1, max(0, nx)) * 65535).rounded()),
+                UInt16((min(1, max(0, ny)) * 65535).rounded()))
     }
     private func showRipple(_ pt: CGPoint) {
         ripplePos = pt
@@ -2533,20 +2592,13 @@ private enum RemotePacket {
     }
     private func handleRemoteGesture(_ v: DragGesture.Value, size: CGSize) {
         guard let start = mapPoint(v.startLocation, size: size) else { return }
-        let end = mapPoint(v.location, size: size) ?? start
+        let end = mapPoint(v.location, size: size, clamp: true) ?? start
         showRipple(v.location)
         let dist = hypot(v.translation.width, v.translation.height)
         if clickMode == 71 || (clickMode == 76 && dist > 12) {
             onRemoteSend?(RemotePacket.drag(start.0, start.1, end.0, end.1))
             return
         }
-        let now = Date()
-        if clickMode == 76 && now.timeIntervalSince(lastTapTime) < 0.34 && hypot(v.location.x - lastTapPos.x, v.location.y - lastTapPos.y) < 24 {
-            lastTapTime = .distantPast
-            onRemoteSend?(RemotePacket.mouse(68, end.0, end.1))
-            return
-        }
-        lastTapTime = now; lastTapPos = v.location
         onRemoteSend?(RemotePacket.mouse(clickMode, end.0, end.1))
     }
     private func move(_ total:CGSize,size:CGSize){
@@ -2595,7 +2647,7 @@ private enum RemotePacket {
         GeometryReader { g in
             let portrait=g.size.height>g.size.width
             VStack(spacing: 0) {
-                HDCanvas(board:board,room:room,interactive:true,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendRemote)
+                HDCanvas(board:board,room:room,localViewport:true,showZoomControls:showBar,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendRemote)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .topTrailing) {
                         if !showBar {
@@ -2622,7 +2674,7 @@ private enum RemotePacket {
                             if canRemote { BoardListeningControls(listening: listening, board: board, room: room) }
                             Spacer(minLength: 0)
                             if canRemote {
-                                Button(remoteControl ? "操控：开" : "桌面操控") {
+                                Button(remoteControl ? "切回浏览" : "操控白板") {
                                     remoteControl.toggle()
                                     remoteStatus = ""
                                 }
@@ -3183,15 +3235,35 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
     private enum NoticeField: Hashable { case message, firstChoice, secondChoice }
     @FocusState private var noticeFocus: NoticeField?
 
+    @State private var remoteQueue: [(data: Data, queuedAt: TimeInterval)] = []
+    @State private var remoteGeneration = 0
+    @State private var remoteWorker: Task<Void, Never>?
+
     private func sendBoardRemote(_ data: Data) {
-        Task {
-            do {
-                _ = try await board.call(room, "scene", payload: data)
-                if remoteStatus.contains("已停止") { remoteStatus = "" }
-            } catch {
-                let msg = error.localizedDescription
-                remoteStatus = msg
-                if msg.contains("已停止远程桌面操控") { remoteControl = false }
+        guard remoteControl else { return }
+        guard remoteQueue.count < 4 else {
+            remoteStatus = "操作较多，请稍候。"
+            return
+        }
+        remoteQueue.append((data, ProcessInfo.processInfo.systemUptime))
+        guard remoteWorker == nil else { return }
+        remoteWorker = Task {
+            defer { remoteWorker = nil }
+            while remoteControl && !remoteQueue.isEmpty {
+                let next = remoteQueue.removeFirst()
+                let generation = remoteGeneration
+                if ProcessInfo.processInfo.systemUptime - next.queuedAt > 3 { continue }
+                do {
+                    _ = try await board.call(room, "scene", payload: next.data, observing: true)
+                    if generation == remoteGeneration { remoteStatus = "" }
+                } catch {
+                    guard generation == remoteGeneration, remoteControl else { continue }
+                    remoteQueue.removeAll()
+                    remoteStatus = error.localizedDescription
+                    if remoteStatus.contains("已停止远程桌面操控") || remoteStatus.contains("授权") {
+                        remoteControl = false
+                    }
+                }
             }
         }
     }
@@ -3292,8 +3364,13 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
             noticeFocus = nil
             if activeTab != 1 { resetPreview() }
         }
-        .onChange(of: phase) { if $0 == .background { listening.stop() } }
-        .onDisappear { if !viewport { listening.stop() } }
+        .onChange(of: remoteControl) { enabled in
+            if !enabled { remoteGeneration += 1; remoteQueue.removeAll() }
+        }
+        .onChange(of: phase) { if $0 == .background { remoteControl = false; listening.stop() } }
+        .onDisappear {
+            if !viewport { remoteControl = false; listening.stop() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
             if notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
                 listening.stop()
@@ -3323,7 +3400,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
             ZStack {
                 Color.black
                 if tab == 1 && !viewport && !showCallSheet {
-                    HDCanvas(board: board, room: room, interactive: true, remoteControl: remoteControl,
+                    HDCanvas(board: board, room: room, localViewport: true, remoteControl: remoteControl,
                              clickMode: clickMode, onRemoteSend: sendBoardRemote)
                 }
             }
@@ -3349,7 +3426,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                             remoteStatus = ""
                             if remoteControl { inlineTools = true }
                         } label: {
-                            Label("桌面操控", systemImage: "cursorarrow")
+                            Label(remoteControl ? "切回浏览" : "操控白板", systemImage: "cursorarrow")
                         }
                         .buttonStyle(.bordered)
                         .tint(remoteControl ? .accentColor : .secondary)
