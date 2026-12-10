@@ -70,11 +70,16 @@ static int startup_shortcut(int write){
     W shortcut[320];
     return startup_path(shortcut,write)&&shell_shortcut(shortcut,write,L"--autostart",L"课堂白板接收端：登录后自动连接教室");
 }
+enum { MESSAGE_SHORTCUT_TIMER = 0x4353 };
+extern void SHChangeNotify(L,U,const void *,const void *);
 static int message_shortcut(void){
     W shortcut[320];
     if(!shortcut_path(shortcut,0x10,1,L"\\课堂白板 - 发给教师.lnk"))return 0;
-    return shell_shortcut(shortcut,0,L"--message",L"")||
-        shell_shortcut(shortcut,1,L"--message",L"向本教室教师发送消息");
+    if(shell_shortcut(shortcut,0,L"--message",L""))return 1;
+    int existed=GetFileAttributesW(shortcut)!=(U)-1;
+    if(!shell_shortcut(shortcut,1,L"--message",L"向本教室教师发送消息"))return 0;
+    SHChangeNotify(existed?0x2000:2,5,shortcut,0); /* UPDATEITEM / CREATE, PATHW */
+    return 1;
 }
 enum LaunchMode { LAUNCH_HOME, LAUNCH_LOGIN, LAUNCH_MESSAGE };
 static enum LaunchMode launch_mode(void){

@@ -911,7 +911,12 @@ private struct WaveDocument: FileDocument {
             if let sound {
                 Button("试听 / 停止") {
                     if player?.isPlaying == true { player?.stop(); return }
-                    do { player = try AVAudioPlayer(data: sound); player?.play() } catch { note = "无法试听。" }
+                    do {
+                        let preview = try AVAudioPlayer(data: sound)
+                        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+                        guard preview.play() else { throw BoardError("无法试听。") }
+                        player = preview
+                    } catch { note = "无法试听。" }
                 }
                 Button("保存 WAV 到文件") { exporting = true }
                 Button { send("audio", sound) } label: {
@@ -1529,6 +1534,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
     @Published private(set) var active = false
     @Published private(set) var microphone = false
     @Published private(set) var frame: UIImage?
+    @Published private(set) var outputMuted = false
     @Published private(set) var rtcVideo: RTCVideoTrack?
     @Published private(set) var status = ""
     private let network = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
@@ -1549,6 +1555,20 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
     private var health: NativeVideoHealth?
     private lazy var rtcFactory = RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(),
                                                           decoderFactory: RTCDefaultVideoDecoderFactory())
+
+    func toggleOutputMute() {
+        outputMuted.toggle()
+        applyOutputMute()
+    }
+
+    private func applyOutputMute() {
+        player.volume = outputMuted ? 0 : 1
+        for transceiver in rtcConnection?.transceivers ?? [] {
+            if let track = transceiver.receiver.track as? RTCAudioTrack {
+                track.isEnabled = !outputMuted
+            }
+        }
+    }
 
     func start(room: Connection, video: Bool) {
         guard callTask == nil else { return }
@@ -1721,6 +1741,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                     health = tracker
                     rtcVideo = track
                 }
+                applyOutputMute()
                 rtcConnected = true
                 RTCAudioSession.sharedInstance().isAudioEnabled = true
                 if mic { enableMicrophone() }
@@ -1908,6 +1929,14 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in call.stop() }
     }
 
+    private var outputMuteButton: some View {
+        Button { call.toggleOutputMute() } label: {
+            Image(systemName: call.outputMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                .frame(minWidth: 32, minHeight: 32)
+        }
+        .accessibilityLabel(call.outputMuted ? "恢复手机声音" : "静音手机播放")
+    }
+
     private var hasVideo: Bool { call.rtcVideo != nil || call.frame != nil }
 
     @ViewBuilder private var videoPicture: some View {
@@ -1930,6 +1959,13 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                 }
             }
             .frame(width: portrait ? size.height : size.width, height: portrait ? size.width : size.height)
+            .overlay(alignment: .topLeading) {
+                outputMuteButton
+                    .frame(width: 44, height: 44)
+                    .foregroundStyle(.white)
+                    .background(.black.opacity(0.7), in: Circle())
+                    .padding(12)
+            }
             .overlay(alignment: .topTrailing) {
                 Button { expandedVideo = false } label: {
                     Image(systemName: "arrow.down.right.and.arrow.up.left")
@@ -2003,6 +2039,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 HStack(spacing: 10) {
                     if call.active {
+                        outputMuteButton.buttonStyle(.bordered)
                         Button { Task { await call.toggleMicrophone() } } label: {
                             Label(call.microphone ? "关闭麦克风" : "开启麦克风",
                                   systemImage: call.microphone ? "mic.fill" : "mic.slash")
@@ -2741,7 +2778,7 @@ private extension BoardControl {
     }
 
     private var inboxPollingID: [String] {
-        phase == .active ? inboxRooms.flatMap { [$0.base.absoluteString, $0.token] } : []
+        phase == .active ? inboxRooms.flatMap { [$0.base.absoluteString, $0.token, $0.label] } : []
     }
 
     private func watchInbox() async {
@@ -2749,7 +2786,7 @@ private extension BoardControl {
         guard phase == .active, !rooms.isEmpty else { return }
         let defaults = UserDefaults.standard
         while !Task.isCancelled {
-            var messages: [String] = []
+            var messages: [(room: String, text: String)] = []
             var cursors: [String: Int64] = [:]
             for room in rooms {
                 guard !Task.isCancelled else { return }
@@ -2764,7 +2801,7 @@ private extension BoardControl {
                     defaults.set(String(latest), forKey: key)
                 } else if latest > previous {
                     cursors[key] = latest
-                    messages += entries.reversed().filter { $0.id > previous }.map { "\(room.label)\n\($0.text)" }
+                    messages += entries.reversed().filter { $0.id > previous }.map { (room.label, $0.text) }
                 }
             }
             guard !Task.isCancelled else { return }
@@ -2775,7 +2812,7 @@ private extension BoardControl {
         }
     }
 
-    private func presentInboxPopup(_ messages: [String]) -> Bool {
+    private func presentInboxPopup(_ messages: [(room: String, text: String)]) -> Bool {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }
         guard let root = scene?.windows.first(where: \.isKeyWindow)?.rootViewController else { return false }
@@ -2783,9 +2820,12 @@ private extension BoardControl {
         while let presented = presenter.presentedViewController { presenter = presented }
         guard !(presenter is UIAlertController), !presenter.isBeingPresented, !presenter.isBeingDismissed,
               presenter.viewIfLoaded?.window != nil else { return false }
-        let visible = messages.prefix(3).joined(separator: "\n\n")
+        guard let first = messages.first else { return false }
+        let sameRoom = messages.allSatisfy { $0.room == first.room }
+        let title = sameRoom ? "\(first.room) · 新白板消息" : "多个班级有新白板消息"
+        let visible = messages.prefix(3).map { sameRoom ? $0.text : "\($0.room)\n\($0.text)" }.joined(separator: "\n\n")
         let more = messages.count > 3 ? "\n\n另有 \(messages.count - 3) 条新消息，可在「白板消息」查看。" : ""
-        let popup = UIAlertController(title: "新白板消息", message: visible + more, preferredStyle: .alert)
+        let popup = UIAlertController(title: title, message: visible + more, preferredStyle: .alert)
         popup.addAction(UIAlertAction(title: "知道了", style: .default))
         presenter.present(popup, animated: true)
         return true

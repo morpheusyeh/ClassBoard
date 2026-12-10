@@ -476,6 +476,10 @@ static void call_panel(void){
 #include "tray.h"
 static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     if(hwnd==home&&home){
+        if(msg==0x113&&wp==MESSAGE_SHORTCUT_TIMER){
+            if(message_shortcut())KillTimer(home,MESSAGE_SHORTCUT_TIMER);
+            return 0;
+        }
         if(classroomLocked){
             if(msg==TRAY_OPEN){management(RESTORE_WINDOW);return 0;}
             if(msg==TRAY_EVENT||msg==0x10||msg==0x111||msg==shellRestart||
@@ -560,6 +564,12 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     }
     if(msg==20)return 1;
     if(msg==0x111&&hwnd==home){
+        if((wp&65535)==113){
+            int ok=message_shortcut();
+            MessageBoxW(home,ok?L"已确认当前账户桌面上有「课堂白板 - 发给教师」快捷方式。":L"无法写入当前账户的桌面。请检查桌面文件夹是否可访问、是否允许创建文件。",
+                        L"桌面消息图标",ok?0x40:0x30);
+            return 0;
+        }
         if((wp&65535)==112){open_message_window();return 0;}
         if((wp&65535)==109&&(wp>>16)==1){
             IP index=SendMessageW(voiceBox,0x147,0,0);
@@ -679,6 +689,7 @@ void entry(void){
     comReady=CoInitializeEx(0,2)>=0;instance=GetModuleHandleW(0);
     WClass cls={0};cls.size=sizeof(cls);cls.proc=window_proc;cls.instance=instance;cls.cursor=LoadCursorW(0,(W *)(UP)32512);cls.icon=LoadIconW(instance,(W *)(UP)1);cls.name=L"ClassBoardLocalWindowV1";
     if(!RegisterClassExW(&cls))fail(L"无法创建接收窗口。");
+    int desktopLinkReady=message_shortcut();
     int lanReady=start_network();
     CloudClient configured={0};int hasCloud=config(&configured);hasServer=hasCloud;
     if(!lanReady&&!hasCloud)fail(L"本地接收端无法启动。请检查端口 18765，或放入本教室的服务器配置文件。");
@@ -721,7 +732,9 @@ void entry(void){
     SendMessageW(voiceBox,0x14e,chosenVoice+1,0);
     H composeButton=CreateWindowExW(0,L"BUTTON",L"发给教师…",0x50010000,dp(25),dp(588),dp(210),dp(38),home,(H)(UP)112,instance,0);
     SendMessageW(composeButton,0x30,(UP)displayFont,1);
-    message_shortcut();
+    H repairShortcut=CreateWindowExW(0,L"BUTTON",L"创建桌面消息图标",0x50010000,dp(249),dp(588),dp(240),dp(38),home,(H)(UP)113,instance,0);
+    SendMessageW(repairShortcut,0x30,(UP)displayFont,1);
+    if(!desktopLinkReady)SetTimer(home,MESSAGE_SHORTCUT_TIMER,60000,0);
     asrButton=CreateWindowExW(0,L"BUTTON",asr_find_model()?L"更新语音转文字模型（已就绪）":L"一键下载语音转文字模型",0x50010000,dp(25),dp(536),dp(579),dp(40),home,(H)(UP)111,instance,0);
     SendMessageW(asrButton,0x30,(UP)displayFont,1);
     SendMessageW(callButton,0x30,(UP)displayFont,1);
