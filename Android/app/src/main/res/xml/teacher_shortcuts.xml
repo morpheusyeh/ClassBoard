@@ -1,0 +1,22 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="inbox" android:shortcutShortLabel="@string/shortcut_inbox" android:icon="@drawable/teacher_icon">
+        <intent android:action="school.classboard.teacher.shortcut.inbox"
+            android:targetPackage="school.classboard.teacher.nativecall"
+            android:targetClass="school.classboard.teacher.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="preview" android:shortcutShortLabel="@string/shortcut_preview" android:icon="@drawable/teacher_icon">
+        <intent android:action="school.classboard.teacher.shortcut.preview"
+            android:targetPackage="school.classboard.teacher.nativecall"
+            android:targetClass="school.classboard.teacher.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="switch_class" android:shortcutShortLabel="@string/shortcut_switch_class" android:icon="@drawable/teacher_icon">
+        <intent android:action="school.classboard.teacher.shortcut.switch_class"
+            android:targetPackage="school.classboard.teacher.nativecall"
+            android:targetClass="school.classboard.teacher.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="send_text" android:shortcutShortLabel="@string/shortcut_send_text" android:icon="@drawable/teacher_icon">
+        <intent android:action="school.classboard.teacher.shortcut.send_text"
+            android:targetPackage="school.classboard.teacher.nativecall"
+            android:targetClass="school.classboard.teacher.MainActivity"/>
+    </shortcut>
+</shortcuts>

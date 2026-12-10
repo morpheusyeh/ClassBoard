@@ -3,10 +3,13 @@ extern H SetFocus(H);
 extern int SetForegroundWindow(H);
 extern int GetWindowTextLengthW(H);
 extern int IsChild(H,H);
+extern int IsWindowVisible(H);
+extern int GetCursorPos(Point *);
+extern H MonitorFromPoint(Point,U);
 extern int IsDialogMessageW(H,Msg *);
 extern short GetKeyState(int);
 
-enum {MSG_EDIT=201,MSG_SEND=202,MSG_CLOSE=203};
+enum {MSG_EDIT=201,MSG_SEND=202,MSG_CLOSE=203,MSG_VOICE=204};
 static H composerEdit;
 static const W *composerFeedback;
 static int composerError;
@@ -16,7 +19,19 @@ static void composer_status(const W *text,int error){
     composerFeedback=text;composerError=error;
     if(messageWindow)InvalidateRect(messageWindow,0,0);
 }
+#include "message_voice.h"
+static void composer_hide(void){
+    if(voiceInput||voiceDecoding){
+        composer_finish_voice(0);
+        voiceDecoding=0;
+        EnableWindow(voiceButton,1);
+        EnableWindow(sendButton,1);
+        composer_status(0,0);
+    }
+    ShowWindow(messageWindow,0);
+}
 static void composer_send(void){
+    if(voiceInput||voiceDecoding)return;
     W text[301];char utf8[1201];int first=0;
     int n=GetWindowTextW(composerEdit,text,301);
     for(int i=0;i<n;i++)if(text[i]<32||text[i]==127)text[i]=' ';
@@ -36,7 +51,7 @@ static void composer_send(void){
 static int composer_keyboard(Msg *msg){
     if(!messageWindow||(msg->hwnd!=messageWindow&&!IsChild(messageWindow,msg->hwnd)))return 0;
     if(msg->message==0x100){
-        if(msg->wp==27){ShowWindow(messageWindow,0);return 1;}
+        if(msg->wp==27){composer_hide();return 1;}
         if(msg->wp==13&&GetKeyState(0x11)<0){composer_send();return 1;}
     }
     if(msg->wp==9&&(msg->message==0x100||msg->message==0x101))
@@ -44,15 +59,23 @@ static int composer_keyboard(Msg *msg){
     return 0;
 }
 static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
-    if(msg==0x10){ShowWindow(hwnd,0);return 0;}
-    if(msg==2){messageWindow=0;composerEdit=0;return 0;}
+    if(msg==0x10){composer_hide();return 0;}
+    if(msg==0x113&&wp==MSG_VOICE_TIMER){
+        if(voiceInput&&(__atomic_load_n(&voiceBuffer.flags,__ATOMIC_ACQUIRE)&1))composer_finish_voice(1);
+        return 0;
+    }
+    if(msg==2){composer_finish_voice(0);voiceDecoding=0;messageWindow=0;composerEdit=0;voiceButton=0;sendButton=0;return 0;}
     if(msg==20)return 1;
     if(msg==0x111){
         switch(wp&65535){
         case MSG_SEND:composer_send();return 0;
-        case MSG_CLOSE:ShowWindow(hwnd,0);return 0;
+        case MSG_CLOSE:composer_hide();return 0;
+        case MSG_VOICE:composer_toggle_voice();return 0;
         case MSG_EDIT:
-            if((wp>>16)==0x300)composer_status(0,0);
+            if((wp>>16)==0x300){
+                if(!voiceInput&&!voiceDecoding)composer_status(0,0);
+                else InvalidateRect(hwnd,0,0);
+            }
             return 0;
         }
     }
@@ -74,11 +97,23 @@ static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
               composerError?RGB(166,40,50):RGB(71,90,114),4|32);
         if(outbox.count){
             W pending[42];_snwprintf(pending,42,L"待发送：%u 条",outbox.count);
-            label(dc,pending,rect(dp(22),dp(259),dp(200),dp(296)),dp(15),600,RGB(25,93,158),4|32);
+            label(dc,pending,rect(dp(22),dp(300),dp(200),dp(326)),dp(15),600,RGB(25,93,158),4|32);
         }
         EndPaint(hwnd,&ps);return 0;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
+}
+static void position_message_window(void){
+    Point cursor;
+    H monitor=GetCursorPos(&cursor)?MonitorFromPoint(cursor,2):MonitorFromWindow(home,2);
+    MonitorInfo info={.size=sizeof info};
+    Rect window;
+    if(!GetMonitorInfoW(monitor,&info)||!GetWindowRect(messageWindow,&window))return;
+    int horizontal=(info.work.right-info.work.left)-(window.right-window.left);
+    int vertical=(info.work.bottom-info.work.top)-(window.bottom-window.top);
+    int x=info.work.left+(horizontal>0?horizontal/2:0);
+    int y=info.work.top+(vertical>0?vertical*2/3:0);
+    SetWindowPos(messageWindow,0,x,y,0,0,0x0001|0x0004|0x0010); /* keep size, z-order and activation */
 }
 static void open_message_window(void){
     if(!messageWindow){
@@ -90,20 +125,24 @@ static void open_message_window(void){
             registered=1;
         }
         messageWindow=CreateWindowExW(0x00040008,composeClass,L"课堂白板 · 发给教师",0x00ca0000,
-            0x80000000,0x80000000,dp(520),dp(365),0,0,instance,0);
+            0x80000000,0x80000000,dp(520),dp(398),0,0,instance,0);
         if(!messageWindow)return;
         composerEdit=CreateWindowExW(0x200,L"EDIT",L"",0x50a11044,dp(22),dp(122),dp(460),dp(91),
             messageWindow,(H)(UP)MSG_EDIT,instance,0);
+        voiceButton=CreateWindowExW(0,L"BUTTON",L"语音转文字",0x50010000,dp(22),dp(259),dp(140),dp(36),
+            messageWindow,(H)(UP)MSG_VOICE,instance,0);
         H close=CreateWindowExW(0,L"BUTTON",L"关闭",0x50010000,dp(288),dp(259),dp(78),dp(36),
             messageWindow,(H)(UP)MSG_CLOSE,instance,0);
-        H send=CreateWindowExW(0,L"BUTTON",L"发送",0x50010001,dp(376),dp(259),dp(106),dp(36),
+        sendButton=CreateWindowExW(0,L"BUTTON",L"发送",0x50010001,dp(376),dp(259),dp(106),dp(36),
             messageWindow,(H)(UP)MSG_SEND,instance,0);
-        if(!composerEdit||!close||!send){DestroyWindow(messageWindow);return;}
+        if(!composerEdit||!voiceButton||!close||!sendButton){DestroyWindow(messageWindow);return;}
         SendMessageW(composerEdit,0xc5,300,0);
         SendMessageW(composerEdit,0x30,(UP)displayFont,1);
+        SendMessageW(voiceButton,0x30,(UP)displayFont,1);
         SendMessageW(close,0x30,(UP)displayFont,1);
-        SendMessageW(send,0x30,(UP)displayFont,1);
+        SendMessageW(sendButton,0x30,(UP)displayFont,1);
     }
+    if(!IsWindowVisible(messageWindow))position_message_window();
     ShowWindow(messageWindow,9);
     SetForegroundWindow(messageWindow);
     SetFocus(composerEdit);

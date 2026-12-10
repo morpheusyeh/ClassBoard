@@ -716,7 +716,7 @@ lesson.ontoggle=async()=>{
 };
 document.addEventListener('visibilitychange',()=>{if(document.hidden){closeLesson();lesson.open=false}});
 
-const quick=document.createElement('section');quick.innerHTML='<label>展示时长 <select id="quickHold"><option>手动结束</option><option>10 秒</option><option>30 秒</option><option>1 分钟</option><option>3 分钟</option></select></label><label><input id="quickRead" type="checkbox">同时朗读</label><label><input id="quickAsk" type="checkbox">请学生在白板上回应</label><div id="choices" hidden><label>选项一<input id="optA" maxlength="16" value="已收到"></label><label>选项二<input id="optB" maxlength="16" value="需要讲解"></label></div><button class="primary" id="quickSend">发送到当前班级</button><p role="status" id="quickFeedback"></p>';
+const quick=document.createElement('section');quick.innerHTML='<label>展示时长 <select id="quickHold"><option>手动结束</option><option>10 秒</option><option>30 秒</option><option>1 分钟</option><option>3 分钟</option></select></label><label><input id="quickRead" type="checkbox" checked>同时朗读</label><label><input id="quickAsk" type="checkbox">请学生在白板上回应</label><div id="choices" hidden><label>选项一<input id="optA" maxlength="16" value="已收到"></label><label>选项二<input id="optB" maxlength="16" value="需要讲解"></label></div><button class="primary" id="quickSend">发送到当前班级</button><p role="status" id="quickFeedback"></p>';
 $('message').after(quick);
 const more=document.createElement('details');more.innerHTML='<summary>更多播报方式</summary>';quick.after(more);
 for(const id of ['messageCountRow','readOver','interrupt'])if($(id))more.appendChild($(id));

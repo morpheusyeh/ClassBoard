@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.provider.MediaStore;
+import android.speech.RecognizerIntent;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
@@ -21,8 +22,9 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public class MainActivity extends Activity {
-    static final int INK=0xff1c1c1e, BLUE=0xff007aff, BLUE_SOFT=0xffe8f2ff, GREEN=0xff34c759, GREEN_SOFT=0xffeaf9ee, RED=0xffff3b30, RED_SOFT=0xffffeceb, BG=0xfff2f2f7, LINE=0xffe5e5ea, MUTED=0xff6c6c70, SUBTLE=0xff8e8e93, FIELD=0xfff2f2f7;
+public class MainActivity extends AppearanceActivity {
+    int surface=Color.WHITE;
+    int INK=0xff1c1c1e, BLUE=0xff007aff, BLUE_SOFT=0xffe8f2ff, GREEN=0xff34c759, GREEN_SOFT=0xffeaf9ee, RED=0xffff3b30, RED_SOFT=0xffffeceb, BG=0xfff2f2f7, LINE=0xffe5e5ea, MUTED=0xff6c6c70, SUBTLE=0xff8e8e93, FIELD=0xfff2f2f7;
     final ExecutorService executor=Executors.newSingleThreadExecutor();
     final Handler handler=new Handler();final AtomicBoolean recording=new AtomicBoolean();
     final ArrayList<String> ids=new ArrayList<>(),names=new ArrayList<>();
@@ -36,16 +38,28 @@ public class MainActivity extends Activity {
     CheckBox speakControl, askControl;
     EditText firstControl, secondControl;
     int holdIndex;
-    boolean readChecked, askChecked;
+    boolean readChecked=true, askChecked;
     String firstChoice="已收到", secondChoice="需要讲解";
     String stagedOrigin="",stagedUser="";
+    private static final String SHORTCUT_PREFIX="school.classboard.teacher.shortcut.";
+    private static final int DICTATE_CLASS=51, DICTATE_TEXT=52;
+    private String pendingShortcut;
+    private EditText shortcutEditor;
     interface Job<T>{T run()throws Exception;}
     interface Done<T>{void show(T t);}
     @Override public void onCreate(Bundle saved){
-        super.onCreate(saved);pref=getSharedPreferences("teacher",MODE_PRIVATE);
+        super.onCreate(saved);
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
+        if(night()){
+            surface=0xff242426;INK=0xfff2f2f7;BG=0xff131315;FIELD=0xff323235;LINE=0xff48484c;
+            BLUE=0xff459aff;BLUE_SOFT=0xff20374c;GREEN_SOFT=0xff203e31;RED_SOFT=0xff46282b;
+            MUTED=0xffc2c2c7;SUBTLE=0xffaeaeb2;
+        }
+        pref=getSharedPreferences("teacher",MODE_PRIVATE);
+        pendingShortcut=saved==null?shortcutAction(getIntent()):saved.getString("pendingShortcut");
         if(saved!=null){
             draft=saved.getString("draft","");count=saved.getInt("count");
-            holdIndex=saved.getInt("hold");readChecked=saved.getBoolean("read");
+            holdIndex=saved.getInt("hold");readChecked=saved.getBoolean("read",true);
             askChecked=saved.getBoolean("ask");firstChoice=saved.getString("first",firstChoice);
             secondChoice=saved.getString("second",secondChoice);
         }
@@ -55,10 +69,19 @@ public class MainActivity extends Activity {
             api=new BoardApi(stagedOrigin,key);openLastRoom();
         }else login();
     }
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("draft",message());saveComposer();out.putInt("count",count);out.putInt("hold",holdIndex);
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putString("pendingShortcut",pendingShortcut);out.putString("draft",message());saveComposer();out.putInt("count",count);out.putInt("hold",holdIndex);
         out.putBoolean("read",readChecked);out.putBoolean("ask",askChecked);
         out.putString("first",firstChoice);out.putString("second",secondChoice);}
-    @Override protected void onResume(){super.onResume();active=true;handler.removeCallbacks(poll);handler.post(poll);}
+    @Override protected void onResume(){super.onResume();active=true;handler.removeCallbacks(poll);handler.post(poll);if(api==null&&pendingShortcut!=null)note("登录学校教师账号后继续快捷操作。");runShortcut();}
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String action=shortcutAction(intent);
+        if(action==null)return;
+        pendingShortcut=action;
+        if(api==null)note("登录学校教师账号后继续快捷操作。");
+        runShortcut();
+    }
     @Override protected void onPause(){active=false;handler.removeCallbacks(poll);boardAudio.stop(true);super.onPause();}
     @Override protected void onStop(){recording.set(false);stopPlayer();boardAudio.stop(true);super.onStop();}
     @Override protected void onDestroy(){recording.set(false);stopPlayer();boardAudio.stop(true);inboxExecutor.shutdownNow();presenceExecutor.shutdownNow();executor.shutdownNow();super.onDestroy();}
@@ -76,10 +99,11 @@ public class MainActivity extends Activity {
         if(busy){if(progress!=null)toast("请等当前操作完成");return;}
         busy=true;if(progress!=null)note(progress);
         executor.execute(()->{try{
-            final T result=job.run();runOnUiThread(()->{busy=false;if(isDestroyed()||isFinishing())return;done.show(result);});
+            final T result=job.run();runOnUiThread(()->{busy=false;if(isDestroyed()||isFinishing())return;done.show(result);runShortcut();});
         }catch(Exception e){runOnUiThread(()->{busy=false;if(isDestroyed()||isFinishing())return;
             if(progress==null){if(statusView!=null)statusView.setText("连接状态待确认");}
             else note(error(e));
+            if(pendingShortcut!=null){pendingShortcut=null;toast("快捷操作未完成，请重试。");}
         });}});
     }
     String error(Exception e){
@@ -94,14 +118,24 @@ public class MainActivity extends Activity {
     GradientDrawable outlined(int color,int stroke,int rad){GradientDrawable d=rounded(color,rad);d.setStroke(dp(1),stroke);return d;}
     void shell(String title){
         editor=null;holdControl=null;statusView=null;feedback=null;
-        getWindow().setStatusBarColor(0xfff9f9fb);getWindow().setNavigationBarColor(Color.WHITE);
+        getWindow().setStatusBarColor(surface);getWindow().setNavigationBarColor(surface);
         if(android.os.Build.VERSION.SDK_INT>=23){
-            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            getWindow().getDecorView().setSystemUiVisibility(night()?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         }
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);
         heading=new LinearLayout(this);heading.setOrientation(LinearLayout.VERTICAL);
-        heading.setPadding(dp(16),dp(12),dp(16),dp(10));heading.setBackgroundColor(0xfff9f9fb);root.addView(heading);
-        if(!title.isEmpty())text(heading,title,23,INK).setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        heading.setPadding(dp(16),dp(12),dp(16),dp(10));heading.setBackgroundColor(surface);root.addView(heading);
+        LinearLayout bar=row(heading);
+        if(!title.isEmpty()){
+            TextView name=text(bar,title,23,INK);name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        }
+        if(api!=null){
+            Button web=new Button(this);web.setText("服务端网页");bar.addView(web);
+            web.setOnClickListener(v->openServerPages(api.base));
+        }
+        Button appearance=new Button(this);appearance.setText("外观");bar.addView(appearance);
+        appearance.setOnClickListener(v->{if(movable())appearanceSettings();});
         View sep=new View(this);sep.setBackgroundColor(LINE);root.addView(sep,new LinearLayout.LayoutParams(-1,dp(1)));
         notice=text(root,"",14,BLUE);notice.setBackgroundColor(BLUE_SOFT);notice.setPadding(dp(16),dp(8),dp(16),dp(8));notice.setMaxLines(3);
         notice.setOnClickListener(v->new AlertDialog.Builder(this).setMessage(notice.getText()).setPositiveButton("关闭",null).show());
@@ -112,7 +146,7 @@ public class MainActivity extends Activity {
     }
     TextView text(LinearLayout parent,String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextColor(color);t.setTextSize(size);t.setPadding(0,dp(4),0,dp(4));parent.addView(t);return t;}
     LinearLayout card(String title){
-        LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setBackground(outlined(Color.WHITE,LINE,16));
+        LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setBackground(outlined(surface,LINE,16));
         box.setPadding(dp(16),dp(14),dp(16),dp(14));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(12);page.addView(box,lp);
         if(!title.isEmpty()){TextView h=text(box,title,17,INK);h.setTypeface(Typeface.DEFAULT,Typeface.BOLD);h.setPadding(0,0,0,dp(8));}
@@ -161,6 +195,7 @@ public class MainActivity extends Activity {
     void login(){
         api=null;room="";shell("教师登录 · "+appVer());LinearLayout box=card("登录学校服务器");
         EditText host=input(box,"HTTPS 地址",stagedOrigin,17);host.setHint("https://服务器IP:端口");
+        button(box,"服务端网页",false,()->openServerPages(host.getText().toString()));
         EditText user=input(box,"教师账号",stagedUser,1),pw=input(box,"密码","",129);
         button(box,"登录",true,()->{
             String u=user.getText().toString().trim(),s=host.getText().toString(),p=pw.getText().toString();
@@ -170,6 +205,91 @@ public class MainActivity extends Activity {
             },agent->{api=agent;stagedOrigin=api.base;stagedUser=u;pref.edit().putString("origin",api.base).putString("user",u).putString("session",api.token).apply();pw.setText("");openLastRoom();});
         });
     }
+    private void openServerPages(String address){
+        final String origin;
+        try{origin=BoardApi.origin(address);}
+        catch(Exception e){note(error(e));return;}
+        new AlertDialog.Builder(this).setTitle("服务端网页")
+            .setItems(new String[]{"教师工作台","管理后台"},(dialog,index)->{
+                Intent link=new Intent(Intent.ACTION_VIEW,Uri.parse(origin+(index==0?"/teacher":"/admin")));
+                try{startActivity(link);}
+                catch(ActivityNotFoundException e){note("手机没有可打开网页的浏览器。");}
+            }).show();
+    }
+    private String shortcutAction(Intent intent){
+        String action=intent.getAction();
+        if(action==null||!action.startsWith(SHORTCUT_PREFIX))return null;
+        String name=action.substring(SHORTCUT_PREFIX.length());
+        switch(name){
+            case "inbox": case "preview": case "switch_class": case "send_text": return name;
+            default: return null;
+        }
+    }
+    private void runShortcut(){
+        if(!active||busy||recording.get()||api==null||pendingShortcut==null)return;
+        String action=pendingShortcut;
+        pendingShortcut=null;
+        if(action.equals("inbox")){inbox();return;}
+        if(ids.isEmpty()){note("此账号没有可操作的教室。");return;}
+        if(action.equals("switch_class")){switchClass();return;}
+        if(ids.indexOf(room)<0){
+            String last=pref.getString(roomPref(),"");
+            if(!ids.contains(last)){note("请先选择要操作的教室。");return;}
+            enterRoom(last);
+        }
+        if(action.equals("preview"))openCall(true);
+        else shortcutText();
+    }
+    private void dictate(int request,String prompt){
+        Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PROMPT,prompt)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1);
+        try{startActivityForResult(intent,request);}
+        catch(ActivityNotFoundException e){toast("系统语音输入不可用，请手动输入或选择。");}
+    }
+    private void shortcutText(){
+        final BoardApi client=api;
+        final String target=room;
+        final String label=roomDisplay(target,names.get(ids.indexOf(target)));
+        LinearLayout fields=new LinearLayout(this);fields.setOrientation(1);fields.setPadding(dp(20),0,dp(20),0);
+        final EditText text=new EditText(this);text.setHint("输入或口述文字");text.setMinLines(2);
+        text.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        fields.addView(text,new LinearLayout.LayoutParams(-1,-2));
+        final CheckBox read=new CheckBox(this);read.setText("同时朗读");read.setChecked(true);fields.addView(read);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("发给 "+label).setView(fields)
+            .setNegativeButton("取消",null).setNeutralButton("语音输入",null).setPositiveButton("发送",null).create();
+        dialog.setOnDismissListener(d->{if(shortcutEditor==text)shortcutEditor=null;});
+        dialog.show();
+        shortcutEditor=text;
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->dictate(DICTATE_TEXT,"请口述要发送的文字"));
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String value=text.getText().toString().trim();
+            if(value.isEmpty()||value.length()>600||value.split("\r\n|[\r\n]",-1).length>16){
+                text.setError("请输入 1 至 600 个字符，最多 16 行。");return;
+            }
+            if(client!=api||!target.equals(room)){dialog.dismiss();note("当前班级已变化，请重新发起快捷操作。");return;}
+            if(!movable())return;
+            String command=read.isChecked()?"read":"text";
+            dialog.dismiss();
+            work("正在发送…",()->client.send(target,command,BoardApi.bytes(value)),reply->{
+                if(client==api&&target.equals(room)){if(statusView!=null)statusView.setText(stateLabel(reply));note("白板已确认接收");}
+            });
+        });
+    }
+    private void selectSpokenClass(String query){
+        String value=query.trim();
+        int match=-1;
+        for(int i=0;i<ids.size();i++){
+            if(!value.equalsIgnoreCase(ids.get(i))&&!value.equalsIgnoreCase(names.get(i))&&
+               !value.equalsIgnoreCase(roomDisplay(ids.get(i),names.get(i))))continue;
+            if(match>=0){toast("有多个班级匹配，请使用班级编号。");switchClass();return;}
+            match=i;
+        }
+        if(match<0){toast("找不到这个班级，请从列表选择。");switchClass();return;}
+        if(!ids.get(match).equals(room))enterRoom(ids.get(match));
+    }
+
     String roomPref(){return "last|"+stagedOrigin+"|"+stagedUser;}
     void openLastRoom(){
         String id=pref.getString(roomPref(),"");
@@ -194,6 +314,7 @@ public class MainActivity extends Activity {
             styledButton(acts,"实时通话",GREEN_SOFT,0xff1a7f37,()->{if(!movable())return;room=id;openCall(false);});
         }
         LinearLayout ops=card("");
+        button(ops,"所有教室的白板消息",false,this::inbox);
         button(ops,"刷新教室列表",false,this::loadRooms);
         styledButton(ops,"退出账号",RED_SOFT,RED,()->{if(!movable())return;pref.edit().remove("session").apply();ids.clear();names.clear();api=null;draft="";photo=null;clip=null;gallery.clear();visiblePhotos.clear();login();});
     }
@@ -239,12 +360,15 @@ public class MainActivity extends Activity {
     void switchClass(){
         if(!movable())return;
         saveComposer();
-        String[] choices=new String[ids.size()];
+        String[] choices=new String[ids.size()+1];
         for(int i=0;i<ids.size();i++)choices[i]=roomDisplay(ids.get(i),names.get(i));
+        choices[ids.size()]="教室列表";
         new AlertDialog.Builder(this).setTitle("切换班级 · "+appVer())
             .setSingleChoiceItems(choices,ids.indexOf(room),(dialog,i)->{
-                dialog.dismiss();if(!room.equals(ids.get(i)))enterRoom(ids.get(i));
-            }).setNeutralButton("教室列表",(d,w)->roomsScreen()).setNegativeButton("取消",null).show();
+                dialog.dismiss();
+                if(i==ids.size())roomsScreen();
+                else if(!room.equals(ids.get(i)))enterRoom(ids.get(i));
+            }).setNeutralButton("语音选班",(d,w)->dictate(DICTATE_CLASS,"请说出班级名称或编号")).setNegativeButton("取消",null).show();
     }
     void roomScreen(){
         boardAudio.stop(true);
@@ -266,7 +390,7 @@ public class MainActivity extends Activity {
         else if(tab.equals("语音")){quickBar();audioPanel();}
         else settings();
         View navSep=new View(this);navSep.setBackgroundColor(LINE);root.addView(navSep,new LinearLayout.LayoutParams(-1,dp(1)));
-        LinearLayout nav=row(root);nav.setBackgroundColor(Color.WHITE);nav.setPadding(dp(6),dp(4),dp(6),dp(8));
+        LinearLayout nav=row(root);nav.setBackgroundColor(surface);nav.setPadding(dp(6),dp(4),dp(6),dp(8));
         for(String item:new String[]{"文字","看白板","图片","语音","设置"}){
             boolean selected=tab.equals(item);
             Button b=styledButton(nav,item,selected?BLUE_SOFT:Color.TRANSPARENT,selected?BLUE:SUBTLE,()->{if(!selected&&movable()){tab=item;roomScreen();}});
@@ -457,22 +581,50 @@ public class MainActivity extends Activity {
                     if(notifications.containsKey(id))lines.add(roomDisplay(id,names.get(index))+"\n"+notifications.get(id));
                     changes.putLong(account+"|inbox|"+id,entry.getValue());
                 }
-                if(!lines.isEmpty())new AlertDialog.Builder(this).setTitle("新白板消息")
-                    .setMessage(android.text.TextUtils.join("\n\n",lines)).setPositiveButton("知道了",null).show();
+                if(!lines.isEmpty())messageDialog("新白板消息",android.text.TextUtils.join("\n\n",lines));
                 changes.apply();
             });
         });
     }
+    void appearanceSettings(){
+        LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(dp(20),0,dp(20),0);
+        Spinner theme=select(box,"主题",new String[]{"跟随系统","浅色","夜间"},pref.getInt("appearanceTheme",0));
+        Spinner size=select(box,"界面字号",new String[]{"标准","大","更大"},pref.getInt("appearanceFont",0));
+        new AlertDialog.Builder(this).setTitle("外观").setView(box).setNegativeButton("取消",null)
+            .setPositiveButton("应用",(d,w)->{
+                pref.edit().putInt("appearanceTheme",theme.getSelectedItemPosition())
+                    .putInt("appearanceFont",size.getSelectedItemPosition()).apply();
+                recreate();
+            }).show();
+    }
+    void messageDialog(String title,String content){
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(title).setMessage(content)
+            .setPositiveButton("知道了",null).show();
+        dialog.getWindow().setLayout(Math.min(dp(640),(int)(getResources().getDisplayMetrics().widthPixels*.94)), -2);
+        TextView body=dialog.findViewById(android.R.id.message);
+        if(body!=null)body.setTextSize(18);
+    }
     void inbox(){
-        work("正在读取白板消息…",()->api.room(room,"inbox",new byte[0],null),raw->{
-            StringBuilder items=new StringBuilder();
-            for(String row:raw.split("\n")){
-                String[] fields=row.split("\t",3);
-                if(fields.length==3)items.append(DateFormat.getDateTimeInstance().format(new Date(Long.parseLong(fields[1])*1000)))
-                    .append("  ").append(fields[2]).append("\n\n");
+        final BoardApi client=api;
+        work("正在读取各班消息…",()->{
+            TreeMap<Long,String> items=new TreeMap<>(Collections.reverseOrder());
+            ArrayList<String> failed=new ArrayList<>();
+            for(String line:client.post("/account/rooms",new byte[0],null).split("\n")){
+                String[] r=line.split("\t",2);
+                if(r.length!=2)continue;
+                String label=roomDisplay(r[0],r[1]);
+                try{
+                    for(String row:client.room(r[0],"inbox",new byte[0],null).split("\n")){
+                        String[] f=row.split("\t",3);
+                        if(f.length==3)items.put(Long.parseLong(f[0]),label+" · "+
+                            DateFormat.getDateTimeInstance().format(new Date(Long.parseLong(f[1])*1000))+"\n"+f[2]);
+                    }
+                }catch(Exception e){failed.add(label);}
             }
-            new AlertDialog.Builder(this).setTitle("白板消息与任务反馈").setMessage(items.length()==0?"暂无消息":items.toString()).setPositiveButton("关闭",null).show();
-        });
+            String text=android.text.TextUtils.join("\n\n",items.values());
+            if(!failed.isEmpty())text+="\n未能读取："+android.text.TextUtils.join("、",failed);
+            return text.isEmpty()?"暂无消息":text.trim();
+        },content->{if(active&&api==client)messageDialog("所有教室 · 白板消息",content);});
     }
     void schedule(){
         new AlertDialog.Builder(this).setTitle("定时朗读")
@@ -640,7 +792,18 @@ public class MainActivity extends Activity {
             player=new MediaPlayer();player.setDataSource(f.getAbsolutePath());player.setOnCompletionListener(p->{stopPlayer();note("试听结束");});player.setOnErrorListener((p,w,x)->{stopPlayer();note("试听失败");return true;});player.prepare();player.start();note("正在手机上试听");
         }catch(Exception e){stopPlayer();note(error(e));}}
     @Override protected void onActivityResult(int req,int result,Intent data){
-        super.onActivityResult(req,result,data);if(req==2){
+        super.onActivityResult(req,result,data);
+        if(req==DICTATE_CLASS||req==DICTATE_TEXT){
+            if(result==RESULT_OK&&data!=null&&api!=null){
+                ArrayList<String> phrases=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if(phrases!=null&&!phrases.isEmpty()){
+                    if(req==DICTATE_CLASS)selectSpokenClass(phrases.get(0));
+                    else if(shortcutEditor!=null)shortcutEditor.setText(phrases.get(0));
+                }
+            }else if(req==DICTATE_CLASS&&api!=null)switchClass();
+            return;
+        }
+        if(req==2){
             Uri uri=Uri.parse("content://"+getPackageName()+".capture/photo");revokeUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             File f=new File(getCacheDir(),"classboard-capture.jpg");
             if(result==RESULT_OK&&!room.isEmpty())work("正在读取拍照原图…",()->{try{return BoardMedia.jpeg(this,uri);}finally{f.delete();}},v->{photo=v;roomScreen();});

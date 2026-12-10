@@ -36,6 +36,7 @@
 
 - `audio` 与 `video` 分通道传输，`media` 为兼容通道。教师发出的音频数据以两字节大端长度开头，后接 16 kHz 单声道 16 位小端 PCM。接收音频以一字节状态和两字节大端长度开头。合并通道可在音频后附 JPEG。
 - `signal` 交换 SDP offer、answer 和 fallback 消息，`ice` 返回 ICE 服务器配置。启用 TURN 时服务端按会话签发短期凭据。WebRTC 自动协商，失败时可继续 HTTPS 通话。
+- iOS 视频 offer 只提供视频轨道时，白板保持 HTTPS PCM 双向音频交换，WebRTC 传输图像。旧版协商失败时沿用 HTTPS 图像。常规音视频 offer 保持原来的媒体路径。
 - `end` 结束会话。全屏界面只调整视频布局，仍应使用原有 call session 和播放器状态。
 
 ## 定时任务、反馈与白板发件
@@ -43,7 +44,7 @@
 - `plan` 的 `list4` 读取当前任务版本、播放设置和任务列表。发起 `addtask` 时正文首行为 `版本|任务ID|Unix开始秒|展示秒数|类型`，换行后是媒体或文本。重复任务使用 `~` 前缀，并增加一行逗号分隔的后续发生时间。
 - 普通类型为 `read`、`text`、`photo`、`audio`。反馈类型为 `readfeedback`、`feedback`、`photofeedback`、`audiofeedback`。定时任务由 Windows 白板本地持久化和执行。学生可点「已收到」或「需要讲解」，未作答结束也有反馈。
 - `POST /b/{room}/board/event` 的正文由 32 位十六进制事件 ID、换行及 UTF-8 消息组成。白板重试保持事件 ID，服务端按教室和事件 ID 去重。
-- 教师从 `POST /b/{room}/api/inbox` 读取最近 30 项。每行包含 `序号<TAB>Unix秒<TAB>正文`，按新到旧排列。iOS 以各教室最高已提示序号避免重复弹窗，首次读取时建立基线。
+- 教师从 `POST /b/{room}/api/inbox` 读取最近 30 项。每行包含 `序号<TAB>Unix秒<TAB>正文`，按新到旧排列。统一收件箱复用账号教室列表和逐教室接口，合并各班最近 30 条并按消息序号倒序显示；单班失败时标出班级。iOS 以各教室最高已提示序号避免重复弹窗，首次读取时建立基线。
 - `POST /account/bark` 接受 `status`、`disable` 或 `set\n<设备键>`。每个学校账号保存一个 Bark 设备键。服务器仅向 `https://api.day.app/push` 发送带班级名称和事件正文的提醒，消息也保存在 ClassBoard 收件箱。Bark 服务为后台提醒，iOS 前台消息通过收件箱轮询显示。
 
 ## 错误处理与发布接口

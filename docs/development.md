@@ -40,7 +40,7 @@ python3 Windows-Receiver/source/build.py --output ClassBoard.exe
 
 - 单个 EXE 可用于验证编译和基础连接。完整发布 ZIP 还包含 `Voices/`、Sherpa-ONNX 运行库、实时通话和异常恢复脚本。
 - 实时通话需要 Windows x64 Python 3.12 与 `py` 启动器。在测试白板运行一次 `StartCall.cmd` 来初始化依赖。看白板、桌面输入和双路监听由 EXE 处理。
-- `message_window.h` 负责「发给教师」独立窗口。 `startup.h` 通过 Windows 每用户桌面路径保存快捷方式 `课堂白板 - 发给教师.lnk`，参数为 `--message`。已有接收端时交给同一实例显示，窗口使用已有本地发件队列与 HTTPS 连接。关闭窗口后草稿仍保留在运行进程中。
+- `message_window.h` 负责「发给教师」独立窗口。 `startup.h` 通过 Windows 每用户桌面路径保存快捷方式 `课堂白板 - 发给教师.lnk`，参数为 `--message`。已有接收端时交给同一实例显示，窗口使用已有本地发件队列与 HTTPS 连接。关闭窗口后草稿仍保留在运行进程中。`message_voice.h` 管理默认麦克风和听写状态，并与播放字幕共享 `asr.h` 的离线识别引擎。
 - 用固定测试目录和测试教室配置升级。保留 `ClassBoard-server.ini`，本地定时任务、素材及发件队列保存在 Windows 用户的 ClassBoard 数据目录。
 
 ### Windows 教师端

@@ -27,7 +27,7 @@ body{
   margin:0;
   background:var(--bg);
   color:var(--ink);
-  font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Segoe UI",sans-serif;
+  font:calc(15px * var(--text-scale,1))/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Segoe UI",sans-serif;
   -webkit-font-smoothing:antialiased;
 }
 main{margin:auto;max-width:1120px;padding:18px 20px 56px}
@@ -49,8 +49,8 @@ header{
 }
 .mark:after{content:"";display:block;width:18px;height:12px;border:2px solid #fff;border-bottom-width:3px;border-radius:3px}
 header h1{font-size:clamp(19px,3vw,23px);font-weight:700;letter-spacing:-.02em;margin:0;color:var(--ink)}
-.header-sub{display:block;font-size:12px;font-weight:500;color:var(--muted);margin-top:1px}
-h2{font-size:19px;font-weight:700;letter-spacing:-.015em;margin:0 0 14px;color:var(--ink)}
+.header-sub{display:block;font-size:calc(12px * var(--text-scale,1));font-weight:500;color:var(--muted);margin-top:1px}
+h2{font-size:calc(19px * var(--text-scale,1));font-weight:700;letter-spacing:-.015em;margin:0 0 14px;color:var(--ink)}
 #desk:not([hidden]){display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,.98fr);gap:18px;align-items:start;margin-top:20px}
 section,form,.sheet{
   background:var(--surface);
@@ -60,12 +60,12 @@ section,form,.sheet{
   padding:22px;
 }
 form#login{max-width:420px;margin:48px auto 0;padding:28px}
-form#login h2{font-size:24px;margin-bottom:6px}
-.login-hint{margin:0 0 20px;color:var(--muted);font-size:14px}
-label{display:block;margin:12px 0;font-size:13px;font-weight:600;color:var(--muted)}
+form#login h2{font-size:calc(24px * var(--text-scale,1));margin-bottom:6px}
+.login-hint{margin:0 0 20px;color:var(--muted);font-size:calc(14px * var(--text-scale,1))}
+label{display:block;margin:12px 0;font-size:calc(13px * var(--text-scale,1));font-weight:600;color:var(--muted)}
 input,textarea,select{
   display:block;width:100%;margin-top:6px;
-  padding:11px 13px;font:15px/1.4 inherit;color:var(--ink);
+  padding:11px 13px;font-family:inherit;font-size:calc(15px * var(--text-scale,1));line-height:1.4;color:var(--ink);
   background:var(--surface-muted);
   border:1px solid transparent;border-radius:12px;
   transition:background .15s,border-color .15s,box-shadow .15s;
@@ -77,7 +77,7 @@ input:focus,textarea:focus,select:focus{
 textarea{resize:vertical;min-height:96px}
 input[type=checkbox]{display:inline-block;width:18px;height:18px;margin:0 8px 0 0;vertical-align:middle;accent-color:var(--blue)}
 button,.pick{
-  font:14px/1.2 inherit;font-weight:600;
+  font-family:inherit;font-size:calc(14px * var(--text-scale,1));line-height:1.2;font-weight:600;
   border:0;border-radius:11px;
   background:var(--fill);color:var(--ink);
   padding:10px 14px;min-height:40px;cursor:pointer;
@@ -114,12 +114,12 @@ button.danger:hover{background:rgba(255,59,48,.18)}
 .room-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
 #rooms label{
   display:flex;align-items:center;margin:0;flex:1;min-width:0;
-  font-size:16px;font-weight:600;color:var(--ink);cursor:pointer;
+  font-size:calc(16px * var(--text-scale,1));font-weight:600;color:var(--ink);cursor:pointer;
 }
 #rooms label span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .badge{
   display:inline-flex;align-items:center;gap:6px;flex:none;
-  padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;
+  padding:4px 10px;border-radius:999px;font-size:calc(12px * var(--text-scale,1));font-weight:600;
   background:rgba(142,142,147,.14);color:var(--muted);
 }
 .badge:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--subtle)}
@@ -128,14 +128,14 @@ button.danger:hover{background:rgba(255,59,48,.18)}
 .badge.offline{background:var(--red-soft);color:#c92a22}
 .badge.offline:before{background:var(--red)}
 .room-actions{display:flex;gap:8px;flex-wrap:wrap}
-.room-actions button{flex:1;min-width:92px;min-height:36px;padding:8px 10px;font-size:13px}
-.selection{margin:10px 0 2px;color:var(--muted);font-size:13px;font-weight:500}
+.room-actions button{flex:1;min-width:92px;min-height:36px;padding:8px 10px;font-size:calc(13px * var(--text-scale,1))}
+.selection{margin:10px 0 2px;color:var(--muted);font-size:calc(13px * var(--text-scale,1));font-weight:500}
 .search{margin:14px 0 6px}
 .manage{position:relative}
 .manage summary{
   list-style:none;cursor:pointer;
   padding:10px 12px;border-radius:11px;min-height:40px;
-  background:var(--fill);color:var(--ink);font-size:14px;font-weight:600;
+  background:var(--fill);color:var(--ink);font-size:calc(14px * var(--text-scale,1));font-weight:600;
   display:inline-flex;align-items:center;
   touch-action:manipulation;-webkit-user-select:none;user-select:none;
   transition:background .15s,transform .14s cubic-bezier(.2,.8,.2,1);
@@ -151,13 +151,13 @@ button.danger:hover{background:rgba(255,59,48,.18)}
 .manage button{width:100%;margin:2px 0;justify-content:flex-start;background:transparent}
 .manage button:hover{background:var(--fill)}
 details.fold{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
-details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:14px;padding:4px 0}
+details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:calc(14px * var(--text-scale,1));padding:4px 0}
 #msg{
   white-space:pre-line;margin:16px 0 0;padding:12px 16px;border-radius:14px;
-  background:var(--surface);border:1px solid var(--line);color:var(--ink);font-size:14px;
+  background:var(--surface);border:1px solid var(--line);color:var(--ink);font-size:calc(14px * var(--text-scale,1));
 }
 #msg:empty{display:none}
-#attachment{margin:8px 0;font-size:13px;color:var(--blue);font-weight:500}
+#attachment{margin:8px 0;font-size:calc(13px * var(--text-scale,1));color:var(--blue);font-weight:500}
 #attachment:empty{display:none}
 #install{margin:14px 0 0;width:100%}
 #review,#boardModal{
@@ -179,11 +179,11 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
   padding:10px 16px;background:rgba(28,28,30,.86);backdrop-filter:blur(20px);
   border-bottom:.5px solid rgba(255,255,255,.12);color:#fff;flex:none;
 }
-.board-title{font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.board-sub{font-size:12px;color:rgba(235,235,245,.68);margin-left:8px}
+.board-title{font-weight:600;font-size:calc(15px * var(--text-scale,1));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board-sub{font-size:calc(12px * var(--text-scale,1));color:rgba(235,235,245,.68);margin-left:8px}
 .board-stage{flex:1;min-height:0;display:grid;place-items:center;background:#000;position:relative;overflow:hidden}
 #boardImg{width:100%;height:100%;object-fit:contain;touch-action:none;display:block}
-.board-bar button{background:rgba(255,255,255,.16);color:#fff;min-height:34px;padding:6px 12px;border-radius:999px;font-size:13px}
+.board-bar button{background:rgba(255,255,255,.16);color:#fff;min-height:34px;padding:6px 12px;border-radius:999px;font-size:calc(13px * var(--text-scale,1))}
 .board-bar button:hover{background:rgba(255,255,255,.26)}
 .board-bar button.ctrl-on{background:var(--blue);color:#fff;box-shadow:0 2px 10px rgba(0,122,255,.45)}
 .board-bar button.aud-on{background:var(--green);color:#fff;box-shadow:0 2px 10px rgba(52,199,89,.45)}
@@ -196,13 +196,13 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
 }
 .board-deck button{
   background:rgba(255,255,255,.14);color:#fff;min-height:32px;padding:5px 10px;
-  border-radius:9px;font-size:12px;font-weight:600;
+  border-radius:9px;font-size:calc(12px * var(--text-scale,1));font-weight:600;
 }
 .board-deck button:hover{background:rgba(255,255,255,.24)}
 .board-deck button[aria-pressed=true]{background:var(--blue);color:#fff}
 .board-deck input{
   width:150px;margin:0;padding:6px 10px;min-height:32px;border-radius:9px;
-  background:rgba(255,255,255,.14);color:#fff;border:.5px solid rgba(255,255,255,.2);font-size:13px;
+  background:rgba(255,255,255,.14);color:#fff;border:.5px solid rgba(255,255,255,.2);font-size:calc(13px * var(--text-scale,1));
 }
 .board-deck input::placeholder{color:rgba(235,235,245,.55)}
 .board-deck input:focus{background:rgba(255,255,255,.22);border-color:var(--blue);box-shadow:none}
@@ -215,7 +215,7 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
 .board-hint{
   position:absolute;bottom:14px;left:50%;transform:translateX(-50%);
   background:rgba(28,28,30,.78);backdrop-filter:blur(12px);
-  color:#f5f5f7;font-size:12px;padding:6px 14px;border-radius:999px;
+  color:#f5f5f7;font-size:calc(12px * var(--text-scale,1));padding:6px 14px;border-radius:999px;
   pointer-events:none;white-space:nowrap;
 }
 .board-hint:empty{display:none}
@@ -229,10 +229,10 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
   .room-actions button{min-height:40px}
 }
 .header-actions{display:flex;align-items:center;gap:8px;flex:none}
-.ver-pill{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;color:var(--blue);background:var(--blue-soft);vertical-align:middle}
+.ver-pill{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;font-size:calc(12px * var(--text-scale,1));font-weight:600;color:var(--blue);background:var(--blue-soft);vertical-align:middle}
 .ver-pill:empty{display:none}
 .btn-link{
-  font:14px/1.2 inherit;font-weight:600;text-decoration:none;
+  font-family:inherit;font-size:calc(14px * var(--text-scale,1));line-height:1.2;font-weight:600;text-decoration:none;
   border-radius:11px;background:var(--blue-soft);color:var(--blue);
   padding:10px 14px;min-height:40px;
   display:inline-flex;align-items:center;justify-content:center;
@@ -241,8 +241,31 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
 }
 .btn-link:hover{background:rgba(0,122,255,.18)}
 .btn-link:active{transform:scale(.955) translateY(1px);filter:brightness(.93)}
+
+:root[data-night=true]{color-scheme:dark;--bg:#141416;--surface:#242427;--surface-muted:#2e2e32;--ink:#f2f2f7;--muted:#c0c0c6;--subtle:#aaaab3;--line:#4a4a50;--blue:#58aaff;--fill:#333338;--fill-hover:#404046}
+[data-night=true] :is(header,.topbar,.dockin,.manage>div,input:focus,textarea:focus,select:focus){background:var(--surface);color:var(--ink)}
+[data-night=true] #rooms li:hover{background:var(--fill-hover)}
+.appearance{width:fit-content;margin:.6em 0 .6em auto;color:var(--ink);background:var(--surface);padding:.5em .9em;border:1px solid var(--line);border-radius:12px}
+.appearance summary{cursor:pointer}.appearance select{font:inherit;color:var(--ink);background:var(--fill)}
+#allInboxDialog{width:min(680px,92vw);max-height:80vh;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:22px}
+#allInboxText{white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto}
 </style>
-<main>
+<main><details class="appearance"><summary>外观</summary><label>主题<select id="appearanceTheme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">夜间</option></select></label><label>界面字号<select id="appearanceFont"><option value="1">标准</option><option value="1.15">大</option><option value="1.3">更大</option></select></label></details><script>
+(()=>{
+ const theme=document.getElementById('appearanceTheme'),font=document.getElementById('appearanceFont');
+ const system=matchMedia('(prefers-color-scheme: dark)');
+ function apply(){
+   document.documentElement.dataset.night=String(theme.value==='dark'||(theme.value==='system'&&system.matches));
+   document.documentElement.style.setProperty('--text-scale',font.value);
+ }
+ function load(){
+   try{theme.value=localStorage.getItem('classboard.ui.theme')||'system';font.value=localStorage.getItem('classboard.ui.font')||'1'}catch{}
+   if(!theme.value)theme.value='system';if(!font.value)font.value='1';apply();
+ }
+ theme.onchange=font.onchange=()=>{apply();try{localStorage.setItem('classboard.ui.theme',theme.value);localStorage.setItem('classboard.ui.font',font.value)}catch{}};
+ system.addEventListener('change',apply);window.addEventListener('storage',load);load();
+})();
+</script>
 <header>
   <div class="brand">
     <span class="mark" aria-hidden="true"></span>
@@ -254,7 +277,7 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
   </div>
 </header>
 <button id="install" class="tint" hidden>安装到主屏幕</button>
-<form id="login">
+<dialog id="allInboxDialog"><h2>所有教室 · 白板消息</h2><p id="allInboxText"></p><form method="dialog"><button>关闭</button></form></dialog><form id="login">
   <h2>教师登录</h2>
   <p class="login-hint">登录学校服务器账号以管理授权教室</p>
   <label>账号<input id="user" autocomplete="username" placeholder="请输入教师账号" required></label>
@@ -265,7 +288,7 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
 
 <div id="desk" hidden>
   <section>
-    <h2>我的教室</h2>
+    <h2>我的教室</h2><button id="allInbox">所有教室的白板消息</button>
     <div class="toolbar">
       <label>教室分组<select id="groups"><option value="">选择分组</option></select></label>
       <button id="useGroup">勾选</button>
@@ -377,7 +400,7 @@ if(android){
  el('install').onclick=async()=>{if(!prompt)return;const p=prompt;prompt=null;el('install').hidden=true;await p.prompt()};
 }
 function signed(yes){el('desk').hidden=el('out').hidden=!yes;el('login').hidden=yes}
-function logout(){closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
+function logout(){if(el("allInboxDialog").open)el("allInboxDialog").close();closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
 async function post(path,body='',rev=null,raw=false){
  const headers={'X-Board-Client':'1'};if(token)headers['X-Board-Key']=token;if(rev!==null)headers['X-Board-Revision']=rev;
  const r=await fetch(path,{method:'POST',headers,body,redirect:'error',cache:'no-store'});
@@ -385,6 +408,54 @@ async function post(path,body='',rev=null,raw=false){
  const s=await r.text();
  if(!r.ok){const e=Error(s==='remote-stopped'?'白板端已停止远程桌面操控。':r.status===403?'账号、密码或教室权限无效。':s==='offline'?'白板离线':s==='quiet'?'正处于免打扰时段，可选择有效期或插播。':r.status===409?'白板状态已改变，请重试。':s==='unconfirmed'?'未收到白板确认。':'请求失败，请检查服务器或白板。');e.code=r.status;e.raw=s;throw e}return s;
 }
+async function fetchInbox(room){
+ const rows=[];
+ for(const line of (await post(endpoint(room.id,'inbox'))).trimEnd().split('\n')){
+  const [seq,time,...body]=line.split('\t');if(!body.length)continue;
+  rows.push({seq:Number(seq),text:room.name+' · '+new Date(Number(time)*1000).toLocaleString()+'\n'+body.join('\t')});
+ }
+ return rows;
+}
+let inboxView=0,checkingInbox=false;
+const inboxDialog=el('allInboxDialog'),inboxTitle=inboxDialog.querySelector('h2');
+inboxDialog.addEventListener('close',()=>{inboxView++});
+async function openAllInbox(){
+ const session=token,view=++inboxView,text=el('allInboxText');
+ if(!inboxDialog.open)inboxDialog.showModal();
+ inboxTitle.textContent='所有教室 · 白板消息';text.textContent='正在读取各班消息…';
+ const rows=[],failed=[];
+ for(const room of rooms.slice()){
+  if(token!==session||view!==inboxView)return;
+  try{rows.push(...await fetchInbox(room))}catch{failed.push(room.name)}
+ }
+ if(token!==session||view!==inboxView||!inboxDialog.open)return;
+ const lines=rows.sort((a,b)=>b.seq-a.seq).map(x=>x.text);
+ if(failed.length)lines.push('未能读取：'+failed.join('、'));
+ text.textContent=lines.join('\n\n')||'暂无白板消息或任务反馈。';
+}
+el('allInbox').onclick=openAllInbox;
+async function pollInbox(){
+ if(checkingInbox||!owner||!token||document.hidden||inboxDialog.open)return;
+ checkingInbox=true;const session=token,updates=[],pending=[];
+ try{
+  for(const room of rooms.slice()){
+   if(token!==session)return;
+   try{
+    const rows=await fetchInbox(room),latest=rows.reduce((v,r)=>Math.max(v,r.seq),0);
+    const k='classboard.inbox.'+JSON.stringify([owner,room.id]),seen=localStorage.getItem(k);
+    if(seen!==null)updates.push(...rows.filter(r=>r.seq>Number(seen)));
+    pending.push([k,latest]);
+   }catch{}
+  }
+  if(token!==session||document.hidden||inboxDialog.open)return;
+  if(updates.length){
+   inboxTitle.textContent='新白板消息';el('allInboxText').textContent=updates.sort((a,b)=>b.seq-a.seq).map(r=>r.text).join('\n\n');
+   inboxDialog.showModal();
+  }
+  for(const [k,latest] of pending)localStorage.setItem(k,String(latest));
+ }finally{checkingInbox=false}
+}
+setInterval(pollInbox,5000);
 const endpoint=(id,action)=>'/b/'+id+'/api/'+action;
 async function state(room){
  const [kind,rev]=(await post(endpoint(room.id,'status'))).split('|');if(!/^\d+$/.test(rev))throw Error('白板状态无效。');
@@ -683,22 +754,9 @@ async function load(){
   call.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,labelText]));location.href='/call#'+id+(android?'/android':'')};
   const open=document.createElement('button');open.type='button';open.textContent='进入控制';
   open.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,labelText]));location.href='/b/'+id+(android?'/#android':'/#teacher')};
-  const inbox=document.createElement('button'), messages=document.createElement('div');
-  inbox.type='button';inbox.textContent='白板消息';messages.hidden=true;messages.style.whiteSpace='pre-wrap';
-  inbox.onclick=async()=>{
-   if(!messages.hidden){messages.hidden=true;return}
-   messages.hidden=false;messages.textContent='正在读取…';
-   try{
-    const raw=await post(endpoint(id,'inbox'));
-    messages.textContent=raw.trim()?raw.trim().split('\n').map(row=>{
-     const [,stamp,body]=row.split('\t');
-     return new Date(Number(stamp)*1000).toLocaleString()+'  '+body;
-    }).join('\n'):'暂无白板消息或任务反馈。';
-   }catch(e){messages.textContent=e.message}
-  };
-  topRow.append(label,status);actions.append(view,call,open,inbox);li.append(topRow,actions,messages);list.append(li);rooms.push(roomObj);
+  topRow.append(label,status);actions.append(view,call,open);li.append(topRow,actions);list.append(li);rooms.push(roomObj);
  }
- el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;signed(true);
+ el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;signed(true);if(location.hash==='#inbox'){history.replaceState(null,'',location.pathname);openAllInbox()}
  syncSelection();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
 }
 async function run(fn){if(busy)return;busy=true;el('msg').textContent='';for(const b of document.querySelectorAll('main button'))b.disabled=true;

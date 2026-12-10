@@ -71,7 +71,7 @@ sealed partial class Teacher {
                         latest=Math.Max(latest,seq);
                         if(previous>=0&&seq>previous)messages.Add(fields[2]);
                     }
-                    if(messages.Count>0)MessageBox.Show(this,string.Join(Environment.NewLine+Environment.NewLine,messages),room.Name+" · 新白板消息",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                    if(messages.Count>0)MessagePanel(room.Name+" · 新白板消息",string.Join(Environment.NewLine+Environment.NewLine,messages),520,320);
                     if(previous!=latest)Atomic(path,Utf(latest.ToString()));
                 }catch(Exception){/* Retry this room on the next poll. */}
             }

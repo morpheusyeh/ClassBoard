@@ -6,20 +6,22 @@ import android.media.AudioTrack;
 import android.util.Base64;
 import java.io.IOException;
 
-/** Polls board audio (audmon|mask) on its own thread with a 250ms jitter pre-buffer and 1.2s latency cap. */
+/** Plays actual PCM after a short prebuffer and refills after an underrun. */
 final class BoardAudioMonitor {
     interface Listener {
         void onState(int mask);
         void onError(String message);
     }
 
-    private final Object lock = new Object();
     private int mask;
     private int seq;
     private BoardApi activeApi;
     private String activeRoom;
     private AudioTrack track;
-    private long writtenSamples;
+    private static final int SAMPLE_RATE=16000;
+    private static final int MAX_BACKLOG=SAMPLE_RATE*2;
+    private long writtenSamples,bufferingSince;
+    private int prebufferSamples=4800;
 
     synchronized int getMask() {
         return mask;
@@ -51,7 +53,8 @@ final class BoardAudioMonitor {
             } else {
                 try {
                     ensureTrackLocked();
-                } catch (IOException ex) {
+                    resetBufferLocked();
+                } catch (IOException | IllegalStateException ex) {
                     mask = 0;
                     activeApi = null;
                     activeRoom = null;
@@ -113,7 +116,7 @@ final class BoardAudioMonitor {
 
     private void ensureTrackLocked() throws IOException {
         if (track != null) return;
-        int rate = 16000, format = AudioFormat.ENCODING_PCM_16BIT;
+        int rate = SAMPLE_RATE, format = AudioFormat.ENCODING_PCM_16BIT;
         int out = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, format);
         if (out <= 0) throw new IOException("手机不支持白板音频播放格式。");
         AudioTrack at = new AudioTrack.Builder()
@@ -133,9 +136,7 @@ final class BoardAudioMonitor {
             at.release();
             throw new IOException("手机扬声器未就绪。");
         }
-        at.play();
         track = at;
-        writtenSamples = 0;
     }
 
     private void closeTrackLocked() {
@@ -147,23 +148,37 @@ final class BoardAudioMonitor {
         writtenSamples = 0;
     }
 
-    private void playPcm(byte[] pcm) {
-        if (pcm == null || pcm.length < 2) return;
-        AudioTrack at;
-        synchronized (this) {
-            at = track;
-            if (at == null || mask == 0) return;
-            long head = at.getPlaybackHeadPosition() & 0xffffffffL;
-            long buffered = Math.max(0L, writtenSamples - head);
-            if (buffered > 19200L) return; // > 1.2s backlog: drop to keep latency bounded
-            if (buffered < 480L) {
-                byte[] lead = new byte[8000]; // 250ms @ 16kHz 16-bit mono
-                int n = at.write(lead, 0, lead.length, AudioTrack.WRITE_NON_BLOCKING);
-                if (n > 0) writtenSamples += n / 2;
+    private void resetBufferLocked(){
+        track.stop();
+        track.flush();
+        writtenSamples=0;
+        bufferingSince=0;
+        prebufferSamples=4800;
+    }
+
+    private synchronized void playPcm(int runSeq,int source,byte[] pcm) throws IOException {
+        AudioTrack at=track;
+        if(at==null||runSeq!=seq||mask!=source)return;
+        long head=at.getPlaybackHeadPosition()&0xffffffffL;
+        long buffered=Math.max(0,writtenSamples-head);
+        if(buffered==0&&at.getPlayState()==AudioTrack.PLAYSTATE_PLAYING){
+            at.pause();
+            bufferingSince=0;
+            prebufferSamples=Math.min(12800,prebufferSamples+1600);
+        }
+        if(pcm!=null&&buffered<MAX_BACKLOG){
+            int size=Math.min(pcm.length,(int)(MAX_BACKLOG-buffered)*2)&~1;
+            int count=at.write(pcm,0,size,AudioTrack.WRITE_NON_BLOCKING);
+            if(count<0)throw new IOException("无法播放白板声音。");
+            if(count>0){
+                writtenSamples+=count/2;
+                buffered+=count/2;
+                if(bufferingSince==0)bufferingSince=android.os.SystemClock.elapsedRealtime();
             }
-            int len = pcm.length & ~1;
-            int n = at.write(pcm, 0, len, AudioTrack.WRITE_NON_BLOCKING);
-            if (n > 0) writtenSamples += n / 2;
+        }
+        if(buffered>0&&at.getPlayState()!=AudioTrack.PLAYSTATE_PLAYING&&
+           (buffered>=prebufferSamples||android.os.SystemClock.elapsedRealtime()-bufferingSince>=prebufferSamples*1000/SAMPLE_RATE)){
+            at.play();
         }
     }
 
@@ -175,6 +190,7 @@ final class BoardAudioMonitor {
                 if (runSeq != seq || mask == 0) return;
                 curMask = mask;
             }
+            long started=android.os.SystemClock.elapsedRealtime();
             try {
                 String r = api.plan(room, "audmon|" + curMask);
                 synchronized (this) {
@@ -188,12 +204,12 @@ final class BoardAudioMonitor {
                     }
                     return;
                 }
-                errCount = 0;
-                if (r.length() > 3 && !"A1|stopped".equals(r)) {
-                    byte[] pcm = Base64.decode(r.substring(3), Base64.DEFAULT);
-                    playPcm(pcm);
-                }
-                Thread.sleep(120);
+                if("A1|stopped".equals(r))throw new IOException("白板声音监听已停止。");
+                errCount=0;
+                byte[] pcm=r.length()>3?Base64.decode(r.substring(3),Base64.DEFAULT):null;
+                playPcm(runSeq,curMask,pcm);
+                long remaining=(pcm==null?120:100)-(android.os.SystemClock.elapsedRealtime()-started);
+                if(remaining>0)Thread.sleep(remaining);
             } catch (InterruptedException e) {
                 return;
             } catch (Exception e) {
