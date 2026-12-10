@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 更新 iOS、Android、Windows 教师端、Windows 白板端和网页安装入口的应用图标。
+
 - 停止维护 iOS Scriptable 脚本端，后续构建及 Release 仅打包原生 iOS IPA。最后一个脚本包保存在 v3.6.10。
 
 ## v3.6.10
