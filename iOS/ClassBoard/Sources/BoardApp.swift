@@ -302,6 +302,26 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    private func parseRooms(_ rows: String, origin: URL, token: String) -> [Connection] {
+        return rows.split(separator: "\n").compactMap { row -> Connection? in
+            let fields = row.split(separator: "\t", maxSplits: 1)
+            guard fields.count == 2, String(fields[0]).range(of: "^[a-z0-9][a-z0-9-]{0,30}$", options: .regularExpression) != nil else { return nil }
+            let base = origin.appendingPathComponent("b").appendingPathComponent(String(fields[0]))
+            return Connection(base: base, pin: "", token: token, name: String(fields[1]), alias: aliases[base.absoluteString])
+        }
+    }
+
+    func inboxRooms(for room: Connection) async throws -> [Connection] {
+        let origin = room.base.deletingLastPathComponent().deletingLastPathComponent()
+        var req = URLRequest(url: origin.appendingPathComponent("account/rooms"))
+        req.httpMethod = "POST"
+        req.setValue("1", forHTTPHeaderField: "X-Board-Client")
+        req.setValue(room.token, forHTTPHeaderField: "X-Board-Key")
+        let (data, response) = try await network.data(for: req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw BoardError("无法读取授权教室。") }
+        return parseRooms(String(decoding: data, as: UTF8.self), origin: origin, token: room.token)
+    }
+
     private func loginToServer(_ entered: Connection) async throws -> String {
         guard var components = URLComponents(url: entered.base, resolvingAgainstBaseURL: false) else { throw BoardError("地址无效。") }
         components.path = ""
@@ -325,12 +345,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         guard token.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil else { throw BoardError("登录响应无效。") }
         password = ""
         let rows = try await exchange("rooms", "", token)
-        let allowed = rows.split(separator: "\n").compactMap { row -> Connection? in
-            let fields = row.split(separator: "\t", maxSplits: 1)
-            guard fields.count == 2, String(fields[0]).range(of: "^[a-z0-9][a-z0-9-]{0,30}$", options: .regularExpression) != nil else { return nil }
-            let base = origin.appendingPathComponent("b").appendingPathComponent(String(fields[0]))
-            return Connection(base: base, pin: "", token: token, name: String(fields[1]), alias: aliases[base.absoluteString])
-        }
+        let allowed = parseRooms(rows, origin: origin, token: token)
         guard !allowed.isEmpty else { throw BoardError("请让管理员给这个账号分配教室。") }
         let explicit = entered.base.path.hasPrefix("/b/")
         if explicit && !allowed.contains(where: { $0.base == entered.base }) { throw BoardError("账号没有这间教室的权限。") }
@@ -1390,6 +1405,9 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
     private var playbackGeneration = 0
     private var queuedSamples = 0
     private var audioActive = false
+    private var prebufferSamples = 4800  // 300 ms of 16 kHz audio
+    private var prebufferDeadline: Task<Void, Never>?
+
 
     func toggle(_ source: Int, board: BoardControl, room: Connection) {
         mask ^= source
@@ -1397,7 +1415,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         if mask == 0 {
             stop()
         } else {
-            resetPlayback(resume: audioActive)
+            resetPlayback()
             start(board: board, room: room)
         }
     }
@@ -1405,7 +1423,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
     func stop() {
         mask = 0
         cycle += 1
-        resetPlayback(resume: false)
+        resetPlayback()
         if audioActive {
             engine.stop()
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -1425,6 +1443,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                     while generation == cycle, mask != 0 {
                         let requested = mask
                         requestedAudio = true
+                        let started = ProcessInfo.processInfo.systemUptime
                         let reply: String
                         do {
                             reply = try await board.call(room, "plan", "audmon|\(requested)", observing: true)
@@ -1447,7 +1466,12 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                             }
                             play(pcm)
                         }
-                        try await Task.sleep(nanoseconds: 120_000_000)
+                        // Count network time toward the polling interval.
+                        let interval: TimeInterval = reply == "A1|" ? 0.12 : 0.10
+                        let remaining = interval - (ProcessInfo.processInfo.systemUptime - started)
+                        if remaining > 0 {
+                            try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                        }
                     }
                 }
             } catch {
@@ -1472,25 +1496,40 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             engine.connect(player, to: engine.mainMixerNode, format: format)
         }
         try engine.start()
-        player.play()
     }
 
-    private func resetPlayback(resume: Bool) {
+    private func resetPlayback() {
         playbackGeneration += 1
         queuedSamples = 0
-        guard player.engine != nil else { return }
-        player.stop()
-        if resume { player.play() }
+        prebufferDeadline?.cancel()
+        prebufferDeadline = nil
+        prebufferSamples = 4800
+        if player.engine != nil { player.stop() }
+    }
+
+    private func beginBufferedPlayback() {
+        prebufferDeadline?.cancel()
+        prebufferDeadline = nil
+        guard audioActive, queuedSamples > 0, !player.isPlaying else { return }
+        player.play()
     }
 
     private func play(_ pcm: Data) {
         guard let buffer = makeVoicePCMBuffer(pcm, format: format) else { return }
-        if queuedSamples + Int(buffer.frameLength) > 19200 { resetPlayback(resume: true) }
-        if queuedSamples < 480, queuedSamples + Int(buffer.frameLength) + 4000 <= 19200,
-           let silence = makeVoicePCMBuffer(Data(count: 8000), format: format) {
-            schedule(silence)
-        }
+        // Cap accumulated latency after a long suspension without flushing on normal bursts.
+        if queuedSamples + Int(buffer.frameLength) > 40000 { resetPlayback() }
         schedule(buffer)
+        guard !player.isPlaying else { return }
+        if queuedSamples >= prebufferSamples {
+            beginBufferedPlayback()
+        } else if prebufferDeadline == nil {
+            // Play short sounds even if capture goes idle or the next network request stalls.
+            let delay = UInt64(prebufferSamples) * 1_000_000_000 / 16000
+            prebufferDeadline = Task {
+                do { try await Task.sleep(nanoseconds: delay) } catch { return }
+                beginBufferedPlayback()
+            }
+        }
     }
 
     private func schedule(_ buffer: AVAudioPCMBuffer) {
@@ -1501,6 +1540,10 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             Task { @MainActor [weak self] in
                 guard let self, self.playbackGeneration == generation else { return }
                 self.queuedSamples = max(0, self.queuedSamples - count)
+                if self.queuedSamples == 0 && self.player.isPlaying {
+                    self.player.pause()
+                    self.prebufferSamples = min(12800, self.prebufferSamples + 1600)
+                }
             }
         }
     }
@@ -1538,14 +1581,15 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
     @Published private(set) var rtcVideo: RTCVideoTrack?
     @Published private(set) var status = ""
     private let network = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
+    private var engine = AVAudioEngine()
+    private var player = AVAudioPlayerNode()
     private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
     private let packets = CallMicrophonePackets()
     private var callTask: Task<Void, Never>?
     private var videoTask: Task<Void, Never>?
     private var queuedSamples = 0
     private var playbackGeneration = 0
+    private var videoSession = false
     private var ready = false
     private var micTap = false
     private var rtcConnected = false
@@ -1570,6 +1614,29 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         }
     }
 
+    private func configurePlayback(recording: Bool) throws {
+        playbackGeneration += 1
+        queuedSamples = 0
+        if player.engine != nil { player.stop() }
+        engine.stop()
+        // A playback-only graph must not retain the previous microphone input node.
+        engine = AVAudioEngine()
+        player = AVAudioPlayerNode()
+        let session = AVAudioSession.sharedInstance()
+        if recording {
+            try session.setCategory(.playAndRecord, mode: videoSession ? .default : .voiceChat,
+                                    options: [.defaultToSpeaker, .allowBluetooth])
+        } else {
+            try session.setCategory(.playback, mode: .default)
+        }
+        try session.setActive(true)
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        player.volume = outputMuted ? 0 : 1
+        try engine.start()
+        player.play()
+    }
+
     func start(room: Connection, video: Bool) {
         guard callTask == nil else { return }
         active = true
@@ -1578,15 +1645,8 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         callTask = Task {
             var id: String?
             do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
-                try session.setActive(true)
-                if player.engine == nil {
-                    engine.attach(player)
-                    engine.connect(player, to: engine.mainMixerNode, format: format)
-                }
-                try engine.start()
-                player.play()
+                videoSession = video
+                try configurePlayback(recording: !video)
                 let started = try await request(room, "start", body: Data((video ? "V" : "A").utf8))
                 let sessionID = String(decoding: started ?? Data(), as: UTF8.self)
                 guard sessionID.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else {
@@ -1619,7 +1679,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                 }
                 var split = true
                 while !Task.isCancelled {
-                    if rtcConnected {
+                    if rtcConnected && !video {
                         _ = try await request(room, split ? "audio" : "media", id: sessionID, body: Data([0, 0]))
                         try await Task.sleep(nanoseconds: 900_000_000)
                         continue
@@ -1641,7 +1701,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                     guard length.isMultiple(of: 2), length <= reply.count - 3 else {
                         throw BoardError("通话音频格式无效。")
                     }
-                    if !rtcConnected, length > 0 { play(reply.subdata(in: 3..<(3 + length))) }
+                    if video || !rtcConnected, length > 0 { play(reply.subdata(in: 3..<(3 + length))) }
                     if !rtcConnected, video, !split, reply.count > 3 + length,
                        let image = UIImage(data: reply.subdata(in: (3 + length)..<reply.count)) { frame = image }
                     try await Task.sleep(nanoseconds: 90_000_000)
@@ -1660,7 +1720,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             videoTask = nil
             disableMicrophone()
             playbackGeneration += 1
-            player.stop()
+            if player.engine != nil { player.stop() }
             engine.stop()
             queuedSamples = 0
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -1677,18 +1737,36 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
     func stop() { callTask?.cancel(); disableMicrophone() }
 
     func toggleMicrophone() async {
-        if microphone { disableMicrophone(); return }
+        if microphone {
+            disableMicrophone()
+            if videoSession { restoreMediaPlayback() }
+            return
+        }
         guard ready else { return }
         let allowed = await withCheckedContinuation { continuation in
             AVAudioSession.sharedInstance().requestRecordPermission { continuation.resume(returning: $0) }
         }
         guard ready, !microphone else { return }
         guard allowed else { status = "请在 iPhone 设置中允许使用麦克风。"; return }
+        if videoSession {
+            do { try configurePlayback(recording: true) }
+            catch {
+                status = "无法启用麦克风。"
+                restoreMediaPlayback()
+                return
+            }
+        }
         enableMicrophone()
+        if videoSession && !microphone { restoreMediaPlayback() }
+    }
+
+    private func restoreMediaPlayback() {
+        do { try configurePlayback(recording: false) }
+        catch { status = "无法恢复媒体播放，请重新连接教室。" }
     }
 
     private func enableMicrophone() {
-        if rtcConnected {
+        if rtcConnected && !videoSession {
             rtcAudio?.isEnabled = true
             microphone = true
             return
@@ -1729,11 +1807,13 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                 let track = peer.transceivers.compactMap { $0.receiver.track as? RTCVideoTrack }.first
                 if video && track == nil { throw BoardError("白板 WebRTC 视频不可用。") }
                 let mic = microphone
-                disableMicrophone()
-                playbackGeneration += 1
-                queuedSamples = 0
-                player.stop()
-                engine.stop()
+                if !video {
+                    disableMicrophone()
+                    playbackGeneration += 1
+                    queuedSamples = 0
+                    player.stop()
+                    engine.stop()
+                }
 
                 if video, let track {
                     let tracker = NativeVideoHealth()
@@ -1743,8 +1823,10 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                 }
                 applyOutputMute()
                 rtcConnected = true
-                RTCAudioSession.sharedInstance().isAudioEnabled = true
-                if mic { enableMicrophone() }
+                if !video {
+                    RTCAudioSession.sharedInstance().isAudioEnabled = true
+                    if mic { enableMicrophone() }
+                }
                 status = "WebRTC 通话中"
 
                 var disconnectedSince: Date?
@@ -1763,9 +1845,9 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             }
             guard ready, !Task.isCancelled else { return }
             let mic = microphone
-            if rtcConnected { disableMicrophone() }
+            if rtcConnected && !video { disableMicrophone() }
             closeRTC()
-            if !engine.isRunning {
+            if !video && !engine.isRunning {
                 do {
                     try AVAudioSession.sharedInstance().setActive(true)
                     try engine.start()
@@ -1797,12 +1879,14 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             throw BoardError("无法启动 WebRTC。")
         }
         rtcConnection = peer
-        let audio = rtcFactory.audioTrack(with: rtcFactory.audioSource(with: constraints), trackId: "iphone")
-        audio.isEnabled = false
-        rtcAudio = audio
-        let audioInit = RTCRtpTransceiverInit()
-        audioInit.direction = .sendRecv
-        _ = peer.addTransceiver(with: audio, init: audioInit)
+        if !video {
+            let audio = rtcFactory.audioTrack(with: rtcFactory.audioSource(with: constraints), trackId: "iphone")
+            audio.isEnabled = false
+            rtcAudio = audio
+            let audioInit = RTCRtpTransceiverInit()
+            audioInit.direction = .sendRecv
+            _ = peer.addTransceiver(with: audio, init: audioInit)
+        }
         if video {
             let videoInit = RTCRtpTransceiverInit()
             videoInit.direction = .recvOnly
@@ -2588,6 +2672,7 @@ private enum RemotePacket {
 
 private struct InboxEntry: Identifiable {
     let id: Int64
+    let roomLabel: String
     let date: Date
     let text: String
 }
@@ -2599,7 +2684,7 @@ private extension BoardControl {
             let fields = row.split(separator: "\t", maxSplits: 2)
             guard fields.count == 3, let id = Int64(fields[0]), id > 0,
                   let time = Double(fields[1]) else { return nil }
-            return InboxEntry(id: id, date: Date(timeIntervalSince1970: time), text: String(fields[2]))
+            return InboxEntry(id: id, roomLabel: room.label, date: Date(timeIntervalSince1970: time), text: String(fields[2]))
         }
     }
 }
@@ -2639,12 +2724,13 @@ private extension BoardControl {
                 } footer: {
                     Text("在 Bark App 复制 api.day.app 的推送地址。启用后，各授权教室的班级名称和消息正文会发送到 Bark。")
                 }
-                Section("本教室的消息与定时反馈") {
+                Section("所有教室的消息与定时反馈") {
                     if loading { ProgressView("正在读取") }
-                    else if !error.isEmpty { Label(error, systemImage: "exclamationmark.circle") }
-                    else if entries.isEmpty { Text("暂无消息").foregroundStyle(.secondary) }
+                    if !error.isEmpty { Label(error, systemImage: "exclamationmark.circle") }
+                    else if !loading && entries.isEmpty { Text("暂无消息").foregroundStyle(.secondary) }
                     ForEach(entries) { entry in
                         VStack(alignment: .leading, spacing: 6) {
+                            Text(entry.roomLabel).font(.headline)
                             Text(entry.text)
                             Text(entry.date.formatted()).font(.caption).foregroundStyle(.secondary)
                         }.padding(.vertical, 4)
@@ -2688,17 +2774,44 @@ private extension BoardControl {
     private func refresh() async {
         defer { loading = false }
         do {
-            entries = try await board.inboxEntries(for: room)
-            error = ""
+            var merged: [InboxEntry] = []
+            var failed: [String] = []
+            for source in try await board.inboxRooms(for: room) {
+                do { merged += try await board.inboxEntries(for: source) }
+                catch { failed.append(source.label) }
+                try Task.checkCancellation()
+            }
+            entries = merged.sorted { $0.id > $1.id }
+            error = failed.isEmpty ? "" : "未能读取：" + failed.joined(separator: "、")
         } catch {
             if !Task.isCancelled { self.error = "无法读取消息，请检查学校服务器和教室权限。" }
         }
     }
 }
 
+private struct InboxNotice: View {
+    let title: String
+    let text: String
+    let fontSize: String
+    let close: () -> Void
+    @Environment(\.dynamicTypeSize) private var systemSize
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title).font(.title2.bold())
+            ScrollView { Text(text).frame(maxWidth: .infinity, alignment: .leading) }
+            Button("知道了", action: close).buttonStyle(.borderedProminent)
+        }
+        .padding(24)
+        .dynamicTypeSize(fontSize == "large" ? max(systemSize, .xxLarge) : fontSize == "larger" ? max(systemSize, .xxxLarge) : systemSize)
+    }
+}
+
 @MainActor private struct ControlView: View {
     @StateObject private var board = BoardControl()
     @Environment(\.scenePhase) private var phase
+    @AppStorage("appearance.theme") private var appearance = "system"
+    @AppStorage("appearance.font") private var fontSize = "system"
+    @Environment(\.dynamicTypeSize) private var systemSize
     @State private var managing = false
     @State private var scanner = false
 
@@ -2770,6 +2883,8 @@ private extension BoardControl {
 
         }
         .tint(Color(red: 0.07, green: 0.39, blue: 0.70))
+        .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
+        .dynamicTypeSize(fontSize == "large" ? max(systemSize, .xxLarge) : fontSize == "larger" ? max(systemSize, .xxxLarge) : systemSize)
         .task(id: inboxPollingID) { await watchInbox() }
     }
 
@@ -2825,8 +2940,13 @@ private extension BoardControl {
         let title = sameRoom ? "\(first.room) · 新白板消息" : "多个班级有新白板消息"
         let visible = messages.prefix(3).map { sameRoom ? $0.text : "\($0.room)\n\($0.text)" }.joined(separator: "\n\n")
         let more = messages.count > 3 ? "\n\n另有 \(messages.count - 3) 条新消息，可在「白板消息」查看。" : ""
-        let popup = UIAlertController(title: title, message: visible + more, preferredStyle: .alert)
-        popup.addAction(UIAlertAction(title: "知道了", style: .default))
+        guard !(presenter is UIHostingController<InboxNotice>) else { return false }
+        let popup = UIHostingController(rootView: InboxNotice(title: title, text: visible + more,
+            fontSize: fontSize) { [weak presenter] in presenter?.dismiss(animated: true) })
+        popup.overrideUserInterfaceStyle = appearance == "dark" ? .dark : appearance == "light" ? .light : .unspecified
+        popup.modalPresentationStyle = .pageSheet
+        popup.sheetPresentationController?.detents = [.medium(), .large()]
+        popup.sheetPresentationController?.prefersGrabberVisible = true
         presenter.present(popup, animated: true)
         return true
     }
@@ -2843,6 +2963,12 @@ private extension BoardControl {
             }
             Divider()
             Button("添加教室") { board.choose(nil) }
+            Picker("外观", selection: $appearance) {
+                Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("夜间").tag("dark")
+            }
+            Picker("界面字号", selection: $fontSize) {
+                Text("系统字号").tag("system"); Text("大").tag("large"); Text("更大").tag("larger")
+            }
             Button("管理班级") { managing = true }
         } label: { Label("切换班级",systemImage:"arrow.left.arrow.right").labelStyle(.titleAndIcon) }
         .disabled(board.busy)
