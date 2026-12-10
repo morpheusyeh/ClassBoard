@@ -43,8 +43,39 @@ sealed partial class Teacher {
                 if(raw.StartsWith("offline|"))feedbackLine.Text="白板离线，暂时无法读取回应";
                 else await ReadFeedback(r);}
             catch{if(rooms.SelectedItem==r){online.Text="连接待确认";feedbackLine.Text="暂时无法读取回应";}}finally{polling=false;}
-        };poll.Start();
+        };
+        poll.Tick+=async(s,e)=>await PollInbox();
+        FormClosed+=(s,e)=>poll.Dispose();
+        poll.Start();
         tabs.SelectedIndexChanged+=(s,e)=>{if((streaming||rtcActive)&&tabs.SelectedTab!=null&&tabs.SelectedTab.Text!="实时通话")CancelStream();};
+    }
+    bool checkingInbox;
+    async Task PollInbox(){
+        if(checkingInbox||ActiveForm!=this||localRoom||key.Length==0||rooms.SelectedItem==null)return;
+        checkingInbox=true;
+        var session=key;
+        try{
+            foreach(var room in rooms.Items.Cast<Item>().ToArray()){
+                if(IsDisposed||ActiveForm!=this||key!=session)return;
+                try{
+                    string raw=await Api("inbox",room:room);
+                    if(IsDisposed||ActiveForm!=this||key!=session||!rooms.Items.Contains(room))return;
+                    string path=Entry(room.Id,".inbox-latest");
+                    long previous=-1,latest=0;
+                    if(File.Exists(path)&&!long.TryParse(File.ReadAllText(path),out previous))previous=-1;
+                    var messages=new System.Collections.Generic.List<string>();
+                    foreach(var row in raw.Split('\n').Reverse()){
+                        var fields=row.Split(new[]{'\t'},3);
+                        long seq;
+                        if(fields.Length!=3||!long.TryParse(fields[0],out seq))continue;
+                        latest=Math.Max(latest,seq);
+                        if(previous>=0&&seq>previous)messages.Add(fields[2]);
+                    }
+                    if(messages.Count>0)MessageBox.Show(this,string.Join(Environment.NewLine+Environment.NewLine,messages),room.Name+" · 新白板消息",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                    if(previous!=latest)Atomic(path,Utf(latest.ToString()));
+                }catch(Exception){/* Retry this room on the next poll. */}
+            }
+        }finally{checkingInbox=false;}
     }
     async Task ReadFeedback(Item room){
         try{

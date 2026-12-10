@@ -65,7 +65,7 @@ flowchart LR
 
 | 目录 / 文件 | 用途说明 |
 | --- | --- |
-| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.9`） |
+| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.10`） |
 | [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、教师工作台（`teacher.html`）、教室控制页（`phone.html`）、下载中心（`downloads.html`）、实时通话页（`call.html`，含嵌入式模式）、一键部署脚本（`deploy.sh`）、TURN 安装脚本（`setup-turn.sh`）、Nginx 反代脚本（`setup-nginx.sh`）及 `systemd` 单元 |
 | [`Windows-Receiver/`](Windows-Receiver/) | Windows x64 白板端源码（`source/`，含原生 WASAPI 音频监听 `audio_monitor.h`、远程键鼠 `remote_input.h`、离线语音识别 `asr.h`）、WebRTC/HTTPS 实时通话组件（`ClassBoardCall.py` / `StartCall.cmd`）及开机异常恢复脚本 |
 | [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`，含内置 WebView2 WebRTC 宿主 `WebRtcView.cs`、NAudio 实时监听播放与录音波形横幅）及自更新外层启动器（`launcher/`） |
@@ -179,7 +179,7 @@ curl -fsS "$base_url/downloads/list"
    - `ClassBoardCall.py`、`StartCall.cmd`（WebRTC + HTTPS 实时通话组件）
    - `EnableRecovery.cmd`、`DisableRecovery.cmd`、`ReceiverRecovery.ps1`（开机异常恢复）
 2. 将管理后台为该教室生成的配置文件重命名为 **`ClassBoard-server.ini`**，放入 `ClassBoard.exe` 同级目录（注意去掉浏览器可能添加的 `(1)` 后缀）。
-3. 运行 `ClassBoard.exe`，点击 **「连接我的服务器」** 确认状态变为“服务器已连接”，再点击 **「启用开机自启」**（建议设置教师管理密码，并按需运行 `EnableRecovery.cmd` 启用异常退出自动拉起）。
+3. 运行 `ClassBoard.exe`，点击 **「连接我的服务器」** 确认状态变为“服务器已连接”，再点击 **「启用开机自启」**（首次进入主程序设置管理密码，之后打开面板使用隐藏托盘图标的同一密码，并按需运行 `EnableRecovery.cmd` 启用异常退出自动拉起）。
 4. **（可选）离线语音转文字字幕**：在管理后台「离线模型」槽位上传 `ClassBoard-ASR-Model.zip` 后，在白板主窗口点击 **「一键下载语音转文字模型」** 即可自动安装 SenseVoice 模型。
 5. **（可选）初始化实时通话环境（每台白板仅需首次执行一次）**：
    - 双击 **`StartCall.cmd`**（或点击白板主窗口 **「启动实时通话服务」**），等待自动创建 `.call-env` 并安装 `requests`、`sounddevice`、`opencv-python`、`pillow`、`aiortc`、`av`、`numpy` 等依赖。
@@ -243,7 +243,7 @@ curl -fsS "$base_url/downloads/list"
 
 创建定时任务时，选择带「请学生反馈」的任务类型。任务执行时，白板会展示「已收到」「需要讲解」两个按钮。教师可查看应答或未作答结果。局域网直连可读取当前白板的最近反馈，历史消息和 Bark 通知需要学校 HTTPS 服务器。
 
-iOS 原生端的「看白板」支持收起操控工具栏。App 在前台时，新白板消息和定时反馈会弹窗显示。后台提醒可从「白板消息」配置 Bark。[Bark 配置说明](iOS/安装说明.md#bark-通知)
+iOS 原生端的「看白板」支持收起操控工具栏。App 在前台时，新白板消息和定时反馈会弹窗显示。Windows 教师工作台和 Android 主界面也会弹出各授权班级的新消息，首次读取仅建立基线。后台提醒可从「白板消息」配置 Bark。[Bark 配置说明](iOS/安装说明.md#bark-通知)
 
 ### 4. 首次部署验收
 
@@ -282,7 +282,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。App 在前台时，
 
 - **日常分支推送（`push`）**：**不会**自动触发构建。
 - **手动定向编译**：在 Actions → `Package ClassBoard Clients` → `Run workflow`，可在 `target` 中指定单个端（`linux` / `receiver` / `teacher` / `android` / `ios`）或 `all`（`publish_release` 默认 `false`，仅产出 Artifacts 不发 Release）。
-- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（如 `git tag -a v3.6.9 -m "ClassBoard v3.6.9" && git push origin v3.6.9`），或在 `Run workflow` 勾选 `publish_release: true`，即自动全端构建并发布含 `SHA256SUMS.txt` 的完整 GitHub Release。
+- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（如 `git tag -a v3.6.10 -m "ClassBoard v3.6.10" && git push origin v3.6.10`），或在 `Run workflow` 勾选 `publish_release: true`，即自动全端构建并发布含 `SHA256SUMS.txt` 的完整 GitHub Release。
 
 ---
 
@@ -297,6 +297,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。App 在前台时，
 | [实时性能与 XHTTP](docs/network-performance.md) | 传输设计对比、iOS 白板预览优化与测量方式 |
 | [部署与发布](docs/deployment.md) | 部署、服务端在线升级、发布槽位、Bark、备份与回退 |
 | [测试与验收](docs/verification.md) | 跨端回归、iOS 验包和设备联调记录 |
+| [架构](ARCHITECTURE.md) · [进度](PROGRESS.md) · [变更记录](CHANGELOG.md) | 模块关系、待验收项目及逐版更新 |
 | [开发约定](AGENTS.md) · [交接记录](HANDOFF.md) | 仓库操作约定与当前维护信息 |
 
 

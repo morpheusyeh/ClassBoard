@@ -44,7 +44,7 @@
 - 普通类型为 `read`、`text`、`photo`、`audio`。反馈类型为 `readfeedback`、`feedback`、`photofeedback`、`audiofeedback`。定时任务由 Windows 白板本地持久化和执行。学生可点「已收到」或「需要讲解」，未作答结束也有反馈。
 - `POST /b/{room}/board/event` 的正文由 32 位十六进制事件 ID、换行及 UTF-8 消息组成。白板重试保持事件 ID，服务端按教室和事件 ID 去重。
 - 教师从 `POST /b/{room}/api/inbox` 读取最近 30 项。每行包含 `序号<TAB>Unix秒<TAB>正文`，按新到旧排列。iOS 以各教室最高已提示序号避免重复弹窗，首次读取时建立基线。
-- `POST /account/bark` 接受 `status`、`disable` 或 `set\n<设备键>`。每个学校账号保存一个 Bark 设备键。服务器仅向 `https://api.day.app/push` 发送带班级名称的通用提醒，消息正文留在 ClassBoard 收件箱。Bark 服务为后台提醒，iOS 前台消息通过收件箱轮询显示。
+- `POST /account/bark` 接受 `status`、`disable` 或 `set\n<设备键>`。每个学校账号保存一个 Bark 设备键。服务器仅向 `https://api.day.app/push` 发送带班级名称和事件正文的提醒，消息也保存在 ClassBoard 收件箱。Bark 服务为后台提醒，iOS 前台消息通过收件箱轮询显示。
 
 ## 错误处理与发布接口
 

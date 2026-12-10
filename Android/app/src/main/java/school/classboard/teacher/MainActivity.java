@@ -61,12 +61,13 @@ public class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();active=true;handler.removeCallbacks(poll);handler.post(poll);}
     @Override protected void onPause(){active=false;handler.removeCallbacks(poll);boardAudio.stop(true);super.onPause();}
     @Override protected void onStop(){recording.set(false);stopPlayer();boardAudio.stop(true);super.onStop();}
-    @Override protected void onDestroy(){recording.set(false);stopPlayer();boardAudio.stop(true);presenceExecutor.shutdownNow();executor.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){recording.set(false);stopPlayer();boardAudio.stop(true);inboxExecutor.shutdownNow();presenceExecutor.shutdownNow();executor.shutdownNow();super.onDestroy();}
     final ExecutorService presenceExecutor=Executors.newSingleThreadExecutor();
     boolean checkingPresence;
     final Runnable poll=new Runnable(){public void run(){
         if(!active)return;
         refreshState();
+        pollInbox();
         handler.removeCallbacks(this);
         handler.postDelayed(this,5000);
     }};
@@ -151,14 +152,14 @@ public class MainActivity extends Activity {
         String s=message().trim();if(s.isEmpty()||s.length()>600||s.split("\\r\\n|[\\r\\n]",-1).length>16)throw new IOException("请填写 1 至 600 个字符，最多 16 行。");return s;
     }
     String appVer(){
-        try{return "v"+getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "v3.6.9";}
+        try{return "v"+getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "v3.6.10";}
     }
     String roomDisplay(String id,String label){
         if(label==null||label.isEmpty()||label.equals(id))return id;
         return label+"（"+id+"）";
     }
     void login(){
-        room="";shell("教师登录 · "+appVer());LinearLayout box=card("登录学校服务器");
+        api=null;room="";shell("教师登录 · "+appVer());LinearLayout box=card("登录学校服务器");
         EditText host=input(box,"HTTPS 地址",stagedOrigin,17);host.setHint("https://服务器IP:端口");
         EditText user=input(box,"教师账号",stagedUser,1),pw=input(box,"密码","",129);
         button(box,"登录",true,()->{
@@ -412,6 +413,55 @@ public class MainActivity extends Activity {
             if(targets.isEmpty()){note("请至少选择一个班级");return;}
             work("正在逐班发送…",()->{StringBuilder result=new StringBuilder();for(int i:targets){result.append(names.get(i)).append(" · ");try{api.send(ids.get(i),c==0?"read":"readn",BoardApi.bytes(c==0?s:(c-1)+s));result.append("已确认");}catch(Exception e){result.append(error(e));}result.append("\n");}return result.toString().trim();},this::note);
         }).show();
+    }
+    final ExecutorService inboxExecutor=Executors.newSingleThreadExecutor();
+    boolean checkingInbox;
+    void pollInbox(){
+        if(checkingInbox||api==null||ids.isEmpty()||!hasWindowFocus())return;
+        final BoardApi client=api;
+        final String account=roomPref();
+        final ArrayList<String> rooms=new ArrayList<>(ids);
+        checkingInbox=true;
+        inboxExecutor.execute(()->{
+            final LinkedHashMap<String,Long> cursors=new LinkedHashMap<>();
+            final LinkedHashMap<String,String> notifications=new LinkedHashMap<>();
+            for(String id:rooms){
+                if(Thread.currentThread().isInterrupted())break;
+                try{
+                    String raw=client.room(id,"inbox",new byte[0],null);
+                    long previous=pref.getLong(account+"|inbox|"+id,-1),latest=0;
+                    StringBuilder body=new StringBuilder();
+                    String[] rows=raw.split("\n");
+                    for(int i=rows.length-1;i>=0;i--){
+                        String[] fields=rows[i].split("\t",3);
+                        if(fields.length!=3)continue;
+                        long seq=Long.parseLong(fields[0]);
+                        latest=Math.max(latest,seq);
+                        if(previous>=0&&seq>previous){
+                            if(body.length()>0)body.append("\n\n");
+                            body.append(fields[2]);
+                        }
+                    }
+                    if(previous!=latest)cursors.put(id,latest);
+                    if(body.length()>0)notifications.put(id,body.toString());
+                }catch(Exception ignored){/* Retry on the next foreground poll. */}
+            }
+            runOnUiThread(()->{
+                checkingInbox=false;
+                if(!active||client!=api||isFinishing()||isDestroyed()||!hasWindowFocus())return;
+                SharedPreferences.Editor changes=pref.edit();
+                ArrayList<String> lines=new ArrayList<>();
+                for(Map.Entry<String,Long> entry:cursors.entrySet()){
+                    String id=entry.getKey();int index=ids.indexOf(id);
+                    if(index<0)continue;
+                    if(notifications.containsKey(id))lines.add(roomDisplay(id,names.get(index))+"\n"+notifications.get(id));
+                    changes.putLong(account+"|inbox|"+id,entry.getValue());
+                }
+                if(!lines.isEmpty())new AlertDialog.Builder(this).setTitle("新白板消息")
+                    .setMessage(android.text.TextUtils.join("\n\n",lines)).setPositiveButton("知道了",null).show();
+                changes.apply();
+            });
+        });
     }
     void inbox(){
         work("正在读取白板消息…",()->api.room(room,"inbox",new byte[0],null),raw->{

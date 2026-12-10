@@ -2637,7 +2637,7 @@ private extension BoardControl {
                 } header: {
                     Text("Bark 通知")
                 } footer: {
-                    Text("在 Bark App 复制 api.day.app 的推送地址。设置应用于本学校账号的所有已授权教室。")
+                    Text("在 Bark App 复制 api.day.app 的推送地址。启用后，各授权教室的班级名称和消息正文会发送到 Bark。")
                 }
                 Section("本教室的消息与定时反馈") {
                     if loading { ProgressView("正在读取") }
@@ -2734,7 +2734,7 @@ private extension BoardControl {
                     }
                 }
             }
-            .navigationTitle((board.connection == nil ? "连接教室" : "课堂白板") + " · v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.6.9"))
+            .navigationTitle((board.connection == nil ? "连接教室" : "课堂白板") + " · v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.6.10"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { roomMenu }

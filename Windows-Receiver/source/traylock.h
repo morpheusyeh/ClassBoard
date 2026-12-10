@@ -40,7 +40,7 @@ static int change_lock(W *input,int length,const W *again,int repeatLength){
     if(!length)return 0;
     LockRecord next=lockRecord;
     if(!hasPassword){
-        if(lockAction!=SET_PASSWORD||length<6||repeatLength!=length||
+        if((lockAction!=SET_PASSWORD&&lockAction!=RESTORE_WINDOW)||length<6||repeatLength!=length||
            !bytes_eq((unsigned char*)input,(const char*)again,length*sizeof(W)))return 0;
         if(BCryptGenRandom(0,next.salt,sizeof next.salt,2)<0||
            !password_digest(input,length,next.salt,next.digest)||
@@ -97,9 +97,8 @@ static void management(int action){
     if(action==SET_PASSWORD&&hasPassword==1){
         MessageBoxW(home,L"本机已设置教师管理密码。",L"管理密码",0x40);return;
     }
-    if(action!=SET_PASSWORD&&!hasPassword){
-        MessageBoxW(home,L"请先在主窗口设置教师管理密码。",L"管理密码",0x30);
-        if(!classroomLocked)tray_restore();
+    if(action!=SET_PASSWORD&&action!=RESTORE_WINDOW&&!hasPassword){
+        MessageBoxW(home,L"请先打开主程序设置教师管理密码。",L"管理密码",0x30);
         return;
     }
     lockAction=action;
@@ -117,8 +116,10 @@ static void management(int action){
         }
         classroomLocked=1;Shell_NotifyIconW(2,&tray);trayHidden=1;ShowWindow(home,0);
     }else if(action==RESTORE_WINDOW){
-        W path[455];task_path(path,"tray-lock.dat");
-        if(!DeleteFileW(path)){MessageBoxW(home,L"无法保存恢复状态。",L"课堂白板",0x30);return;}
+        if(classroomLocked){
+            W path[455];task_path(path,"tray-lock.dat");
+            if(!DeleteFileW(path)){MessageBoxW(0,L"无法保存恢复状态。",L"课堂白板",0x30);return;}
+        }
         classroomLocked=0;tray_restore();
     }
 }

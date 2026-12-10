@@ -25,7 +25,7 @@ GitHub Actions 在用户明确要求时执行。只需要编译时，按组件�
 ## 更新与 Bark 首次安装
 
 - 网页后台上传服务端包后，`classboard-auto-update.timer` 大约每五分钟检查。更新程序会替换中转二进制、网页和受支持的脚本，重启服务并做 HTTPS 健康检查。失败时回退更新过的文件。
-- 新增或修改 systemd 服务时，运行新版包内 `Linux/deploy.sh`。首次接入 Bark 属于此类升级。部署脚本会停用旧 Apple 推送定时服务并启用 `classboard-bark.timer`。
+- 新增或修改 systemd 服务时，运行新版包内 `Linux/deploy.sh`。首次接入 Bark 或更新 classboard-bark 脚本时均需执行此步骤。部署脚本会停用旧 Apple 推送定时服务并启用 `classboard-bark.timer`。
 - Bark 工作节点从续用的 SQLite 收件箱读取待发事件，需要服务器可出站访问 `https://api.day.app`。安装新版 iOS App 后在「白板消息 → Bark 通知」保存地址，再从白板发送一条新消息验证。地址视同密码，不要放入截图、日志或版本控制。
 - 白板发件和定时任务反馈需要带相关功能的 Windows 接收端。升级接收端后要确认 INI 保留、白板重新上线以及本地定时任务仍在。
 

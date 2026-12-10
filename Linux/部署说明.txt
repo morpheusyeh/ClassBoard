@@ -84,7 +84,7 @@
 
 八、Bark 通知
 
-首次部署 Bark 时，运行新版包里的 Linux/deploy.sh。新版部署脚本会安装 classboard-bark.service 和 classboard-bark.timer。后台的服务端更新包可以替换程序和网页，首次启用 Bark 需要部署脚本安装定时服务。
+首次部署 Bark 或升级推送脚本时，运行新版包里的 Linux/deploy.sh。新版部署脚本会安装 classboard-bark.service 和 classboard-bark.timer。后台的服务端更新包可以替换程序和网页，首次启用 Bark 需要部署脚本安装定时服务。
 服务器需能出站访问 https://api.day.app。教师在新版 iOS 教师端的「白板消息 → Bark 通知」填写地址，保存后由白板发送一条新消息验证。
 
    systemctl status classboard-bark.timer --no-pager

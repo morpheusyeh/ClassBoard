@@ -486,15 +486,18 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
                (msg==0x112&&((wp&0xfff0)==0xf060||(wp&0xfff0)==0xf120||(wp&0xfff0)==0xf020))||
                (msg==5&&wp==1))return 0;
         }
-        if(msg==APP_OPEN_MESSAGE){open_message_window();return 0;}
+        if(msg==APP_OPEN_MESSAGE){
+            if(!trayHidden)tray_hide();
+            open_message_window();return 0;
+        }
         if(shellRestart&&msg==shellRestart&&trayHidden){tray_hide();return 0;}
-        if(msg==TRAY_OPEN){tray_restore();return 0;}
+        if(msg==TRAY_OPEN){management(RESTORE_WINDOW);return 0;}
         if(msg==0x10||(msg==0x112&&(wp&0xfff0)==0xf020)||(msg==5&&wp==1)){
             if(!trayHidden)tray_hide();
             return 0;
         }
         if(msg==TRAY_EVENT&&wp==tray.id){
-            if(lp==0x202||lp==0x400||lp==0x401)tray_restore();
+            if(lp==0x202||lp==0x400||lp==0x401)management(RESTORE_WINDOW);
             else if(lp==0x205||lp==0x7b)tray_menu();
             return 0;
         }
@@ -747,10 +750,10 @@ void entry(void){
     load_management();
     if(hasCloud&&(mode!=LAUNCH_HOME||!lanReady||classroomLocked))toggle_cloud();
     if(classroomLocked){trayHidden=1;}
-    else if(mode!=LAUNCH_HOME&&((cloudGeneration&1)||lanReady))tray_hide();else ShowWindow(home,5);
+    else tray_hide();
     UpdateWindow(home);
     if(mode==LAUNCH_MESSAGE)open_message_window();
-    else if(planReady&&!hasPassword&&!autoStart&&!classroomLocked)management(SET_PASSWORD);
+    else if(mode==LAUNCH_HOME)management(RESTORE_WINDOW);
     Msg msg;while(GetMessageW(&msg,0,0,0)>0){
         if(composer_keyboard(&msg))continue;
         TranslateMessage(&msg);DispatchMessageW(&msg);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send a generic Bark alert for each queued classroom event."""
+"""Send a Bark alert for each queued classroom event."""
 import json
 import re
 import sqlite3
@@ -17,11 +17,11 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def send_bark(opener, device_key, room):
+def send_bark(opener, device_key, room, body):
     data = json.dumps({
         'device_key': device_key,
         'title': room + ' · 课堂白板',
-        'body': '有新的白板消息或定时任务反馈，请打开 ClassBoard 查看。',
+        'body': body,
     }).encode('utf-8')
     request = Request(ENDPOINT, data=data, headers={'Content-Type': 'application/json'})
     try:
@@ -56,7 +56,7 @@ def main():
         ''', (now,)).fetchall()
         for seq, uid, attempts in pending:
             current = db.execute('''
-                SELECT b.device_key, COALESCE(NULLIF(TRIM(r.label), ''), i.room) FROM bark_queue p JOIN inbox i ON i.seq=p.seq
+                SELECT b.device_key, COALESCE(NULLIF(TRIM(r.label), ''), i.room), i.body FROM bark_queue p JOIN inbox i ON i.seq=p.seq
                 JOIN rooms r ON r.id=i.room
                 JOIN bark_subscriptions b ON b.uid=p.uid
                 JOIN grants g ON g.uid=p.uid AND g.room=i.room
@@ -65,8 +65,8 @@ def main():
             ''', (seq, uid)).fetchone()
             if not current:
                 continue
-            key, room = current
-            status = send_bark(opener, key, room) if KEY.fullmatch(key) else 400
+            key, room, body = current
+            status = send_bark(opener, key, room, body) if KEY.fullmatch(key) else 400
             if status in (200, 400, 404) or attempts >= 8:
                 db.execute('DELETE FROM bark_queue WHERE seq=? AND uid=?', (seq, uid))
             else:

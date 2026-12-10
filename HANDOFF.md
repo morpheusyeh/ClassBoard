@@ -39,7 +39,9 @@
 - 其他改动：“看白板画面”入口移到主菜单；各端界面改成接近 iOS 的风格；实时通话默认不开麦克风；屏幕和摄像头画面放大。
 - 验证情况：本地 `make -C Linux/native`（-Wall -Wextra）零告警，白板 `build.py` 构建通过，JS `node --check` 通过，`node tests/web-preview.cjs` 通过，CI 五端构建通过。**尚未做真机联调**：远程点击、拖动、文本输入的坐标精度（尤其是旋转和多显示器）、各端在实体白板上的延迟。
 
-## 当前源码（3.6.9）
+## 当前源码（3.6.10）
+
+本版新增跨端班级消息提醒、Bark 正文、白板管理入口密码与下载卡片版本修复。升级 Bark 脚本需运行新版 Linux/deploy.sh。真机验收进度见 [PROGRESS.md](PROGRESS.md)。
 
 - 高清预览支持 `plan hdframe2|<8 位小写十六进制帧标识>`。首次请求用 `00000000`。画面变化时返回 `F3|<新帧标识>|` 加二进制 JPEG，未变化时返回 `F3|same`。旧接口 `plan hdframe` 继续返回 `F2|` 加 Base64 JPEG。维护时可对照接收端 `lessonpreview.h`、服务端 `relay.c` 和网页、Windows、Android 的回退逻辑。
 - 白板监听使用 WASAPI 抓取电脑声音和教室麦克风。Android 在横屏预览工具栏提供「电脑声音」和「教室麦」两个开关，拉流播放位于 `CallActivity.java`。Windows 教师端的 WebView2 安装提示和 HTTPS 回退位于 `Media.cs`，运行时检查及应用内安装位于 `WebRtcView.cs`。

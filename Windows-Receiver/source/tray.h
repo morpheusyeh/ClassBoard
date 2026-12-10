@@ -21,15 +21,12 @@ static void tray_restore(void){
     Shell_NotifyIconW(2,&tray);
 }
 static void tray_hide(void){
-    if(!Shell_NotifyIconW(0,&tray)){
-        tray_restore();
-        return;
-    }
+    Shell_NotifyIconW(0,&tray);
     trayHidden=1;ShowWindow(home,0);
 }
 #include "traylock.h"
 static void tray_menu(void){
-    H menu=CreatePopupMenu();if(!menu){tray_restore();return;}
+    H menu=CreatePopupMenu();if(!menu)return;
     AppendMenuW(menu,0,1,L"打开课堂白板");
     AppendMenuW(menu,0,4,L"发给教师…");
     AppendMenuW(menu,0,3,L"隐藏托盘图标…");
@@ -37,7 +34,7 @@ static void tray_menu(void){
     Point at={0};GetCursorPos(&at);SetForegroundWindow(home);
     int choice=TrackPopupMenu(menu,0x102,at.x,at.y,0,home,0);
     DestroyMenu(menu);PostMessageW(home,0,0,0);
-    if(choice==1)tray_restore();else if(choice==4)open_message_window();else if(choice==3)management(HIDE_ICON);else if(choice==2)management(EXIT_RECEIVER);
+    if(choice==1)management(RESTORE_WINDOW);else if(choice==4)open_message_window();else if(choice==3)management(HIDE_ICON);else if(choice==2)management(EXIT_RECEIVER);
 }
 static void tray_init(H icon){
     tray.size=sizeof tray;tray.window=home;tray.id=1;tray.flags=7;
