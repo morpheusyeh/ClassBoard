@@ -253,7 +253,7 @@ def open_audio(stack, captured, speaker, lock):
         pass
 
 
-def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, lock, stop_event, webrtc_active):
+def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, lock, stop_event, webrtc_active, webrtc_audio_active):
     import requests
 
     def worker():
@@ -290,6 +290,7 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                         return
                     cancel_drop()
                     webrtc_active.clear()
+                    webrtc_audio_active.clear()
                     for t in rx_tasks:
                         t.cancel()
                     rx_tasks.clear()
@@ -436,6 +437,8 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                     my_pc = RTCPeerConnection(configuration=cfg)
                     pc = my_pc
 
+                    carries_audio = any(line.startswith("m=audio ") for line in sdp_text.splitlines())
+
                     async def delayed_drop():
                         try:
                             await asyncio.sleep(3.5)
@@ -457,6 +460,8 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                                 drop_task = asyncio.create_task(delayed_drop())
                         elif cs == 'connected' or ics in ('connected', 'completed'):
                             cancel_drop()
+                            if carries_audio:
+                                webrtc_audio_active.set()
                             webrtc_active.set()
 
                     @my_pc.on('connectionstatechange')
@@ -488,7 +493,8 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
 
                         rx_tasks.append(asyncio.create_task(consume_audio()))
 
-                    my_pc.addTrack(BoardAudioTrack())
+                    if carries_audio:
+                        my_pc.addTrack(BoardAudioTrack())
                     if want_video and feed.ensure_started():
                         my_pc.addTrack(BoardVideoTrack())
 
@@ -540,6 +546,7 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
             asyncio.run(run_rtc())
         finally:
             webrtc_active.clear()
+            webrtc_audio_active.clear()
             shttp.close()
 
     th = threading.Thread(target=worker, daemon=True)
@@ -573,6 +580,7 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
     script_path = Path(__file__).resolve()
     stop_workers = threading.Event()
     webrtc_active = threading.Event()
+    webrtc_audio_active = threading.Event()
     feed = CameraFeed(source=source)
     video_thread = None
     rtc_thread = None
@@ -580,7 +588,7 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
     def start_media_workers(video_mode):
         nonlocal video_thread, rtc_thread
         if rtc_thread is None:
-            rtc_thread = start_webrtc_worker(base, key, sid, video_mode, feed, captured, speaker, lock, stop_workers, webrtc_active)
+            rtc_thread = start_webrtc_worker(base, key, sid, video_mode, feed, captured, speaker, lock, stop_workers, webrtc_active, webrtc_audio_active)
         if not video_mode or video_thread is not None:
             return
 
@@ -661,7 +669,7 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                 start_media_workers(mode == 'V')
             next_tick = time.monotonic()
             while True:
-                if active and webrtc_active.is_set():
+                if active and webrtc_audio_active.is_set():
                     # WebRTC carries all audio & video directly; only send lightweight keep-alive heartbeat.
                     data = post('audio', b'\x00\x00', allow_404=True)
                     if data == b'W':
@@ -674,7 +682,7 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                     chunk = bytes(captured[:16000])
                     del captured[:len(chunk)]
                 jpg = b''
-                if active and not split_supported:
+                if active and not split_supported and not webrtc_active.is_set():
                     now_t = time.monotonic()
                     if now_t - legacy_last_video >= 0.35:
                         legacy_last_video = now_t

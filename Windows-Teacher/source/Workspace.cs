@@ -142,10 +142,10 @@ sealed partial class Teacher {
             var badge=new Rectangle(14,15,32,32);
             using(var p=PillPath(badge,9))using(var b=new SolidBrush(IosBlue))e.Graphics.FillPath(b,p);
             DrawNavIcon(e.Graphics,new Rectangle(badge.X+3,badge.Y+3,26,26),"board",Color.White);
-            using(var ft=new Font("Microsoft YaHei UI",10.8f,FontStyle.Bold))
-            using(var fs=new Font("Microsoft YaHei UI",8.2f,FontStyle.Regular)){
-                TextRenderer.DrawText(e.Graphics,"ClassBoard",ft,new Rectangle(54,13,150,20),IosInk,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
-                TextRenderer.DrawText(e.Graphics,"教师控制工作台",fs,new Rectangle(54,32,150,16),IosMuted,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+            using(var ft=new Font("Microsoft YaHei UI",10.8f*fontScale,FontStyle.Bold))
+            using(var fs=new Font("Microsoft YaHei UI",8.2f*fontScale,FontStyle.Regular)){
+                TextRenderer.DrawText(e.Graphics,"ClassBoard",ft,new Rectangle(54,13,150,20),Foreground(IosInk),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(e.Graphics,"教师控制工作台",fs,new Rectangle(54,32,150,16),Foreground(IosMuted),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
             }
             using(var pen=new Pen(IosLine))e.Graphics.DrawLine(pen,14,brand.Height-1,brand.Width-14,brand.Height-1);
         };
@@ -158,11 +158,11 @@ sealed partial class Teacher {
         nav.DrawItem+=(s,e)=>{
             if(e.Index<0||e.Index>=nav.Items.Count)return;
             var item=nav.Items[e.Index] as NavEntry;
-            using(var bg=new SolidBrush(sideBg))e.Graphics.FillRectangle(bg,e.Bounds);
+            using(var bg=new SolidBrush(nav.BackColor))e.Graphics.FillRectangle(bg,e.Bounds);
             if(item==null)return;
             e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             if(item.IsGroup){
-                using(var fg=new Font("Microsoft YaHei UI",8.2f,FontStyle.Bold)){
+                using(var fg=new Font("Microsoft YaHei UI",8.2f*fontScale,FontStyle.Bold)){
                     var r=new Rectangle(e.Bounds.X+16,e.Bounds.Y+8,e.Bounds.Width-24,e.Bounds.Height-10);
                     TextRenderer.DrawText(e.Graphics,item.Title,fg,r,Color.FromArgb(142,142,147),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
                 }
@@ -174,14 +174,14 @@ sealed partial class Teacher {
             if(selected){
                 using(var path=PillPath(pill,10))using(var fill=new SolidBrush(IosBlue))e.Graphics.FillPath(fill,path);
             }else if(hovered){
-                using(var path=PillPath(pill,10))using(var fill=new SolidBrush(Color.FromArgb(232,236,244)))e.Graphics.FillPath(fill,path);
+                using(var path=PillPath(pill,10))using(var fill=new SolidBrush(Background(Color.FromArgb(232,236,244))))e.Graphics.FillPath(fill,path);
             }
             var iconBox=new Rectangle(pill.X+10,pill.Y+(pill.Height-26)/2,26,26);
             using(var ip=PillPath(iconBox,7))using(var ib=new SolidBrush(selected?Color.FromArgb(56,255,255,255):item.Accent))e.Graphics.FillPath(ib,ip);
             DrawNavIcon(e.Graphics,iconBox,item.Icon,Color.White);
             var textRect=new Rectangle(iconBox.Right+11,pill.Y,pill.Right-iconBox.Right-16,pill.Height);
-            using(var f=new Font("Microsoft YaHei UI",9.75f,selected?FontStyle.Bold:FontStyle.Regular)){
-                TextRenderer.DrawText(e.Graphics,item.Title,f,textRect,selected?Color.White:IosInk,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+            using(var f=new Font("Microsoft YaHei UI",9.75f*fontScale,selected?FontStyle.Bold:FontStyle.Regular)){
+                TextRenderer.DrawText(e.Graphics,item.Title,f,textRect,selected?Color.White:Foreground(IosInk),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
             }
         };
         nav.MouseMove+=(s,e)=>{

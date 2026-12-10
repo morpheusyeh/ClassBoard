@@ -15,6 +15,7 @@ static void (*asrDestroyResult)(const SherpaOnnxOfflineRecognizerResult *);
 static int asrChecked,asrReady,asrIsParaformer;
 static char asrModelUtf8[6144],asrTokensUtf8[6144];
 static volatile L asrInFlight;
+static H asrThread;
 static int audioCaptionState; /* 0=none/no model, 1=recognizing, 2=ready */
 
 static int asr_probe_file(const W *dir,const W *name,char *utf8,int cap){
@@ -138,7 +139,7 @@ static float *asr_parse_wav(const unsigned char *wav,int size,int *outRate,int *
     *outRate=rate;*outSamples=frames;
     return samples;
 }
-typedef struct { unsigned char *wav; int size; int rev; } AsrJob;
+typedef struct { unsigned char *wav; int size; int rev; H target; U event; } AsrJob;
 static U asr_worker(void *arg){
     AsrJob *job=(AsrJob *)arg;
     W *wideOut=0;
@@ -170,23 +171,28 @@ static U asr_worker(void *arg){
             free(samples);
         }
     }
+    H target=job->target;
+    U event=job->event;
     int rev=job->rev;
     free(job->wav);free(job);
+    if(!PostMessageW(target,event,(UP)rev,(IP)wideOut))free(wideOut);
     __atomic_store_n(&asrInFlight,0,__ATOMIC_SEQ_CST);
-    if(!PostMessageW(home,APP_ASR,(UP)rev,(IP)wideOut)&&wideOut)free(wideOut);
     return 0;
 }
-static void asr_start_async(const unsigned char *wav,int size,int rev){
-    audioCaptionState=0;message[0]=0;
-    if(!asr_find_model()||size<44||size>44+24000*2*180)return;
-    if(__atomic_exchange_n(&asrInFlight,1,__ATOMIC_SEQ_CST)!=0)return;
+static int asr_submit(const unsigned char *wav,int size,H target,U event,int rev){
+    if(!asr_find_model()||size<44||size>44+24000*2*180)return 0;
+    if(__atomic_exchange_n(&asrInFlight,1,__ATOMIC_SEQ_CST)!=0)return 0;
+    if(asrThread){CloseHandle(asrThread);asrThread=0;}
     AsrJob *job=malloc(sizeof *job);
     unsigned char *copy=job?malloc((size_t)size):0;
-    if(!job||!copy){free(copy);free(job);__atomic_store_n(&asrInFlight,0,__ATOMIC_SEQ_CST);return;}
+    if(!job||!copy){free(copy);free(job);__atomic_store_n(&asrInFlight,0,__ATOMIC_SEQ_CST);return 0;}
     memcpy(copy,wav,(size_t)size);
-    job->wav=copy;job->size=size;job->rev=rev;
-    H th=CreateThread(0,0,asr_worker,job,0,0);
-    if(!th){free(copy);free(job);__atomic_store_n(&asrInFlight,0,__ATOMIC_SEQ_CST);return;}
-    CloseHandle(th);
-    audioCaptionState=1;
+    *job=(AsrJob){copy,size,rev,target,event};
+    asrThread=CreateThread(0,0,asr_worker,job,0,0);
+    if(!asrThread){free(copy);free(job);__atomic_store_n(&asrInFlight,0,__ATOMIC_SEQ_CST);return 0;}
+    return 1;
+}
+static void asr_start_async(const unsigned char *wav,int size,int rev){
+    message[0]=0;
+    audioCaptionState=asr_submit(wav,size,home,APP_ASR,rev);
 }

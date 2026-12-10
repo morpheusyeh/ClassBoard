@@ -91,7 +91,7 @@ sealed partial class Teacher : Form {
         message.TextChanged+=(sender,e)=>updateLength();updateLength();
         var duration=Choice();duration.Items.AddRange(new object[]{"手动结束","10 秒","30 秒","1 分钟","3 分钟"});duration.SelectedIndex=0;
         var ask=new CheckBox{Text="请学生在白板上回应",AutoSize=true,Margin=new Padding(8,6,4,4)};
-        var speak=new CheckBox{Text="同时朗读",AutoSize=true,Margin=new Padding(8,6,4,4)};var quick=Row();composeCard.Controls.Add(quick);
+        var speak=new CheckBox{Text="同时朗读",Checked=true,AutoSize=true,Margin=new Padding(8,6,4,4)};var quick=Row();composeCard.Controls.Add(quick);
         Add(quick,"展示时长",duration);quick.Controls.Add(speak);quick.Controls.Add(ask);
         var choices=Row();var first=new TextBox{Text="已收到",MaxLength=16};var second=new TextBox{Text="需要讲解",MaxLength=16};
         Add(choices,"选项一",first);Add(choices,"选项二",second);composeCard.Controls.Add(choices);choices.Visible=false;ask.CheckedChanged+=(sender,e)=>choices.Visible=ask.Checked;
@@ -190,6 +190,7 @@ sealed partial class Teacher : Form {
         AddWorkspacePages(plan,loginCard);
         var localCard=Card(account,"局域网配对直连");
         InitConnections(localCard);
+        var appearanceCard=Card(account,"外观");
 
         var bottom=Row();bottom.BackColor=Color.White;bottom.Dock=DockStyle.Bottom;bottom.Height=50;bottom.Padding=new Padding(16,7,16,7);
         var stopShowBtn=ActionButton(bottom,"停止播放并退出展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});StyleDanger(stopShowBtn);
@@ -205,7 +206,7 @@ sealed partial class Teacher : Form {
         Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized)CancelStream();};
         FormClosing+=(s,e)=>{if(streaming){e.Cancel=true;closeAfterCall=true;CancelStream();}else if(rtcActive){StopEmbeddedWebRtc();}};
         Shown+=async(s,e)=>{await ResumeLogin();};
-        ShowLogin(true);
+        ShowLogin(true);InitAppearance(appearanceCard);
     }
     static FlowLayoutPanel Column(){return new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(16)};}
     static FlowLayoutPanel Row(){return new FlowLayoutPanel{AutoSize=true,WrapContents=true,Padding=new Padding(0,4,0,4),Margin=new Padding(0,2,0,2)};}
@@ -592,19 +593,28 @@ sealed partial class Teacher : Form {
         await Plan(cmd=="drop"?"drop|"+version+"|"+item.Id:"move|"+version+"|"+item.Id+"|"+cmd);await RefreshPlan();}
     async Task ReadInbox(){
         if(localRoom)throw new Exception("白板消息需要学校服务器账号。");
-        var raw=await Api("inbox");
-        var messages=new List<string>();
-        foreach(var row in raw.Split('\n')){
-            var fields=row.Split('\t');
-            long time;
-            if(fields.Length==3&&long.TryParse(fields[1],out time))
-                messages.Add(DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime+"  "+fields[2]);
+        var session=key;
+        string allowed=await Post("/account/rooms",new ByteArrayContent(new byte[0]));
+        var messages=new SortedDictionary<long,string>();
+        var failed=new List<string>();
+        foreach(string line in allowed.Split('\n')){
+            var r=line.Split('\t');
+            if(r.Length!=2||!Regex.IsMatch(r[0],"^[a-z0-9][a-z0-9-]{0,30}$"))continue;
+            if(key!=session||IsDisposed)return;
+            string label=FormatRoomName(r[0],r[1]);
+            try{
+                var raw=await Api("inbox",room:new Item{Id=r[0]});
+                foreach(var row in raw.Split('\n')){
+                    var fields=row.Split(new[]{'\t'},3);long seq,time;
+                    if(fields.Length==3&&long.TryParse(fields[0],out seq)&&long.TryParse(fields[1],out time))
+                        messages[seq]=label+" · "+DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime+Environment.NewLine+fields[2];
+                }
+            }catch(Exception){failed.Add(label);}
         }
-        using(var dialog=new Form{Text="白板消息与任务反馈",Width=640,Height=430,StartPosition=FormStartPosition.CenterParent}){
-            dialog.Controls.Add(new TextBox{ReadOnly=true,Multiline=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,
-                Text=messages.Count==0?"暂无消息":string.Join(Environment.NewLine, messages)});
-            dialog.ShowDialog(this);
-        }
+        if(key!=session||IsDisposed)return;
+        var content=string.Join(Environment.NewLine+Environment.NewLine,messages.Values.Reverse());
+        if(failed.Count>0)content+=Environment.NewLine+"未能读取："+string.Join("、",failed);
+        MessagePanel("所有教室 · 白板消息与任务反馈",content.Length==0?"暂无消息":content.Trim(),720,500);
     }
     async Task Receipts(){var rows=(await Plan("receipts")).TrimEnd().Split('\n');if(!rows[0].StartsWith("H1|"))throw new Exception("白板返回的记录无效。");history.Items.Clear();var states=new[]{"","播放中","已完整播放","已中断","结束未知","播放失败"};
         foreach(var row in rows.Skip(1)){var f=row.Split('|');int i;long t;if(f.Length>=7&&int.TryParse(f[3],out i)&&i>0&&i<states.Length&&long.TryParse(f[1],out t))history.Items.Add(DateTimeOffset.FromUnixTimeSeconds(t).LocalDateTime+"  "+states[i]+"  "+f[6]);}if(history.Items.Count==0)history.Items.Add("暂无记录");}

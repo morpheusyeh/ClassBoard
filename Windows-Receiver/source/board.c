@@ -522,6 +522,7 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         if(messageWindow)InvalidateRect(messageWindow,0,0);
         return 1;
     }
+    if(msg==MSG_VOICE_RESULT){composer_voice_result((int)wp,(W *)lp);return 0;}
     if(msg==APP_ASR){
         W *txt=(W *)lp;
         if(showing==A_AUDIO&&(int)wp==revision){
@@ -760,6 +761,8 @@ void entry(void){
     }
     closesocket(listener);stop_media();audmon_stop();
     for(int i=0;i<voiceCount;i++)release_object(chineseVoices[i].token);
+    composer_finish_voice(0);
+    if(asrThread){WaitForSingleObject(asrThread,(U)-1);CloseHandle(asrThread);}
     unload_asr();
     unload_pack();
     if(comReady)CoUninitialize();
