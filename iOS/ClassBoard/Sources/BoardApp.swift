@@ -1681,18 +1681,62 @@ private struct NativeSignal: Codable {
     let room: Connection
     @StateObject private var call = NativeCall()
     @State private var video = true
+    @State private var expandedVideo = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
+        ZStack {
+            if expandedVideo { fullScreenVideo }
+            else { callControls }
+        }
+        .onChange(of: call.active) { if !$0 { expandedVideo = false } }
+        .onDisappear { call.stop() }
+        .onChange(of: phase) { if $0 == .background { call.stop() } }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in call.stop() }
+    }
+
+    private var hasVideo: Bool { call.rtcVideo != nil || call.frame != nil }
+
+    @ViewBuilder private var videoPicture: some View {
+        if let track = call.rtcVideo {
+            NativeRTCVideo(track: track)
+        } else if let frame = call.frame {
+            Image(uiImage: frame).resizable().scaledToFit()
+        }
+    }
+
+    private var fullScreenVideo: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if hasVideo {
+                videoPicture.frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea()
+            } else {
+                ProgressView("正在接收画面…").tint(.white).foregroundStyle(.white)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button { expandedVideo = false } label: {
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .foregroundStyle(.white)
+                    .background(.black.opacity(0.7), in: Circle())
+            }
+            .accessibilityLabel("退出全屏")
+            .padding(12)
+        }
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
+    }
+
+    private var callControls: some View {
         NavigationStack {
             VStack(spacing: 20) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 24).fill(Color(uiColor: .secondarySystemGroupedBackground))
-                    if let track = call.rtcVideo {
-                        NativeRTCVideo(track: track)
-                    } else if let frame = call.frame {
-                        Image(uiImage: frame).resizable().scaledToFit()
+                    if hasVideo {
+                        videoPicture
                     } else {
                         VStack(spacing: 12) {
                             Image(systemName: video ? "video" : "waveform")
@@ -1701,7 +1745,17 @@ private struct NativeSignal: Codable {
                         }.padding()
                     }
                 }
-                .frame(maxHeight: 420).clipShape(RoundedRectangle(cornerRadius: 24))
+                .frame(maxHeight: 420)
+                .clipShape(RoundedRectangle(cornerRadius: 24))
+                .overlay(alignment: .bottomTrailing) {
+                    if hasVideo {
+                        Button { expandedVideo = true } label: {
+                            Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .padding(12)
+                    }
+                }
                 Picker("通话模式", selection: $video) {
                     Text("视频通话").tag(true)
                     Text("语音通话").tag(false)
@@ -1730,9 +1784,6 @@ private struct NativeSignal: Codable {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { call.stop(); dismiss() } }
             }
         }
-        .onDisappear { call.stop() }
-        .onChange(of: phase) { if $0 == .background { call.stop() } }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in call.stop() }
     }
 }
 
@@ -2200,6 +2251,24 @@ private enum RemotePacket {
     }
 }
 
+private struct InboxEntry: Identifiable {
+    let id: Int64
+    let date: Date
+    let text: String
+}
+
+private extension BoardControl {
+    func inboxEntries(for room: Connection) async throws -> [InboxEntry] {
+        let raw = try await call(room, "inbox", observing: true)
+        return raw.split(separator: "\n").compactMap { row in
+            let fields = row.split(separator: "\t", maxSplits: 2)
+            guard fields.count == 3, let id = Int64(fields[0]), id > 0,
+                  let time = Double(fields[1]) else { return nil }
+            return InboxEntry(id: id, date: Date(timeIntervalSince1970: time), text: String(fields[2]))
+        }
+    }
+}
+
 @MainActor private struct NativeInbox: View {
     @ObservedObject var board: BoardControl
     let room: Connection
@@ -2211,12 +2280,6 @@ private enum RemotePacket {
     @State private var barkEnabled: Bool?
     @State private var barkBusy = false
     @State private var barkStatus = ""
-
-    private struct InboxEntry: Identifiable {
-        let id: String
-        let date: Date
-        let text: String
-    }
 
     var body: some View {
         NavigationStack {
@@ -2290,12 +2353,7 @@ private enum RemotePacket {
     private func refresh() async {
         defer { loading = false }
         do {
-            let raw = try await board.call(room, "inbox", observing: true)
-            entries = raw.split(separator: "\n").compactMap { row in
-                let fields = row.split(separator: "\t", maxSplits: 2)
-                guard fields.count == 3, let time = Double(fields[1]) else { return nil }
-                return .init(id: String(fields[0]), date: Date(timeIntervalSince1970: time), text: String(fields[2]))
-            }
+            entries = try await board.inboxEntries(for: room)
             error = ""
         } catch {
             if !Task.isCancelled { self.error = "无法读取消息，请检查学校服务器和教室权限。" }
@@ -2305,6 +2363,7 @@ private enum RemotePacket {
 
 @MainActor private struct ControlView: View {
     @StateObject private var board = BoardControl()
+    @Environment(\.scenePhase) private var phase
     @State private var managing = false
     @State private var scanner = false
 
@@ -2376,7 +2435,64 @@ private enum RemotePacket {
 
         }
         .tint(Color(red: 0.07, green: 0.39, blue: 0.70))
+        .task(id: inboxPollingID) { await watchInbox() }
     }
+
+    private var inboxRooms: [Connection] {
+        board.rooms.filter { $0.roomId != nil && !$0.token.isEmpty }
+    }
+
+    private var inboxPollingID: [String] {
+        phase == .active ? inboxRooms.flatMap { [$0.base.absoluteString, $0.token] } : []
+    }
+
+    private func watchInbox() async {
+        let rooms = inboxRooms
+        guard phase == .active, !rooms.isEmpty else { return }
+        let defaults = UserDefaults.standard
+        while !Task.isCancelled {
+            var messages: [String] = []
+            var cursors: [String: Int64] = [:]
+            for room in rooms {
+                guard !Task.isCancelled else { return }
+                guard let entries = try? await board.inboxEntries(for: room) else { continue }
+                let key = "classboard.inbox.latest." + room.base.absoluteString
+                let latest = entries.map(\.id).max() ?? 0
+                guard let previous = defaults.string(forKey: key).flatMap({ Int64($0) }) else {
+                    defaults.set(String(latest), forKey: key)
+                    continue
+                }
+                if !entries.isEmpty && latest < previous {
+                    defaults.set(String(latest), forKey: key)
+                } else if latest > previous {
+                    cursors[key] = latest
+                    messages += entries.reversed().filter { $0.id > previous }.map { "\(room.label)\n\($0.text)" }
+                }
+            }
+            guard !Task.isCancelled else { return }
+            if !messages.isEmpty, presentInboxPopup(messages) {
+                for (key, cursor) in cursors { defaults.set(String(cursor), forKey: key) }
+            }
+            do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+        }
+    }
+
+    private func presentInboxPopup(_ messages: [String]) -> Bool {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        guard let root = scene?.windows.first(where: \.isKeyWindow)?.rootViewController else { return false }
+        var presenter = root
+        while let presented = presenter.presentedViewController { presenter = presented }
+        guard !(presenter is UIAlertController), !presenter.isBeingPresented, !presenter.isBeingDismissed,
+              presenter.viewIfLoaded?.window != nil else { return false }
+        let visible = messages.prefix(3).joined(separator: "\n\n")
+        let more = messages.count > 3 ? "\n\n另有 \(messages.count - 3) 条新消息，可在「白板消息」查看。" : ""
+        let popup = UIAlertController(title: "新白板消息", message: visible + more, preferredStyle: .alert)
+        popup.addAction(UIAlertAction(title: "知道了", style: .default))
+        presenter.present(popup, animated: true)
+        return true
+    }
+
     private var roomMenu: some View {
         Menu {
             ForEach(board.rooms,id:\.base) { room in
