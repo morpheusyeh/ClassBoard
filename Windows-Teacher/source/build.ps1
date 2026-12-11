@@ -63,7 +63,7 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion("$ver")]
 "@
 try {
-    & $csc /nologo /target:winexe /platform:anycpu /optimize+ /win32icon:ClassBoard.ico /out:ClassBoardTeacher.exe /reference:System.Net.Http.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Security.dll /reference:System.IO.Compression.dll @extra @inputs $asmInfo
+    & $csc /nologo /target:winexe /platform:anycpu /optimize+ /win32icon:ClassBoard.ico /out:ClassBoardTeacher.exe /reference:System.Net.Http.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Security.dll /reference:System.Speech.dll /reference:System.IO.Compression.dll @extra @inputs $asmInfo
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } finally {
     Remove-Item -Force -ErrorAction SilentlyContinue $asmInfo

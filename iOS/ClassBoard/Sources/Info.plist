@@ -19,7 +19,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>3.6.11</string>
 	<key>CFBundleVersion</key>
-	<string>24</string>
+	<string>25</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
@@ -32,7 +32,9 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>与您配对的白板通信，发送文字、图片和语音。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>录制发送给白板的语音，或在您开始实时讲话时将声音传到白板。</string>
+	<string>录制发送给白板的语音、实时讲话，或将您的听写转换为文字草稿。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>把听写转换为课堂文字通知或白板消息的回复草稿。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>选择要在白板上展示的图片。</string>
 	<key>UIApplicationSceneManifest</key>

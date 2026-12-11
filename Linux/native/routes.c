@@ -209,14 +209,20 @@ Reply dispatch(Request *r){
         int is_meta=!strcmp(action,"release")||!strcmp(action,"asrrelease");
         return read_release(r,is_meta,is_asr?2:0);
     }
-    if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&(!strcmp(action,"event")||!strcmp(action,"eventimage"))){
+    if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&(!strcmp(action,"event")||!strcmp(action,"eventimage")||!strcmp(action,"taskfeedback"))){
         char key[65];
         if(!room_key(room,key)||!constant_equal(key,r->device))return message(403,"denied");
-        return !strcmp(action,"eventimage")?board_image_event(r,room):board_event(r,room);
+        return !strcmp(action,"eventimage")?board_image_event(r,room):board_event(r,room,!strcmp(action,"taskfeedback"));
     }
-    if(parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&(!strcmp(action,"inbox")||!strcmp(action,"inboximage"))){
+    if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&!strcmp(action,"replies")){
+        char key[65];if(!room_key(room,key)||!constant_equal(key,r->device))return message(403,"denied");
+        return r->length?message(400,"replies"):board_replies(room);
+    }
+    if(parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&(!strcmp(action,"reply")||!strcmp(action,"inbox")||!strcmp(action,"inboximage")||!strcmp(action,"messagepolicy"))){
         if(strcmp(r->client,"1")||!permitted(r->token,room,0,NULL))return message(403,"denied");
+        if(!strcmp(action,"reply"))return save_teacher_reply(r,room);
         if(!strcmp(action,"inboximage"))return inbox_image(r,room);
+        if(!strcmp(action,"messagepolicy"))return message_policy(r,room);
         return room_inbox(room,r->length==6&&!memcmp(r->body,"images",6));
     }
     if(parts(r->path,room,channel,action)&&(!strcmp(channel,"station")||!strcmp(channel,"call")))return call_request(r,room,channel,action);

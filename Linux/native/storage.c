@@ -54,8 +54,11 @@ int storage_open(void){
         "CREATE TABLE IF NOT EXISTS tokens(hash TEXT PRIMARY KEY,uid TEXT REFERENCES users(id),expires INTEGER);"
         "CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY,uid TEXT NOT NULL,room TEXT NOT NULL,action TEXT NOT NULL,body BLOB NOT NULL,expires INTEGER NOT NULL);"
         "CREATE TABLE IF NOT EXISTS quiet(room TEXT PRIMARY KEY,start INTEGER,end INTEGER,tz INTEGER);"
+        "CREATE TABLE IF NOT EXISTS room_message_policy(room TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,blocked INTEGER NOT NULL CHECK(blocked IN (0,1)));"
         "CREATE TABLE IF NOT EXISTS inbox(seq INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT NOT NULL,event TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(room,event));"
         "CREATE INDEX IF NOT EXISTS inbox_room ON inbox(room,seq DESC);"
+        "CREATE TABLE IF NOT EXISTS teacher_replies(seq INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,source INTEGER NOT NULL,nonce TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(room,nonce));"
+        "CREATE INDEX IF NOT EXISTS teacher_replies_room ON teacher_replies(room,seq DESC);"
         "CREATE TABLE IF NOT EXISTS inbox_images(seq INTEGER PRIMARY KEY REFERENCES inbox(seq) ON DELETE CASCADE,type INTEGER NOT NULL,data BLOB NOT NULL);"
         "DROP TRIGGER IF EXISTS inbox_push;"
         "CREATE TABLE IF NOT EXISTS bark_subscriptions(uid TEXT PRIMARY KEY REFERENCES users(id),device_key TEXT NOT NULL);"
@@ -253,6 +256,39 @@ Reply quiet_setting(Request *r,const char *room){
     pthread_mutex_unlock(&lock);return out;
 }
 
+static int message_blocked_locked(const char *room){
+    sqlite3_stmt *s=statement("SELECT blocked FROM room_message_policy WHERE room=?");
+    if(!s)return -1;
+    bindstr(s,1,room);
+    int rc=sqlite3_step(s);
+    int blocked=rc==SQLITE_ROW?sqlite3_column_int(s,0):rc==SQLITE_DONE?0:-1;
+    sqlite3_finalize(s);
+    return blocked;
+}
+int room_message_blocked(const char *room){
+    pthread_mutex_lock(&lock);
+    int blocked=message_blocked_locked(room);
+    pthread_mutex_unlock(&lock);
+    return blocked;
+}
+Reply message_policy(Request *r,const char *room){
+    if(!r->length){
+        int blocked=room_message_blocked(room);
+        return blocked<0?message(503,"storage"):message(200,blocked?"blocked":"allowed");
+    }
+    int block=r->length==5&&!memcmp(r->body,"block",5);
+    if(!block&&(r->length!=5||memcmp(r->body,"allow",5)))return message(400,"message-policy");
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("INSERT OR REPLACE INTO room_message_policy(room,blocked) VALUES(?,?)");
+    int ok=s!=NULL;
+    if(s){bindstr(s,1,room);sqlite3_bind_int(s,2,block);ok=done(s);}
+    pthread_mutex_unlock(&lock);
+    return ok?message(200,block?"blocked":"allowed"):message(503,"storage");
+}
+static Reply message_policy_failure(int blocked){
+    return blocked<0?message(503,"storage"):message(423,"message-blocked");
+}
+
 static int inbox_insert(const char *room,const char *id,const char *text){
     sqlite3_stmt *s=statement("INSERT OR IGNORE INTO inbox(room,event,body,created) VALUES(?,?,?,CAST(strftime('%s','now') AS INTEGER))");
     if(!s)return 0;
@@ -263,7 +299,7 @@ static void inbox_prune(const char *room){
     sqlite3_stmt *s=statement("DELETE FROM inbox WHERE room=? AND seq<(SELECT seq FROM inbox WHERE room=? ORDER BY seq DESC LIMIT 1 OFFSET 199)");
     if(s){bindstr(s,1,room);bindstr(s,2,room);done(s);}
 }
-Reply board_event(Request *r,const char *room){
+Reply board_event(Request *r,const char *room,int feedback){
     if(r->length<34||r->length>1233||r->body[32]!='\n'||memchr(r->body,0,r->length))
         return message(400,"event");
     char id[33];memcpy(id,r->body,32);id[32]=0;
@@ -271,7 +307,15 @@ Reply board_event(Request *r,const char *room){
     char text[1201];size_t n=r->length-33;
     memcpy(text,r->body+33,n);text[n]=0;
     for(size_t i=0;i<n;i++)if((unsigned char)text[i]<32||text[i]==127)return message(400,"event");
+    if(feedback){
+        const char prefix[]="定时任务 ";
+        size_t prefix_len=sizeof prefix-1;
+        if(n<prefix_len+17||memcmp(text,prefix,prefix_len)||strspn(text+prefix_len,"0123456789abcdef")!=16||
+           text[prefix_len+16]!=' ')return message(400,"feedback");
+    }
     pthread_mutex_lock(&lock);
+    int blocked=feedback?0:message_blocked_locked(room);
+    if(blocked){pthread_mutex_unlock(&lock);return message_policy_failure(blocked);}
     int ok=inbox_insert(room,id,text);
     if(ok)inbox_prune(room);
     pthread_mutex_unlock(&lock);
@@ -292,6 +336,8 @@ Reply board_image_event(Request *r,const char *room){
     if(!type)return message(415,"image-type");
     char text[1232];snprintf(text,sizeof text,"【原图】%s%.*s",end==caption?"":" ",(int)(end-caption),caption);
     pthread_mutex_lock(&lock);
+    int blocked=message_blocked_locked(room);
+    if(blocked){pthread_mutex_unlock(&lock);return message_policy_failure(blocked);}
     int ok=sql("BEGIN IMMEDIATE");
     if(ok){
         ok=inbox_insert(room,id,text);
@@ -348,6 +394,74 @@ Reply room_inbox(const char *room,int images){
         bindstr(s,1,room);
         while((rc=sqlite3_step(s))==SQLITE_ROW)
             fprintf(out,"%s\t%s\t%s%s\n",value(s,0),value(s,1),value(s,2),images&&sqlite3_column_int(s,3)?"\timage":"");
+        sqlite3_finalize(s);
+    }
+    pthread_mutex_unlock(&lock);
+    int ok=fclose(out)==0&&rc==SQLITE_DONE;
+    Reply res=ok?bytes(200,"text/plain; charset=utf-8",text,n):message(503,"storage");
+    free(text);
+    return res;
+}
+
+Reply save_teacher_reply(Request *r,const char *room){
+    // Original message sequence, stable retry ID, then one line of UTF-8.
+    if(r->length<36||r->length>1253||memchr(r->body,0,r->length))return message(400,"reply");
+    const char *start=(const char *)r->body,*end=start+r->length;
+    const char *sep=memchr(start,'\n',r->length);
+    if(!sep||sep==start||sep-start>19||end-sep<=34||sep[33]!='\n')return message(400,"reply");
+    for(const char *digit=start;digit<sep;digit++)
+        if(*digit<'0'||*digit>'9')return message(400,"reply");
+    char source[20],nonce[33],body[1201];
+    size_t source_len=(size_t)(sep-start),body_len=(size_t)(end-(sep+34));
+    memcpy(source,start,source_len);source[source_len]=0;
+    memcpy(nonce,sep+1,32);nonce[32]=0;
+    if(!is_hex(nonce,32)||body_len>1200)return message(400,"reply");
+    memcpy(body,sep+34,body_len);body[body_len]=0;
+    int content=0;
+    for(size_t i=0;i<body_len;i++){
+        if((unsigned char)body[i]<32||body[i]==127)return message(400,"reply");
+        if(body[i]!=' ')content=1;
+    }
+    if(!content)return message(400,"reply");
+    pthread_mutex_lock(&lock);
+    int code=503;
+    sqlite3_stmt *s=statement("INSERT OR IGNORE INTO teacher_replies(room,source,nonce,body,created) "
+        "SELECT room,seq,?,?,CAST(strftime('%s','now') AS INTEGER) FROM inbox WHERE room=? AND seq=?");
+    if(s){
+        bindstr(s,1,nonce);bindstr(s,2,body);bindstr(s,3,room);bindstr(s,4,source);
+        if(done(s)){
+            if(sqlite3_changes(db))code=200;
+            else{
+                s=statement("SELECT source=? AND body=? FROM teacher_replies WHERE room=? AND nonce=?");
+                if(s){
+                    bindstr(s,1,source);bindstr(s,2,body);bindstr(s,3,room);bindstr(s,4,nonce);
+                    int rc=sqlite3_step(s);
+                    code=rc==SQLITE_ROW?(sqlite3_column_int(s,0)?200:409):rc==SQLITE_DONE?404:503;
+                    sqlite3_finalize(s);
+                }
+            }
+        }
+    }
+    if(code==200){
+        s=statement("DELETE FROM teacher_replies WHERE room=? AND seq<(SELECT seq FROM teacher_replies WHERE room=? ORDER BY seq DESC LIMIT 1 OFFSET 199)");
+        if(s){bindstr(s,1,room);bindstr(s,2,room);done(s);}
+    }
+    pthread_mutex_unlock(&lock);
+    return message(code,code==200?"reply-saved":code==404?"source-missing":code==409?"reply-conflict":"storage");
+}
+
+Reply board_replies(const char *room){
+    char *text=NULL;size_t n=0;
+    FILE *out=open_memstream(&text,&n);
+    if(!out)return message(503,"storage");
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("SELECT source,datetime(created,'unixepoch'),body FROM "
+        "(SELECT seq,source,created,body FROM teacher_replies WHERE room=? ORDER BY seq DESC LIMIT 12) ORDER BY seq");
+    int rc=SQLITE_ERROR;
+    if(s){
+        bindstr(s,1,room);
+        while((rc=sqlite3_step(s))==SQLITE_ROW)
+            fprintf(out,"%s\t%s\t%s\n",value(s,0),value(s,1),value(s,2));
         sqlite3_finalize(s);
     }
     pthread_mutex_unlock(&lock);

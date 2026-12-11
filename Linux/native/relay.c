@@ -285,6 +285,10 @@ Reply room_request(Request *r,const char *id,const char *channel,const char *act
     pthread_mutex_lock(&c->lock);
     Reply reply=board?device(r,c,action,abort_sid):phone(r,c,action);
     pthread_mutex_unlock(&c->lock);
+    if(board&&!strcmp(action,"poll")&&(reply.code==200||reply.code==204)){
+        int blocked=room_message_blocked(id);
+        if(blocked>=0)snprintf(reply.extra,sizeof reply.extra,"X-Board-Messaging: %s\r\n",blocked?"blocked":"allowed");
+    }
     if(abort_sid[0])call_abort(id,abort_sid);
     return reply;
 }

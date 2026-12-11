@@ -14,12 +14,18 @@ static H imageButton;
 static unsigned char *draftImage;
 static U draftImageSize;
 static char draftImageId[33];
-static int imageSending;
+static int imageSending,draftImageEdited;
 static const unsigned char pngSignature[]={137,80,78,71,13,10,26,10};
 
 static void composer_clear_image(void){
-    free(draftImage);draftImage=0;draftImageSize=0;
+    free(draftImage);draftImage=0;draftImageSize=0;draftImageEdited=0;
     if(imageButton)SetWindowTextW(imageButton,L"选择原图");
+}
+static int composer_new_image_id(void){
+    unsigned char random[16];
+    if(BCryptGenRandom(0,random,sizeof random,2)<0)return 0;
+    for(unsigned i=0;i<sizeof random;i++)sprintf(draftImageId+2*i,"%02x",random[i]);
+    return 1;
 }
 static void composer_choose_image(void){
     if(voiceInput||voiceDecoding||imageSending)return;
@@ -38,9 +44,7 @@ static void composer_choose_image(void){
     if(memcmp(data,pngSignature,sizeof pngSignature)&&(data[0]!=255||data[1]!=216||data[2]!=255)){
         free(data);composer_status(L"请选择 JPEG 或 PNG 图片。",1);return;
     }
-    unsigned char random[16];
-    if(BCryptGenRandom(0,random,sizeof random,2)<0){free(data);composer_status(L"无法准备原图，请重试。",1);return;}
-    for(unsigned i=0;i<sizeof random;i++)sprintf(draftImageId+2*i,"%02x",random[i]);
+    if(!composer_new_image_id()){free(data);composer_status(L"无法准备原图，请重试。",1);return;}
     draftImage=data;draftImageSize=size;
     SetWindowTextW(imageButton,L"移除图片");
     composer_status(0,0);
@@ -64,12 +68,14 @@ static U composer_image_worker(void *arg){
 }
 static void composer_image_result(int code){
     imageSending=0;
-    EnableWindow(composerEdit,1);EnableWindow(voiceButton,1);EnableWindow(sendButton,1);EnableWindow(imageButton,1);
+    if(code==423)SendMessageW(home,CLOUD_MESSAGE_POLICY,cloudGeneration,1);
     if(code==200){
+        int edited=draftImageEdited;
         composer_clear_image();SetWindowTextW(composerEdit,L"");
-        composer_status(L"原图已发送给本教室教师。",0);
+        composer_status(edited?L"编辑后的图片已发送给本教室教师。":L"原图已发送给本教室教师。",0);
     }else if(code==404)composer_status(L"学校服务器需要升级后才能接收原图。",1);
-    else composer_status(L"原图未确认送达，可检查连接后重试。",1);
+    else composer_status(L"图片未确认送达，可检查连接后重试。",1);
+    composer_update_policy();
 }
 static void composer_send_image(const char *caption,int length){
     ImageUpload *upload=malloc(sizeof *upload+34u+(U)length+draftImageSize);
@@ -80,8 +86,8 @@ static void composer_send_image(const char *caption,int length){
     memcpy(upload->payload+33,caption,(size_t)length);upload->payload[33+length]='\n';
     memcpy(upload->payload+34+length,draftImage,draftImageSize);
     imageSending=1;
-    EnableWindow(composerEdit,0);EnableWindow(voiceButton,0);EnableWindow(sendButton,0);EnableWindow(imageButton,0);
-    composer_status(L"正在发送原图…",0);
+    composer_update_policy();
+    composer_status(draftImageEdited?L"正在发送编辑后的图片…":L"正在发送原图…",0);
     H thread=CreateThread(0,0,composer_image_worker,upload,0,0);
     if(thread)CloseHandle(thread);else{free(upload);composer_image_result(0);}
 }

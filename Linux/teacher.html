@@ -277,7 +277,15 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
   </div>
 </header>
 <button id="install" class="tint" hidden>安装到主屏幕</button>
-<dialog id="allInboxDialog"><h2>所有教室 · 白板消息</h2><p id="allInboxText"></p><form method="dialog"><button>关闭</button></form></dialog><form id="login">
+<dialog id="allInboxDialog"><h2>所有教室 · 白板消息</h2><div id="allInboxText"></div>
+  <section id="inboxReply" hidden>
+    <h3 id="inboxReplyHeading">回复</h3>
+    <label>回复内容<textarea id="inboxReplyDraft" maxlength="300" rows="3"></textarea></label>
+    <button type="button" id="inboxReplyDictate">语音转文字</button>
+    <button type="button" id="inboxReplySend" class="primary">发送回复</button>
+    <button type="button" id="inboxReplyCancel">取消回复</button>
+  </section>
+  <p id="inboxReplyStatus" role="status"></p><form method="dialog"><button>关闭</button></form></dialog><form id="login">
   <h2>教师登录</h2>
   <p class="login-hint">登录学校服务器账号以管理授权教室</p>
   <label>账号<input id="user" autocomplete="username" placeholder="请输入教师账号" required></label>
@@ -318,7 +326,7 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
     </div>
     <label>发送内容<select id="kind"><option value="read">显示并朗读</option><option value="text">只显示文字</option><option value="interrupt">插播朗读，结束后恢复</option><option value="photo">图片</option><option value="audio">音频</option></select></label>
     <label id="messageCountRow">本条朗读次数<select id="messageCount"><option value="0">沿用教室默认</option><option value="1">1 遍</option><option value="2">2 遍</option><option value="3">3 遍</option><option value="4">4 遍</option><option value="5">5 遍</option><option value="6">6 遍</option><option value="7">7 遍</option><option value="8">8 遍</option><option value="9">9 遍</option><option value="10">10 遍</option></select></label>
-    <label id="wordRow">通知文字<textarea id="words" rows="4" maxlength="600" placeholder="请输入通知内容，可在模板中用 __ 留出填写位置"></textarea></label>
+    <div id="wordRow"><label>通知文字<textarea id="words" rows="4" maxlength="600" placeholder="请输入通知内容，可在模板中用 __ 留出填写位置"></textarea></label><button id="wordsDictate" type="button">语音转文字</button><p id="wordsSpeechStatus" role="status"></p></div>
     <div id="imageRow" class="toolbar" hidden>
       <label class="pick">拍照<input type="file" accept="image/*" capture="environment"></label>
       <label class="pick">从相册选<input type="file" accept="image/*"></label>
@@ -400,7 +408,7 @@ if(android){
  el('install').onclick=async()=>{if(!prompt)return;const p=prompt;prompt=null;el('install').hidden=true;await p.prompt()};
 }
 function signed(yes){el('desk').hidden=el('out').hidden=!yes;el('login').hidden=yes}
-function logout(){if(el("allInboxDialog").open)el("allInboxDialog").close();closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
+function logout(){stopDictation();if(el("allInboxDialog").open)el("allInboxDialog").close();closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
 async function post(path,body='',rev=null,raw=false){
  const headers={'X-Board-Client':'1'};if(token)headers['X-Board-Key']=token;if(rev!==null)headers['X-Board-Revision']=rev;
  const r=await fetch(path,{method:'POST',headers,body,redirect:'error',cache:'no-store'});
@@ -408,11 +416,51 @@ async function post(path,body='',rev=null,raw=false){
  const s=await r.text();
  if(!r.ok){const e=Error(s==='remote-stopped'?'白板端已停止远程桌面操控。':r.status===403?'账号、密码或教室权限无效。':s==='offline'?'白板离线':s==='quiet'?'正处于免打扰时段，可选择有效期或插播。':r.status===409?'白板状态已改变，请重试。':s==='unconfirmed'?'未收到白板确认。':'请求失败，请检查服务器或白板。');e.code=r.status;e.raw=s;throw e}return s;
 }
+let activeDictation=null;
+function stopDictation(){
+ if(activeDictation){const current=activeDictation;activeDictation=null;try{current.abort()}catch{}}
+}
+function bindDictation(button,editor,status){
+ const Recognizer=window.SpeechRecognition||window.webkitSpeechRecognition;
+ let recognition=null,timer=null;
+ button.onclick=()=>{
+  if(recognition){try{recognition.stop()}catch{}return}
+  if(!Recognizer){editor.focus();status.textContent='浏览器未提供听写，可用系统键盘上的麦克风或 Windows Win+H。';return}
+  if(activeDictation){status.textContent='另一个输入框正在听写，请先结束。';return}
+  const capture=new Recognizer();recognition=activeDictation=capture;capture.lang='zh-CN';
+  button.textContent='结束听写';status.textContent='正在听写…';
+  capture.onresult=e=>{
+   if(activeDictation!==capture)return;
+   for(let i=e.resultIndex;i<e.results.length;i++){
+    if(!e.results[i].isFinal)continue;
+    const spoken=e.results[i][0].transcript.trim(),current=editor.value.trimEnd();
+    if(spoken)editor.value=(current?current+' '+spoken:spoken).slice(0,editor.maxLength).replace(/[\uD800-\uDBFF]$/,'');
+   }
+   editor.dispatchEvent(new Event('input',{bubbles:true}));
+   status.textContent='已识别文字，可继续修改。';
+  };
+  capture.onerror=e=>{
+   if(activeDictation!==capture)return;
+   status.textContent=e.error==='not-allowed'?'请允许浏览器使用麦克风，或使用系统键盘听写。':'听写未完成，可重试或使用系统键盘听写。';
+  };
+  capture.onend=()=>{
+   if(activeDictation===capture)activeDictation=null;
+   if(recognition===capture){recognition=null;clearTimeout(timer);button.textContent='语音转文字'}
+   if(status.textContent==='正在听写…')status.textContent='没有识别到文字，可重试。';
+  };
+  try{capture.start();timer=setTimeout(()=>{if(recognition===capture)try{capture.stop()}catch{}},30000)}catch{
+   capture.onend();status.textContent='无法启动听写，请检查麦克风或使用系统键盘听写。';
+  }
+ };
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopDictation()});
+bindDictation(el('wordsDictate'),el('words'),el('wordsSpeechStatus'));
+bindDictation(el('inboxReplyDictate'),el('inboxReplyDraft'),el('inboxReplyStatus'));
 async function fetchInbox(room){
  const rows=[];
  for(const line of (await post(endpoint(room.id,'inbox'),'images')).trimEnd().split('\n')){
   const [seq,time,body,attachment]=line.split('\t');if(!body)continue;
-  rows.push({seq:Number(seq),room:room.id,hasImage:attachment==='image',
+  rows.push({seq:Number(seq),room:room.id,roomName:room.name,hasImage:attachment==='image',
     text:room.name+' · '+new Date(Number(time)*1000).toLocaleString()+'\n'+body});
  }
  return rows;
@@ -422,6 +470,9 @@ function renderInbox(container,rows,failed=[]){
  for(const row of rows.sort((a,b)=>b.seq-a.seq)){
   if(container.hasChildNodes())container.append('\n\n');
   container.append(row.text);
+  const reply=document.createElement('button');reply.type='button';reply.textContent='回复';
+  reply.onclick=()=>openInboxReply(row);
+  container.append('\n',reply);
   if(row.hasImage){
    const button=document.createElement('button');button.type='button';button.textContent='下载原图';
    container.append('\n',button);
@@ -442,9 +493,43 @@ function renderInbox(container,rows,failed=[]){
 }
 let inboxView=0,checkingInbox=false;
 const inboxDialog=el('allInboxDialog'),inboxTitle=inboxDialog.querySelector('h2');
-inboxDialog.addEventListener('close',()=>{inboxView++});
+const replyPanel=el('inboxReply'),replyDraft=el('inboxReplyDraft'),replyStatus=el('inboxReplyStatus');
+let replyTarget=null,replySession='',replyBody='',replyNonce='';
+function closeInboxReply(status=''){
+ stopDictation();replyTarget=null;replyBody='';replyDraft.value='';replyPanel.hidden=true;replyStatus.textContent=status;
+}
+function openInboxReply(row){
+ if(replyTarget===row)return;
+ if(replyTarget&&!el('inboxReplySend').disabled&&replyDraft.value.trim()&&!confirm('放弃当前回复草稿？'))return;
+ if(el('inboxReplySend').disabled)return;
+ closeInboxReply();replyTarget=row;replySession=token;
+ el('inboxReplyHeading').textContent='回复 '+row.roomName+' · #'+row.seq;
+ replyPanel.hidden=false;replyDraft.focus();
+}
+el('inboxReplyCancel').onclick=()=>closeInboxReply();
+el('inboxReplySend').onclick=async()=>{
+ const row=replyTarget;
+ if(!row||token!==replySession)return;
+ if(activeDictation){replyStatus.textContent='请先结束听写。';return}
+ const body=replyDraft.value.replace(/[\u0000-\u001f\u007f]/g,' ').trim();
+ if(!body){replyStatus.textContent='请输入回复。';return}
+ if(body!==replyBody){
+  replyBody=body;replyNonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+ }
+ const controls=[replyDraft,el('inboxReplySend'),el('inboxReplyCancel'),el('inboxReplyDictate')];
+ controls.forEach(control=>control.disabled=true);replyStatus.textContent='正在发送…';
+ try{
+  const ack=await post(endpoint(row.room,'reply'),row.seq+'\n'+replyNonce+'\n'+body);
+  if(ack!=='reply-saved')throw Error();
+  if(replyTarget===row)closeInboxReply('回复已保存，白板联网后可在发件窗口查看。');
+ }catch(error){
+  if(replyTarget===row)replyStatus.textContent=error.raw==='source-missing'?'原消息已过期，无法回复。':'回复未获确认，请检查连接、教室权限或服务端版本后重试。';
+ }finally{controls.forEach(control=>control.disabled=false)}
+};
+inboxDialog.addEventListener('close',()=>{inboxView++;closeInboxReply()});
 async function openAllInbox(){
  const session=token,view=++inboxView,text=el('allInboxText');
+ closeInboxReply();
  if(!inboxDialog.open)inboxDialog.showModal();
  inboxTitle.textContent='所有教室 · 白板消息';text.textContent='正在读取各班消息…';
  const rows=[],failed=[];
@@ -471,6 +556,7 @@ async function pollInbox(){
   }
   if(token!==session||document.hidden||inboxDialog.open)return;
   if(updates.length){
+   closeInboxReply();
    inboxTitle.textContent='新白板消息';renderInbox(el('allInboxText'),updates);
    inboxDialog.showModal();
   }
@@ -776,7 +862,26 @@ async function load(){
   call.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,labelText]));location.href='/call#'+id+(android?'/android':'')};
   const open=document.createElement('button');open.type='button';open.textContent='进入控制';
   open.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,labelText]));location.href='/b/'+id+(android?'/#android':'/#teacher')};
-  topRow.append(label,status);actions.append(view,call,open);li.append(topRow,actions);list.append(li);rooms.push(roomObj);
+  const messaging=document.createElement('button');messaging.type='button';messaging.textContent='白板发件设置';
+  let messagingState=null;
+  const updateMessaging=state=>{
+   if(state!=='allowed'&&state!=='blocked')throw Error('无法读取白板发件设置。');
+   messagingState=state;
+   messaging.textContent=state==='allowed'?'禁止白板发件':'允许白板发件';
+  };
+  messaging.onclick=async()=>{
+   messaging.disabled=true;
+   const session=token;
+   try{
+    if(messagingState===null){updateMessaging(await post(endpoint(id,'messagepolicy')));return}
+    const changed=await post(endpoint(id,'messagepolicy'),messagingState==='allowed'?'block':'allow');
+    if(token!==session)return;
+    updateMessaging(changed);
+    el('msg').textContent=displayText+(changed==='blocked'?' · 已禁止白板发件':' · 已允许白板发件');
+   }catch(error){if(token===session)el('msg').textContent=error.message;}
+   finally{messaging.disabled=false}
+  };
+  topRow.append(label,status);actions.append(view,call,open,messaging);li.append(topRow,actions);list.append(li);rooms.push(roomObj);
  }
  el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;signed(true);if(location.hash==='#inbox'){history.replaceState(null,'',location.pathname);openAllInbox()}
  syncSelection();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
@@ -892,6 +997,7 @@ bindShelf('Group','groups',()=>{const ids=selected().map(r=>r.id);if(!ids.length
 function showKind(){
  const kind=el('kind').value;el('imageRow').hidden=kind!=='photo';el('soundRow').hidden=kind!=='audio';
  el('messageCountRow').hidden=kind!=='read';el('wordRow').hidden=kind==='photo'||kind==='audio';el('expiry').disabled=kind==='interrupt';
+ if(el('wordRow').hidden)stopDictation();
  el('attachment').textContent=el('wordRow').hidden&&media?media.name||'已载入附件':'';
 }
 el('kind').onchange=()=>{media=null;showKind()};

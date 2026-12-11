@@ -63,15 +63,15 @@ sealed partial class Teacher {
                     string path=Entry(room.Id,".inbox-latest");
                     long previous=-1,latest=0;
                     if(File.Exists(path)&&!long.TryParse(File.ReadAllText(path),out previous))previous=-1;
-                    var messages=new System.Collections.Generic.List<string>();
+                    var messages=new System.Collections.Generic.List<InboxMessage>();
                     foreach(var row in raw.Split('\n').Reverse()){
                         var fields=row.Split(new[]{'\t'},3);
                         long seq;
                         if(fields.Length!=3||!long.TryParse(fields[0],out seq))continue;
                         latest=Math.Max(latest,seq);
-                        if(previous>=0&&seq>previous)messages.Add(fields[2]);
+                        if(previous>=0&&seq>previous)messages.Add(new InboxMessage{Room=room,Seq=seq,Body=fields[2]});
                     }
-                    if(messages.Count>0)MessagePanel(room.Name+" · 新白板消息",string.Join(Environment.NewLine+Environment.NewLine,messages),520,320);
+                    if(messages.Count>0)ReplyPanel(room.Name+" · 新白板消息",messages);
                     if(previous!=latest)Atomic(path,Utf(latest.ToString()));
                 }catch(Exception){/* Retry this room on the next poll. */}
             }

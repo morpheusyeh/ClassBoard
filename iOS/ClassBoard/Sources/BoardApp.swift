@@ -7,6 +7,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import UIKit
 import AVFoundation
+import Speech
 import WebRTC
 
 private struct BoardError: LocalizedError {
@@ -563,10 +564,11 @@ private struct VoiceClip: Identifiable {
     }
 }
 
-private struct VoiceComposer: View {
+@MainActor private struct VoiceComposer: View {
     @ObservedObject var board: BoardControl
     let beforeRecord: () -> Void
     let onClip: (VoiceClip) -> Void
+    @State private var audioOwner = UUID()
     @State private var recorder: AVAudioRecorder?
     @State private var clip: URL?
     @State private var prompt = ""
@@ -634,7 +636,9 @@ private struct VoiceComposer: View {
         }
     }
     private func deactivate() {
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if TeacherDictation.releaseAudio(audioOwner) {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
     private func finish() {
         recorder?.stop()
@@ -656,6 +660,7 @@ private struct VoiceComposer: View {
                 guard allowed else { prompt = "请在 iPhone 设置中允许课堂白板使用麦克风。"; return }
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
                 do {
+                    TeacherDictation.claimAudio(audioOwner)
                     try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
                     try session.setActive(true)
                     let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM,
@@ -1307,6 +1312,7 @@ private final class SpeechPackets {
     @Published var note = ""
     private var job: Task<Void,Never>?
     private var closeInput: (() -> Void)?
+    private let audioOwner = UUID()
     func stop() {
         job?.cancel()
         closeInput?()
@@ -1325,6 +1331,7 @@ private final class SpeechPackets {
                 }
                 try Task.checkCancellation()
                 guard allowed else { throw BoardError("请允许使用 iPhone 麦克风。") }
+                TeacherDictation.claimAudio(audioOwner)
                 try session.setCategory(.playAndRecord, mode:.default, options:[.defaultToSpeaker])
                 try session.setActive(true); configured = true
                 let input = engine.inputNode, format = input.outputFormat(forBus:0)
@@ -1354,6 +1361,7 @@ private final class SpeechPackets {
             } catch { note = Task.isCancelled ? "实时讲话已结束。" : error.localizedDescription }
             if tap { engine.inputNode.removeTap(onBus:0) }
             engine.stop(); closeInput = nil
+            _ = TeacherDictation.releaseAudio(audioOwner)
             if configured { try? session.setActive(false,options:.notifyOthersOnDeactivation) }
             if opened {
                 let ending = Task { @MainActor in try await board.call(room,"scene","E"+id) }
@@ -1694,6 +1702,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
     private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
     private let packets = CallMicrophonePackets()
     private var callTask: Task<Void, Never>?
+    private let audioOwner = UUID()
     private var videoTask: Task<Void, Never>?
     private var queuedSamples = 0
     private var playbackGeneration = 0
@@ -1747,6 +1756,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
 
     func start(room: Connection, video: Bool) {
         guard callTask == nil else { return }
+        TeacherDictation.claimAudio(audioOwner)
         active = true
         frame = nil
         status = "正在连接教室…"
@@ -1831,6 +1841,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             if player.engine != nil { player.stop() }
             engine.stop()
             queuedSamples = 0
+            _ = TeacherDictation.releaseAudio(audioOwner)
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             if let id {
                 let end = Task { try? await request(room, "end", id: id) }
@@ -2949,12 +2960,31 @@ private extension BoardControl {
     let room: Connection
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [InboxEntry] = []
+    @State private var replyEntry: InboxEntry?
     @State private var error = ""
     @State private var loading = true
     @State private var barkAddress = ""
     @State private var barkEnabled: Bool?
     @State private var barkBusy = false
     @State private var barkStatus = ""
+    @State private var messagePolicy: Bool?
+    @State private var policyBusy = false
+    @State private var policyError = ""
+
+    private func loadMessagePolicy(_ allow: Bool? = nil) async {
+        guard !policyBusy else { return }
+        policyBusy = true
+        policyError = ""
+        defer { policyBusy = false }
+        do {
+            let command = allow.map { $0 ? "allow" : "block" } ?? ""
+            let result = try await board.call(room, "messagepolicy", command, observing: true)
+            guard result == "allowed" || result == "blocked" else { throw BoardError("发件状态无效") }
+            messagePolicy = result == "allowed"
+        } catch {
+            if !Task.isCancelled { policyError = "无法更新白板发件设置，请检查服务器版本或连接。" }
+        }
+    }
 
     @State private var imageDocument: InboxImageDocument?
     @State private var imageName = "课堂白板原图"
@@ -2982,6 +3012,17 @@ private extension BoardControl {
     var body: some View {
         NavigationStack {
             List {
+                Section("当前教室 · 白板发件") {
+                    Text(room.label).font(.subheadline).foregroundStyle(.secondary)
+                    if let messagePolicy {
+                        Toggle("允许白板发件", isOn: Binding(
+                            get: { messagePolicy },
+                            set: { value in Task { await loadMessagePolicy(value) } }
+                        )).disabled(policyBusy)
+                    } else if policyBusy { ProgressView("正在读取发件设置") }
+                    else { Button("读取发件设置") { Task { await loadMessagePolicy() } } }
+                    if !policyError.isEmpty { Text(policyError).font(.footnote).foregroundStyle(.secondary) }
+                }
                 Section {
                     if let barkEnabled {
                         Label(barkEnabled ? "Bark 已配置" : "Bark 未配置", systemImage: barkEnabled ? "bell.badge" : "bell.slash")
@@ -3015,6 +3056,7 @@ private extension BoardControl {
                                     Label("保存原图", systemImage: "arrow.down.to.line")
                                 }.disabled(loadingImage)
                             }
+                            Button("回复") { replyEntry = entry }.buttonStyle(.borderless)
                             Text(entry.date.formatted()).font(.caption).foregroundStyle(.secondary)
                         }.padding(.vertical, 4)
                     }
@@ -3023,8 +3065,12 @@ private extension BoardControl {
             .boardForm()
             .boardBar()
             .navigationTitle("白板消息")
+            .sheet(item: $replyEntry) { entry in
+                InboxNotice(board: board, title: "白板消息", messages: [entry], initialReply: entry, close: { replyEntry = nil })
+            }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .task { await updateBark("status") }
+            .task { await loadMessagePolicy() }
             .task { await refresh() }
             .refreshable { await refresh() }
             .fileExporter(isPresented: $exportingImage, document: imageDocument,
@@ -3218,19 +3264,263 @@ private extension View {
     }
 }
 
-private struct InboxNotice: View {
+@MainActor private final class TeacherDictation: ObservableObject {
+    @Published private(set) var listening = false
+    @Published private(set) var status = ""
+    private static weak var active: TeacherDictation?
+    private static var audioOwners = Set<UUID>()
+    static func claimAudio(_ owner: UUID) {
+        active?.cancel("已结束听写，麦克风或通话正在使用。")
+        audioOwners.insert(owner)
+    }
+    static func releaseAudio(_ owner: UUID) -> Bool { audioOwners.remove(owner) != nil }
+    private var recognizer: SFSpeechRecognizer?
+    private var engine: AVAudioEngine?
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var recognition: SFSpeechRecognitionTask?
+    private var starting: Task<Void, Never>?
+    private var timeout: Task<Void, Never>?
+    private var previousAudio: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
+    private var finish: ((String) -> Void)?
+    private var transcript = ""
+    private var attempt = UUID()
+
+    func toggle(_ accept: @escaping (String) -> Void) {
+        if listening { stopRecording(); return }
+        guard Self.active == nil else { status = "另一个输入框正在听写。"; return }
+        Self.active = self
+        attempt = UUID()
+        let id = attempt
+        listening = true
+        status = "正在准备听写…"
+        finish = accept
+        starting = Task {
+            let speechAllowed: Bool = await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
+            }
+            guard !Task.isCancelled, id == attempt else { return }
+            guard speechAllowed else { cancel("请在系统设置中允许 ClassBoard 使用语音识别。"); return }
+            let microphoneAllowed: Bool = await withCheckedContinuation { continuation in
+                AVAudioSession.sharedInstance().requestRecordPermission { continuation.resume(returning: $0) }
+            }
+            guard !Task.isCancelled, id == attempt else { return }
+            guard microphoneAllowed else { cancel("请在系统设置中允许使用麦克风。"); return }
+            prepare(id)
+        }
+    }
+
+    private func prepare(_ id: UUID) {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable else {
+            cancel("中文语音识别暂时不可用，可继续手动输入。")
+            return
+        }
+        let audio = AVAudioSession.sharedInstance()
+        if !Self.audioOwners.isEmpty {
+            cancel("麦克风正在使用，请结束录音或通话后再听写。")
+            return
+        }
+        self.recognizer = recognizer
+        do {
+            previousAudio = (audio.category, audio.mode, audio.categoryOptions)
+            try audio.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker])
+            try audio.setActive(true)
+            let capture = AVAudioEngine()
+            let input = capture.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.sampleRate > 0, format.channelCount > 0 else { throw BoardError("麦克风不可用") }
+            let buffer = SFSpeechAudioBufferRecognitionRequest()
+            buffer.shouldReportPartialResults = true
+            buffer.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { samples, _ in buffer.append(samples) }
+            engine = capture
+            request = buffer
+            recognition = recognizer.recognitionTask(with: buffer) { [weak self] result, error in
+                let value = result?.bestTranscription.formattedString
+                let final = result?.isFinal ?? false
+                let failed = error != nil
+                Task { @MainActor in
+                    guard let self, self.attempt == id else { return }
+                    if let value { self.transcript = value }
+                    if final { self.complete() }
+                    else if failed {
+                        if self.transcript.isEmpty { self.cancel("听写中断，请检查网络或麦克风。") }
+                        else { self.complete() }
+                    }
+                }
+            }
+            capture.prepare()
+            try capture.start()
+            status = "正在听写…"
+            timeout = Task {
+                do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
+                if id == attempt { stopRecording() }
+            }
+        } catch { cancel("无法启动听写，请检查麦克风。") }
+    }
+
+    private func stopRecording() {
+        guard let engine else { complete(); return }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        self.engine = nil
+        request?.endAudio()
+        status = "正在整理识别结果…"
+        timeout?.cancel()
+        let id = attempt
+        timeout = Task {
+            do { try await Task.sleep(nanoseconds: 1_200_000_000) } catch { return }
+            if id == attempt { complete() }
+        }
+    }
+
+    private func complete() {
+        let text = transcript
+        let accept = finish
+        cancel(text.isEmpty ? "没有识别到文字，可重试。" : "")
+        if !text.isEmpty { accept?(text) }
+    }
+
+    func cancel(_ reason: String = "") {
+        guard listening else { return }
+        attempt = UUID()
+        starting?.cancel()
+        starting = nil
+        timeout?.cancel()
+        timeout = nil
+        if let engine {
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+        }
+        engine = nil
+        request?.endAudio()
+        request = nil
+        recognition?.cancel()
+        recognition = nil
+        recognizer = nil
+        if let (category, mode, options) = previousAudio {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            try? AVAudioSession.sharedInstance().setCategory(category, mode: mode, options: options)
+        }
+        previousAudio = nil
+        Self.active = nil
+        finish = nil
+        transcript = ""
+        listening = false
+        status = reason
+    }
+
+    static func appended(_ speech: String, to draft: String, limit: Int) -> String {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let combined = text.isEmpty ? speech : text + " " + speech
+        var remaining = limit
+        return String(combined.prefix { character in
+            remaining -= String(character).utf16.count
+            return remaining >= 0
+        })
+    }
+}
+
+@MainActor private struct InboxNotice: View {
+    @ObservedObject var board: BoardControl
     let title: String
-    let text: String
+    let messages: [InboxEntry]
     let close: () -> Void
+    @Environment(\.scenePhase) private var phase
+    @FocusState private var editing: Bool
+    @StateObject private var dictation = TeacherDictation()
+    @State private var selected: InboxEntry?
+    @State private var draft = ""
+    @State private var retryBody = ""
+    @State private var nonce = ""
+    @State private var sending = false
+    @State private var status = ""
+
+    init(board: BoardControl, title: String, messages: [InboxEntry], initialReply: InboxEntry? = nil, close: @escaping () -> Void) {
+        self.board = board
+        self.title = title
+        self.messages = messages
+        self.close = close
+        _selected = State(initialValue: initialReply)
+    }
+
+    private func send(_ entry: InboxEntry) {
+        let body = draft.components(separatedBy: .controlCharacters).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty, body.utf16.count <= 300, !sending, !dictation.listening else { return }
+        guard board.rooms.contains(where: { $0.base.host == entry.source.base.host && $0.base.port == entry.source.base.port && $0.token == entry.source.token }) else {
+            status = "此教室连接已更改，请刷新白板消息。"
+            return
+        }
+        if retryBody != body {
+            retryBody = body
+            nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        }
+        sending = true
+        editing = false
+        Task {
+            defer { sending = false }
+            do {
+                let ack = try await board.call(entry.source, "reply", "\(entry.id)\n\(nonce)\n\(body)", observing: true)
+                guard ack == "reply-saved" else { throw BoardError("未获回复确认") }
+                selected = nil
+                draft = ""
+                retryBody = ""
+                status = "回复已保存，白板联网后可在发件窗口查看。"
+            } catch { status = "回复未获确认，请检查连接、教室权限或服务端版本后重试。" }
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.title2.bold())
-            ScrollView { Text(text).frame(maxWidth: .infinity, alignment: .leading) }
-            Button("知道了", action: close).buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(title).font(.title2.bold())
+                Spacer()
+                Button("关闭", action: close).disabled(sending)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let entry = selected {
+                        Text("回复 \(entry.roomLabel)").font(.headline)
+                        Text(entry.text).foregroundStyle(.secondary)
+                        TextField("输入回复", text: $draft, axis: .vertical)
+                            .lineLimit(3...6).textFieldStyle(.roundedBorder).focused($editing).disabled(sending)
+                        Button {
+                            editing = false
+                            dictation.toggle { draft = TeacherDictation.appended($0, to: draft, limit: 300) }
+                        } label: {
+                            Label(dictation.listening ? "结束听写" : "语音转文字", systemImage: "mic")
+                        }.disabled(sending)
+                        if !dictation.status.isEmpty { Text(dictation.status).font(.footnote) }
+                        HStack {
+                            Button("取消回复") {
+                                dictation.cancel(); selected = nil; draft = ""; retryBody = ""; status = ""
+                            }.disabled(sending)
+                            Spacer()
+                            Button("发送回复") { send(entry) }
+                                .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
+                                .disabled(sending || dictation.listening || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf16.count > 300)
+                        }
+                        Text("\(draft.utf16.count) / 300").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(messages) { entry in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(entry.roomLabel).font(.headline)
+                                Text(entry.text)
+                                Button("回复") { selected = entry; status = "" }.buttonStyle(BoardPressStyle(.bordered))
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Divider()
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.scrollDismissesKeyboard(.interactively)
+            if sending { ProgressView("正在发送…") }
+            if !status.isEmpty { Text(status).font(.footnote) }
         }
         .padding(24)
         .background { BoardBackdrop() }
         .modifier(BoardAppearance())
+        .onDisappear { dictation.cancel() }
+        .onChange(of: phase) { if $0 == .background { dictation.cancel() } }
     }
 }
 
@@ -3469,7 +3759,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
         guard phase == .active, !rooms.isEmpty else { return }
         let defaults = UserDefaults.standard
         while !Task.isCancelled {
-            var messages: [(room: String, text: String)] = []
+            var messages: [InboxEntry] = []
             var cursors: [String: Int64] = [:]
             for room in rooms {
                 guard !Task.isCancelled else { return }
@@ -3484,7 +3774,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                     defaults.set(String(latest), forKey: key)
                 } else if latest > previous {
                     cursors[key] = latest
-                    messages += entries.reversed().filter { $0.id > previous }.map { (room.label, $0.text) }
+                    messages += entries.reversed().filter { $0.id > previous }
                 }
             }
             guard !Task.isCancelled else { return }
@@ -3495,7 +3785,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
         }
     }
 
-    private func presentInboxPopup(_ messages: [(room: String, text: String)]) -> Bool {
+    private func presentInboxPopup(_ messages: [InboxEntry]) -> Bool {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }
         guard let root = scene?.windows.first(where: \.isKeyWindow)?.rootViewController else { return false }
@@ -3504,12 +3794,10 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
         guard !(presenter is UIAlertController), !presenter.isBeingPresented, !presenter.isBeingDismissed,
               presenter.viewIfLoaded?.window != nil else { return false }
         guard let first = messages.first else { return false }
-        let sameRoom = messages.allSatisfy { $0.room == first.room }
-        let title = sameRoom ? "\(first.room) · 新白板消息" : "多个班级有新白板消息"
-        let visible = messages.prefix(3).map { sameRoom ? $0.text : "\($0.room)\n\($0.text)" }.joined(separator: "\n\n")
-        let more = messages.count > 3 ? "\n\n另有 \(messages.count - 3) 条新消息，可在「白板消息」查看。" : ""
+        let sameRoom = messages.allSatisfy { $0.source.base == first.source.base }
+        let title = sameRoom ? "\(first.roomLabel) · 新白板消息" : "多个班级有新白板消息"
         guard !(presenter is UIHostingController<InboxNotice>) else { return false }
-        let popup = UIHostingController(rootView: InboxNotice(title: title, text: visible + more) { [weak presenter] in
+        let popup = UIHostingController(rootView: InboxNotice(board: board, title: title, messages: messages) { [weak presenter] in
             presenter?.dismiss(animated: !UIAccessibility.isReduceMotionEnabled)
         })
         popup.overrideUserInterfaceStyle = appearance == "dark" ? .dark : appearance == "light" ? .light : .unspecified
@@ -3590,6 +3878,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
     @State private var remoteTextDraft = ""
     @State private var showCallSheet = false
     @State private var showInbox = false
+    @StateObject private var noticeDictation = TeacherDictation()
     @State private var inlineTools = true
     private enum NoticeField: Hashable { case message, firstChoice, secondChoice }
     @FocusState private var noticeFocus: NoticeField?
@@ -3879,10 +4168,22 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
             Section {
                 TextField("输入课堂通知，可换行",text:$board.text,axis:.vertical)
                     .lineLimit(3...8).focused($noticeFocus, equals: .message).accessibilityLabel("通知正文")
+                Button {
+                    noticeFocus = nil
+                    noticeDictation.toggle { board.text = TeacherDictation.appended($0, to: board.text, limit: 600) }
+                } label: {
+                    Label(noticeDictation.listening ? "结束听写" : "语音转文字", systemImage: "mic")
+                }.disabled(board.busy)
+                if !noticeDictation.status.isEmpty { Text(noticeDictation.status).font(.footnote) }
                 HStack {
                     Text(board.text.components(separatedBy:"\n").count > 16 ? "最多 16 行" : "通知内容")
                     Spacer()
                     Text("\(board.text.utf16.count) / 600").monospacedDigit()
+                    Button(role: .destructive) { board.text = "" } label: {
+                        Label("清空文字", systemImage: "trash")
+                    }
+                    .buttonStyle(BoardPressStyle(.plain))
+                    .disabled(board.text.isEmpty || board.busy)
                 }.font(.caption).foregroundStyle(.secondary)
             }
             Section("展示与朗读") {
@@ -3904,12 +4205,13 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
             }
             Section("课堂反馈") {
                 Text(feedback).font(.callout)
-                Button("停止播放并退出展示",role:.destructive) { board.stop() }
             }.disabled(board.busy)
             textTools
         }
         .boardForm()
         .scrollDismissesKeyboard(.interactively)
+        .onDisappear { noticeDictation.cancel() }
+        .onChange(of: phase) { if $0 == .background { noticeDictation.cancel() } }
         .onChange(of: ask) { enabled in
             if !enabled && (noticeFocus == .firstChoice || noticeFocus == .secondChoice) {
                 noticeFocus = nil
@@ -3932,7 +4234,19 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
-                .disabled(!valid || board.busy)
+                .disabled(!valid || board.busy || noticeDictation.listening)
+                Button {
+                    noticeFocus = nil
+                    board.stop()
+                } label: {
+                    Image(systemName: "stop.rectangle")
+                        .font(.title3)
+                        .frame(minWidth: 28, minHeight: 36)
+                }
+                .buttonStyle(BoardPressStyle(.bordered))
+                .tint(.red)
+                .accessibilityLabel("退出展示")
+                .disabled(board.busy)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)

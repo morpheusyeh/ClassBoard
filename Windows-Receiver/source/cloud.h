@@ -12,11 +12,16 @@ extern int WinHttpCloseHandle(H);
 extern U GetModuleFileNameW(H,W *,U);
 extern U GetPrivateProfileStringW(const W *,const W *,const W *,W *,U,const W *);
 extern int PostMessageW(H,U,UP,IP);
+extern int wcscmp(const W *,const W *);
+extern void *memmove(void *,const void *,size_t);
 extern void *realloc(void *,size_t);
 #define CLOUD_UPDATE 0x8042
+#define CLOUD_MESSAGE_POLICY 0x8047
+#define CLOUD_TEACHER_REPLIES 0x8048
+#define CLOUD_WANTS_REPLIES 0x8049
 typedef struct {
     U generation;
-    int updateOffset;
+    int updateOffset,messageBlocked;
     char host[40],room[32],key[65],boot[33],epoch[33];
     W whost[40];
     H session,connection;
@@ -66,6 +71,16 @@ static int cloud_call_n(CloudClient *c,const char *action,const void *body,int b
     U never=0,code=0,sz=4,n=(U)bodyLen;
     int ok=WinHttpSetOption(request,88,&never,4)&&WinHttpSendRequest(request,wh,(U)-1,(void *)body,n,n,0)&&WinHttpReceiveResponse(request,0)
         &&WinHttpQueryHeaders(request,0x20000013,0,&code,&sz,0);
+    if(ok&&(code==200||code==204)&&!strcmp(action,"poll")){
+        W policy[24]={0};U size=sizeof policy;
+        if(WinHttpQueryHeaders(request,65535,L"X-Board-Messaging",policy,&size,0)){
+            int blocked=!wcscmp(policy,L"blocked"),allowed=!wcscmp(policy,L"allowed");
+            if(blocked||allowed){
+                c->messageBlocked=blocked;
+                SendMessageW(home,CLOUD_MESSAGE_POLICY,c->generation,blocked);
+            }
+        }
+    }
     if(ok&&code==200){
         int cap=limit<4096?limit+1:4096;unsigned char *buf=malloc(cap);
         ok=buf!=0;int used=0;
@@ -133,14 +148,38 @@ static U cloud_thread(void *arg){
         char registration[48];sprintf(registration,"%s|%s",c->boot,pairPin);
         int code=c->connection?cloud_call(c,"connect",registration,100,&data,&len):0;
         if(code==200&&data&&ishexstr((char *)data,32)){memcpy(c->epoch,data,33);connected=1;}free(data);
+        uint64_t repliesAt=0;
         while(connected&&c->generation==__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)){
             BoardEvent event={0};
+            event.wire[1]=(char)c->messageBlocked;
             while(SendMessageW(home,APP_OUTBOX,c->generation,(IP)&event)){
-                code=cloud_call(c,"event",event.wire,48,&data,&len);
+                int feedback=event.wire[33]==1;
+                if(feedback)memmove(event.wire+33,event.wire+34,strlen(event.wire+34)+1);
+                code=cloud_call(c,feedback?"taskfeedback":"event",event.wire,48,&data,&len);
                 free(data);data=0;
+                if(feedback&&code==404){
+                    code=cloud_call(c,"event",event.wire,48,&data,&len);
+                    free(data);data=0;
+                }
+                if(code==423){
+                    c->messageBlocked=1;
+                    SendMessageW(home,CLOUD_MESSAGE_POLICY,c->generation,1);
+                }
                 if(code!=200)break;
                 if(!SendMessageW(home,APP_OUTBOX,c->generation,(IP)&event))break;
                 event.wire[0]=0;
+                event.wire[1]=(char)c->messageBlocked;
+            }
+            uint64_t tick=GetTickCount64();
+            if(tick>=repliesAt&&SendMessageW(home,CLOUD_WANTS_REPLIES,c->generation,0)){
+                repliesAt=tick+2400;
+                code=cloud_call(c,"replies","",16384,&data,&len);
+                if(code==200)SendMessageW(home,CLOUD_TEACHER_REPLIES,c->generation,(IP)data);
+                else if(code==404){
+                    SendMessageW(home,CLOUD_TEACHER_REPLIES,c->generation,0);
+                    repliesAt=tick+60000;
+                }
+                free(data);data=0;
             }
             Command state={0};state.action=A_STATUS;if(dispatch(&state)!=200)break;
             uint64_t began=GetTickCount64();data=0;

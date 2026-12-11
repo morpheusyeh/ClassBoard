@@ -37,17 +37,17 @@ static H messageWindow;
 typedef struct {char wire[1250];} BoardEvent;
 typedef struct {unsigned count;BoardEvent events[32];} Outbox;
 static Outbox outbox;
-static int hasServer;
+static int hasServer,messageBlocked;
 static int save_outbox(const Outbox *box);
 
 /* The window thread owns the outgoing queue. Retries reuse the same event ID. */
-static int queue_event(const char *text){
-    if(!text[0]||outbox.count==32)return 0;
+static int queue_event(const char *text,int feedback){
+    if(!text[0]||outbox.count==32||(!feedback&&messageBlocked))return 0;
     unsigned char random[16];
     if(BCryptGenRandom(0,random,sizeof random,2)<0)return 0;
     char *wire=outbox.events[outbox.count++].wire;
     for(unsigned i=0;i<sizeof random;i++)sprintf(wire+2*i,"%02x",random[i]);
-    sprintf(wire+32,"\n%.1200s",text);
+    sprintf(wire+32,feedback?"\n\1%.1200s":"\n%.1200s",text);
     if(!save_outbox(&outbox)){outbox.count--;return 0;}
     InvalidateRect(home,0,0);
     if(messageWindow)InvalidateRect(messageWindow,0,0);
@@ -67,7 +67,7 @@ static void report_task_answer(const char *response){
     if(!questionTask[0])return;
     char event[285];
     sprintf(event,"定时任务 %s · %s · %s（%u）",questionTask,questionTitle,response,questionDue);
-    if(hasServer)queue_event(event);
+    if(hasServer)queue_event(event,1);
     questionTask[0]=0;
 }
 static const int holds[]={0,10,30,60,180};
@@ -510,10 +510,18 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     if(msg==APP_OUTBOX){
         if((U)wp!=cloudGeneration||!outbox.count)return 0;
         BoardEvent *event=(BoardEvent *)lp;
-        if(!event->wire[0]){*event=outbox.events[0];return 1;}
-        if(strncmp(event->wire,outbox.events[0].wire,32))return 0;
+        if(!event->wire[0]){
+            int feedbackOnly=messageBlocked||event->wire[1];
+            for(unsigned i=0;i<outbox.count;i++){
+                if(!feedbackOnly||outbox.events[i].wire[33]==1){*event=outbox.events[i];return 1;}
+            }
+            return 0;
+        }
+        unsigned index=0;
+        while(index<outbox.count&&strncmp(event->wire,outbox.events[index].wire,32))index++;
+        if(index==outbox.count)return 0;
         Outbox remaining=outbox;
-        for(unsigned i=1;i<remaining.count;i++)remaining.events[i-1]=remaining.events[i];
+        for(unsigned i=index+1;i<remaining.count;i++)remaining.events[i-1]=remaining.events[i];
         memset(&remaining.events[--remaining.count],0,sizeof remaining.events[0]);
         if(!save_outbox(&remaining))return 0;
         outbox=remaining;
@@ -521,7 +529,7 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         if(messageWindow)InvalidateRect(messageWindow,0,0);
         return 1;
     }
-    if(msg==MSG_VOICE_RESULT){composer_voice_result((int)wp,(W *)lp);return 0;}
+    if(msg==MSG_VOICE_RESULT){composer_voice_result((int)wp,(W *)lp);composer_update_policy();return 0;}
     if(msg==APP_ASR){
         W *txt=(W *)lp;
         if(showing==A_AUDIO&&(int)wp==revision){
@@ -547,6 +555,20 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         return 0;
     }
     if(msg==0x113&&hwnd==home&&wp==PLAN_TIMER){if(updateExit&&!handlingCommand&&WaitForSingleObject(updateExit,0)==0){DestroyWindow(home);return 0;}if(!handlingCommand&&timedRev==revision&&expiresAt&&GetTickCount64()>=expiresAt){expiresAt=0;hide_message();}if(!handlingCommand)task_tick();if(showing!=A_HIDE&&lastCallTop!=call_strip_top())pop();return 0;}
+    if(msg==CLOUD_WANTS_REPLIES)
+        return (U)wp==cloudGeneration&&messageWindow&&IsWindowVisible(messageWindow);
+    if(msg==CLOUD_TEACHER_REPLIES){
+        if((U)wp==cloudGeneration)composer_show_replies((const char *)lp);
+        return 0;
+    }
+    if(msg==CLOUD_MESSAGE_POLICY){
+        if((U)wp==cloudGeneration&&messageBlocked!=(int)lp){
+            messageBlocked=(int)lp;
+            if(planReady)write_atomic("message-policy.dat",&messageBlocked,sizeof messageBlocked);
+            composer_update_policy();
+        }
+        return 0;
+    }
     if(msg==CLOUD_UPDATE){
         if((U)wp==cloudGeneration){
             cloudStatus=(int)lp;
@@ -702,7 +724,11 @@ void entry(void){
     tray_init(cls.icon);
     enable_photo_gestures(overlay);
     plan_open(hasCloud?configured.host:"",hasCloud?configured.room:"");
-    if(hasCloud)load_outbox();
+    if(hasCloud){
+        load_outbox();
+        if(planReady&&read_file("message-policy.dat",&messageBlocked,sizeof messageBlocked)!=1)messageBlocked=0;
+        messageBlocked=messageBlocked==1;
+    }
     if(!SetTimer(home,PLAN_TIMER,250,0))planReady=0;
     displayFont=font(dp(17),500);
     passwordButton=CreateWindowExW(0,L"BUTTON",L"设置教师管理密码",0x50010000,dp(25),dp(330),dp(210),dp(45),home,(H)(UP)101,instance,0);

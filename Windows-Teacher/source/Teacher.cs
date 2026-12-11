@@ -92,6 +92,7 @@ sealed partial class Teacher : Form {
         var composeCard=Card(text,"编辑通知");
         Add(composeCard,"通知内容",message);
         var length=new Label{AutoSize=true,ForeColor=IosMuted,Margin=new Padding(2,4,2,6)};composeCard.Controls.Add(length);
+        composeCard.Controls.Add(DictationButton(message,length,600,this));
         Action updateLength=()=>length.Text=message.Text.Length+" / 600  ·  "+(message.Text.Count(ch=>ch=='\n')+1)+" / 16 行";
         message.TextChanged+=(sender,e)=>updateLength();updateLength();
         var duration=Choice();duration.Items.AddRange(new object[]{"手动结束","10 秒","30 秒","1 分钟","3 分钟"});duration.SelectedIndex=0;
@@ -700,6 +701,19 @@ sealed partial class Teacher : Form {
         public long Seq;
         public override string ToString(){return Title;}
     }
+    async Task ChangeBoardMessaging(){
+        if(localRoom)throw new InvalidOperationException("白板发件设置需要学校服务器账号。");
+        EnsureRoom();
+        var room=Selected(rooms);
+        var current=await Api("messagepolicy",room:room);
+        if(current!="allowed"&&current!="blocked")throw new IOException("服务器未返回白板发件状态。");
+        bool block=current=="allowed";
+        var action=block?"禁止发信息":"允许发信息";
+        if(MessageBox.Show(this,room.Name+" · "+action+"？","白板发件设置",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+        string result=await Api("messagepolicy",Utf(block?"block":"allow"),room:room);
+        if(result!=(block?"blocked":"allowed"))throw new IOException("服务器未确认白板发件设置。");
+        status.Text=room.Name+" · 已"+action+"。";
+    }
     void AddInboxPage(){
         var inbox=new TabPage("白板消息"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,BackColor=IosCard,Padding=new Padding(12,8,12,8)};
@@ -731,13 +745,19 @@ sealed partial class Teacher : Form {
                 if(!IsDisposed&&key==session)summary.Text="原图未能保存："+ex.GetBaseException().Message;
             }finally{if(!savePhoto.IsDisposed)savePhoto.Enabled=true;}
         };
-        toolbar.Controls.Add(refresh);toolbar.Controls.Add(summary);
+        toolbar.Controls.Add(refresh);
+        ActionButton(toolbar,"当前教室发件设置",ChangeBoardMessaging);
+        var recent=new System.Collections.Generic.List<InboxMessage>();
+        var reply=new PressButton{Text="回复白板消息",AutoSize=true,Enabled=false};
+        StyleTint(reply);toolbar.Controls.Add(reply);
+        reply.Click+=(s,e)=>{if(recent.Count>0)ReplyPanel("回复白板消息",recent);};
+        toolbar.Controls.Add(summary);
         inbox.Controls.Add(stage);inbox.Controls.Add(toolbar);
         tabs.TabPages.Add(inbox);
 
         Func<Task> load=async()=>{
             if(localRoom||key.Length==0){
-                body.Clear();choice.Items.Clear();photos.Visible=false;
+                body.Clear();choice.Items.Clear();photos.Visible=false;recent.Clear();reply.Enabled=false;
                 summary.Text="请先在「账号连接」登录学校服务器。";
                 return;
             }
@@ -747,9 +767,11 @@ sealed partial class Teacher : Form {
             summary.Text="正在读取各教室消息…";
             try{
                 var attachments=new List<InboxPhoto>();
-                var content=await ReadInbox(session,attachments);
+                var messages=new List<InboxMessage>();
+                var content=await ReadInbox(session,attachments,messages);
                 if(IsDisposed||key!=session)return;
                 body.Text=content;
+                recent.Clear();recent.AddRange(messages.OrderByDescending(entry=>entry.Seq));reply.Enabled=recent.Count>0;
                 choice.Items.Clear();
                 choice.Items.AddRange(attachments.OrderByDescending(item=>item.Seq).ToArray());
                 photos.Visible=choice.Items.Count>0;
@@ -763,11 +785,11 @@ sealed partial class Teacher : Form {
         };
         refresh.Click+=async(s,e)=>await load();
         tabs.SelectedIndexChanged+=async(s,e)=>{
-            if(key.Length==0){body.Clear();choice.Items.Clear();photos.Visible=false;}
+            if(key.Length==0){body.Clear();choice.Items.Clear();photos.Visible=false;recent.Clear();reply.Enabled=false;}
             if(tabs.SelectedTab==inbox)await load();
         };
     }
-    async Task<string> ReadInbox(string session,List<InboxPhoto> attachments){
+    async Task<string> ReadInbox(string session,List<InboxPhoto> attachments,List<InboxMessage> recent){
         string allowed=await Post("/account/rooms",new ByteArrayContent(new byte[0]));
         var messages=new SortedDictionary<long,string>();
         var failed=new List<string>();
@@ -783,6 +805,7 @@ sealed partial class Teacher : Form {
                     if(fields.Length<3||!long.TryParse(fields[0],out seq)||!long.TryParse(fields[1],out time))continue;
                     var heading=label+" · "+DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime;
                     messages[seq]=heading+Environment.NewLine+fields[2];
+                    recent.Add(new InboxMessage{Room=new Item{Id=r[0],Name=label},Seq=seq,Body=fields[2]});
                     if(fields.Length==4&&fields[3]=="image")
                         attachments.Add(new InboxPhoto{Room=r[0],Seq=seq,Title=heading});
                 }
