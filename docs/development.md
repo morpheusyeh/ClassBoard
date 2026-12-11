@@ -97,3 +97,5 @@ v3.6.10 为最终发行版。后续 iPhone 开发、编译和验收使用上方�
 2. 先用测试凭据做最小回归。修改网络或数据模型时，验证旧版本兼容、失败响应、重试和重启后的数据。
 3. 记录实际完成的构建、模拟测试与设备联调。GitHub Actions 在用户明确要求时运行。
 4. 日常提交沿用当前版本号。发版需单独核对标签、包版本、校验清单和升级方式。生产操作见 [部署与发布](deployment.md)。
+
+受维护的 GitHub Actions 工作流使用 Node.js 24 版的 GitHub 官方组件（checkout v5、upload-artifact v6、download-artifact v7）。它们运行在 GitHub 托管构建机上，无需在本机为此安装 Node.js。

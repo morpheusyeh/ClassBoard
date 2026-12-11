@@ -38,7 +38,7 @@ jobs:
       teacher: ${{ steps.changes.outputs.teacher }}
       ios: ${{ steps.changes.outputs.ios }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - id: changes
@@ -90,7 +90,7 @@ jobs:
     if: needs.detect.outputs.linux == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -125,7 +125,7 @@ jobs:
           sha = hashlib.sha256(out.read_bytes()).hexdigest()
           print(f"Created {out} ({out.stat().st_size} bytes) SHA256={sha}")
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ClassBoard-Linux-Server
           path: ClassBoard-Linux-Server.zip
@@ -137,7 +137,7 @@ jobs:
     if: needs.detect.outputs.receiver == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install MinGW-w64
         run: |
           sudo apt-get update
@@ -227,7 +227,7 @@ jobs:
           sha = hashlib.sha256(out.read_bytes()).hexdigest()
           print(f"Created {out} ({size} bytes) SHA256={sha}")
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ClassBoard-Windows-Receiver
           path: |
@@ -242,14 +242,14 @@ jobs:
     if: needs.detect.outputs.teacher == 'true'
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build WinForms ClassBoardTeacher.exe
         shell: powershell
         run: ./Windows-Teacher/source/build.ps1
       - name: Wrap launcher and create full ClassBoard-Windows-Teacher.zip
         shell: powershell
         run: python Windows-Teacher/launcher/build_launcher.py --app Windows-Teacher/source/ClassBoardTeacher.exe --output ClassBoardTeacher.exe --zip ClassBoard-Windows-Teacher.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ClassBoard-Windows-Teacher
           path: |
@@ -266,7 +266,7 @@ jobs:
       run:
         working-directory: iOS
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Compile personal IPA
         run: |
           set -eu
@@ -275,7 +275,7 @@ jobs:
           ditto build/Build/Products/Release-iphoneos/ClassBoard.app Payload/ClassBoard.app
           zip -qry ClassBoardTeacher.ipa Payload
           unzip -tq ClassBoardTeacher.ipa
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ClassBoard-iOS
           path: iOS/ClassBoardTeacher.ipa
@@ -287,8 +287,8 @@ jobs:
     if: ${{ !failure() && !cancelled() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)) }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           path: raw-artifacts
       - name: Prepare full release assets

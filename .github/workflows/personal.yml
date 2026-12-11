@@ -9,7 +9,7 @@ jobs:
       run:
         working-directory: iOS
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Compile for iPhone
         run: |
           set -eu
@@ -18,7 +18,7 @@ jobs:
           ditto build/Build/Products/Release-iphoneos/ClassBoard.app Payload/ClassBoard.app
           zip -qry ClassBoardTeacher.ipa Payload
           unzip -tq ClassBoardTeacher.ipa
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ClassBoardTeacher-personal
           path: iOS/ClassBoardTeacher.ipa
