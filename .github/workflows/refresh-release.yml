@@ -48,6 +48,7 @@ jobs:
           REFRESH_NOTES: ${{ inputs.notes }}
         run: |
           set -euo pipefail
+          export LC_ALL=C
           (
             cd refresh-release-work
             mkdir release
