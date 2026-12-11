@@ -58,14 +58,19 @@ jobs:
           (
             cd refresh-release-work
             mkdir release
-            cp action/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver.zip release/
+            board_package=action/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver.zip
             if [[ "$REFRESH_COMPONENT" == receiver ]]; then
-              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release                 --pattern ClassBoard-Linux-Server.zip --pattern ClassBoard-Windows-Teacher.zip --pattern ClassBoardTeacher-ios.ipa
+              if [[ -f action/ClassBoard-Windows-Receiver.zip ]]; then
+                board_package=action/ClassBoard-Windows-Receiver.zip
+              fi
+              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release \
+                --pattern ClassBoard-Linux-Server.zip --pattern ClassBoard-Windows-Teacher.zip --pattern ClassBoardTeacher-ios.ipa
             else
               cp action/ClassBoard-Linux-Server/ClassBoard-Linux-Server.zip release/
               cp action/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release/
               cp action/ClassBoard-iOS/ClassBoardTeacher.ipa release/ClassBoardTeacher-ios.ipa
             fi
+            cp "$board_package" release/
             (cd release && sha256sum * > SHA256SUMS.txt)
           )
           python3 .github/scripts/refresh_release.py
