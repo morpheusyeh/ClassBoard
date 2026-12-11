@@ -62,6 +62,10 @@ assert set(local) <= set(original)
 assert legacy <= {'ClassBoard.exe', 'ClassBoardTeacher.exe', 'ClassBoard-Windows-Receiver-Light.zip'}
 changed = {name for name in local if original[name]['digest'] != 'sha256:'+digests[name]}
 assert changed or legacy
+component = os.environ.get('REFRESH_COMPONENT', 'all')
+assert component in ('all', 'receiver')
+if component == 'receiver':
+    assert changed <= {'ClassBoard-Windows-Receiver.zip', 'SHA256SUMS.txt'}
 (root/'before.json').write_text(json.dumps(release,ensure_ascii=False,indent=2))
 before = release['body'] or ''
 if legacy:
@@ -71,7 +75,7 @@ if legacy:
 heading = f"### {tag} 附件更新（构建 {run}）"
 assert heading not in before
 insert = (f"{heading}\n\n{os.environ['REFRESH_NOTES'].strip()}\n\n"
-          f"新版附件的[源码提交](https://github.com/{repo}/commit/{commit})和 "
+          f"本次替换附件的[源码提交](https://github.com/{repo}/commit/{commit})和 "
           f"[Actions 构建记录](https://github.com/{repo}/actions/runs/{run})。Git 标签保留首次发布时的源码。\n\n")
 release_notes = root/'release-notes.md'
 marker = '### 下载与安装'

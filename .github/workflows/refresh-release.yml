@@ -15,6 +15,11 @@ on:
         description: SHA-256 of the independently verified SHA256SUMS.txt
         type: string
         required: true
+      component:
+        description: Replace all full packages or only the Windows receiver
+        type: choice
+        options: [all, receiver]
+        default: all
       notes:
         description: Release attachment update notes
         type: string
@@ -45,6 +50,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
           EXPECTED_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+          REFRESH_COMPONENT: ${{ inputs.component }}
           REFRESH_NOTES: ${{ inputs.notes }}
         run: |
           set -euo pipefail
@@ -52,10 +58,14 @@ jobs:
           (
             cd refresh-release-work
             mkdir release
-            cp action/ClassBoard-Linux-Server/ClassBoard-Linux-Server.zip release/
             cp action/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver.zip release/
-            cp action/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release/
-            cp action/ClassBoard-iOS/ClassBoardTeacher.ipa release/ClassBoardTeacher-ios.ipa
+            if [[ "$REFRESH_COMPONENT" == receiver ]]; then
+              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release                 --pattern ClassBoard-Linux-Server.zip --pattern ClassBoard-Windows-Teacher.zip --pattern ClassBoardTeacher-ios.ipa
+            else
+              cp action/ClassBoard-Linux-Server/ClassBoard-Linux-Server.zip release/
+              cp action/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release/
+              cp action/ClassBoard-iOS/ClassBoardTeacher.ipa release/ClassBoardTeacher-ios.ipa
+            fi
             (cd release && sha256sum * > SHA256SUMS.txt)
           )
           python3 .github/scripts/refresh_release.py

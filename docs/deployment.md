@@ -22,7 +22,7 @@
 
 GitHub Actions 在用户明确要求时执行。只需要编译时，按组件运行 `package-all.yml`（`publish_release=false`）或对应单端工作流。iOS 个人包也可运行 `personal.yml`。产物验收通过后，按用户要求决定是否打标签、发 GitHub Release 或上传学校服务器。Tag `v*` 会触发全端发布工作流。发布前核对根目录 `VERSION`、客户端版本、文件名与 `SHA256SUMS.txt`。
 
-如用户明确要求原地替换最新版附件，使用 `refresh-release.yml`，填写现有标签、已成功的打包 run ID、独立验包后的 SHA256SUMS.txt 摘要及更新说明。工作流校验摘要后替换，原标签保留，发布记录注明附件的源码提交。
+如用户明确要求原地替换最新版附件，使用 `refresh-release.yml`，填写现有标签、已成功的打包 run ID、独立验包后的 SHA256SUMS.txt 摘要及更新说明。工作流校验摘要后替换，原标签保留，发布记录注明附件的源码提交。 仅替换白板时选择 `component=receiver`，校验清单同时涵盖保留的完整安装包。首次切换到仅发布完整包的规则时，会移除同一 Release 中的独立 EXE 和白板轻量 ZIP。
 
 ## v3.6.11 附件更新
 
