@@ -11,7 +11,6 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Windows.Forms;
 using System.Reflection;
-using System.Media;
 using NAudio.Wave;
 
 static class Program {
@@ -48,11 +47,16 @@ sealed partial class Teacher : Form {
     readonly ListBox tasks=new ListBox {Width=640,Height=110};
     readonly ComboBox taskKind=Choice();
     readonly CheckBox closeImage=new CheckBox {Text="讲解结束时退出图片",AutoSize=true};
-    readonly Button color=new Button{Text="选择文字颜色",AutoSize=true};
-    readonly Button record=new Button {Text="● 开始录音",AutoSize=true};
+    readonly Button color=new PressButton{Text="选择文字颜色",AutoSize=true};
+    readonly Button record=new PressButton {Text="● 开始录音",AutoSize=true};
     readonly BannerPanel recBanner=new BannerPanel{Width=610,Height=44,BackColor=Color.FromArgb(255,241,240),Visible=false,Margin=new Padding(0,4,0,6)};
     readonly System.Windows.Forms.Timer recordLimit=new System.Windows.Forms.Timer{Interval=119000};
     readonly System.Windows.Forms.Timer recUiTimer=new System.Windows.Forms.Timer{Interval=130};
+    readonly ComboBox recordingFiles=Choice();
+    Button previewVoiceButton;
+    string audioName;
+    WaveOutEvent player;
+    WaveFileReader previewSource;
     readonly Label fileLabel=new Label{AutoSize=true,Text="尚未选择音频"};
     readonly string saved=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ClassBoardTeacherServer.txt");
     readonly string[] fontNames={"微软雅黑","宋体","楷体","黑体","Arial"},speedNames={"很慢","较慢","标准","较快","很快"};
@@ -60,12 +64,12 @@ sealed partial class Teacher : Form {
     Color ink=Color.White; byte[] photo,audio; WaveInEvent mic; MemoryStream captured;
     DateTime recordStartedAt; volatile int micPeak; int recTick;
     readonly int[] recHistory=new int[14];
-    SoundPlayer player; MemoryStream playback;
     sealed class BannerPanel : Panel { public BannerPanel(){DoubleBuffered=true;} }
     sealed class Item { public string Id,Name; public long Due; public override string ToString(){return Name;} }
-    static readonly Color IosBg=Color.FromArgb(242,242,247),IosCard=Color.White,IosLine=Color.FromArgb(229,229,234),IosInk=Color.FromArgb(28,28,30),IosMuted=Color.FromArgb(108,108,112),IosBlue=Color.FromArgb(0,122,255),IosBlueSoft=Color.FromArgb(232,242,255),IosGreen=Color.FromArgb(52,199,89),IosRed=Color.FromArgb(255,59,48),IosRedSoft=Color.FromArgb(255,236,235),IosFill=Color.FromArgb(238,238,242);
+    static readonly Color MediaToolbar=Color.FromArgb(26,38,48);
+    static readonly Color IosBg=Color.FromArgb(241,245,247),IosCard=Color.White,IosLine=Color.FromArgb(219,228,234),IosInk=Color.FromArgb(22,39,51),IosMuted=Color.FromArgb(82,101,115),IosBlue=Color.FromArgb(24,91,144),IosBlueSoft=Color.FromArgb(229,242,251),IosGreen=Color.FromArgb(25,111,76),IosRed=Color.FromArgb(255,59,48),IosRedSoft=Color.FromArgb(255,236,235),IosFill=Color.FromArgb(233,239,243);
     public Teacher() {
-        Text="课堂白板 · Windows 教师工作台 3.6.10"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
+        Text="课堂白板 · Windows 教师工作台 3.6.11"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
         MinimumSize=new Size(860,580); Size=new Size(1160,790); StartPosition=FormStartPosition.CenterScreen;
         status.BackColor=Color.White;status.ForeColor=IosMuted;status.Height=44;status.Padding=new Padding(16,10,16,8);
         feedbackLine.BackColor=IosBlueSoft;feedbackLine.ForeColor=IosInk;
@@ -75,12 +79,13 @@ sealed partial class Teacher : Form {
         top.BackColor=Color.White;top.WrapContents=false;top.Height=56;top.Padding=new Padding(16,10,16,8);top.Dock=DockStyle.Top;
         rooms.Width=220;Add(top,"当前教室",rooms);
         var topBoard=ActionButton(top,"全屏看白板",LessonView);StylePrimary(topBoard);
-        var topCall=new Button{Text="实时通话",AutoSize=true};StyleGreen(topCall);topCall.Click+=(s,e)=>SelectPage("实时通话");top.Controls.Add(topCall);
+        var topCall=new PressButton{Text="实时通话",AutoSize=true};StyleGreen(topCall);topCall.Click+=(s,e)=>SelectPage("实时通话");top.Controls.Add(topCall);
         var topState=ActionButton(top,"刷新状态",async()=>{status.Text=State(await Api("status"));});StyleTint(topState);
-        var topOut=ActionButton(top,"退出账号",()=>{ForgetSession();localRoom=false;online.Text="";checkedIds.Clear();StopPreview();key="";rooms.Items.Clear();message.Clear();audio=photo=null;ResetImage();fileLabel.Text="尚未选择音频"; targets.Items.Clear();groups.Items.Clear();templates.Items.Clear();ShowLogin(true);return Task.CompletedTask;});StyleDanger(topOut);
+        var topOut=ActionButton(top,"退出账号",()=>{ForgetSession();localRoom=false;online.Text="";checkedIds.Clear();StopPreview();recordingFiles.Items.Clear();recordingFiles.Enabled=false;key="";rooms.Items.Clear();message.Clear();audio=photo=null;audioName=null;ResetImage();fileLabel.Text="尚未选择音频"; targets.Items.Clear();groups.Items.Clear();templates.Items.Clear();ShowLogin(true);return Task.CompletedTask;});StyleDanger(topOut);
         rooms.SelectedIndexChanged+=(s,e)=>{online.Text="";feedbackLine.Text="等待教室反馈";version="";tasks.Items.Clear();voices.Items.Clear();history.Items.Clear();status.Text="";};
 
         AddBoardHomePage();
+        AddInboxPage();
         AddCalls();
 
         var text=Page("文字通知","向白板发送全屏文字通知、语音朗读或互动回应");
@@ -102,7 +107,7 @@ sealed partial class Teacher : Form {
         StylePrimary(send);
         message.KeyDown+=(sender,e)=>{if(e.Control&&e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;send.PerformClick();}};
         ActionButton(sendRow,"保留画面并朗读",()=>Scene("T0"+TextValue()));
-        var advanced=new Button{Text="更多播报方式 ▾",AutoSize=true};StyleNeutral(advanced);sendRow.Controls.Add(advanced);
+        var advanced=new PressButton{Text="更多播报方式 ▾",AutoSize=true};StyleNeutral(advanced);sendRow.Controls.Add(advanced);
         var actions=Row();actions.Visible=false;composeCard.Controls.Add(actions);Add(actions,"朗读次数",count);
         advanced.Click+=(s,e)=>actions.Visible=!actions.Visible;
         ActionButton(actions,"显示并朗读",()=>Send(count.Value==0?"read":"readn",Utf((count.Value==0?"":(count.Value-1).ToString())+TextValue())));
@@ -110,7 +115,6 @@ sealed partial class Teacher : Form {
         ActionButton(actions,"插播并恢复",()=>Send("scene",Utf("I"+TextValue())));
         var fbCard=Card(text,"课堂反馈与快速查看");
         fbCard.Controls.Add(feedbackLine);
-        ActionButton(fbCard,"白板消息与任务反馈",ReadInbox);
         var views=Row();fbCard.Controls.Add(views);
         ActionButton(views,"刷新回应",async()=>{EnsureRoom();await ReadFeedback(Selected(rooms));});
         var textBoard=ActionButton(views,"全屏看白板",LessonView);StyleTint(textBoard);
@@ -132,6 +136,12 @@ sealed partial class Teacher : Form {
         var voice=Page("语音播报","录制或选择本地音频发送到白板，播放时自动转写文字展示");
         var voiceCard=Card(voice,"录音与音频文件");
         voiceCard.Controls.Add(fileLabel);
+        recordingFiles.Width=440;recordingFiles.Enabled=false;
+        Add(voiceCard,"本次会话的录音",recordingFiles);
+        recordingFiles.SelectedIndexChanged+=(s,e)=>{
+            var clip=recordingFiles.SelectedItem as LocalRecording;
+            if(clip!=null)UseVoice(clip.Data,clip.Name,clip.Recorded);
+        };
         InitRecBanner();
         voiceCard.Controls.Add(recBanner);
         var tools=Row();voiceCard.Controls.Add(tools);
@@ -139,12 +149,12 @@ sealed partial class Teacher : Form {
         record.Click+=(s,e)=>{if(mic!=null){StopRecord();return;}try{StartRecord();}catch(Exception ex){status.Text=ex.Message;CleanupMic();}};
         recordLimit.Tick+=(s,e)=>StopRecord();
         ActionButton(tools,"选择音频文件",ChooseAudio);
-        ActionButton(tools,"本机试听 / 停止",()=>{if(player!=null)StopPreview();else{playback=new MemoryStream(Require(audio,"请先录音或选文件"));player=new SoundPlayer(playback);player.Play();}return Task.CompletedTask;});
+        previewVoiceButton=ActionButton(tools,"试听",PreviewVoice);StyleTint(previewVoiceButton);
         ActionButton(tools,"保存 WAV",SaveAudio);
         voiceCard.Controls.Add(closeImage);
         var vSendRow=Row();voiceCard.Controls.Add(vSendRow);
-        var sendVoice=ActionButton(vSendRow,"发送语音（含同步字幕）",()=>Send("audio",Require(audio,"请先录音或选文件")));StylePrimary(sendVoice);
-        ActionButton(vSendRow,"配图播放",()=>Send("scene",Utf(closeImage.Checked?"V1":"V0").Concat(Require(audio,"请先录音或选文件")).ToArray()));
+        var sendVoice=ActionButton(vSendRow,"发送语音（含同步字幕）",()=>{StopPreview();return Send("audio",Require(audio,"请先录音或选文件"));});StylePrimary(sendVoice);
+        ActionButton(vSendRow,"配图播放",()=>{StopPreview();return Send("scene",Utf(closeImage.Checked?"V1":"V0").Concat(Require(audio,"请先录音或选文件")).ToArray());});
         var stopVoice=ActionButton(vSendRow,"只停止声音",()=>Scene("S"));StyleDanger(stopVoice);
         AddDesktop(voice,false);
 
@@ -194,8 +204,8 @@ sealed partial class Teacher : Form {
 
         var bottom=Row();bottom.BackColor=Color.White;bottom.Dock=DockStyle.Bottom;bottom.Height=50;bottom.Padding=new Padding(16,7,16,7);
         var stopShowBtn=ActionButton(bottom,"停止播放并退出展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});StyleDanger(stopShowBtn);
-        var sidebar=BuildSidebar();
-        var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,BackColor=IosLine,Margin=Padding.Empty,Padding=Padding.Empty};
+        var sidebar=workspaceSidebar=BuildSidebar();
+        var layout=workspaceLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,BackColor=IosLine,Margin=Padding.Empty,Padding=Padding.Empty};
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,216));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         top.Margin=new Padding(0,0,0,1);tabs.Margin=Padding.Empty;bottom.Margin=new Padding(0,1,0,0);status.Margin=new Padding(0,1,0,0);
@@ -205,6 +215,8 @@ sealed partial class Teacher : Form {
         layout.Controls.Add(bottom,1,2);layout.Controls.Add(status,0,3);layout.SetColumnSpan(status,2);Controls.Add(layout);stopPanel=bottom;
         Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized)CancelStream();};
         FormClosing+=(s,e)=>{if(streaming){e.Cancel=true;closeAfterCall=true;CancelStream();}else if(rtcActive){StopEmbeddedWebRtc();}};
+        tabs.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab!=voice.Parent)StopPreview();};
+        FormClosed+=(s,e)=>StopPreview();
         Shown+=async(s,e)=>{await ResumeLogin();};
         ShowLogin(true);InitAppearance(appearanceCard);
     }
@@ -212,22 +224,38 @@ sealed partial class Teacher : Form {
     static FlowLayoutPanel Row(){return new FlowLayoutPanel{AutoSize=true,WrapContents=true,Padding=new Padding(0,4,0,4),Margin=new Padding(0,2,0,2)};}
     static FlowLayoutPanel Card(Control parent,string heading=null){
         var c=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,MinimumSize=new Size(680,0),BackColor=IosCard,Padding=new Padding(18,14,18,16),Margin=new Padding(0,0,0,14)};
-        c.Paint+=(s,e)=>{using(var pen=new Pen(IosLine))e.Graphics.DrawRectangle(pen,0,0,c.Width-1,c.Height-1);};
+        c.Paint+=PaintSurface;
         if(!string.IsNullOrEmpty(heading))c.Controls.Add(new Label{AutoSize=true,Text=heading,Font=new Font("Microsoft YaHei UI",11.5f,FontStyle.Bold),ForeColor=IosInk,Margin=new Padding(0,0,0,8)});
         parent.Controls.Add(c);return c;
+    }
+    static void PaintSurface(object sender,PaintEventArgs e){
+        var c=(Control)sender;
+        if(c.Width<2||c.Height<2)return;
+        bool dark=c.BackColor.GetBrightness()<.5f;
+        var border=dark?Color.FromArgb(61,80,94):IosLine;
+        var top=dark?Color.FromArgb(44,64,79):Color.FromArgb(224,240,244);
+        var edge=new Rectangle(1,1,c.Width-2,3);
+        if(edge.Width>0){
+            using(var wash=new System.Drawing.Drawing2D.LinearGradientBrush(edge,top,c.BackColor,0f))
+                e.Graphics.FillRectangle(wash,edge);
+        }
+        using(var pen=new Pen(border))e.Graphics.DrawRectangle(pen,0,0,c.Width-1,c.Height-1);
     }
     static void StyleBase(Button b,Color bg,Color fg,Color hover){
         b.FlatStyle=FlatStyle.Flat;b.BackColor=bg;b.ForeColor=fg;b.UseVisualStyleBackColor=false;
         b.FlatAppearance.BorderSize=0;b.FlatAppearance.MouseOverBackColor=hover;
         b.FlatAppearance.MouseDownBackColor=Color.FromArgb(Math.Max(0,(int)(hover.R*0.85)),Math.Max(0,(int)(hover.G*0.85)),Math.Max(0,(int)(hover.B*0.85)));
         b.Padding=new Padding(12,6,12,6);b.Margin=new Padding(0,3,8,3);b.Cursor=Cursors.Hand;
+        var form=b.FindForm();
+        var teacher=(form as Teacher)??(form==null?null:form.Owner as Teacher);
+        if(teacher!=null)teacher.RefreshControlAppearance(b);
     }
     static void StyleNeutral(Button b){StyleBase(b,IosFill,IosInk,Color.FromArgb(225,225,232));}
-    static void StylePrimary(Button b){StyleBase(b,IosBlue,Color.White,Color.FromArgb(0,102,214));}
+    static void StylePrimary(Button b){StyleBase(b,IosBlue,Color.White,Color.FromArgb(21,77,123));}
     static void StyleTint(Button b){StyleBase(b,IosBlueSoft,IosBlue,Color.FromArgb(212,232,255));}
-    static void StyleGreen(Button b){StyleBase(b,IosGreen,Color.White,Color.FromArgb(40,179,75));}
+    static void StyleGreen(Button b){StyleBase(b,IosGreen,Color.White,Color.FromArgb(20,94,63));}
     static void StyleDanger(Button b){StyleBase(b,IosRedSoft,IosRed,Color.FromArgb(255,219,217));}
-    static void StyleSolidDanger(Button b){StyleBase(b,IosRed,Color.White,Color.FromArgb(220,42,33));}
+    static void StyleSolidDanger(Button b){StyleBase(b,Color.FromArgb(173,42,36),Color.White,Color.FromArgb(150,34,30));}
     static NumericUpDown Number(int low,int high,int value){return new NumericUpDown{Minimum=low,Maximum=high,Value=value,Width=72};}
     static ComboBox Choice(){return new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=168};}
     static void Add(Control p,string label,Control c){p.Controls.Add(new Label{Text=label,AutoSize=true,ForeColor=IosMuted,Margin=new Padding(2,8,6,3)});p.Controls.Add(c);}
@@ -245,7 +273,7 @@ sealed partial class Teacher : Form {
         if(!v){RefreshTargets();LoadShelves();}
     }
     Button ActionButton(Control parent,string name,Func<Task> action){
-        var b=new Button{Text=name,AutoSize=true};StyleNeutral(b);parent.Controls.Add(b);
+        var b=new PressButton{Text=name,AutoSize=true};StyleNeutral(b);parent.Controls.Add(b);
         b.Click+=async(s,e)=>{if(busy||mic!=null||streaming||rtcActive){status.Text="请先结束录音或等待当前操作完成。";return;}
             busy=true;rooms.Enabled=false;status.Text="处理中…";
             try {await action();if(status.Text=="处理中…")status.Text="操作完成。";}catch(Exception ex){status.Text=ex.GetBaseException().Message;}
@@ -256,8 +284,12 @@ sealed partial class Teacher : Form {
     static byte[] Require(byte[] data,string msg){if(data==null)throw new Exception(msg);return data;}
     static Item Selected(ComboBox c){return c.SelectedItem as Item ?? throw new Exception("请先读取并选择项目。");}
     string TextValue(){string s=message.Text.Trim();if(s.Length==0||s.Length>600||s.Split('\n').Length>16)throw new Exception("请输入 1 至 600 个字符，最多 16 行。");return s;}
-    sealed class ApiException : Exception { public readonly int Code; public ApiException(int code,string msg):base(msg){Code=code;} }
-    bool cbadOk=true,hd2Ok=true;
+    sealed class ApiException : Exception {
+        public readonly int Code;
+        public readonly string Reason;
+        public ApiException(int code,string reason,string msg):base(msg){Code=code;Reason=reason;}
+    }
+    bool cbadOk=true;
     static readonly int[] ImaIdx={-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8};
     static readonly int[] ImaStep={7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767};
     static byte[] EncodeCbad(byte[] wav,int offset=0){
@@ -290,7 +322,7 @@ sealed partial class Teacher : Form {
             using(var r=await http.SendAsync(req)){
                 if(r.StatusCode!=HttpStatusCode.OK){
                     var body=await r.Content.ReadAsStringAsync();
-                    throw new ApiException((int)r.StatusCode,body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");
+                    throw new ApiException((int)r.StatusCode,body,body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");
                 }
                 return await r.Content.ReadAsByteArrayAsync();
             }
@@ -434,13 +466,13 @@ sealed partial class Teacher : Form {
         int w=Math.Min(1360,Math.Max(960,area.Width-80)),h=Math.Min(820,Math.Max(580,area.Height-80));
         using(var form=new Form{Text=room.Name+" · 白板实时画面",ClientSize=new Size(w,h),StartPosition=FormStartPosition.CenterParent,BackColor=Color.Black})
         using(var frame=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black})
-        using(var bar=new Panel{Dock=DockStyle.Bottom,Height=44,BackColor=Color.FromArgb(28,28,30),Padding=new Padding(14,6,14,6)})
+        using(var bar=new Panel{Dock=DockStyle.Bottom,Height=44,BackColor=MediaToolbar,Padding=new Padding(14,6,14,6)})
         using(var label=new Label{Dock=DockStyle.Fill,ForeColor=Color.FromArgb(235,235,245),TextAlign=ContentAlignment.MiddleLeft,Text="正在连接白板画面…"}){
-            var sysBtn=new Button{Text="电脑声音：关",AutoSize=true,Dock=DockStyle.Right,Visible=!localRoom};StyleNeutral(sysBtn);
-            var micBtn=new Button{Text="麦克风：关",AutoSize=true,Dock=DockStyle.Right,Visible=!localRoom};StyleNeutral(micBtn);
-            var ctrlBtn=new Button{Text="桌面操控：关",AutoSize=true,Dock=DockStyle.Right,Visible=!localRoom};StyleNeutral(ctrlBtn);
-            var fs=new Button{Text="全屏切换",AutoSize=true,Dock=DockStyle.Right};StyleTint(fs);
-            var closeBtn=new Button{Text="关闭",AutoSize=true,Dock=DockStyle.Right};StyleDanger(closeBtn);
+            var sysBtn=new PressButton{Text="电脑声音：关",AutoSize=true,Dock=DockStyle.Right,Visible=!localRoom};StyleNeutral(sysBtn);
+            var micBtn=new PressButton{Text="麦克风：关",AutoSize=true,Dock=DockStyle.Right,Visible=!localRoom};StyleNeutral(micBtn);
+            var ctrlBtn=new PressButton{Text="桌面操控：关",AutoSize=true,Dock=DockStyle.Right,Visible=!localRoom};StyleNeutral(ctrlBtn);
+            var fs=new PressButton{Text="全屏切换",AutoSize=true,Dock=DockStyle.Right};StyleTint(fs);
+            var closeBtn=new PressButton{Text="关闭",AutoSize=true,Dock=DockStyle.Right};StyleDanger(closeBtn);
             bool open=true,isFs=false,remoteCtrl=false;
             System.Threading.CancellationTokenSource wake=null;
             Action poke=()=>{var cts=wake;if(cts!=null)try{cts.Cancel();}catch{}};
@@ -478,7 +510,7 @@ sealed partial class Teacher : Form {
             BindDrag(frame,()=>remoteCtrl);
             BindRemoteControl(frame,()=>room,()=>remoteCtrl,getMode,poke,onErr);
             form.Shown+=async(s,e)=>{
-                var frameHash=new[]{"00000000"};
+                var frames=new DesktopFrames();
                 while(open){
                     int delay=remoteCtrl?280:650;
                     try{
@@ -489,11 +521,21 @@ sealed partial class Teacher : Form {
                             if(lesson=="F1|idle"){var last=frame.Image;frame.Image=null;if(last!=null)last.Dispose();label.Text="当前没有课堂展示";await Task.Delay(800);continue;}
                             if(!lesson.StartsWith("F1|/9j/"))throw new IOException("未收到课堂展示图像。");
                             using(var mem=new MemoryStream(Convert.FromBase64String(lesson.Substring(3))))using(var src=Image.FromStream(mem))bmp=new Bitmap(src);
-                        }else bmp=await ReadDesktop(room,frameHash);
+                        }else bmp=await ReadDesktop(room,frames);
                         if(!open){if(bmp!=null)bmp.Dispose();return;}
                         if(bmp!=null){var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();}
                         label.Text=localRoom?"当前课堂展示（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板 · Esc 关闭窗口":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片 · Esc 退出";
-                    }catch(Exception ex){if(ex.Message=="白板端已结束预览。"){if(open)form.Close();return;}if(open){frameHash[0]="00000000";var old=frame.Image;frame.Image=null;if(old!=null)old.Dispose();label.Text=ex.GetBaseException().Message+" · 3 秒后重试";delay=3000;}}
+                    }catch(Exception ex){
+                        if(!open)return;
+                        if(ex.Message=="白板端已结束预览。"){form.Close();return;}
+                        frames.Hash=DesktopFrames.EmptyHash;
+                        var old=frame.Image;frame.Image=null;if(old!=null)old.Dispose();
+                        setCtrl(false);
+                        bool retry=RetryDesktop(ex);
+                        label.Text=DesktopError(ex)+(retry?" · 正在重连":"");
+                        if(!retry)return;
+                        delay=2500;
+                    }
                     if(open){
                         using(var cts=new System.Threading.CancellationTokenSource()){
                             wake=cts;try{await Task.Delay(delay,cts.Token);}catch(TaskCanceledException){}finally{wake=null;}
@@ -501,6 +543,7 @@ sealed partial class Teacher : Form {
                     }
                 }
             };
+            StyleOwnedWindow(form);
             form.ShowDialog(this);if(frame.Image!=null)frame.Image.Dispose();
         }
         return Task.CompletedTask;
@@ -516,7 +559,7 @@ sealed partial class Teacher : Form {
     Task ChooseAudio(){using(var dlg=new OpenFileDialog{Filter="音频|*.wav;*.mp3;*.m4a;*.aac;*.wma"})if(dlg.ShowDialog(this)==DialogResult.OK){
         const int maxPcm=64*1024*1024-44;
         using(var src=new MediaFoundationReader(dlg.FileName))using(var conv=new MediaFoundationResampler(src,new WaveFormat(24000,16,1)))using(var m=new MemoryStream()){
-            var buf=new byte[8192];int n;while((n=conv.Read(buf,0,buf.Length))>0){if(m.Length+n>maxPcm)throw new Exception("音频转换后超过 64 MB（约 23 分钟）上限。");m.Write(buf,0,n);}audio=Wave(m.ToArray());StopPreview();fileLabel.Text=Path.GetFileName(dlg.FileName);}}return Task.CompletedTask;}
+            var buf=new byte[8192];int n;while((n=conv.Read(buf,0,buf.Length))>0){if(m.Length+n>maxPcm)throw new Exception("音频转换后超过 64 MB（约 23 分钟）上限。");m.Write(buf,0,n);}recordingFiles.SelectedIndex=-1;UseVoice(Wave(m.ToArray()),Path.GetFileNameWithoutExtension(dlg.FileName));}}return Task.CompletedTask;}
     void InitRecBanner(){
         recUiTimer.Tick+=(s,e)=>{
             recTick++;
@@ -530,13 +573,15 @@ sealed partial class Teacher : Form {
         recBanner.Paint+=(s,e)=>{
             var g=e.Graphics;g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using(var pen=new Pen(Color.FromArgb(255,184,180)))g.DrawRectangle(pen,0,0,recBanner.Width-1,recBanner.Height-1);
-            bool bright=(recTick%6)<3;
+            bool bright=SystemInformation.UIEffectsEnabled&&(recTick%6)<3;
             using(var halo=new SolidBrush(Color.FromArgb(bright?72:28,255,59,48)))g.FillEllipse(halo,10,11,22,22);
             using(var dot=new SolidBrush(IosRed))g.FillEllipse(dot,16,17,10,10);
-            using(var fBold=new Font("Microsoft YaHei UI",9.75f,FontStyle.Bold))
-            using(var fMono=new Font("Consolas",10f,FontStyle.Bold)){
-                TextRenderer.DrawText(g,"正在录音",fBold,new Rectangle(34,0,92,recBanner.Height),Color.FromArgb(201,31,22),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
-                int bx=136;
+            using(var fBold=new Font("Microsoft YaHei UI",9.75f*fontScale,FontStyle.Bold))
+            using(var fMono=new Font("Consolas",10f*fontScale,FontStyle.Bold)){
+                var ink=darkMode?Color.FromArgb(255,181,176):Color.FromArgb(167,30,25);
+                var labelBounds=new Rectangle(34,0,TextRenderer.MeasureText("正在录音",fBold).Width,recBanner.Height);
+                TextRenderer.DrawText(g,"正在录音",fBold,labelBounds,ink,TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+                int bx=labelBounds.Right+10;
                 using(var barBrush=new SolidBrush(IosRed)){
                     for(int i=0;i<recHistory.Length;i++){
                         int h=Math.Max(4,recHistory[i]*24/100);
@@ -545,7 +590,7 @@ sealed partial class Teacher : Form {
                 }
                 int sec=Math.Min(119,Math.Max(0,(int)(DateTime.UtcNow-recordStartedAt).TotalSeconds));
                 string tm=string.Format("{0:00}:{1:00} / 01:59",sec/60,sec%60);
-                TextRenderer.DrawText(g,tm,fMono,new Rectangle(recBanner.Width-140,0,128,recBanner.Height),Color.FromArgb(180,28,20),TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g,tm,fMono,new Rectangle(recBanner.Width-140,0,128,recBanner.Height),ink,TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
             }
         };
     }
@@ -563,7 +608,7 @@ sealed partial class Teacher : Form {
             if(scaled>micPeak)micPeak=scaled;
             lock(captured){int n=(int)Math.Min(e.BytesRecorded,5760000-captured.Length);captured.Write(e.Buffer,0,n);}
         };
-        mic.RecordingStopped+=(s,e)=>{if(IsDisposed||Disposing)return;BeginInvoke((Action)(()=>{try{if(e.Exception!=null)throw e.Exception;audio=Wave(captured.ToArray());fileLabel.Text=string.Format("本次录音（{0:0.0} 秒）",(audio.Length-44)/48000.0);status.Text="录音已准备，可试听、保存或发送。";}catch(Exception ex){status.Text=ex.Message;}finally{CleanupMic();}}));};
+        mic.RecordingStopped+=(s,e)=>{if(IsDisposed||Disposing)return;BeginInvoke((Action)(()=>{try{if(e.Exception!=null)throw e.Exception;RememberRecording(Wave(captured.ToArray()),recordStartedAt);status.Text="录音已准备，可试听、保存或发送。";}catch(Exception ex){status.Text=ex.Message;}finally{CleanupMic();}}));};
         mic.StartRecording();
         record.Text="■ 结束录音 (00:00)";StyleSolidDanger(record);
         recBanner.Visible=true;recBanner.Invalidate();
@@ -572,8 +617,67 @@ sealed partial class Teacher : Form {
     }
     void StopRecord(){recordLimit.Stop();recUiTimer.Stop();record.Enabled=false;if(mic!=null)mic.StopRecording();}
     void CleanupMic(){recordLimit.Stop();recUiTimer.Stop();micPeak=0;recBanner.Visible=false;if(mic!=null){mic.Dispose();mic=null;}if(captured!=null){captured.Dispose();captured=null;}record.Text="● 开始录音";StyleTint(record);record.Enabled=true;}
-    void StopPreview(){if(player!=null){player.Stop();player.Dispose();player=null;}if(playback!=null){playback.Dispose();playback=null;}}
-    Task SaveAudio(){var bytes=Require(audio,"请先录音或选择文件");using(var dlg=new SaveFileDialog{Filter="WAV 语音|*.wav",FileName="课堂语音.wav"})if(dlg.ShowDialog(this)==DialogResult.OK)File.WriteAllBytes(dlg.FileName,bytes);return Task.CompletedTask;}
+    sealed class LocalRecording {
+        public byte[] Data;
+        public DateTime Recorded;
+        public string Name;
+        public override string ToString(){return Name+" · "+VoiceDuration(Data)+" · "+Recorded.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");}
+    }
+    static string VoiceDuration(byte[] bytes){
+        var duration=TimeSpan.FromSeconds(Math.Max(0,bytes.Length-44)/48000.0);
+        return duration.ToString(@"mm\:ss");
+    }
+    void RememberRecording(byte[] bytes,DateTime time){
+        if(bytes.Length<=44)throw new IOException("录音为空，请重新录制。");
+        var clip=new LocalRecording{Data=bytes,Recorded=time,Name="录音-"+time.ToLocalTime().ToString("yyyyMMdd-HHmmss")};
+        recordingFiles.SelectedIndex=-1;
+        recordingFiles.Items.Insert(0,clip);
+        if(recordingFiles.Items.Count>8)recordingFiles.Items.RemoveAt(8);
+        recordingFiles.Enabled=true;
+        recordingFiles.SelectedIndex=0;
+    }
+    void UseVoice(byte[] bytes,string name,DateTime? time=null){
+        StopPreview();
+        audio=bytes;audioName=name;
+        fileLabel.Text="已选："+name+" · "+VoiceDuration(bytes)+(time.HasValue?" · "+time.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"):"");
+    }
+    Task PreviewVoice(){
+        if(player!=null){StopPreview();return Task.CompletedTask;}
+        var bytes=Require(audio,"请先录音或选文件");
+        var output=new WaveOutEvent();
+        try{
+            previewSource=new WaveFileReader(new MemoryStream(bytes));
+            player=output;
+            output.Init(previewSource);
+            output.PlaybackStopped+=(s,e)=>{
+                if(IsDisposed||Disposing||!IsHandleCreated)return;
+                BeginInvoke((Action)(()=>{
+                    if(player!=output)return;
+                    StopPreview();
+                    if(e.Exception!=null)status.Text=e.Exception.Message;
+                }));
+            };
+            output.Play();
+            previewVoiceButton.Text="■ 正在播放 · 停止";
+            StylePrimary(previewVoiceButton);
+        }catch{StopPreview();throw;}
+        return Task.CompletedTask;
+    }
+    void StopPreview(){
+        var output=player;player=null;
+        if(output!=null){output.Stop();output.Dispose();}
+        if(previewSource!=null){previewSource.Dispose();previewSource=null;}
+        if(previewVoiceButton!=null&&!previewVoiceButton.IsDisposed){
+            previewVoiceButton.Text="试听";
+            StyleTint(previewVoiceButton);
+        }
+    }
+    Task SaveAudio(){
+        var bytes=Require(audio,"请先录音或选择文件");
+        using(var dlg=new SaveFileDialog{Filter="WAV 语音|*.wav",FileName=(audioName??"课堂语音")+".wav"})
+            if(dlg.ShowDialog(this)==DialogResult.OK)File.WriteAllBytes(dlg.FileName,bytes);
+        return Task.CompletedTask;
+    }
     Task<string> Plan(string cmd){return Api("plan",Utf(cmd));}
     async Task RefreshPlan(){
         var lines=(await Plan("list4")).TrimEnd().Split('\n');var h=lines[0].Split('|');if(h.Length!=11||h[0]!="B1")throw new Exception("请更新白板接收端。");
@@ -591,30 +695,102 @@ sealed partial class Teacher : Form {
         await Api("addtask",Utf(header).Concat(data).ToArray());await RefreshPlan();status.Text="已保存 "+dates.Count+" 次任务。";}
     async Task ChangeTask(string cmd){var item=tasks.SelectedItem as Item;if(item==null)throw new Exception("请先选择任务。");if(cmd=="drop"&&MessageBox.Show(this,"取消 "+item.Name+"？","取消任务",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
         await Plan(cmd=="drop"?"drop|"+version+"|"+item.Id:"move|"+version+"|"+item.Id+"|"+cmd);await RefreshPlan();}
-    async Task ReadInbox(){
-        if(localRoom)throw new Exception("白板消息需要学校服务器账号。");
-        var session=key;
+    sealed class InboxPhoto {
+        public string Room, Title;
+        public long Seq;
+        public override string ToString(){return Title;}
+    }
+    void AddInboxPage(){
+        var inbox=new TabPage("白板消息"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
+        var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,BackColor=IosCard,Padding=new Padding(12,8,12,8)};
+        toolbar.Paint+=PaintSurface;
+        var refresh=new PressButton{Text="刷新消息",AutoSize=true};StylePrimary(refresh);
+        var summary=new Label{Text="所有教室 · 白板消息与任务反馈",AutoSize=true,ForeColor=IosMuted,Margin=new Padding(8,10,8,6)};
+        var body=new TextBox{Dock=DockStyle.Fill,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,
+            BackColor=IosCard,ForeColor=IosInk,AccessibleName="各教室的白板消息与定时反馈"};
+        var stage=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,0),BackColor=IosBg};
+        var photos=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,Visible=false,Padding=new Padding(4,6,4,0)};
+        var choice=Choice();choice.Width=320;choice.AccessibleName="可下载的白板原图";
+        var savePhoto=new PressButton{Text="保存原图",AutoSize=true};StyleTint(savePhoto);
+        photos.Controls.Add(choice);photos.Controls.Add(savePhoto);
+        stage.Controls.Add(body);stage.Controls.Add(photos);
+        savePhoto.Click+=async(s,e)=>{
+            var selected=choice.SelectedItem as InboxPhoto;if(selected==null)return;
+            var session=key;
+            savePhoto.Enabled=false;
+            try{
+                var bytes=await ApiBytes("inboximage",Utf(selected.Seq.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                    room:new Item{Id=selected.Room});
+                if(IsDisposed||key!=session)return;
+                bool png=bytes.Length>0&&bytes[0]==137;
+                using(var picker=new SaveFileDialog{
+                    FileName="ClassBoard-"+selected.Seq+(png?".png":".jpg"),
+                    Filter=png?"PNG 图片|*.png":"JPEG 图片|*.jpg"
+                })if(picker.ShowDialog(this)==DialogResult.OK)File.WriteAllBytes(picker.FileName,bytes);
+            }catch(Exception ex){
+                if(!IsDisposed&&key==session)summary.Text="原图未能保存："+ex.GetBaseException().Message;
+            }finally{if(!savePhoto.IsDisposed)savePhoto.Enabled=true;}
+        };
+        toolbar.Controls.Add(refresh);toolbar.Controls.Add(summary);
+        inbox.Controls.Add(stage);inbox.Controls.Add(toolbar);
+        tabs.TabPages.Add(inbox);
+
+        Func<Task> load=async()=>{
+            if(localRoom||key.Length==0){
+                body.Clear();choice.Items.Clear();photos.Visible=false;
+                summary.Text="请先在「账号连接」登录学校服务器。";
+                return;
+            }
+            if(!refresh.Enabled)return;
+            var session=key;
+            refresh.Enabled=false;
+            summary.Text="正在读取各教室消息…";
+            try{
+                var attachments=new List<InboxPhoto>();
+                var content=await ReadInbox(session,attachments);
+                if(IsDisposed||key!=session)return;
+                body.Text=content;
+                choice.Items.Clear();
+                choice.Items.AddRange(attachments.OrderByDescending(item=>item.Seq).ToArray());
+                photos.Visible=choice.Items.Count>0;
+                if(photos.Visible)choice.SelectedIndex=0;
+                summary.Text="所有教室 · 白板消息与任务反馈";
+            }catch(Exception ex){
+                if(!IsDisposed&&key==session)summary.Text="未能读取消息："+ex.GetBaseException().Message;
+            }finally{
+                if(!refresh.IsDisposed)refresh.Enabled=true;
+            }
+        };
+        refresh.Click+=async(s,e)=>await load();
+        tabs.SelectedIndexChanged+=async(s,e)=>{
+            if(key.Length==0){body.Clear();choice.Items.Clear();photos.Visible=false;}
+            if(tabs.SelectedTab==inbox)await load();
+        };
+    }
+    async Task<string> ReadInbox(string session,List<InboxPhoto> attachments){
         string allowed=await Post("/account/rooms",new ByteArrayContent(new byte[0]));
         var messages=new SortedDictionary<long,string>();
         var failed=new List<string>();
         foreach(string line in allowed.Split('\n')){
             var r=line.Split('\t');
             if(r.Length!=2||!Regex.IsMatch(r[0],"^[a-z0-9][a-z0-9-]{0,30}$"))continue;
-            if(key!=session||IsDisposed)return;
+            if(key!=session||IsDisposed)return "";
             string label=FormatRoomName(r[0],r[1]);
             try{
-                var raw=await Api("inbox",room:new Item{Id=r[0]});
+                var raw=await Api("inbox",Utf("images"),room:new Item{Id=r[0]});
                 foreach(var row in raw.Split('\n')){
-                    var fields=row.Split(new[]{'\t'},3);long seq,time;
-                    if(fields.Length==3&&long.TryParse(fields[0],out seq)&&long.TryParse(fields[1],out time))
-                        messages[seq]=label+" · "+DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime+Environment.NewLine+fields[2];
+                    var fields=row.Split(new[]{'\t'},4);long seq,time;
+                    if(fields.Length<3||!long.TryParse(fields[0],out seq)||!long.TryParse(fields[1],out time))continue;
+                    var heading=label+" · "+DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime;
+                    messages[seq]=heading+Environment.NewLine+fields[2];
+                    if(fields.Length==4&&fields[3]=="image")
+                        attachments.Add(new InboxPhoto{Room=r[0],Seq=seq,Title=heading});
                 }
             }catch(Exception){failed.Add(label);}
         }
-        if(key!=session||IsDisposed)return;
         var content=string.Join(Environment.NewLine+Environment.NewLine,messages.Values.Reverse());
         if(failed.Count>0)content+=Environment.NewLine+"未能读取："+string.Join("、",failed);
-        MessagePanel("所有教室 · 白板消息与任务反馈",content.Length==0?"暂无消息":content.Trim(),720,500);
+        return content.Length==0?"暂无消息":content.Trim();
     }
     async Task Receipts(){var rows=(await Plan("receipts")).TrimEnd().Split('\n');if(!rows[0].StartsWith("H1|"))throw new Exception("白板返回的记录无效。");history.Items.Clear();var states=new[]{"","播放中","已完整播放","已中断","结束未知","播放失败"};
         foreach(var row in rows.Skip(1)){var f=row.Split('|');int i;long t;if(f.Length>=7&&int.TryParse(f[3],out i)&&i>0&&i<states.Length&&long.TryParse(f[1],out t))history.Items.Add(DateTimeOffset.FromUnixTimeSeconds(t).LocalDateTime+"  "+states[i]+"  "+f[6]);}if(history.Items.Count==0)history.Items.Add("暂无记录");}

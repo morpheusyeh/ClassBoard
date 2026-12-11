@@ -1,8 +1,10 @@
 ClassBoard 教师端 · Android 原生版（Android 7.0 及以上）
 
-安装与构建
+原生 Android 暂停维护，最新可下载 APK 保留在 GitHub Release v3.6.10。
+
+历史构建
 从学校服务器 /downloads 或 GitHub Release 获取 APK。源码构建需要 JDK 17、Gradle 8.9、Android SDK 35。在 Android 目录运行 gradle :app:assembleDebug，产物位于 app/build/outputs/apk/debug/app-debug.apk。
-需要通过 Actions 编译时，使用 Package ClassBoard Clients 的 android 目标。调试与正式 APK 覆盖安装需保持应用 ID 和签名一致。
+维护暂停期间不运行 Android 发布工作流。覆盖安装需保持应用 ID 和签名一致。
 开发过程、测试矩阵和发布步骤见 docs/development.md、docs/verification.md 与 docs/deployment.md。
 
 教室操作
@@ -21,3 +23,7 @@ ClassBoard 教师端 · Android 原生版（Android 7.0 及以上）
 服务端网页与快捷操作
 在登录页填入学校服务器地址，或登录后从页面顶部打开「服务端网页」，可在外部浏览器访问教师工作台和管理后台。
 长按 Android 桌面的应用图标，可打开白板消息、查看白板、切换班级和发送文字。桌面快捷方式需要 Android 7.1 或以上及支持的桌面应用。切换班级可从列表选择或点「语音选班」。发送文字时可输入或点「语音输入」，核对班级、正文和「同时朗读」选项后再发送。语音输入需要手机安装可用的系统语音服务。
+
+看白板时，浏览模式可双指缩放或拖动放大后的画面，也可用「缩小」「适应」「放大」。如需操作白板鼠标，点「操控白板」，用独立的左键、双击、右键和拖拽模式。「键盘和滚动」里可翻页、滚动或输入文字。
+学校服务器与白板端更新后，主屏预览优先使用原始像素尺寸，支持 4K，超出采集或传输限制时自动使用高清画面。
+开发版：在「白板消息」中有图片附件时，点「保存原图」，选择对应教室和消息，再用系统文件选择器保存。

@@ -604,8 +604,16 @@ public class MainActivity extends AppearanceActivity {
         TextView body=dialog.findViewById(android.R.id.message);
         if(body!=null)body.setTextSize(18);
     }
+    static final int SAVE_INBOX_IMAGE=19;
+    byte[] inboxImageDraft;
+    static final class InboxPhoto {
+        final String room,title;
+        final long seq;
+        InboxPhoto(String room,String title,long seq){this.room=room;this.title=title;this.seq=seq;}
+    }
     void inbox(){
         final BoardApi client=api;
+        final TreeMap<Long,InboxPhoto> photos=new TreeMap<>(Collections.reverseOrder());
         work("正在读取各班消息…",()->{
             TreeMap<Long,String> items=new TreeMap<>(Collections.reverseOrder());
             ArrayList<String> failed=new ArrayList<>();
@@ -614,17 +622,41 @@ public class MainActivity extends AppearanceActivity {
                 if(r.length!=2)continue;
                 String label=roomDisplay(r[0],r[1]);
                 try{
-                    for(String row:client.room(r[0],"inbox",new byte[0],null).split("\n")){
-                        String[] f=row.split("\t",3);
-                        if(f.length==3)items.put(Long.parseLong(f[0]),label+" · "+
-                            DateFormat.getDateTimeInstance().format(new Date(Long.parseLong(f[1])*1000))+"\n"+f[2]);
+                    for(String row:client.room(r[0],"inbox",BoardApi.bytes("images"),null).split("\n")){
+                        String[] f=row.split("\t",4);
+                        if(f.length<3)continue;
+                        long id=Long.parseLong(f[0]);
+                        String title=label+" · "+DateFormat.getDateTimeInstance().format(new Date(Long.parseLong(f[1])*1000));
+                        items.put(id,title+"\n"+f[2]);
+                        if(f.length==4&&f[3].equals("image"))photos.put(id,new InboxPhoto(r[0],title,id));
                     }
                 }catch(Exception e){failed.add(label);}
             }
             String text=android.text.TextUtils.join("\n\n",items.values());
             if(!failed.isEmpty())text+="\n未能读取："+android.text.TextUtils.join("、",failed);
             return text.isEmpty()?"暂无消息":text.trim();
-        },content->{if(active&&api==client)messageDialog("所有教室 · 白板消息",content);});
+        },content->{
+            if(!active||api!=client)return;
+            if(photos.isEmpty()){messageDialog("所有教室 · 白板消息",content);return;}
+            new AlertDialog.Builder(this).setTitle("所有教室 · 白板消息").setMessage(content)
+                .setPositiveButton("关闭",null).setNeutralButton("保存原图",(dialog,index)->chooseInboxPhoto(client,new ArrayList<>(photos.values()))).show();
+        });
+    }
+    void chooseInboxPhoto(BoardApi client,ArrayList<InboxPhoto> photos){
+        String[] titles=new String[photos.size()];
+        for(int i=0;i<titles.length;i++)titles[i]=photos.get(i).title;
+        new AlertDialog.Builder(this).setTitle("选择原图").setItems(titles,(dialog,index)->{
+            if(api!=client)return;
+            InboxPhoto photo=photos.get(index);
+            work("正在下载原图…",()->client.inboxImage(photo.room,photo.seq),bytes->{
+                if(api!=client||bytes.length==0)return;
+                inboxImageDraft=bytes;
+                boolean png=(bytes[0]&255)==137;
+                try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(png?"image/png":"image/jpeg").putExtra(Intent.EXTRA_TITLE,"ClassBoard-"+photo.seq+(png?".png":".jpg")),SAVE_INBOX_IMAGE);}
+                catch(ActivityNotFoundException ex){inboxImageDraft=null;note("没有可用的文件保存器");}
+            });
+        }).show();
     }
     void schedule(){
         new AlertDialog.Builder(this).setTitle("定时朗读")
@@ -793,6 +825,20 @@ public class MainActivity extends AppearanceActivity {
         }catch(Exception e){stopPlayer();note(error(e));}}
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);
+        if(req==SAVE_INBOX_IMAGE){
+            byte[] bytes=inboxImageDraft;inboxImageDraft=null;
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null&&bytes!=null){
+                Uri destination=data.getData();
+                work("正在保存原图…",()->{
+                    try(OutputStream out=getContentResolver().openOutputStream(destination,"wt")){
+                        if(out==null)throw new IOException("无法写入文件");
+                        out.write(bytes);
+                    }
+                    return "原图已保存";
+                },this::note);
+            }
+            return;
+        }
         if(req==DICTATE_CLASS||req==DICTATE_TEXT){
             if(result==RESULT_OK&&data!=null&&api!=null){
                 ArrayList<String> phrases=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);

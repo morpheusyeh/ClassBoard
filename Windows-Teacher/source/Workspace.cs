@@ -13,7 +13,6 @@ using System.Net.Http;
 sealed partial class Teacher {
     sealed class NavEntry {
         public string Title, Icon;
-        public Color Accent;
         public bool IsGroup;
         public int TabIndex;
         public override string ToString(){return Title;}
@@ -78,6 +77,10 @@ sealed partial class Teacher {
                 g.DrawLine(pen,x+8.5f,y+10,x+w-8.5f,y+10);
                 g.DrawLine(pen,x+8.5f,y+14,x+w-10.5f,y+14);
                 g.DrawLine(pen,x+9,y+h-7.5f,x+7,y+h-5);
+            }else if(kind=="inbox"){
+                g.DrawRectangle(pen,x+5,y+7,w-10,h-14);
+                g.DrawLines(pen,new[]{new PointF(x+5,cy-2),new PointF(cx-3,cy-2),new PointF(cx-3,cy+1),
+                    new PointF(cx+3,cy+1),new PointF(cx+3,cy-2),new PointF(x+w-5,cy-2)});
             }else if(kind=="pic"){
                 g.DrawRectangle(pen,x+5,y+6,w-10,h-12);
                 g.FillEllipse(brush,x+8,y+9,3.2f,3.2f);
@@ -134,10 +137,14 @@ sealed partial class Teacher {
         }
     }
     Panel BuildSidebar(){
-        var sideBg=Color.FromArgb(246,247,250);
+        var sideBg=Color.FromArgb(244,248,250);
         var sidebar=new Panel{Dock=DockStyle.Fill,BackColor=sideBg,Margin=new Padding(0,0,1,0)};
         var brand=new Panel{Dock=DockStyle.Top,Height=62,BackColor=sideBg,Padding=new Padding(14,12,12,8)};
         brand.Paint+=(s,e)=>{
+            if(brand.ClientRectangle.Width==0||brand.ClientRectangle.Height==0)return;
+            var highlight=darkMode?Color.FromArgb(39,54,66):Color.FromArgb(224,240,244);
+            using(var wash=new System.Drawing.Drawing2D.LinearGradientBrush(brand.ClientRectangle,highlight,brand.BackColor,0f))
+                e.Graphics.FillRectangle(wash,brand.ClientRectangle);
             e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             var badge=new Rectangle(14,15,32,32);
             using(var p=PillPath(badge,9))using(var b=new SolidBrush(IosBlue))e.Graphics.FillPath(b,p);
@@ -147,7 +154,8 @@ sealed partial class Teacher {
                 TextRenderer.DrawText(e.Graphics,"ClassBoard",ft,new Rectangle(54,13,150,20),Foreground(IosInk),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
                 TextRenderer.DrawText(e.Graphics,"教师控制工作台",fs,new Rectangle(54,32,150,16),Foreground(IosMuted),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
             }
-            using(var pen=new Pen(IosLine))e.Graphics.DrawLine(pen,14,brand.Height-1,brand.Width-14,brand.Height-1);
+            using(var pen=new Pen(darkMode?Color.FromArgb(60,75,86):IosLine))
+                e.Graphics.DrawLine(pen,14,brand.Height-1,brand.Width-14,brand.Height-1);
         };
         nav.BackColor=sideBg;
         nav.MeasureItem+=(s,e)=>{
@@ -164,7 +172,7 @@ sealed partial class Teacher {
             if(item.IsGroup){
                 using(var fg=new Font("Microsoft YaHei UI",8.2f*fontScale,FontStyle.Bold)){
                     var r=new Rectangle(e.Bounds.X+16,e.Bounds.Y+8,e.Bounds.Width-24,e.Bounds.Height-10);
-                    TextRenderer.DrawText(e.Graphics,item.Title,fg,r,Color.FromArgb(142,142,147),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+                    TextRenderer.DrawText(e.Graphics,item.Title,fg,r,Foreground(IosMuted),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
                 }
                 return;
             }
@@ -177,11 +185,16 @@ sealed partial class Teacher {
                 using(var path=PillPath(pill,10))using(var fill=new SolidBrush(Background(Color.FromArgb(232,236,244))))e.Graphics.FillPath(fill,path);
             }
             var iconBox=new Rectangle(pill.X+10,pill.Y+(pill.Height-26)/2,26,26);
-            using(var ip=PillPath(iconBox,7))using(var ib=new SolidBrush(selected?Color.FromArgb(56,255,255,255):item.Accent))e.Graphics.FillPath(ib,ip);
-            DrawNavIcon(e.Graphics,iconBox,item.Icon,Color.White);
+            using(var ip=PillPath(iconBox,7))
+            using(var ib=new SolidBrush(selected?Color.FromArgb(56,255,255,255):Background(IosBlueSoft)))e.Graphics.FillPath(ib,ip);
+            DrawNavIcon(e.Graphics,iconBox,item.Icon,selected?Color.White:Foreground(IosBlue));
             var textRect=new Rectangle(iconBox.Right+11,pill.Y,pill.Right-iconBox.Right-16,pill.Height);
             using(var f=new Font("Microsoft YaHei UI",9.75f*fontScale,selected?FontStyle.Bold:FontStyle.Regular)){
                 TextRenderer.DrawText(e.Graphics,item.Title,f,textRect,selected?Color.White:Foreground(IosInk),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+            }
+            if((e.State&DrawItemState.Focus)!=0&&(e.State&DrawItemState.NoFocusRect)==0){
+                var focus=Rectangle.Inflate(pill,-3,-3);
+                ControlPaint.DrawFocusRectangle(e.Graphics,focus,selected?Color.White:Foreground(IosInk),selected?IosBlue:nav.BackColor);
             }
         };
         nav.MouseMove+=(s,e)=>{
@@ -213,26 +226,27 @@ sealed partial class Teacher {
             }
         };
         var specs=new[]{
-            Tuple.Create("课堂控制","",Color.Empty,true),
-            Tuple.Create("白板画面","board",IosBlue,false),
-            Tuple.Create("实时通话","call",IosGreen,false),
-            Tuple.Create("文字通知","text",Color.FromArgb(88,86,214),false),
-            Tuple.Create("图片展示","pic",Color.FromArgb(255,149,0),false),
-            Tuple.Create("语音播报","voice",Color.FromArgb(255,45,85),false),
-            Tuple.Create("教学管理","",Color.Empty,true),
-            Tuple.Create("多班群发","multi",Color.FromArgb(50,173,230),false),
-            Tuple.Create("定时播报","plan",Color.FromArgb(175,82,222),false),
-            Tuple.Create("课堂工具","tools",Color.FromArgb(0,199,190),false),
-            Tuple.Create("模板分组","shelf",Color.FromArgb(229,164,0),false),
-            Tuple.Create("系统与记录","",Color.Empty,true),
-            Tuple.Create("播报记录","logs",Color.FromArgb(100,116,139),false),
-            Tuple.Create("白板设置","settings",Color.FromArgb(99,99,102),false),
-            Tuple.Create("账号连接","account",Color.FromArgb(10,132,255),false)
+            Tuple.Create("课堂控制","",true),
+            Tuple.Create("白板画面","board",false),
+            Tuple.Create("白板消息","inbox",false),
+            Tuple.Create("实时通话","call",false),
+            Tuple.Create("文字通知","text",false),
+            Tuple.Create("图片展示","pic",false),
+            Tuple.Create("语音播报","voice",false),
+            Tuple.Create("教学管理","",true),
+            Tuple.Create("多班群发","multi",false),
+            Tuple.Create("定时播报","plan",false),
+            Tuple.Create("课堂工具","tools",false),
+            Tuple.Create("模板分组","shelf",false),
+            Tuple.Create("系统与记录","",true),
+            Tuple.Create("播报记录","logs",false),
+            Tuple.Create("白板设置","settings",false),
+            Tuple.Create("账号连接","account",false)
         };
         foreach(var sp in specs){
-            if(sp.Item4){nav.Items.Add(new NavEntry{Title=sp.Item1,IsGroup=true,TabIndex=-1});continue;}
+            if(sp.Item3){nav.Items.Add(new NavEntry{Title=sp.Item1,IsGroup=true,TabIndex=-1});continue;}
             int tabIdx=tabs.TabPages.Cast<TabPage>().ToList().FindIndex(x=>x.Text==sp.Item1);
-            if(tabIdx>=0)nav.Items.Add(new NavEntry{Title=sp.Item1,Icon=sp.Item2,Accent=sp.Item3,IsGroup=false,TabIndex=tabIdx});
+            if(tabIdx>=0)nav.Items.Add(new NavEntry{Title=sp.Item1,Icon=sp.Item2,IsGroup=false,TabIndex=tabIdx});
         }
         sidebar.Controls.Add(nav);
         sidebar.Controls.Add(brand);
@@ -320,20 +334,22 @@ sealed partial class Teacher {
                 else{int k=rd.ReadInt32(),c=rd.ReadInt32(),length=rd.ReadInt32();if(k<0||k>=5||c<0||c>10||length<0||length>7*1024*1024)throw new Exception("模板无效。");
                     var bytes=rd.ReadBytes(length);if(bytes.Length!=length)throw new Exception("模板文件不完整。");mode.SelectedIndex=k;count.Value=c;
                     if(k==2){using(var stream=new MemoryStream(bytes))using(var im=Image.FromStream(stream)){ResetImage();preview.Image=new Bitmap(im);}photo=bytes;}
-                    else if(k==3){StopPreview();audio=bytes;fileLabel.Text=n;}else message.Text=Encoding.UTF8.GetString(bytes);}
+                    else if(k==3){recordingFiles.SelectedIndex=-1;UseVoice(bytes,n);}else message.Text=Encoding.UTF8.GetString(bytes);}
                 SelectPage("多班群发");
             }
             LoadShelves();return Task.CompletedTask;
         });
     }
-    static string AskName(IWin32Window owner,string caption,string value){
-        using(var f=new Form{Text=caption,Width=380,Height=150,StartPosition=FormStartPosition.CenterParent}){
-            var field=new TextBox{Dock=DockStyle.Top,Text=value,MaxLength=40};var ok=new Button{Text="保存",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};f.Controls.Add(field);f.Controls.Add(ok);f.AcceptButton=ok;
-            return f.ShowDialog(owner)==DialogResult.OK?field.Text.Trim():null;}
+    string AskName(string caption,string value){
+        using(var f=new Form{Text=caption,Width=380,Height=150,StartPosition=FormStartPosition.CenterParent,BackColor=IosBg,Padding=new Padding(14)}){
+            var field=new TextBox{Dock=DockStyle.Top,Text=value,MaxLength=40};
+            var ok=new PressButton{Text="保存",Dock=DockStyle.Bottom,Height=38,DialogResult=DialogResult.OK};StylePrimary(ok);
+            f.Controls.Add(field);f.Controls.Add(ok);f.AcceptButton=ok;StyleOwnedWindow(f);
+            return f.ShowDialog(this)==DialogResult.OK?field.Text.Trim():null;}
     }
     static string FormatRoomName(string id,string label){if(string.IsNullOrEmpty(label)||label==id)return id;string tag="（"+id+"）";return label.EndsWith(tag)?label:label+tag;}
     void ApplyAliases(){foreach(Item it in rooms.Items){var p=Entry(it.Id,".alias");if(File.Exists(p))it.Name=FormatRoomName(it.Id,File.ReadAllText(p).Trim());}}
-    Task RenameRoom(){EnsureRoom();var it=Selected(rooms);var name=AskName(this,"本机教室备注",it.Name);if(!string.IsNullOrEmpty(name)){Atomic(Entry(it.Id,".alias"),Utf(name));it.Name=FormatRoomName(it.Id,name);int i=rooms.SelectedIndex;rooms.Items[i]=it;rooms.SelectedIndex=i;RefreshTargets();}return Task.CompletedTask;}
+    Task RenameRoom(){EnsureRoom();var it=Selected(rooms);var name=AskName("本机教室备注",it.Name);if(!string.IsNullOrEmpty(name)){Atomic(Entry(it.Id,".alias"),Utf(name));it.Name=FormatRoomName(it.Id,name);int i=rooms.SelectedIndex;rooms.Items[i]=it;rooms.SelectedIndex=i;RefreshTargets();}return Task.CompletedTask;}
     byte[] Content(){return mode.SelectedIndex==2?Require(photo,"请先选择图片。"):mode.SelectedIndex==3?Require(audio,"请先录音或选择音频。"):Utf(TextValue());}
     async Task Broadcast(string op){
         EnsureRoom();var dest=rooms.Items.Cast<Item>().Where(i=>checkedIds.Contains(i.Id)).ToArray();
@@ -346,18 +362,23 @@ sealed partial class Teacher {
         if(op=="send"&&k==0&&count.Value>0){action="readn";bytes=Utf((count.Value-1).ToString()).Concat(bytes).ToArray();}
         var results=new List<string>();foreach(var it in dest){try{if(op=="send")await Send(action,bytes,it);else await Api(op=="hide"?"hide":"plan",op=="voice"?Utf("voice|"+voice):null,room:it);
             results.Add(it.Name+" · "+(op=="send"?status.Text:"白板已确认"));}catch(Exception ex){results.Add(it.Name+" · "+ex.Message);}}
-        MessageBox.Show(this,string.Join("\n",results),"逐班结果");
+        MessagePanel("逐班结果",string.Join("\n",results),580,430);
     }
     bool Review(string op,byte[] bytes,List<string> checks){
-        using(var f=new Form{Text="发送预览",Width=550,Height=465,StartPosition=FormStartPosition.CenterParent})
+        using(var f=new Form{Text="发送预览",Width=550,Height=465,StartPosition=FormStartPosition.CenterParent,BackColor=IosBg})
         using(var sounds=new System.Media.SoundPlayer()){
             var p=Column();p.Dock=DockStyle.Fill;f.Controls.Add(p);
             p.Controls.Add(new Label{AutoSize=true,MaximumSize=new Size(480,0),Text=string.Join("、",checks)});
             p.Controls.Add(new Label{AutoSize=true,Text=op=="send"?mode.Text+" · "+(mode.SelectedIndex==4?"立即插播":ttl.Text):op=="hide"?"停止展示":"应用音色"});
             if(op=="send"){if(mode.SelectedIndex==2)p.Controls.Add(new PictureBox{Image=preview.Image,Size=new Size(410,185),SizeMode=PictureBoxSizeMode.Zoom});
-                else if(mode.SelectedIndex==3){var b=new Button{Text="试听",AutoSize=true};sounds.Stream=new MemoryStream(bytes);b.Click+=(s,e)=>sounds.Play();p.Controls.Add(b);}
+                else if(mode.SelectedIndex==3){var b=new PressButton{Text="试听",AutoSize=true};StyleTint(b);sounds.Stream=new MemoryStream(bytes);b.Click+=(s,e)=>sounds.Play();p.Controls.Add(b);}
                 else p.Controls.Add(new TextBox{Text=Encoding.UTF8.GetString(bytes),ReadOnly=true,Multiline=true,Size=new Size(420,110)});}
-            var go=new Button{Text="确认",DialogResult=DialogResult.OK};p.Controls.Add(go);var cancel=new Button{Text="取消",DialogResult=DialogResult.Cancel};p.Controls.Add(cancel);f.CancelButton=cancel;return f.ShowDialog(this)==DialogResult.OK;
+            var actions=Row();p.Controls.Add(actions);
+            var go=new PressButton{Text="确认",AutoSize=true,DialogResult=DialogResult.OK};StylePrimary(go);
+            var cancel=new PressButton{Text="取消",AutoSize=true,DialogResult=DialogResult.Cancel};StyleNeutral(cancel);
+            actions.Controls.Add(go);actions.Controls.Add(cancel);f.CancelButton=cancel;
+            StyleOwnedWindow(f);
+            return f.ShowDialog(this)==DialogResult.OK;
         }
     }
     List<long> Occurrences(){

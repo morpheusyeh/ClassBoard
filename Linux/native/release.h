@@ -15,15 +15,16 @@ typedef struct {
     const char *filename;
     const char *mime;
     size_t limit;
+    const char *version_member;
 } ReleaseSlot;
 static const ReleaseSlot release_slots[]={
-    {"receiver","release-","state/db/receiver.part","state/db/receiver.release","ClassBoard-Windows-Receiver.zip","application/zip",UPDATE_LIMIT},
-    {"server","server-","state/db/server.part","state/db/server.release","ClassBoard-Linux-Server.zip","application/zip",UPDATE_LIMIT},
-    {"teacher","teacher-","state/db/teacher.part","state/db/teacher.release","ClassBoard-Windows-Teacher.zip","application/zip",UPDATE_LIMIT},
-    {"asr","asr-","state/db/asr.part","state/db/asr.release","ClassBoard-ASR-Model.zip","application/zip",ASR_LIMIT},
-    {"android","android-","state/db/android.part","state/db/android.release","ClassBoardTeacher-android.apk","application/vnd.android.package-archive",UPDATE_LIMIT},
-    {"ios","ios-","state/db/ios.part","state/db/ios.release","ClassBoardTeacher-ios.ipa","application/octet-stream",UPDATE_LIMIT},
-    {"scriptable","scriptable-","state/db/scriptable.part","state/db/scriptable.release","ClassBoard-iPhone-HD.scriptable","application/json; charset=utf-8",SCRIPT_LIMIT}
+    {"receiver","release-","state/db/receiver.part","state/db/receiver.release","ClassBoard-Windows-Receiver.zip","application/zip",UPDATE_LIMIT,"ClassBoard.VERSION"},
+    {"server","server-","state/db/server.part","state/db/server.release","ClassBoard-Linux-Server.zip","application/zip",UPDATE_LIMIT,"Linux/VERSION"},
+    {"teacher","teacher-","state/db/teacher.part","state/db/teacher.release","ClassBoard-Windows-Teacher.zip","application/zip",UPDATE_LIMIT,"ClassBoard.VERSION"},
+    {"asr","asr-","state/db/asr.part","state/db/asr.release","ClassBoard-ASR-Model.zip","application/zip",ASR_LIMIT,NULL},
+    {"android","android-","state/db/android.part","state/db/android.release","ClassBoardTeacher-android.apk","application/vnd.android.package-archive",UPDATE_LIMIT,NULL},
+    {"ios","ios-","state/db/ios.part","state/db/ios.release","ClassBoardTeacher-ios.ipa","application/octet-stream",UPDATE_LIMIT,NULL},
+    {"scriptable","scriptable-","state/db/scriptable.part","state/db/scriptable.release","ClassBoard-iPhone-HD.scriptable","application/json; charset=utf-8",SCRIPT_LIMIT,NULL}
 };
 #define RELEASE_SLOT_COUNT ((int)(sizeof release_slots / sizeof release_slots[0]))
 static ReleaseUpload slot_uploads[RELEASE_SLOT_COUNT];
@@ -40,11 +41,31 @@ static int valid_scriptable(FILE *f,long size){
     }
     free(buf);return ok;
 }
-static int full_zip(FILE *f,long size,int slot){
+/* Inspect version metadata without expanding the archive. */
+static int zip_package_version(FILE *f,const unsigned char *entry,unsigned directory,const char *member,char version[32]){
+    size_t member_len=strlen(member);
+    unsigned offset=zip32(entry+42),size=zip32(entry+24);
+    unsigned char local[30];char name[64];
+    if(zip16(entry+10)!=0||(zip16(entry+8)&1)||size==0||size>31||zip32(entry+20)!=size||
+       (uint64_t)offset+sizeof local+member_len>directory||
+       fseek(f,64L+offset,SEEK_SET)||fread(local,1,sizeof local,f)!=sizeof local||
+       memcmp(local,"PK\3\4",4)||zip16(local+8)!=0||(zip16(local+6)&1)||
+       zip16(local+26)!=member_len||fread(name,1,member_len,f)!=member_len||
+       memcmp(name,member,member_len))return 0;
+    unsigned extra=zip16(local+28);
+    if((uint64_t)offset+sizeof local+member_len+extra+size>directory||
+       fseek(f,extra,SEEK_CUR)||fread(version,1,size,f)!=size)return 0;
+    while(size&&(version[size-1]=='\r'||version[size-1]=='\n'))size--;
+    version[size]=0;
+    return size>0&&version[0]>='0'&&version[0]<='9'&&
+        strspn(version,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")==size;
+}
+static int full_zip(FILE *f,long size,int slot,char version[32]){
     if(slot==6)return valid_scriptable(f,size);
+    const char *version_member=release_slots[slot].version_member;
     /* The first 64 bytes of our storage file hold its SHA-256. */
     unsigned char end[22],head[46];char name[512];
-    int exe=0,asr_tok=0,asr_mdl=0,apk_man=0,apk_dex=0,ipa_app=0;
+    int version_found=0,exe=0,asr_tok=0,asr_mdl=0,apk_man=0,apk_dex=0,ipa_app=0;
     if(size<22||fseek(f,64+size-22,SEEK_SET)||fread(end,1,22,f)!=22||
        memcmp(end,"PK\5\6",4)||zip32(end+4)||zip16(end+20)||
        zip16(end+8)!=zip16(end+10)||zip16(end+10)>4096||
@@ -55,6 +76,11 @@ static int full_zip(FILE *f,long size,int slot){
         unsigned n=zip16(head+28);
         if(!n||n>=sizeof name||fread(name,1,n,f)!=n||memchr(name,0,n))return 0;
         name[n]=0;
+        if(version_member&&!strcmp(name,version_member)){
+            long position=ftell(f);
+            if(version_found++||position<0||!zip_package_version(f,head,zip32(end+16),version_member,version)||
+               fseek(f,position,SEEK_SET))return 0;
+        }
         if(slot==3){
             const char *base=strrchr(name,'/');base=base?base+1:name;
             if(!strcmp(base,"tokens.txt"))asr_tok++;
@@ -101,7 +127,8 @@ static Reply upload_release(Request *r,const char *op,int slot){
     }
     if(strcmp(op,"publish")||r->length!=64||!is_hex((char*)r->body,64))return message(400,"digest");
     FILE *f=fopen(s->part_path,"rb+");if(!f)return message(500,"storage");
-    int ok=full_zip(f,(long)upload->bytes,slot)&&!fseek(f,64,SEEK_SET);
+    char ver[32]="";
+    int ok=full_zip(f,(long)upload->bytes,slot,ver)&&!fseek(f,64,SEEK_SET);
     EVP_MD_CTX *ctx=EVP_MD_CTX_new();ok=ok&&ctx&&EVP_DigestInit_ex(ctx,EVP_sha256(),NULL);
     unsigned char buf[32768],md[32];char hex[65];size_t n;
     while(ok&&(n=fread(buf,1,sizeof buf,f)))ok=EVP_DigestUpdate(ctx,buf,n);
@@ -109,14 +136,16 @@ static Reply upload_release(Request *r,const char *op,int slot){
     if(ok){for(int i=0;i<32;i++)sprintf(hex+2*i,"%02x",md[i]);ok=!strcmp(hex,(char*)r->body);}
     if(!ok){fclose(f);return message(400,"invalid-package");}
     rewind(f);ok=fwrite(hex,1,64,f)==64&&!fflush(f)&&!fsync(fileno(f));if(fclose(f)||!ok||rename(s->part_path,s->live_path))return message(500,"storage");
-    char ver[32]="",vpath[64];
+    if(slot==1){upload->id[0]=0;return message(200,hex);}
+    char vpath[64];
     size_t vn=strlen(r->pkg_ver);
-    if(vn>0&&vn<sizeof ver&&strspn(r->pkg_ver,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")==vn)strcpy(ver,r->pkg_ver);
-    else{
+    if(!ver[0]&&vn>0&&vn<sizeof ver&&strspn(r->pkg_ver,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")==vn)
+        strcpy(ver,r->pkg_ver);
+    if(!ver[0]&&!s->version_member){
 #ifdef CB_VERSION
         snprintf(ver,sizeof ver,"%s",slot==3?"2024-07-17":CB_VERSION);
 #else
-        snprintf(ver,sizeof ver,"%s",slot==3?"2024-07-17":"3.6.10");
+        snprintf(ver,sizeof ver,"%s",slot==3?"2024-07-17":"3.6.11");
 #endif
     }
     snprintf(vpath,sizeof vpath,"state/db/%s.ver",s->id);
@@ -145,9 +174,10 @@ static Reply downloads_list_json(void){
         FILE *f=fopen(s->live_path,"rb");
         if(f){
             if(fread(hash,1,64,f)==64&&!fseek(f,0,SEEK_END)){size=ftell(f)-64;if(size>0){hash[64]=0;ready=1;}}
+            if(ready&&s->version_member&&!full_zip(f,size,i,ver))ver[0]=0;
             fclose(f);
         }
-        if(ready){
+        if(ready&&!ver[0]&&i!=1){
             snprintf(vpath,sizeof vpath,"state/db/%s.ver",s->id);
             FILE *vf=fopen(vpath,"rb");
             if(vf){
@@ -156,11 +186,11 @@ static Reply downloads_list_json(void){
                 ver[vn]=0;
                 if(strspn(ver,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=vn)ver[0]=0;
             }
-            if(!ver[0]){
+            if(!ver[0]&&!s->version_member){
 #ifdef CB_VERSION
                 snprintf(ver,sizeof ver,"%s",i==3?"2024-07-17":CB_VERSION);
 #else
-                snprintf(ver,sizeof ver,"%s",i==3?"2024-07-17":"3.6.10");
+                snprintf(ver,sizeof ver,"%s",i==3?"2024-07-17":"3.6.11");
 #endif
             }
         }

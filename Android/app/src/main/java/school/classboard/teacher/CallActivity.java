@@ -23,8 +23,6 @@ import android.widget.*;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /** A foreground-only teacher endpoint for an attended classroom session. */
 public final class CallActivity extends AppearanceActivity {
@@ -43,15 +41,21 @@ public final class CallActivity extends AppearanceActivity {
     private CheckBox micToggle;
     private Button video,audio,rtcBtn,end,rotateBtn,ctrlBtn,sysAudBtn,micAudBtn;
     private final BoardAudioMonitor boardAudio = new BoardAudioMonitor();
-    private HorizontalScrollView remoteDeck;
+    private LinearLayout remoteDeck;
+    private LinearLayout zoomDeck;
+    private android.view.ScaleGestureDetector zoomGesture;
+    private float zoom=1,panX,panY,browseX,browseY;
+    private volatile int inputGeneration;
+    private String remoteError="";
+    private boolean previewReady;
     private final Button[] modeBtns = new Button[4];
     private final int[] modeVals = new int[]{76,68,82,71};
     private int clickMode = 76;
     private int[] downPt;
-    private float downX, downY, lastTapX, lastTapY;
-    private long lastTapAt;
+    private float downX, downY;
     private boolean dragMoved;
-    private final ExecutorService inputExec = Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ThreadPoolExecutor inputExec=new java.util.concurrent.ThreadPoolExecutor(
+        1,1,0,java.util.concurrent.TimeUnit.SECONDS,new java.util.concurrent.ArrayBlockingQueue<>(4));
     private boolean previewOnly,autoStart;
 
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -104,13 +108,18 @@ public final class CallActivity extends AppearanceActivity {
         }
     }
     private void setRemoteCtrl(boolean on){
+        if(on&&!previewReady){status.setText("请等待白板画面连接");return;}
         remoteCtrl=on;
+        inputGeneration++;
+        inputExec.getQueue().clear();
+        remoteError="";
         downPt=null;
         if(ctrlBtn!=null){
-            ctrlBtn.setText(on?"桌面操控：开":"桌面操控：关");
+            ctrlBtn.setText(on?"切回浏览":"操控白板");
             ctrlBtn.setBackground(skin(on?0xff34c759:0xff3a3a3c,10));
         }
         if(remoteDeck!=null)remoteDeck.setVisibility(on?View.VISIBLE:View.GONE);
+        if(zoomDeck!=null)zoomDeck.setVisibility(on?View.GONE:View.VISIBLE);
         if(on){status.setText("桌面操控已开启 · 点击画面操作白板");wakePoll();}
         else if(running)status.setText("白板主屏幕");
     }
@@ -133,38 +142,90 @@ public final class CallActivity extends AppearanceActivity {
         });
     }
     private void sendRemoteInput(byte[] pkt){
-        if(pkt==null||!running)return;
-        inputExec.execute(()->{
-            try{
-                api.room(room,"scene",pkt,null);
-                wakePoll();
-            }catch(Exception ex){
-                final String msg=ex.getMessage()==null?"发送操作失败。":ex.getMessage();
-                runOnUiThread(()->{
-                    if(isDestroyed())return;
-                    status.setText(msg);
-                    if(msg.contains("已停止远程桌面操控"))setRemoteCtrl(false);
-                });
-            }
-        });
+        if(pkt==null||!running||!remoteCtrl||!previewReady)return;
+        int requestGeneration=inputGeneration;
+        long queuedAt=SystemClock.elapsedRealtime();
+        try{
+            inputExec.execute(()->{
+                if(!running||requestGeneration!=inputGeneration||SystemClock.elapsedRealtime()-queuedAt>3000)return;
+                try{
+                    api.remoteInput(room,pkt);
+                    wakePoll();
+                    runOnUiThread(()->{
+                        if(!isDestroyed()&&requestGeneration==inputGeneration){
+                            remoteError="";
+                            status.setText("桌面操控中 · 点击画面操作白板");
+                        }
+                    });
+                }catch(Exception ex){
+                    final String msg=ex.getMessage()==null?"发送操作失败。":ex.getMessage();
+                    runOnUiThread(()->{
+                        if(isDestroyed()||requestGeneration!=inputGeneration)return;
+                        if(msg.contains("已停止远程桌面操控")||ex instanceof BoardApi.Failure&&((BoardApi.Failure)ex).code==403)setRemoteCtrl(false);
+                        else {inputGeneration++;inputExec.getQueue().clear();}
+                        remoteError=msg;
+                        status.setText(msg);
+                    });
+                }
+            });
+        }catch(java.util.concurrent.RejectedExecutionException ex){
+            if(!isDestroyed())status.setText("操作较多，请稍候。");
+        }
     }
-    private int[] mapScreenPoint(float x,float y){
-        Drawable d=screen.getDrawable();
-        if(d==null)return null;
-        int iw=d.getIntrinsicWidth(),ih=d.getIntrinsicHeight(),vw=screen.getWidth(),vh=screen.getHeight();
-        if(iw<1||ih<1||vw<1||vh<1)return null;
-        double s=Math.min((double)vw/iw,(double)vh/ih);
-        double dw=iw*s,dh=ih*s,ox=(vw-dw)/2.0,oy=(vh-dh)/2.0;
-        double nx=(x-ox)/dw,ny=(y-oy)/dh;
-        if(nx<0||nx>1||ny<0||ny>1)return null;
-        int ax=Math.max(0,Math.min(65535,(int)Math.round(nx*65535.0)));
-        int ay=Math.max(0,Math.min(65535,(int)Math.round(ny*65535.0)));
-        return new int[]{ax,ay};
+
+    private android.graphics.RectF pictureRect(){
+        Drawable picture=screen.getDrawable();
+        int width=screen.getWidth(),height=screen.getHeight();
+        if(picture==null||width<1||height<1||picture.getIntrinsicWidth()<1||picture.getIntrinsicHeight()<1)return null;
+        float scale=Math.min((float)width/picture.getIntrinsicWidth(),(float)height/picture.getIntrinsicHeight())*zoom;
+        float dw=picture.getIntrinsicWidth()*scale,dh=picture.getIntrinsicHeight()*scale;
+        float maxX=Math.max(0,(dw-width)/2),maxY=Math.max(0,(dh-height)/2);
+        panX=Math.min(maxX,Math.max(-maxX,panX));panY=Math.min(maxY,Math.max(-maxY,panY));
+        float x=(width-dw)/2+panX,y=(height-dh)/2+panY;
+        return new android.graphics.RectF(x,y,x+dw,y+dh);
+    }
+    private void refreshPictureMatrix(){
+        android.graphics.RectF picture=pictureRect();
+        if(picture==null)return;
+        Drawable image=screen.getDrawable();
+        android.graphics.Matrix transform=new android.graphics.Matrix();
+        transform.setScale(picture.width()/image.getIntrinsicWidth(),picture.height()/image.getIntrinsicHeight());
+        transform.postTranslate(picture.left,picture.top);
+        screen.setImageMatrix(transform);
+    }
+    private void changeZoom(float next){
+        zoom=Math.min(4f,Math.max(1f,next));refreshPictureMatrix();
+    }
+    private boolean browsePicture(MotionEvent event){
+        zoomGesture.onTouchEvent(event);
+        switch(event.getActionMasked()){
+            case MotionEvent.ACTION_DOWN:
+                browseX=event.getX();browseY=event.getY();break;
+            case MotionEvent.ACTION_POINTER_UP:
+                int remaining=event.getActionIndex()==0?1:0;
+                browseX=event.getX(remaining);browseY=event.getY(remaining);break;
+            case MotionEvent.ACTION_MOVE:
+                if(!zoomGesture.isInProgress()&&event.getPointerCount()==1&&zoom>1f){
+                    panX+=event.getX()-browseX;panY+=event.getY()-browseY;
+                    refreshPictureMatrix();
+                }
+                browseX=event.getX();browseY=event.getY();break;
+            default: break;
+        }
+        return true;
+    }
+    private int[] mapScreenPoint(float x,float y,boolean clamp){
+        android.graphics.RectF picture=pictureRect();
+        if(picture==null)return null;
+        float nx=(x-picture.left)/picture.width(),ny=(y-picture.top)/picture.height();
+        if(!clamp&&(nx<0||nx>1||ny<0||ny>1))return null;
+        return new int[]{Math.round(Math.max(0,Math.min(1,nx))*65535),
+                         Math.round(Math.max(0,Math.min(1,ny))*65535)};
     }
     private boolean handleRemoteTouch(MotionEvent e){
         int act=e.getActionMasked();
         if(act==MotionEvent.ACTION_DOWN){
-            downPt=mapScreenPoint(e.getX(),e.getY());
+            downPt=mapScreenPoint(e.getX(),e.getY(),false);
             downX=e.getX();downY=e.getY();dragMoved=false;
             if(downPt!=null&&screen.getParent()!=null)screen.getParent().requestDisallowInterceptTouchEvent(true);
             return downPt!=null;
@@ -173,7 +234,7 @@ public final class CallActivity extends AppearanceActivity {
             if(downPt!=null&&Math.hypot(e.getX()-downX,e.getY()-downY)>dp(10))dragMoved=true;
             return downPt!=null;
         }
-        if(act==MotionEvent.ACTION_CANCEL){
+        if(act==MotionEvent.ACTION_CANCEL||act==MotionEvent.ACTION_POINTER_DOWN){
             downPt=null;
             if(screen.getParent()!=null)screen.getParent().requestDisallowInterceptTouchEvent(false);
             return true;
@@ -182,23 +243,25 @@ public final class CallActivity extends AppearanceActivity {
             if(screen.getParent()!=null)screen.getParent().requestDisallowInterceptTouchEvent(false);
             if(downPt==null)return false;
             int[] start=downPt;downPt=null;
-            int[] end=mapScreenPoint(e.getX(),e.getY());
+            int[] end=mapScreenPoint(e.getX(),e.getY(),true);
             if(end==null)end=start;
             if(clickMode==71||(clickMode==76&&dragMoved)){
                 sendRemoteInput(dragPkt(start[0],start[1],end[0],end[1]));
                 return true;
             }
-            long now=SystemClock.elapsedRealtime();
-            if(clickMode==76&&now-lastTapAt<340&&Math.hypot(e.getX()-lastTapX,e.getY()-lastTapY)<dp(24)){
-                lastTapAt=0;
-                sendRemoteInput(mousePkt(68,end[0],end[1]));
-                return true;
-            }
-            lastTapAt=now;lastTapX=e.getX();lastTapY=e.getY();
             sendRemoteInput(mousePkt(clickMode,end[0],end[1]));
             return true;
         }
         return false;
+    }
+    private void remoteKeys(){
+        String[] labels={"上一页","下一页","向上滚动","向下滚动","输入文字","空格","回车","Esc","F5"};
+        int[] keys={37,39,0,0,0,32,13,27,116};
+        new AlertDialog.Builder(this).setTitle("键盘和滚动").setItems(labels,(dialog,index)->{
+            if(index==4)promptRemoteText();
+            else if(index==2||index==3)sendRemoteInput(wheelPkt(32768,32768,index==2?240:-240));
+            else sendRemoteInput(keyPkt(keys[index],0));
+        }).show();
     }
     private void promptRemoteText(){
         EditText input=new EditText(this);
@@ -251,31 +314,33 @@ public final class CallActivity extends AppearanceActivity {
         stageBox=new FrameLayout(this);stageBox.setBackgroundColor(0xff000000);
         screen=new ImageView(this);screen.setScaleType(ImageView.ScaleType.FIT_CENTER);screen.setBackgroundColor(0xff000000);
         if(previewOnly){
-            final PhotoDrag photoDrag=new PhotoDrag(screen,api,room,cmd->new Thread(cmd,"PhotoDrag").start(),msg->status.setText(msg));
-            screen.setOnTouchListener((v,e)->remoteCtrl?handleRemoteTouch(e):photoDrag.touch(e));
+            screen.setScaleType(ImageView.ScaleType.MATRIX);
+            zoomGesture=new android.view.ScaleGestureDetector(this,new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener(){
+                @Override public boolean onScale(android.view.ScaleGestureDetector gesture){
+                    changeZoom(zoom*gesture.getScaleFactor());return true;
+                }
+            });
+            screen.addOnLayoutChangeListener((view,l,t,r,bottom,oldL,oldT,oldR,oldBottom)->refreshPictureMatrix());
+            screen.setOnTouchListener((v,e)->remoteCtrl?handleRemoteTouch(e):browsePicture(e));
         }
         screen.setContentDescription("白板现场共享画面");
         stageBox.addView(screen,new FrameLayout.LayoutParams(-1,-1));
         layout.addView(stageBox,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout bottom=new LinearLayout(this);bottom.setOrientation(LinearLayout.VERTICAL);bottom.setPadding(dp(4),dp(4),dp(4),0);
         if(previewOnly){
-            remoteDeck=new HorizontalScrollView(this);remoteDeck.setHorizontalScrollBarEnabled(false);remoteDeck.setVisibility(View.GONE);
-            LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);row.setPadding(0,dp(2),0,dp(4));
-            String[] modeLabels=new String[]{"左键","双击","右键","拖拽"};
-            for(int i=0;i<4;i++){
-                final int m=modeVals[i];
-                modeBtns[i]=deckPill(row,modeLabels[i],m==clickMode?0xff007aff:0xff2c2c2e,()->{clickMode=m;updateModeButtons();});
+            zoomDeck=new LinearLayout(this);
+            deckPill(zoomDeck,"缩小",0xff2c2c2e,()->changeZoom(zoom/1.25f));
+            deckPill(zoomDeck,"适应",0xff2c2c2e,()->changeZoom(1f));
+            deckPill(zoomDeck,"放大",0xff2c2c2e,()->changeZoom(zoom*1.25f));
+            bottom.addView(zoomDeck,new LinearLayout.LayoutParams(-1,-2));
+            remoteDeck=new LinearLayout(this);remoteDeck.setVisibility(View.GONE);
+            String[] modeLabels={"左键","双击","右键","拖拽"};
+            for(int i=0;i<modeVals.length;i++){
+                final int mode=modeVals[i];
+                modeBtns[i]=deckPill(remoteDeck,modeLabels[i],mode==clickMode?0xff007aff:0xff2c2c2e,
+                    ()->{clickMode=mode;updateModeButtons();});
             }
-            deckPill(row,"← 上页",0xff2c2c2e,()->sendRemoteInput(keyPkt(37,0)));
-            deckPill(row,"→ 下页",0xff2c2c2e,()->sendRemoteInput(keyPkt(39,0)));
-            deckPill(row,"空格",0xff2c2c2e,()->sendRemoteInput(keyPkt(32,0)));
-            deckPill(row,"回车",0xff2c2c2e,()->sendRemoteInput(keyPkt(13,0)));
-            deckPill(row,"Esc",0xff2c2c2e,()->sendRemoteInput(keyPkt(27,0)));
-            deckPill(row,"F5",0xff2c2c2e,()->sendRemoteInput(keyPkt(116,0)));
-            deckPill(row,"↑ 滚",0xff2c2c2e,()->sendRemoteInput(wheelPkt(32768,32768,240)));
-            deckPill(row,"↓ 滚",0xff2c2c2e,()->sendRemoteInput(wheelPkt(32768,32768,-240)));
-            deckPill(row,"输入文字",0xff0a84ff,this::promptRemoteText);
-            remoteDeck.addView(row);
+            deckPill(remoteDeck,"键盘和滚动",0xff2c2c2e,this::remoteKeys);
             bottom.addView(remoteDeck,new LinearLayout.LayoutParams(-1,-2));
         }
         if(!previewOnly){
@@ -299,7 +364,7 @@ public final class CallActivity extends AppearanceActivity {
         if(!previewOnly)rtcBtn=button(bar,"WebRTC通话",0xff5856d6,()->{if(working)hangup();else askWebRtc();});
         video=button(bar,previewOnly?"重新连接":"HTTPS视频",0xff007aff,()->{if(previewOnly)start(true);else if(working)hangup();else ask(true);});
         if(previewOnly){
-            ctrlBtn=button(bar,"桌面操控：关",0xff3a3a3c,()->setRemoteCtrl(!remoteCtrl));
+            ctrlBtn=button(bar,"操控白板",0xff3a3a3c,()->setRemoteCtrl(!remoteCtrl));
             sysAudBtn=button(bar,"电脑声音：关",0xff3a3a3c,()->toggleBoardAudio(1));
             micAudBtn=button(bar,"教室麦：关",0xff3a3a3c,()->toggleBoardAudio(2));
         }
@@ -492,10 +557,8 @@ public final class CallActivity extends AppearanceActivity {
         boolean wasWeb=(webCall!=null);
         boardAudio.stop(true);updateBoardAudioButtons(0);
         closeWebCall();
-        running=false;remoteCtrl=false;wakePoll();closeDevices();screen.setImageDrawable(null);if(end!=null)end.setEnabled(false);
+        running=false;previewReady=false;setRemoteCtrl(false);wakePoll();closeDevices();screen.setImageDrawable(null);if(end!=null)end.setEnabled(false);
         setTxBadge("",0,0);
-        if(ctrlBtn!=null){ctrlBtn.setText("桌面操控：关");ctrlBtn.setBackground(skin(0xff3a3a3c,10));}
-        if(remoteDeck!=null)remoteDeck.setVisibility(View.GONE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if(wasWeb){
             working=false;
@@ -519,13 +582,18 @@ public final class CallActivity extends AppearanceActivity {
                 while(running){
                     try{
                         final Bitmap frame=api.desktop(room,frameHash);
-                        runOnUiThread(()->{if(!isDestroyed()&&foreground&&running){if(frame!=null)screen.setImageBitmap(frame);status.setText(remoteCtrl?"桌面操控中 · 点击画面操作白板":"白板主屏幕");}});
+                        runOnUiThread(()->{
+                            if(isDestroyed()||!foreground||!running)return;
+                            if(frame!=null){screen.setImageBitmap(frame);refreshPictureMatrix();}
+                            previewReady=screen.getDrawable()!=null;
+                            status.setText(!remoteError.isEmpty()?remoteError:remoteCtrl?"桌面操控中 · 点击画面操作白板":"浏览白板 · 可双指缩放");
+                        });
                     }catch(Exception ex){
                         if(!running)break;
                         frameHash[0]="00000000";
                         final String em=ex.getMessage()==null?"画面获取重试中…":ex.getMessage();
                         if(em.contains("白板端已结束预览")||em.contains("白板端已停止共享")){message=em;break;}
-                        runOnUiThread(()->{if(!isDestroyed()&&running)status.setText(em+" · 重试中");});
+                        runOnUiThread(()->{if(!isDestroyed()&&running){previewReady=false;status.setText(em+" · 重试中");}});
                     }
                     synchronized(pollWake){if(running)try{pollWake.wait(remoteCtrl?280:800);}catch(InterruptedException ignored){}}
                 }
@@ -642,7 +710,7 @@ public final class CallActivity extends AppearanceActivity {
         finally{
             pollThread=null;running=false;closeDevices();
             final String reason=message;
-            runOnUiThread(()->{if(!isDestroyed()){setTxBadge("",0,0);screen.setImageDrawable(null);status.setText(reason);if(end!=null)end.setEnabled(false);}});
+            runOnUiThread(()->{if(!isDestroyed()){previewReady=false;setRemoteCtrl(false);setTxBadge("",0,0);screen.setImageDrawable(null);status.setText(reason);if(end!=null)end.setEnabled(false);}});
             if(sid!=null)try{api.call(room,"end",new byte[0],sid);}catch(Exception ignored){}
             runOnUiThread(()->{working=false;if(!isDestroyed()){
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

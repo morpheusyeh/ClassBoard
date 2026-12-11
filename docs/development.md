@@ -26,7 +26,7 @@ make -C Linux/native
 node tests/web-preview.cjs
 ```
 
-- `Linux/native/classboard` 是本地编译产物。发布工作流另外构建 x86_64 静态二进制，并在 ZIP 中放到 `Linux/bin/classboard-x86_64`。
+- `Linux/native/classboard` 是本地编译产物。发布时把根目录 `VERSION` 写入 ZIP 的 `Linux/VERSION`，使用 ZIP Stored 保存。发布工作流另外构建 x86_64 静态二进制，并在 ZIP 中放到 `Linux/bin/classboard-x86_64`。
 - 网页从运行目录加载。单独启动测试服务时，使用临时运行目录和测试 SQLite、TLS 文件。首次启动前创建 `state/db`，执行 `classboard init PUBLIC_IPV4 BIND_IPV4 PORT`，准备相应的 `tls/server.pem` 后运行 `classboard serve`。
 - Linux 网页与白板局域网页是两份源文件。修改共享的任务表单、编码或交互时，两边都要核对。
 
@@ -39,8 +39,9 @@ python3 Windows-Receiver/source/build.py --output ClassBoard.exe
 ```
 
 - 单个 EXE 可用于验证编译和基础连接。完整发布 ZIP 还包含 `Voices/`、Sherpa-ONNX 运行库、实时通话和异常恢复脚本。
+- `appearance.h` 提供管理页、发件窗口、课堂展示和更新状态共用的配色与绘制函数。
 - 实时通话需要 Windows x64 Python 3.12 与 `py` 启动器。在测试白板运行一次 `StartCall.cmd` 来初始化依赖。看白板、桌面输入和双路监听由 EXE 处理。
-- `message_window.h` 负责「发给教师」独立窗口。 `startup.h` 通过 Windows 每用户桌面路径保存快捷方式 `课堂白板 - 发给教师.lnk`，参数为 `--message`。已有接收端时交给同一实例显示，窗口使用已有本地发件队列与 HTTPS 连接。关闭窗口后草稿仍保留在运行进程中。`message_voice.h` 管理默认麦克风和听写状态，并与播放字幕共享 `asr.h` 的离线识别引擎。
+- `message_window.h` 负责「发给教师」独立窗口。 `startup.h` 通过 Windows 每用户桌面路径保存快捷方式 `课堂白板 - 发给教师.lnk`，参数为 `--message`。已有接收端时交给同一实例显示，窗口使用已有本地发件队列与 HTTPS 连接。关闭窗口后草稿仍保留在运行进程中。发件快捷方式显式使用接收端的图标资源，启动时会刷新旧快捷方式。`message_voice.h` 管理默认麦克风和听写状态，并与播放字幕共享 `asr.h` 的离线识别引擎。
 - 用固定测试目录和测试教室配置升级。保留 `ClassBoard-server.ini`，本地定时任务、素材及发件队列保存在 Windows 用户的 ClassBoard 数据目录。
 
 ### Windows 教师端
@@ -53,11 +54,13 @@ python Windows-Teacher/launcher/build_launcher.py --app Windows-Teacher/source/C
 ```
 
 - 第一条产出 WinForms 程序。第二条为在线更新场景创建外层启动器和完整 ZIP，所需的工具链以当前 `package-all.yml` 为准。
+- Windows 教师端和白板端的完整 ZIP 使用 Stored 格式保存根目录 `ClassBoard.VERSION`。后台读取该文件作为下载中心版本。
+- `Appearance.cs` 应用主窗口和独立应用窗口的主题与字号。卡片、媒体操作栏和按钮使用 `Teacher.cs` 中的共用样式。
 - 首次构建需要访问 NuGet 以获取 WebView2 SDK。机器缺少 WebView2 Runtime 时，应用可以启动内嵌的微软引导安装器，通话仍可使用 HTTPS。
 
-### Android 教师端
+### Android 教师端（暂停维护）
 
-使用 JDK 17、Gradle 8.9、Android SDK 35。最低 Android API 24。
+以下命令用于历史原生端。自 v3.6.11 起 Release 跳过 Android APK。使用 JDK 17、Gradle 8.9、Android SDK 35，最低 Android API 24。
 
 ```bash
 cd Android
@@ -69,6 +72,8 @@ gradle --no-daemon :app:assembleDebug
 ### iOS 原生端
 
 使用 macOS 和 Xcode，打开 `iOS/ClassBoard/ClassBoard.xcodeproj`，选择 `ClassBoard` scheme。最低系统为 iOS 16。Xcode 通过 Swift Package Manager 解析项目固定的 WebRTC 版本。
+
+`BoardApp.swift` 中的 `BoardAppearance` 处理应用主题和动态字号。普通页面使用共用背景和操作栏，全屏媒体控件使用独立的深色媒体配色。
 
 ```bash
 cd iOS

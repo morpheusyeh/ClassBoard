@@ -59,7 +59,7 @@ static int cloud_call_n(CloudClient *c,const char *action,const void *body,int b
     *out=0;*size=0;
     char path[92],headers[240];W wh[240],wp[92];
     sprintf(path,"/b/%s/board/%s",c->room,action);wide(path,wp,92);
-    const char *ctype=!strcmp(action,"ack")?"application/octet-stream":"text/plain";
+    const char *ctype=(!strcmp(action,"ack")||!strcmp(action,"eventimage"))?"application/octet-stream":"text/plain";
     sprintf(headers,"X-Board-Features: plan1\r\nX-Device-Key: %s\r\nX-Device-Session: %s\r\nContent-Type: %s\r\n",c->key,c->epoch,ctype);if(!strcmp(action,"download")||!strcmp(action,"asrdownload"))sprintf(headers+strlen(headers),"X-Board-Revision: %d\r\n",c->updateOffset);wide(headers,wh,240);
     H request=WinHttpOpenRequest(c->connection,L"POST",wp,0,0,0,0x00800000);
     if(!request)return 0;

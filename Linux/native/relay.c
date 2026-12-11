@@ -41,7 +41,7 @@ static Classroom *lookup(const char *id){
 }
 static int plan_action(const char *action){return !strcmp(action,"plan")||!strcmp(action,"addtask");}
 static int known_error(const char *s){
-    const char *errors[]={"sound","voice","expired","plan-changed","volume-playback","storage","queue-full","past","remote-stopped"};
+    const char *errors[]={"sound","voice","expired","plan-changed","volume-playback","storage","queue-full","past","remote-stopped","input-blocked"};
     for(size_t i=0;i<sizeof errors/sizeof errors[0];i++)if(!strcmp(s,errors[i]))return 1;
     return 0;
 }
@@ -89,6 +89,26 @@ static int is_hex_n(const char *s,size_t n){
     }
     return 1;
 }
+static int preview_job(const Job *j){
+    return !strcmp(j->action,"plan")&&
+        ((j->length==7&&!memcmp(j->body,"hdframe",7))||
+         (j->length==17&&(!memcmp(j->body,"hdframe2|",9)||!memcmp(j->body,"hdframe3|",9))));
+}
+
+static Job *next_device_job(Classroom *c){
+    Job *first=NULL;
+    double current=now();
+    for(Job *j=c->jobs;j;j=j->next){
+        if(j->code||j->taken||j->expires<=current)continue;
+        if(!first)first=j;
+        if(!preview_job(j)){
+            if(!strcmp(j->action,"scene")&&j->length&&j->body[0]=='M')return j;
+            break;
+        }
+    }
+    return first;
+}
+
 static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33]){
     char *body=(char*)r->body;
     int is_ack=!strcmp(action,"ack");
@@ -122,10 +142,11 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
                     return res;
                 }
             }
-            for(Job *j=c->jobs;j;j=j->next){
-                if(j->code||j->taken||j->expires<=now())continue;
+            Job *j;
+            while((j=next_device_job(c))){
                 if(!permitted(j->token,c->id,0,NULL)){complete(j,403,"denied");pthread_cond_broadcast(&c->changed);continue;}
-                int ms=(int)((j->expires-now())*1000);if(ms<1)continue;
+                int ms=(int)((j->expires-now())*1000);
+                if(ms<1){complete(j,503,"expired");pthread_cond_broadcast(&c->changed);continue;}
                 char head[100];int n=snprintf(head,sizeof head,"%s|%s|%d|%d\n",j->id,j->action,j->revision,ms);
                 Reply res={.code=200,.type="application/octet-stream",.length=n+j->length};
                 res.data=malloc(res.length);if(!res.data)return message(503,"busy");
@@ -156,7 +177,7 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
         for(Job *j=c->jobs;j;j=j->next)if(!strcmp(j->id,body)&&j->taken&&!j->code&&j->expires>now()){
             int code=atoi(first);char result[64];
             if(code==200&&plan_action(j->action)){
-                int hd2=!strcmp(j->action,"plan")&&j->length==17&&!memcmp(j->body,"hdframe2|",9)&&is_hex_n((const char*)j->body+9,8);
+                int hd2=!strcmp(j->action,"plan")&&j->length==17&&(!memcmp(j->body,"hdframe2|",9)||!memcmp(j->body,"hdframe3|",9))&&is_hex_n((const char*)j->body+9,8);
                 if(hd2){
                     if(!permitted(j->token,c->id,0,NULL)){
                         complete(j,403,"denied");pthread_cond_broadcast(&c->changed);break;
@@ -212,6 +233,7 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
 static Reply phone(Request *r,Classroom *c,const char *action){
     char status[64];state(c,status);
     if(!strcmp(action,"status"))return message(200,status);
+    if(!strcmp(action,"previewquality"))return message(200,"original1");
     int hide=!strcmp(action,"hide"),text=!strcmp(action,"text")||!strcmp(action,"readn")||!strcmp(action,"read");
     int planning=plan_action(action);
     int scene=!strcmp(action,"scene"),packet=scene&&r->length&&(*r->body=='C'||*r->body=='E'||*r->body=='M');

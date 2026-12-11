@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <time.h>
+#define INBOX_IMAGE_LIMIT (8u * 1024u * 1024u)
 #define MEDIA_LIMIT (64u * 1024u * 1024u)
 typedef struct {
     char method[8], path[160], device[65], epoch[33], token[33], client[4], rev[16];
@@ -41,7 +42,9 @@ int config_load(Network *cfg);
 int config_store(const Network *cfg);
 int change_listener(const char *ip,const char *port,char *why,size_t size);
 Reply board_event(Request *r,const char *room);
-Reply room_inbox(const char *room);
+Reply board_image_event(Request *r,const char *room);
+Reply room_inbox(const char *room,int images);
+Reply inbox_image(Request *r,const char *room);
 Reply bark_settings(Request *r);
 Reply dispatch(Request *r);
 Reply room_request(Request *r,const char *room,const char *channel,const char *action);

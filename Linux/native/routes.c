@@ -71,7 +71,9 @@ int allowed_large(Request *r){
     const char *op=NULL;
     if(!strncmp(r->path,"/admin/",7)&&match_admin_slot(r->path+7,&op)>=0&&!strcmp(op,"chunk"))return r->length<=UPDATE_CHUNK&&release_admin(r);
     char room[32],channel[10],action[20];
-    if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&!strcmp(action,"ack")&&r->length<=2097216){
+    if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&
+       ((!strcmp(action,"ack")&&r->length<=2097216)||
+        (!strcmp(action,"eventimage")&&r->length<=INBOX_IMAGE_LIMIT+1234))){
         char key[65];return room_key(room,key)&&constant_equal(key,r->device);
     }
     if(parts(r->path,room,channel,action)&&
@@ -207,14 +209,15 @@ Reply dispatch(Request *r){
         int is_meta=!strcmp(action,"release")||!strcmp(action,"asrrelease");
         return read_release(r,is_meta,is_asr?2:0);
     }
-    if(parts(r->path,room,channel,action)&&!strcmp(action,"event")&&!strcmp(channel,"board")){
+    if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&(!strcmp(action,"event")||!strcmp(action,"eventimage"))){
         char key[65];
         if(!room_key(room,key)||!constant_equal(key,r->device))return message(403,"denied");
-        return board_event(r,room);
+        return !strcmp(action,"eventimage")?board_image_event(r,room):board_event(r,room);
     }
-    if(parts(r->path,room,channel,action)&&!strcmp(action,"inbox")&&!strcmp(channel,"api")){
+    if(parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&(!strcmp(action,"inbox")||!strcmp(action,"inboximage"))){
         if(strcmp(r->client,"1")||!permitted(r->token,room,0,NULL))return message(403,"denied");
-        return room_inbox(room);
+        if(!strcmp(action,"inboximage"))return inbox_image(r,room);
+        return room_inbox(room,r->length==6&&!memcmp(r->body,"images",6));
     }
     if(parts(r->path,room,channel,action)&&(!strcmp(channel,"station")||!strcmp(channel,"call")))return call_request(r,room,channel,action);
     if(parts(r->path,room,channel,action))return room_request(r,room,channel,action);

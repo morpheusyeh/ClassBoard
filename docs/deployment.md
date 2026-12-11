@@ -15,7 +15,7 @@
 | Linux 服务端 ZIP | 服务端更新 | `/downloads/server`，部署后检查 `/health`、`/version` |
 | Windows 白板完整 ZIP | 白板更新 | `/downloads/receiver`，白板界面内手动检查并安装 |
 | Windows 教师端 ZIP | 教师端更新 | `/downloads/teacher`，教师端「播放设置」检查更新 |
-| Android APK | 移动端与脚本 | `/downloads/android`，核对正式签名和应用 ID |
+| Android APK（暂停维护） | 移动端与脚本 | `/downloads/android` 保留已上传的历史包，Release 从 v3.6.11 起停止附 APK |
 | iOS IPA | 移动端与脚本 | `/downloads/ios`，解包检查 Bundle ID、名称和 WebRTC |
 | Scriptable（历史 v3.6.10） | 移动端与脚本 | `/downloads/scriptable`，导入后核对脚本版本 |
 | SenseVoice 模型包 | 语音转文字模型 | `/downloads/asr`，从白板端一键下载安装 |
@@ -24,10 +24,12 @@ GitHub Actions 在用户明确要求时执行。只需要编译时，按组件�
 
 ## 更新与 Bark 首次安装
 
+- 新版后台上传 Linux 服务端、Windows 教师端和 Windows 白板端只需选择各自的 ZIP。下载中心读取 `Linux/VERSION` 或 `ClassBoard.VERSION`。旧包仍可上传，缺少版本记录时卡片显示版本未知。学校后台升级到包含此改动的服务端后，Windows 上传页才会去掉版本输入。
 - 网页后台上传服务端包后，`classboard-auto-update.timer` 大约每五分钟检查。更新程序会替换中转二进制、网页和受支持的脚本，重启服务并做 HTTPS 健康检查。失败时回退更新过的文件。
 - 新增或修改 systemd 服务时，运行新版包内 `Linux/deploy.sh`。首次接入 Bark 或更新 classboard-bark 脚本时均需执行此步骤。部署脚本会停用旧 Apple 推送定时服务并启用 `classboard-bark.timer`。
 - Bark 工作节点从续用的 SQLite 收件箱读取待发事件，需要服务器可出站访问 `https://api.day.app`。安装新版 iOS App 后在「白板消息 → Bark 通知」保存地址，再从白板发送一条新消息验证。地址视同密码，不要放入截图、日志或版本控制。
 - 白板发件和定时任务反馈需要带相关功能的 Windows 接收端。升级接收端后要确认 INI 保留、白板重新上线以及本地定时任务仍在。
+- 已安装白板可使用轻量更新 ZIP。它只替换接收端程序和随包脚本，使用原来的教室配置和语音资源。若上传到「发布白板完整版」，下载中心也会分发这个轻量包。新机器仍使用带语音资源的完整版。
 
 ## 运行状态与故障定位
 

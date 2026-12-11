@@ -11,6 +11,19 @@ static U fnv1a32(const unsigned char *p,size_t n){
     for(size_t i=0;i<n;i++){h^=p[i];h*=16777619u;}
     return h;
 }
+typedef struct {
+    U count;
+    struct {Guid id;U count,type;void *value;} param;
+} FrameEncoderOptions;
+_Static_assert(offsetof(FrameEncoderOptions,param)==8&&sizeof(FrameEncoderOptions)==40,"x64 EncoderParameters layout");
+static int encode_preview(H bitmap,const Guid *jpeg,U quality,H *output,H *memory){
+    static const Guid qualityId={0x1d5be4b5,0xfa4a,0x452d,{0x9c,0xdd,0x5d,0xb3,0x51,0x05,0xe7,0xeb}};
+    FrameEncoderOptions settings={1,{qualityId,1,4,&quality}};
+    return CreateStreamOnHGlobal(0,1,output)>=0&&
+        !GdipSaveImageToStream(bitmap,*output,jpeg,quality?&settings:0)&&
+        GetHGlobalFromStream(*output,memory)>=0;
+}
+
 static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     Rect r={0};
     H owner=desktop?0:overlay;
@@ -22,7 +35,9 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     }
     if(r.right<1||r.bottom<1||(!desktop&&((uint64_t)r.right*r.bottom)>16000000))return 503;
     H target=GetDC(owner),full=0,small=0,src=0,dst=0,bitmap=0,encoded=0,global=0;
-    int limit=desktop==2?1920:800;
+    if(desktop==3&&(r.right>8192||r.bottom>8192||(uint64_t)r.right*r.bottom>9000000))
+        desktop=2;
+    int limit=desktop==3?8192:desktop==2?1920:800;
     int w=r.right>limit?limit:r.right,h=(int)((uint64_t)w*r.bottom/r.right);
     if(h>limit){h=limit;w=(int)((uint64_t)h*r.right/r.bottom);}
     if(h<1)h=1;if(w<1)w=1;
@@ -39,10 +54,16 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     if(!StretchBlt(dst,0,0,w,h,desktop?target:src,0,0,r.right,r.bottom,desktop?0x40cc0020:0xcc0020))goto done;
     DeleteDC(dst);dst=0;
     static const Guid jpeg={0x557cf401,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
-    if(GdipCreateBitmapFromHBITMAP(small,0,&bitmap)||CreateStreamOnHGlobal(0,1,&encoded)<0||
-       GdipSaveImageToStream(bitmap,encoded,&jpeg,0)||GetHGlobalFromStream(encoded,&global)<0)goto done;
-    UP count=GlobalSize(global);
-    if(!count||count>(desktop==2?1572864u:180000u))goto done;
+    if(GdipCreateBitmapFromHBITMAP(small,0,&bitmap))goto done;
+    UP count=0,maxBytes=desktop>=2?1572864u:180000u;
+    const U qualities[]={0,55,35};
+    unsigned attempts=desktop==3?3:1;
+    for(unsigned i=0;i<attempts;i++){
+        if(encode_preview(bitmap,&jpeg,qualities[i],&encoded,&global))count=GlobalSize(global);
+        if(count&&count<=maxBytes)break;
+        release_stream(encoded);encoded=0;global=0;count=0;
+    }
+    if(!count)goto done;
     unsigned char *p=GlobalLock(global);if(!p)goto done;
     size_t n=count;
     while(n>2 && !(p[n-2]==255&&p[n-1]==217))n--;
@@ -70,7 +91,8 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
 done:
     release_stream(encoded);if(bitmap)GdipDisposeImage(bitmap);
     free_surface(&src,&full);free_surface(&dst,&small);if(target)ReleaseDC(owner,target);
+    if(result==503&&desktop==3)return lesson_frame_ex(cmd,2,prevHex);
     return result;
 }
 static int lesson_frame(Command *cmd,int desktop){return lesson_frame_ex(cmd,desktop,0);}
-static int lesson_frame_bin(Command *cmd,const char *prevHex){return lesson_frame_ex(cmd,2,prevHex);}
+static int lesson_frame_bin(Command *cmd,const char *prevHex,int original){return lesson_frame_ex(cmd,original?3:2,prevHex);}

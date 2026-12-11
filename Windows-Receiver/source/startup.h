@@ -20,7 +20,8 @@ struct ShellLink { struct {
     L (*setDescription)(ShellLink*,const W*);void *getDirectory;
     L (*setDirectory)(ShellLink*,const W*);L (*getArguments)(ShellLink*,W*,int);
     L (*setArguments)(ShellLink*,const W*);void *getHotkey,*setHotkey,*getShowCmd,*setShowCmd;
-    void *getIcon,*setIcon,*relative,*resolve;L (*setPath)(ShellLink*,const W*);
+    L (*getIcon)(ShellLink*,W*,int,int*);L (*setIcon)(ShellLink*,const W*,int);
+    void *relative,*resolve;L (*setPath)(ShellLink*,const W*);
 } *vt;};
 struct PersistFile {struct {
     void *query,*add;U (*release)(PersistFile*);void *classId,*dirty;
@@ -39,7 +40,7 @@ static int shortcut_path(W out[320],int folder,int create,const W *leaf){
 static int startup_path(W out[320],int create){
     return shortcut_path(out,7,create,L"\\ClassBoard-Receiver.lnk");
 }
-static int shell_shortcut(const W *shortcut,int write,const W *arguments,const W *description){
+static int shell_shortcut(const W *shortcut,int write,const W *arguments,const W *description,int explicitIcon){
     W exe[1024],directory[1024];int ok=0;
     if(!comReady||(!write&&GetFileAttributesW(shortcut)==(U)-1))return 0;
     U n=GetModuleFileNameW(0,exe,1024);if(!n||n>=1024)return 0;
@@ -54,6 +55,7 @@ static int shell_shortcut(const W *shortcut,int write,const W *arguments,const W
             const W *suffix=L".new.lnk";do{temp[at++]=*suffix;}while(*suffix++);
             ok=link->vt->setPath(link,exe)>=0 && link->vt->setDirectory(link,directory)>=0 &&
                 link->vt->setArguments(link,arguments)>=0 && link->vt->setDescription(link,description)>=0 &&
+                (!explicitIcon||link->vt->setIcon(link,exe,-1)>=0) &&
                 file->vt->save(file,temp,1)>=0 && MoveFileExW(temp,shortcut,1|8);
             if(!ok)DeleteFileW(temp);
         }else{
@@ -61,6 +63,10 @@ static int shell_shortcut(const W *shortcut,int write,const W *arguments,const W
             ok=file->vt->load(file,shortcut,0)>=0 && link->vt->getPath(link,target,1024,0,0)>=0 &&
                 !lstrcmpiW(target,exe) && link->vt->getArguments(link,actual,32)>=0 &&
                 !lstrcmpiW(actual,arguments);
+            if(ok&&explicitIcon){
+                int index=0;
+                ok=link->vt->getIcon(link,target,1024,&index)>=0&&index==-1&&!lstrcmpiW(target,exe);
+            }
         }
         file->vt->release(file);
     }
@@ -68,16 +74,16 @@ static int shell_shortcut(const W *shortcut,int write,const W *arguments,const W
 }
 static int startup_shortcut(int write){
     W shortcut[320];
-    return startup_path(shortcut,write)&&shell_shortcut(shortcut,write,L"--autostart",L"课堂白板接收端：登录后自动连接教室");
+    return startup_path(shortcut,write)&&shell_shortcut(shortcut,write,L"--autostart",L"课堂白板接收端：登录后自动连接教室",0);
 }
 enum { MESSAGE_SHORTCUT_TIMER = 0x4353 };
 extern void SHChangeNotify(L,U,const void *,const void *);
 static int message_shortcut(void){
     W shortcut[320];
     if(!shortcut_path(shortcut,0x10,1,L"\\课堂白板 - 发给教师.lnk"))return 0;
-    if(shell_shortcut(shortcut,0,L"--message",L""))return 1;
+    if(shell_shortcut(shortcut,0,L"--message",L"",1))return 1;
     int existed=GetFileAttributesW(shortcut)!=(U)-1;
-    if(!shell_shortcut(shortcut,1,L"--message",L"向本教室教师发送消息"))return 0;
+    if(!shell_shortcut(shortcut,1,L"--message",L"向本教室教师发送消息",1))return 0;
     SHChangeNotify(existed?0x2000:2,5,shortcut,0); /* UPDATEITEM / CREATE, PATHW */
     return 1;
 }

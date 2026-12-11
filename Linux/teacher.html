@@ -410,11 +410,35 @@ async function post(path,body='',rev=null,raw=false){
 }
 async function fetchInbox(room){
  const rows=[];
- for(const line of (await post(endpoint(room.id,'inbox'))).trimEnd().split('\n')){
-  const [seq,time,...body]=line.split('\t');if(!body.length)continue;
-  rows.push({seq:Number(seq),text:room.name+' · '+new Date(Number(time)*1000).toLocaleString()+'\n'+body.join('\t')});
+ for(const line of (await post(endpoint(room.id,'inbox'),'images')).trimEnd().split('\n')){
+  const [seq,time,body,attachment]=line.split('\t');if(!body)continue;
+  rows.push({seq:Number(seq),room:room.id,hasImage:attachment==='image',
+    text:room.name+' · '+new Date(Number(time)*1000).toLocaleString()+'\n'+body});
  }
  return rows;
+}
+function renderInbox(container,rows,failed=[]){
+ container.replaceChildren();
+ for(const row of rows.sort((a,b)=>b.seq-a.seq)){
+  if(container.hasChildNodes())container.append('\n\n');
+  container.append(row.text);
+  if(row.hasImage){
+   const button=document.createElement('button');button.type='button';button.textContent='下载原图';
+   container.append('\n',button);
+   button.onclick=async()=>{
+    button.disabled=true;
+    try{
+     const data=await post(endpoint(row.room,'inboximage'),String(row.seq),null,true);
+     const png=data[0]===137;
+     const url=URL.createObjectURL(new Blob([data],{type:png?'image/png':'image/jpeg'}));
+     const link=document.createElement('a');link.href=url;link.download='ClassBoard-'+row.seq+(png?'.png':'.jpg');
+     document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }catch{button.textContent='下载失败，重试'}finally{button.disabled=false}
+   };
+  }
+ }
+ if(failed.length)container.append((rows.length?'\n\n':'')+'未能读取：'+failed.join('、'));
+ if(!container.hasChildNodes())container.textContent='暂无白板消息或任务反馈。';
 }
 let inboxView=0,checkingInbox=false;
 const inboxDialog=el('allInboxDialog'),inboxTitle=inboxDialog.querySelector('h2');
@@ -429,9 +453,7 @@ async function openAllInbox(){
   try{rows.push(...await fetchInbox(room))}catch{failed.push(room.name)}
  }
  if(token!==session||view!==inboxView||!inboxDialog.open)return;
- const lines=rows.sort((a,b)=>b.seq-a.seq).map(x=>x.text);
- if(failed.length)lines.push('未能读取：'+failed.join('、'));
- text.textContent=lines.join('\n\n')||'暂无白板消息或任务反馈。';
+ renderInbox(text,rows,failed);
 }
 el('allInbox').onclick=openAllInbox;
 async function pollInbox(){
@@ -449,7 +471,7 @@ async function pollInbox(){
   }
   if(token!==session||document.hidden||inboxDialog.open)return;
   if(updates.length){
-   inboxTitle.textContent='新白板消息';el('allInboxText').textContent=updates.sort((a,b)=>b.seq-a.seq).map(r=>r.text).join('\n\n');
+   inboxTitle.textContent='新白板消息';renderInbox(el('allInboxText'),updates);
    inboxDialog.showModal();
   }
   for(const [k,latest] of pending)localStorage.setItem(k,String(latest));

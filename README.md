@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/morpheusyeh/ClassBoard?label=Release&color=176754)](https://github.com/morpheusyeh/ClassBoard/releases)
 [![Server](https://img.shields.io/badge/Server-Linux%20C11%20%2B%20systemd-183e35)](#1-linux-服务端安装)
 [![Receiver](https://img.shields.io/badge/Whiteboard-Windows%20x64-115f64)](#2-windows-白板接收端安装)
-[![Clients](https://img.shields.io/badge/Clients-Web%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-20573f)](#3-教师控制端安装与接入)
+[![Clients](https://img.shields.io/badge/Clients-Web%20%7C%20Windows%20%7C%20iOS-20573f)](#3-教师控制端安装与接入)
 
 [核心功能](#-核心功能) · [系统架构](#-系统架构) · [安装部署](#-安装与部署步骤) · [下载中心与在线升级](#-下载中心与在线升级) · [本地构建](#-本地编译与测试) · [常见问题](#-常见问题排查)
 
@@ -21,7 +21,7 @@
 | --- | --- |
 | **文字通知、语音播报与离线字幕** | 全屏展示文字并支持离线中文语音朗读（自定义字号、字体、颜色、语速、音量与播报次数），支持插播恢复、定时播报队列、每日免打扰与学生双选项回应；内置 **Sherpa-ONNX SenseVoice 离线语音转文字**，播放课堂语音时自动识别并同屏显示字幕，支持白板端一键从服务端下载模型 |
 | **高清图片与课堂语音** | 支持高分辨率图片展示、多图组切换（白板保留最近 9 张）、拼图展示及远程缩放/拖动；支持本地音频、录音发送、配图讲解与单向实时讲话；全端配备醒目的 **正在录音动效**（红色脉冲按钮、红色横幅、实时音量条与计时），网页/脚本端采用 Web Audio 直接采集 **24 kHz 单声道 PCM WAV**，稳定兼容 iOS WKWebView / Scriptable |
-| **高清白板预览、远程操控与双路监听** | 经学校 HTTPS 服务实时回传主屏幕（长边最高 `1920px`，支持二进制 JPEG 和重复帧去重），支持横屏预览、远程左键/双击/右键/拖拽/滚轮/快捷键与文字输入；白板端原生调用 **Windows WASAPI Loopback + Capture**，看画面时可独立开关 **「电脑声音」** 与 **「麦克风」**（支持双路实时混音，Windows 和 iOS 原生教师端的普通预览与全屏预览均支持）；全程无弹窗、无文字提示，完全由控制端操作与停止 |
+| **高清白板预览、远程操控与双路监听** | 经学校 HTTPS 服务实时回传主屏幕（支持原分辨率协商，旧版高清长边最高 `1920px`，支持二进制 JPEG 和重复帧去重），支持横屏预览、远程左键/双击/右键/拖拽/滚轮/快捷键与文字输入；白板端原生调用 **Windows WASAPI Loopback + Capture**，看画面时可独立开关 **「电脑声音」** 与 **「麦克风」**（支持双路实时混音，Windows 和 iOS 原生教师端的普通预览与全屏预览均支持）；全程无弹窗、无文字提示，完全由控制端操作与停止 |
 | **WebRTC + HTTPS 双引擎实时通话** | 教师端随时免确认发起双向语音或高清摄像头/共享桌面通话，全端采用 **开始/结束单键切换** 并实时显示当前传输通道徽章（`WebRTC · P2P 直连` / `WebRTC · TURN 中继` / `HTTPS 双通道`）；发起即以 HTTPS 音视频分离双通道秒开画面，后台自动升级至 **WebRTC（H.264 15 fps / 1.2 Mbps + Opus）**，支持服务端动态签发 **TURN（coturn）** 凭据；内置 **3.5 秒断连宽限 + 7.5 秒画面停滞看门狗**，断流自动切回 HTTPS 视频并周期性自动恢复 WebRTC；**Windows 教师端通过 Edge WebView2 运行时**在窗口内播放 WebRTC 视频并支持弹出全屏，缺少运行时时可在应用内启动微软官方安装器 |
 | **全端下载中心与统一标识** | 服务端内置可视化下载中心（`/downloads`）与流式分发接口，提供全端 7 个程序包/模型下载并展示各包版本号；所有控制端统一显示 **教室名称 + 教室编号**（如 `八年级（1）班（class1）`）与程序版本号，全端按键配备按压缩放/波纹/触觉反馈 |
 | **自动化运维与热更新** | 原生 C11 + SQLite + OpenSSL 低开销中转服务，内置 Let's Encrypt IP 证书自动续期、7 槽位分块发布与 `X-Package-Version` 版本记录、每 5 分钟服务端自动热更新（失败自动回滚）与白板开机异常恢复机制 |
@@ -65,7 +65,7 @@ flowchart LR
 
 | 目录 / 文件 | 用途说明 |
 | --- | --- |
-| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.10`） |
+| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.11`） |
 | [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、教师工作台（`teacher.html`）、教室控制页（`phone.html`）、下载中心（`downloads.html`）、实时通话页（`call.html`，含嵌入式模式）、一键部署脚本（`deploy.sh`）、TURN 安装脚本（`setup-turn.sh`）、Nginx 反代脚本（`setup-nginx.sh`）及 `systemd` 单元 |
 | [`Windows-Receiver/`](Windows-Receiver/) | Windows x64 白板端源码（`source/`，含原生 WASAPI 音频监听 `audio_monitor.h`、远程键鼠 `remote_input.h`、离线语音识别 `asr.h`）、WebRTC/HTTPS 实时通话组件（`ClassBoardCall.py` / `StartCall.cmd`）及开机异常恢复脚本 |
 | [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`，含内置 WebView2 WebRTC 宿主 `WebRtcView.cs`、NAudio 实时监听播放与录音波形横幅）及自更新外层启动器（`launcher/`） |
@@ -205,7 +205,7 @@ curl -fsS "$base_url/downloads/list"
 <tr>
 <td><b>💻 Windows 教师端</b></td>
 <td>
-1. 从 <code>/downloads/teacher</code> 或从 [v3.6.10 历史发行页](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.10) 下载并解压 <code>ClassBoard-Windows-Teacher.zip</code> 到当前用户可写目录。<br/>
+1. 从 <code>/downloads/teacher</code> 或从 [最新发行页](https://github.com/morpheusyeh/ClassBoard/releases/latest) 下载并解压 <code>ClassBoard-Windows-Teacher.zip</code> 到当前用户可写目录。<br/>
 2. 系统需具备 <b>.NET Framework 4.8</b>，双击 <code>ClassBoardTeacher.exe</code> 登录。应用内 WebRTC 视频通话需要 <b>Microsoft Edge WebView2 运行时</b>。<br/>
 3. <b>「白板画面」</b> 内嵌页与 <b>「独立大窗 / 全屏」</b> 均支持随时开关 <b>「电脑声音」</b>、<b>「麦克风」</b> 与 <b>「桌面操控」</b>；<b>「实时通话」</b> 页点击 <b>「WebRTC 视频通话」</b> 直接在窗口内播放并支持大窗/全屏。缺少 WebView2 运行时时，按应用提示联网安装，成功后会自动重试 WebRTC。跳过安装或安装未完成时会尝试切换到内置 <b>「HTTPS 视频 + 语音」</b>。
 </td>
@@ -213,7 +213,7 @@ curl -fsS "$base_url/downloads/list"
 <tr>
 <td><b>🤖 Android 教师端</b></td>
 <td>
-1. 从 <code>/downloads/android</code> 或从 [v3.6.10 历史发行页](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.10) 下载 <code>ClassBoardTeacher-android.apk</code> 安装（Android 7.0+）。<br/>
+1. 从 <code>/downloads/android</code> 或从 [v3.6.10 历史发行页](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.10) 下载 <code>ClassBoardTeacher-android.apk</code>（Android 7.0+，原生端暂停维护）。<br/>
 2. 首次打开输入服务器 HTTPS 地址和教师账号登录，页面顶部显示教室名称（含编号）与当前版本号。<br/>
 3. 从 <b>「看白板画面」</b> 进入横屏预览，可操作白板桌面并独立开关 <b>「电脑声音」</b> 与 <b>「教室麦」</b>。支持带实时音量条的课堂录音，以及 <b>「实时通话」</b>（WebRTC / HTTPS 视频 / HTTPS 语音单键切换，通话中实时显示通道状态并可随时开关手机麦克风）。
 </td>
@@ -229,7 +229,7 @@ curl -fsS "$base_url/downloads/list"
 <tr>
 <td><b>🍎 iPhone 原生 App</b></td>
 <td>
-1. <b>个人侧载</b>：从 <code>/downloads/ios</code> 或从 [v3.6.10 历史发行页](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.10) 下载 <code>ClassBoardTeacher-ios.ipa</code>，使用 AltStore / SideStore 签名安装（iOS 16+）。<br/>
+1. <b>个人侧载</b>：从 <code>/downloads/ios</code> 或从 [最新发行页](https://github.com/morpheusyeh/ClassBoard/releases/latest) 下载 <code>ClassBoardTeacher-ios.ipa</code>，使用 AltStore / SideStore 签名安装（iOS 16+）。<br/>
 2. <b>企业 / Ad Hoc 正式签名</b>：在仓库 Settings → Secrets 配置 <code>IOS_P12_BASE64</code>、<code>IOS_P12_PASSWORD</code>、<code>IOS_PROFILE_BASE64</code>，手动运行 <code>.github/workflows/ios.yml</code>（选择 <code>signed-ipa</code>），详见 <a href="iOS/安装说明.md"><code>iOS/安装说明.md</code></a>。<br/>
 3. <b>「看白板」</b>和<b>「白板画面」</b>均可独立开启 <b>「电脑声音」</b> 与 <b>「教室麦克风」</b>，两路同时开启时混音播放。监听使用白板的音频设备，无需开启 iPhone 麦克风。<br/>
 4. 在<b>「实时通话」</b>接通视频后点画面内的<b>「全屏」</b>进入横屏，点右上角的退出图标返回，通话继续。
@@ -239,15 +239,29 @@ curl -fsS "$base_url/downloads/list"
 
 ### 白板消息与定时反馈
 
-在 Windows 桌面打开「课堂白板 - 发给教师」，或从接收端主窗口、托盘菜单打开独立发件窗口。窗口在鼠标所在屏幕的工作区中间偏下打开。可以直接输入，或使用「语音转文字」录音最多 20 秒。听写需白板预先安装离线语音模型，识别后的草稿可修改。确认后点「发送」或按 Ctrl+Enter。消息经学校服务器送达有该教室权限的教师账号，网络中断时由白板保留待发送队列。开发版的 iOS、Android、Windows 和网页教师端在同一收件箱按时间展示所有授权班级的消息，每班读取最近 30 条。四端提供跟随系统、浅色、夜间和本机字号设置。各教师端可从「白板消息」或「白板消息与任务反馈」查看记录。
+在 Windows 桌面打开「课堂白板 - 发给教师」，或从接收端主窗口、托盘菜单打开独立发件窗口。窗口在鼠标所在屏幕的工作区中间偏下打开。可以直接输入，或使用「语音转文字」录音最多 20 秒。听写需白板预先安装离线语音模型，识别后的草稿可修改。确认后点「发送」或按 Ctrl+Enter。消息经学校服务器送达有该教室权限的教师账号，网络中断时由白板保留待发送队列。新版 iOS、Windows 和网页教师端在同一收件箱按时间展示所有授权班级的消息，每班读取最近 30 条。各端提供跟随系统、浅色、夜间和本机字号设置。各教师端可从「白板消息」或「白板消息与任务反馈」查看记录。
 
 教师端发送文字默认勾选「同时朗读」，需要安静展示时可取消。
 
+iOS 和 Windows 教师端的语音页显示本次会话最近八条录音的时间和时长，可再次选择、试听或保存 WAV。Windows 视频通话默认在程序内全屏，退出全屏后可继续通话。
+
+白板端可在「发给教师」选择一张 JPEG 或 PNG 原图，可附文字，每张最多 8 MB。图片需联网发送，失败后当前窗口保留草稿，可重试。教师从「白板消息」保存原文件。
+
+Windows 教师端从左侧「课堂控制 → 白板消息」进入各授权教室的消息及定时反馈，可在同页刷新。
+
+Windows 教师端的白板预览可在学校 HTTPS 模式下请求原分辨率，兼容旧版高清传输。短时断线后会自动重连。
+
+iOS 开发版可在「文字」页展开「白板实时画面」，保留当前文字草稿。底部栏目切换有短过渡，可用系统「减少动态效果」关闭。
+
+iOS 全屏白板预览收起工具栏后，从横屏画面右上角点「显示工具栏」恢复。
+
+开发版 iOS 的连接、教室、媒体、课堂任务、通话和收件箱采用统一外观。教室页的「看白板」「白板消息」「实时通话」随宽度自动换行。Windows 教师工作台与应用内独立窗口共用主题和字号。Windows 白板的管理、发件、全屏展示和更新状态采用同一套配色。
+
 创建定时任务时，选择带「请学生反馈」的任务类型。任务执行时，白板会展示「已收到」「需要讲解」两个按钮。教师可查看应答或未作答结果。局域网直连可读取当前白板的最近反馈，历史消息和 Bark 通知需要学校 HTTPS 服务器。
 
-Android 开发版支持长按桌面图标打开白板消息、查看白板、切换班级或发送文字，并可在「服务端网页」打开教师工作台或管理后台。
+Android 源码中的未发行版本支持长按桌面图标打开白板消息、查看白板、切换班级或发送文字，并可在「服务端网页」打开教师工作台或管理后台。
 
-iOS 原生端的「看白板」支持收起操控工具栏。开发版监听会先缓冲一小段声音再播放；观看实时视频时，关闭手机麦克风即可使用系统媒体音量。App 在前台时，新白板消息和定时反馈会弹窗显示。Windows 教师工作台和 Android 主界面也会弹出各授权班级的新消息，首次读取仅建立基线。后台提醒可从「白板消息」配置 Bark。[Bark 配置说明](iOS/安装说明.md#bark-通知)
+iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器和白板端都更新后，iOS 与 Android 的主屏预览可按原始像素传输至 4K，超限时回退到高清。浏览模式可双指缩放或拖动画面，使用「适应」复位。点「操控白板」后，才向白板发送点击和拖拽。开发版监听会先缓冲一小段声音再播放；观看实时视频时，关闭手机麦克风即可使用系统媒体音量。App 在前台时，新白板消息和定时反馈会弹窗显示。Windows 教师工作台和 Android 主界面也会弹出各授权班级的新消息，首次读取仅建立基线。后台提醒可从「白板消息」配置 Bark。[Bark 配置说明](iOS/安装说明.md#bark-通知)
 
 ### 4. 首次部署验收
 
@@ -272,6 +286,8 @@ iOS 原生端的「看白板」支持收起操控工具栏。开发版监听会�
 | `/downloads/asr` | `asr` | `ClassBoard-ASR-Model.zip` | 320 MB | 离线 SenseVoice 语音转文字模型，白板主窗口可一键下载安装 |
 | `/downloads/server` | `server` | `ClassBoard-Linux-Server.zip` | 128 MB | 服务器 `classboard-auto-update.timer` **每 5 分钟**自动校验并热更新（失败自动回滚）；立即执行可运行 `sudo systemctl start classboard-auto-update.service` |
 
+新版后台上传 Linux 服务端、Windows 教师端及 Windows 白板端时自动读取 ZIP 内的版本，只需选择对应的包。
+
 > **版本号查看**：
 > - **服务端 / 网页端**：访问 `GET /version`，或查看管理后台、教师工作台、通话页、下载中心（`/downloads` 逐项展示 7 个包的版本号）。
 > - **Windows 白板端**：主窗口右上角显示版本号，文件属性含 PE `VERSIONINFO`。
@@ -286,7 +302,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。开发版监听会�
 
 - **日常分支推送（`push`）**：**不会**自动触发构建。
 - **手动定向编译**：在 Actions → `Package ClassBoard Clients` → `Run workflow`，可在 `target` 中指定单个端（`linux` / `receiver` / `teacher` / `android` / `ios`）或 `all`（`publish_release` 默认 `false`，仅产出 Artifacts 不发 Release）。
-- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（如 `git tag -a v3.6.10 -m "ClassBoard v3.6.10" && git push origin v3.6.10`），或在 `Run workflow` 勾选 `publish_release: true`，即自动全端构建并发布含 `SHA256SUMS.txt` 的完整 GitHub Release。
+- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（如 `git tag -a v3.6.11 -m "ClassBoard v3.6.11" && git push origin v3.6.11`），或在 `Run workflow` 勾选 `publish_release: true`，即可构建受维护的组件并发布含 `SHA256SUMS.txt` 的完整 GitHub Release。
 
 ---
 

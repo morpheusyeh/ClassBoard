@@ -56,6 +56,7 @@ int storage_open(void){
         "CREATE TABLE IF NOT EXISTS quiet(room TEXT PRIMARY KEY,start INTEGER,end INTEGER,tz INTEGER);"
         "CREATE TABLE IF NOT EXISTS inbox(seq INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT NOT NULL,event TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(room,event));"
         "CREATE INDEX IF NOT EXISTS inbox_room ON inbox(room,seq DESC);"
+        "CREATE TABLE IF NOT EXISTS inbox_images(seq INTEGER PRIMARY KEY REFERENCES inbox(seq) ON DELETE CASCADE,type INTEGER NOT NULL,data BLOB NOT NULL);"
         "DROP TRIGGER IF EXISTS inbox_push;"
         "CREATE TABLE IF NOT EXISTS bark_subscriptions(uid TEXT PRIMARY KEY REFERENCES users(id),device_key TEXT NOT NULL);"
         "CREATE TABLE IF NOT EXISTS bark_queue(seq INTEGER NOT NULL REFERENCES inbox(seq) ON DELETE CASCADE,uid TEXT NOT NULL REFERENCES bark_subscriptions(uid) ON DELETE CASCADE,attempts INTEGER NOT NULL DEFAULT 0,next INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(seq,uid));"
@@ -252,6 +253,16 @@ Reply quiet_setting(Request *r,const char *room){
     pthread_mutex_unlock(&lock);return out;
 }
 
+static int inbox_insert(const char *room,const char *id,const char *text){
+    sqlite3_stmt *s=statement("INSERT OR IGNORE INTO inbox(room,event,body,created) VALUES(?,?,?,CAST(strftime('%s','now') AS INTEGER))");
+    if(!s)return 0;
+    bindstr(s,1,room);bindstr(s,2,id);bindstr(s,3,text);
+    return done(s);
+}
+static void inbox_prune(const char *room){
+    sqlite3_stmt *s=statement("DELETE FROM inbox WHERE room=? AND seq<(SELECT seq FROM inbox WHERE room=? ORDER BY seq DESC LIMIT 1 OFFSET 199)");
+    if(s){bindstr(s,1,room);bindstr(s,2,room);done(s);}
+}
 Reply board_event(Request *r,const char *room){
     if(r->length<34||r->length>1233||r->body[32]!='\n'||memchr(r->body,0,r->length))
         return message(400,"event");
@@ -261,28 +272,82 @@ Reply board_event(Request *r,const char *room){
     memcpy(text,r->body+33,n);text[n]=0;
     for(size_t i=0;i<n;i++)if((unsigned char)text[i]<32||text[i]==127)return message(400,"event");
     pthread_mutex_lock(&lock);
-    sqlite3_stmt *s=statement("INSERT OR IGNORE INTO inbox(room,event,body,created) VALUES(?,?,?,CAST(strftime('%s','now') AS INTEGER))");
-    int ok=0;
-    if(s){bindstr(s,1,room);bindstr(s,2,id);bindstr(s,3,text);ok=done(s);}
+    int ok=inbox_insert(room,id,text);
+    if(ok)inbox_prune(room);
+    pthread_mutex_unlock(&lock);
+    return message(ok?200:503,ok?"ok":"storage");
+}
+
+Reply board_image_event(Request *r,const char *room){
+    if(r->length<42||r->length>INBOX_IMAGE_LIMIT+1234||r->body[32]!='\n')return message(400,"image");
+    char id[33];memcpy(id,r->body,32);id[32]=0;
+    if(!is_hex(id,32))return message(400,"image");
+    size_t scan=r->length-33;if(scan>1201)scan=1201;
+    const unsigned char *caption=r->body+33,*end=memchr(caption,'\n',scan);
+    if(!end)return message(400,"image");
+    for(const unsigned char *p=caption;p<end;p++)if(*p<32||*p==127)return message(400,"image");
+    const unsigned char *image=end+1;size_t n=r->length-(size_t)(image-r->body);
+    if(n<8||n>INBOX_IMAGE_LIMIT)return message(400,"image");
+    int type=!memcmp(image,"\x89PNG\r\n\x1a\n",8)?2:image[0]==255&&image[1]==216&&image[2]==255?1:0;
+    if(!type)return message(415,"image-type");
+    char text[1232];snprintf(text,sizeof text,"【原图】%s%.*s",end==caption?"":" ",(int)(end-caption),caption);
+    pthread_mutex_lock(&lock);
+    int ok=sql("BEGIN IMMEDIATE");
     if(ok){
-        s=statement("DELETE FROM inbox WHERE room=? AND seq<(SELECT seq FROM inbox WHERE room=? ORDER BY seq DESC LIMIT 1 OFFSET 199)");
-        if(s){bindstr(s,1,room);bindstr(s,2,room);done(s);}
+        ok=inbox_insert(room,id,text);
+        if(ok&&sqlite3_changes(db)){
+            sqlite3_stmt *s=statement("INSERT INTO inbox_images(seq,type,data) VALUES(?,?,?)");
+            ok=s!=NULL;
+            if(s){
+                sqlite3_bind_int64(s,1,sqlite3_last_insert_rowid(db));
+                sqlite3_bind_int(s,2,type);
+                ok=sqlite3_bind_blob(s,3,image,(int)n,SQLITE_STATIC)==SQLITE_OK;
+                if(ok)ok=done(s);else sqlite3_finalize(s);
+            }
+            if(ok){
+                s=statement("DELETE FROM inbox_images WHERE seq IN (SELECT a.seq FROM inbox_images a JOIN inbox i ON a.seq=i.seq WHERE i.room=? ORDER BY a.seq DESC LIMIT -1 OFFSET 12)");
+                ok=s!=NULL;
+                if(s){bindstr(s,1,room);ok=done(s);}
+            }
+        }
+        if(ok){inbox_prune(room);ok=sql("COMMIT");}
+        if(!ok)sql("ROLLBACK");
     }
     pthread_mutex_unlock(&lock);
     return message(ok?200:503,ok?"ok":"storage");
 }
 
-Reply room_inbox(const char *room){
+Reply inbox_image(Request *r,const char *room){
+    if(!r->length||r->length>19)return message(400,"image-id");
+    for(size_t i=0;i<r->length;i++)if(r->body[i]<'0'||r->body[i]>'9')return message(400,"image-id");
+    char id[20];memcpy(id,r->body,r->length);id[r->length]=0;
+    Reply result=message(404,"image-missing");
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("SELECT a.type,a.data FROM inbox_images a JOIN inbox i ON a.seq=i.seq WHERE i.room=? AND i.seq=?");
+    if(s){
+        bindstr(s,1,room);bindstr(s,2,id);
+        if(sqlite3_step(s)==SQLITE_ROW){
+            free(result.data);int png=sqlite3_column_int(s,0)==2;
+            result=bytes(200,png?"image/png":"image/jpeg",sqlite3_column_blob(s,1),(size_t)sqlite3_column_bytes(s,1));
+            if(result.code==200)snprintf(result.extra,sizeof result.extra,"Content-Disposition: attachment; filename=classboard-image.%s\r\n",png?"png":"jpg");
+        }
+        sqlite3_finalize(s);
+    }
+    pthread_mutex_unlock(&lock);
+    return result;
+}
+
+Reply room_inbox(const char *room,int images){
     char *text=NULL;size_t n=0;
     FILE *out=open_memstream(&text,&n);
     if(!out)return message(503,"storage");
     pthread_mutex_lock(&lock);
-    sqlite3_stmt *s=statement("SELECT seq,created,body FROM inbox WHERE room=? ORDER BY seq DESC LIMIT 30");
+    sqlite3_stmt *s=statement("SELECT i.seq,i.created,i.body,a.seq IS NOT NULL FROM inbox i LEFT JOIN inbox_images a ON i.seq=a.seq WHERE i.room=? ORDER BY i.seq DESC LIMIT 30");
     int rc=SQLITE_ERROR;
     if(s){
         bindstr(s,1,room);
         while((rc=sqlite3_step(s))==SQLITE_ROW)
-            fprintf(out,"%s\t%s\t%s\n",value(s,0),value(s,1),value(s,2));
+            fprintf(out,"%s\t%s\t%s%s\n",value(s,0),value(s,1),value(s,2),images&&sqlite3_column_int(s,3)?"\timage":"");
         sqlite3_finalize(s);
     }
     pthread_mutex_unlock(&lock);

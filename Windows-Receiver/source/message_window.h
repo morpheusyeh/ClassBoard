@@ -9,7 +9,7 @@ extern H MonitorFromPoint(Point,U);
 extern int IsDialogMessageW(H,Msg *);
 extern short GetKeyState(int);
 
-enum {MSG_EDIT=201,MSG_SEND=202,MSG_CLOSE=203,MSG_VOICE=204};
+enum {MSG_EDIT=201,MSG_SEND=202,MSG_CLOSE=203,MSG_VOICE=204,MSG_IMAGE=205};
 static H composerEdit;
 static const W *composerFeedback;
 static int composerError;
@@ -20,6 +20,7 @@ static void composer_status(const W *text,int error){
     if(messageWindow)InvalidateRect(messageWindow,0,0);
 }
 #include "message_voice.h"
+#include "message_image.h"
 static void composer_hide(void){
     if(voiceInput||voiceDecoding){
         composer_finish_voice(0);
@@ -31,18 +32,19 @@ static void composer_hide(void){
     ShowWindow(messageWindow,0);
 }
 static void composer_send(void){
-    if(voiceInput||voiceDecoding)return;
+    if(voiceInput||voiceDecoding||imageSending)return;
     W text[301];char utf8[1201];int first=0;
     int n=GetWindowTextW(composerEdit,text,301);
     for(int i=0;i<n;i++)if(text[i]<32||text[i]==127)text[i]=' ';
     while(n&&text[n-1]==' ')n--;
     while(first<n&&text[first]==' ')first++;
-    if(first==n){composer_status(L"请先输入消息内容。",1);SetFocus(composerEdit);return;}
+    if(first==n&&!draftImage){composer_status(L"请先输入消息内容。",1);SetFocus(composerEdit);return;}
     if(!hasServer){composer_status(L"请先在接收端配置学校服务器。",1);return;}
-    if(!planReady){composer_status(L"本机发送队列不可用，请检查白板存储。",1);return;}
-    if(outbox.count>=32){composer_status(L"发送队列已满，请稍后重试。",1);return;}
     int bytes=WideCharToMultiByte(65001,0,text+first,n-first,utf8,1200,0,0);
     utf8[bytes]=0;
+    if(draftImage){composer_send_image(utf8,bytes);return;}
+    if(!planReady){composer_status(L"本机发送队列不可用，请检查白板存储。",1);return;}
+    if(outbox.count>=32){composer_status(L"发送队列已满，请稍后重试。",1);return;}
     if(!bytes||!queue_event(utf8)){composer_status(L"消息未加入发送队列，请重试。",1);return;}
     SetWindowTextW(composerEdit,L"");
     composer_status(cloudStatus==1?L"已加入发送队列。":L"已保存，服务器连接后自动发送。",0);
@@ -64,16 +66,18 @@ static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
         if(voiceInput&&(__atomic_load_n(&voiceBuffer.flags,__ATOMIC_ACQUIRE)&1))composer_finish_voice(1);
         return 0;
     }
-    if(msg==2){composer_finish_voice(0);voiceDecoding=0;messageWindow=0;composerEdit=0;voiceButton=0;sendButton=0;return 0;}
+    if(msg==2){composer_finish_voice(0);composer_clear_image();imageButton=0;imageSending=0;voiceDecoding=0;messageWindow=0;composerEdit=0;voiceButton=0;sendButton=0;return 0;}
     if(msg==20)return 1;
+    if(msg==MSG_IMAGE_RESULT){composer_image_result((int)wp);return 0;}
     if(msg==0x111){
         switch(wp&65535){
         case MSG_SEND:composer_send();return 0;
         case MSG_CLOSE:composer_hide();return 0;
         case MSG_VOICE:composer_toggle_voice();return 0;
+        case MSG_IMAGE:composer_choose_image();return 0;
         case MSG_EDIT:
             if((wp>>16)==0x300){
-                if(!voiceInput&&!voiceDecoding)composer_status(0,0);
+                if(!voiceInput&&!voiceDecoding&&!imageSending)composer_status(0,0);
                 else InvalidateRect(hwnd,0,0);
             }
             return 0;
@@ -81,23 +85,26 @@ static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
     }
     if(msg==15){
         Paint ps;H dc=BeginPaint(hwnd,&ps);Rect r;GetClientRect(hwnd,&r);
-        solid(dc,&r,RGB(245,247,250));
-        Rect top=rect(0,0,r.right,dp(82));solid(dc,&top,RGB(229,239,251));
-        label(dc,L"发给教师",rect(dp(22),dp(12),r.right-dp(22),dp(44)),dp(26),700,RGB(25,49,77),4|32);
+        ui_panel(dc,r,dp(82));
+        label(dc,L"发给教师",rect(dp(22),dp(12),r.right-dp(22),dp(44)),dp(26),700,UI_INK,4|32);
         const W *connection=!hasServer?L"学校服务器未配置":cloudStatus==1?L"学校服务器已连接":
             cloudStatus==3?L"学校服务器拒绝设备配置":cloudStatus==4?L"此教室已有白板在线":
             (cloudGeneration&1)?L"正在连接学校服务器":L"学校服务器未连接";
-        label(dc,connection,rect(dp(22),dp(45),r.right-dp(22),dp(70)),dp(15),500,
-              cloudStatus==1?RGB(24,112,75):RGB(77,91,111),4|32);
+        U connectionInk=hasServer&&cloudStatus==1?RGB(24,112,75):UI_MUTED;
+        Rect indicator=rect(dp(23),dp(54),dp(29),dp(60));
+        ui_round(dc,indicator,dp(6),connectionInk);
+        label(dc,connection,rect(dp(36),dp(45),r.right-dp(22),dp(70)),dp(15),500,connectionInk,4|32);
         label(dc,L"消息内容",rect(dp(22),dp(93),dp(180),dp(120)),dp(17),600,RGB(34,48,66),4|32);
         W count[24];_snwprintf(count,24,L"%d / 300",composerEdit?GetWindowTextLengthW(composerEdit):0);
         label(dc,count,rect(r.right-dp(180),dp(93),r.right-dp(22),dp(120)),dp(14),400,RGB(80,94,111),2|4|32);
-        const W *hint=composerFeedback?composerFeedback:L"发送给本教室教师 · Ctrl+Enter 发送";
+        const W *hint=composerFeedback?composerFeedback:draftImage?L"已附加原图 · 可一并发送文字":L"发送给本教室教师 · Ctrl+Enter 发送";
         label(dc,hint,rect(dp(22),dp(218),r.right-dp(22),dp(245)),dp(15),500,
               composerError?RGB(166,40,50):RGB(71,90,114),4|32);
         if(outbox.count){
             W pending[42];_snwprintf(pending,42,L"待发送：%u 条",outbox.count);
-            label(dc,pending,rect(dp(22),dp(300),dp(200),dp(326)),dp(15),600,RGB(25,93,158),4|32);
+            Rect queue=rect(dp(22),dp(300),dp(164),dp(327));
+            ui_round(dc,queue,dp(11),RGB(228,240,248));
+            label(dc,pending,rect(dp(31),dp(300),dp(155),dp(327)),dp(15),600,UI_ACCENT,4|32);
         }
         EndPaint(hwnd,&ps);return 0;
     }
@@ -131,14 +138,17 @@ static void open_message_window(void){
             messageWindow,(H)(UP)MSG_EDIT,instance,0);
         voiceButton=CreateWindowExW(0,L"BUTTON",L"语音转文字",0x50010000,dp(22),dp(259),dp(140),dp(36),
             messageWindow,(H)(UP)MSG_VOICE,instance,0);
+        imageButton=CreateWindowExW(0,L"BUTTON",L"选择原图",0x50010000,dp(168),dp(259),dp(108),dp(36),
+            messageWindow,(H)(UP)MSG_IMAGE,instance,0);
         H close=CreateWindowExW(0,L"BUTTON",L"关闭",0x50010000,dp(288),dp(259),dp(78),dp(36),
             messageWindow,(H)(UP)MSG_CLOSE,instance,0);
         sendButton=CreateWindowExW(0,L"BUTTON",L"发送",0x50010001,dp(376),dp(259),dp(106),dp(36),
             messageWindow,(H)(UP)MSG_SEND,instance,0);
-        if(!composerEdit||!voiceButton||!close||!sendButton){DestroyWindow(messageWindow);return;}
+        if(!composerEdit||!voiceButton||!imageButton||!close||!sendButton){DestroyWindow(messageWindow);return;}
         SendMessageW(composerEdit,0xc5,300,0);
         SendMessageW(composerEdit,0x30,(UP)displayFont,1);
         SendMessageW(voiceButton,0x30,(UP)displayFont,1);
+        SendMessageW(imageButton,0x30,(UP)displayFont,1);
         SendMessageW(close,0x30,(UP)displayFont,1);
         SendMessageW(sendButton,0x30,(UP)displayFont,1);
     }

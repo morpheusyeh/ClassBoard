@@ -105,7 +105,7 @@ fetch('/downloads/list',{cache:'no-store'}).then(r=>r.json()).then(data=>{
   const box=document.getElementById('list');box.textContent='';
   for(const id of ORDER){
     const meta=CATALOG[id],it=map[id]||{id,ready:false,filename:'',size:0,sha256:'',version:''};
-    const verLabel=it.ready&&it.version?(id==='asr'?'模型 '+it.version:'v'+it.version):'';
+    const verLabel=it.ready&&it.version?(id==='asr'?'模型 '+it.version:'v'+it.version):(it.ready?'版本未知':'');
     const card=document.createElement('article');card.className='card';
     card.innerHTML=`<div class="head"><div class="badge" style="background:${meta.color}">${meta.icon}</div><div><h2 class="title">${meta.name}${verLabel?`<span class="ver" style="margin-left:6px">${verLabel}</span>`:''}<span class="pill ${it.ready?'':'off'}">${it.ready?'可下载':'未上传'}</span></h2><p class="sub">${meta.tag}</p></div></div><p class="desc">${meta.desc}</p><div class="meta">${it.ready?`版本：${verLabel||'未知'} · ${fmtSize(it.size)}<br>${it.filename}<br>SHA-256: ${it.sha256.slice(0,16)}…`:'管理员尚未上传此程序包'}</div><a class="btn ${it.ready?'':'disabled'}" href="/downloads/${id}" download="${it.filename}">下载 ${it.ready?(verLabel?verLabel+' · ':'')+fmtSize(it.size):''}</a>`;
     box.appendChild(card);

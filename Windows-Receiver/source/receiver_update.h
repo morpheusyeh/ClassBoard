@@ -23,6 +23,7 @@ typedef struct {W dest[1024],fresh[1024],old[1024];int seen,changed,exists,insta
 static UpdatePart partsList[PARTS];
 static W installDir[820],workDir[930],mainExe[1024],stepText[200];
 static H progressWindow;
+static W progressLabel[200]=L"正在检查白板更新…";
 static int keepBackup;
 static unsigned z16(const unsigned char *p){return p[0]|((unsigned)p[1]<<8);}
 static int base_dir(void){
@@ -30,8 +31,22 @@ static int base_dir(void){
     while(n&&installDir[n-1]!=92)n--;if(!n)return 0;
     installDir[n]=0;_snwprintf(mainExe,1024,L"%lsClassBoard.exe",installDir);return 1;
 }
+static IP update_window_proc(H hwnd,U msg,UP wp,IP lp){
+    if(msg==20)return 1;
+    if(msg==15){
+        Paint ps;H dc=BeginPaint(hwnd,&ps);Rect r;GetClientRect(hwnd,&r);
+        ui_panel(dc,r,dp(51));
+        label(dc,L"白板更新",rect(dp(20),0,r.right-dp(20),dp(51)),dp(22),700,UI_INK,4|32);
+        label(dc,progressLabel,rect(dp(20),dp(55),r.right-dp(20),r.bottom),dp(17),500,UI_MUTED,4|32);
+        EndPaint(hwnd,&ps);
+        return 0;
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
 static void update_status(const W *text){
-    SetWindowTextW(progressWindow,text);
+    if(!progressWindow)return;
+    _snwprintf(progressLabel,199,L"%ls",text);progressLabel[199]=0;
+    InvalidateRect(progressWindow,0,0);
     Msg m;while(PeekMessageW(&m,0,0,0,1)){TranslateMessage(&m);DispatchMessageW(&m);}
     UpdateWindow(progressWindow);
 }
@@ -187,8 +202,17 @@ static void update_mode(void){
         H mutex=CreateMutexW(0,0,L"Local\\ClassBoardNativeUpdater");
         if(!mutex||GetLastError()==183)ExitProcess(0);
         SetProcessDPIAware();
-        progressWindow=CreateWindowExW(0x88,L"STATIC",L"正在检查白板更新…",0x90c00201,
-            (GetSystemMetrics(0)-410)/2,(GetSystemMetrics(1)-84)/2,410,84,0,0,GetModuleHandleW(0),0);
+        H dc=GetDC(0);
+        if(dc){int dpi=GetDeviceCaps(dc,88);if(dpi>=72&&dpi<=384)scaleDpi=dpi;ReleaseDC(0,dc);}
+        WClass cls={0};cls.size=sizeof cls;cls.proc=update_window_proc;cls.instance=GetModuleHandleW(0);
+        cls.name=L"ClassBoardUpdateStatus";cls.cursor=LoadCursorW(0,(W *)(UP)32512);
+        cls.icon=LoadIconW(cls.instance,(W *)(UP)1);
+        if(RegisterClassExW(&cls)){
+            int width=dp(440),height=dp(142);
+            progressWindow=CreateWindowExW(0x88,cls.name,L"白板更新",0x90c00000,
+                (GetSystemMetrics(0)-width)/2,(GetSystemMetrics(1)-height)/2,width,height,0,0,cls.instance,0);
+            if(progressWindow)UpdateWindow(progressWindow);
+        }
         const W *message=run_native_update(pid);
         MessageBoxW(progressWindow,message,L"白板更新",0x40);ExitProcess(0);
     }

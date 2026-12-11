@@ -60,8 +60,16 @@ static H lock_control(H dlg,const W *cls,const W *caption,U style,int x,int y,in
     SendMessageW(control,0x30,(UP)displayFont,1);return control;
 }
 static IP lock_dialog(H dlg,U msg,UP wp,IP lp){
+    static H background;
     (void)lp;
+    if((msg==0x136||msg==0x138)&&background){
+        if(msg==0x138){SetBkMode((H)wp,1);SetTextColor((H)wp,UI_INK);}
+        return (IP)background;
+    }
+    if(msg==2&&background){DeleteObject(background);background=0;}
+
     if(msg==0x110){
+        background=CreateSolidBrush(UI_CANVAS);
         lockWindow=dlg;
         SetWindowTextW(dlg,lockAction==SET_PASSWORD?L"设置教师管理密码":lockAction==EXIT_RECEIVER?L"退出白板接收端":lockAction==HIDE_ICON?L"隐藏托盘图标":L"恢复白板管理窗口");
         lock_control(dlg,L"STATIC",hasPassword?L"请输入本机教师管理密码。":L"设置教师管理密码，用于退出接收端、隐藏图标和恢复管理窗口。",0,9,7,200,28,0);

@@ -21,18 +21,43 @@ sealed partial class Teacher {
     readonly Label callTxBadge=new Label{Text="通道：未连接",AutoSize=true,Padding=new Padding(10,6,10,6),Margin=new Padding(6,5,6,4),BackColor=Color.FromArgb(238,238,242),ForeColor=Color.FromArgb(108,108,112),Font=new Font("Microsoft YaHei UI",9f,FontStyle.Bold)};
     Label popTxBadge;
     Panel callStageHost;
+    TableLayoutPanel workspaceLayout;
+    Panel workspaceSidebar;
+    TabPage callPage;
+    Button callFocusButton;
+    bool callFocused;
     Form callPopout;
     Control poppedStageView;
     Action resetCallUi=()=>{};
+    void SetCallFocus(bool full){
+        if(callFocused==full||workspaceLayout==null||workspaceLayout.IsDisposed)return;
+        callFocused=full;
+        workspaceLayout.SuspendLayout();
+        try{
+            workspaceLayout.ColumnStyles[0].Width=full?0:216;
+            workspaceSidebar.Visible=!full;
+            top.Visible=!full;
+            stopPanel.Visible=!full;
+            status.Visible=!full;
+            callPage.Padding=full?Padding.Empty:new Padding(16,12,16,12);
+            callStageHost.Padding=full?Padding.Empty:new Padding(0,10,0,4);
+            callFocusButton.Text=full?"退出全屏":"程序内全屏";
+        }finally{workspaceLayout.ResumeLayout(true);}
+    }
+    protected override bool ProcessCmdKey(ref Message msg,Keys keyData){
+        if(callFocused&&keyData==Keys.Escape){SetCallFocus(false);return true;}
+        return base.ProcessCmdKey(ref msg,keyData);
+    }
     void SetCallTx(string text,int kind){
         Color bg=kind==1?Color.FromArgb(255,243,224):kind==2?IosBlueSoft:Color.FromArgb(238,238,242);
         Color fg=kind==1?Color.FromArgb(178,80,0):kind==2?IosBlue:IosMuted;
-        callTxBadge.Text=text;callTxBadge.BackColor=bg;callTxBadge.ForeColor=fg;
+        callTxBadge.Text=text;callTxBadge.BackColor=bg;callTxBadge.ForeColor=fg;RefreshControlAppearance(callTxBadge);
         if(popTxBadge!=null&&!popTxBadge.IsDisposed){popTxBadge.Text=text;popTxBadge.ForeColor=kind==1?Color.FromArgb(255,179,64):Color.FromArgb(180,210,255);}
     }
     void StopEmbeddedWebRtc(){
         if(!rtcActive)return;
         rtcActive=false;
+        SetCallFocus(false);
         if(callPopout!=null&&!callPopout.IsDisposed)callPopout.Close();
         StopEmbeddedWebRtcCore();
         SetCallTx("通道：未连接",0);
@@ -41,15 +66,18 @@ sealed partial class Teacher {
         connectionNote.Text="内置 WebRTC 通话已结束。";
     }
     void AddCalls(){
-        var tab=new TabPage("实时通话"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
+        var tab=callPage=new TabPage("实时通话"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
         tabs.TabPages.Add(tab);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,WrapContents=true,BackColor=IosCard,Padding=new Padding(12,8,12,8),Margin=Padding.Empty};
-        bar.Paint+=(s,e)=>{using(var pen=new Pen(IosLine))e.Graphics.DrawRectangle(pen,0,0,bar.Width-1,bar.Height-1);};
-        var rtcBtn=new Button{Text="WebRTC 视频通话",AutoSize=true};StylePrimary(rtcBtn);bar.Controls.Add(rtcBtn);
-        var camBtn=new Button{Text="HTTPS 视频 + 语音",AutoSize=true};StyleTint(camBtn);bar.Controls.Add(camBtn);
-        var voiceBtn=new Button{Text="双向语音通话",AutoSize=true};StyleGreen(voiceBtn);bar.Controls.Add(voiceBtn);
-        var speakBtn=new Button{Text="单向实时讲话",AutoSize=true};StyleNeutral(speakBtn);bar.Controls.Add(speakBtn);
-        var popBtn=new Button{Text="大窗 / 全屏画面",AutoSize=true};StyleTint(popBtn);popBtn.Click+=(s,e)=>ToggleCallPopout();bar.Controls.Add(popBtn);
+        bar.Paint+=PaintSurface;
+        var rtcBtn=new PressButton{Text="WebRTC 视频通话",AutoSize=true};StylePrimary(rtcBtn);bar.Controls.Add(rtcBtn);
+        var camBtn=new PressButton{Text="HTTPS 视频 + 语音",AutoSize=true};StyleTint(camBtn);bar.Controls.Add(camBtn);
+        var voiceBtn=new PressButton{Text="双向语音通话",AutoSize=true};StyleGreen(voiceBtn);bar.Controls.Add(voiceBtn);
+        var speakBtn=new PressButton{Text="单向实时讲话",AutoSize=true};StyleNeutral(speakBtn);bar.Controls.Add(speakBtn);
+        var popBtn=new PressButton{Text="大窗 / 全屏画面",AutoSize=true};StyleTint(popBtn);popBtn.Click+=(s,e)=>ToggleCallPopout();bar.Controls.Add(popBtn);
+        callFocusButton=new PressButton{Text="程序内全屏",AutoSize=true};StyleNeutral(callFocusButton);
+        callFocusButton.Click+=(s,e)=>SetCallFocus(!callFocused);
+        bar.Controls.Add(callFocusButton);
         Action resetCallBtns=()=>{
             rtcBtn.Text="WebRTC 视频通话";StylePrimary(rtcBtn);rtcBtn.Enabled=true;
             camBtn.Text="HTTPS 视频 + 语音";StyleTint(camBtn);camBtn.Enabled=true;
@@ -81,6 +109,7 @@ sealed partial class Teacher {
                 var room=Selected(rooms);
                 StopPreview();
                 rtcActive=true;
+                SetCallFocus(true);
                 rtcBtn.Text="■ 结束 WebRTC 通话";StyleSolidDanger(rtcBtn);
                 foreach(var other in new[]{camBtn,voiceBtn,speakBtn})other.Enabled=false;
                 rooms.Enabled=false;
@@ -89,6 +118,7 @@ sealed partial class Teacher {
                 await StartEmbeddedWebRtcAsync(room,true);
             }catch(Exception ex){
                 rtcActive=false;
+                SetCallFocus(false);
                 StopEmbeddedWebRtcCore();
                 SetCallTx("通道：未连接",0);
                 rooms.Enabled=true;
@@ -106,13 +136,14 @@ sealed partial class Teacher {
                             try{
                                 var r2=Selected(rooms);
                                 rtcActive=true;
+                                SetCallFocus(true);
                                 rtcBtn.Text="■ 结束 WebRTC 通话";StyleSolidDanger(rtcBtn);rtcBtn.Enabled=true;
                                 SetCallTx("通道：内置 WebRTC（P2P / TURN / HTTPS 保底）",2);
                                 connectionNote.Text="正在窗口内启动 "+r2.Name+" 的 WebRTC 实时音视频…";
                                 await StartEmbeddedWebRtcAsync(r2,true);
                                 return;
                             }catch(Exception ex2){
-                                rtcActive=false;StopEmbeddedWebRtcCore();SetCallTx("通道：未连接",0);
+                                rtcActive=false;SetCallFocus(false);StopEmbeddedWebRtcCore();SetCallTx("通道：未连接",0);
                                 msg=ex2.GetBaseException().Message;
                             }
                         }else if(!ok){
@@ -135,23 +166,26 @@ sealed partial class Teacher {
         connectionNote.BackColor=IosBg;
         connectionNote.Text="「WebRTC 视频通话」直接在窗口内播放（自动选择 P2P / TURN / HTTPS 保底）；也可使用「HTTPS 视频 + 语音」。";
         tab.Controls.Add(callStageHost);tab.Controls.Add(bar);tab.Controls.Add(connectionNote);
+        tabs.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab!=callPage)SetCallFocus(false);};
         FormClosed+=(s,e)=>{if(callPopout!=null&&!callPopout.IsDisposed)callPopout.Close();DisposeWebRtcView();};
     }
     void ToggleCallPopout(){
         if(callPopout!=null&&!callPopout.IsDisposed){callPopout.Close();return;}
+        SetCallFocus(false);
         Control activeView=(rtcActive&&rtcHost!=null&&!rtcHost.IsDisposed)?(Control)rtcHost:classroom;
         var pop=new Form{Text="实时通话画面 · 大窗预览",ClientSize=new Size(1280,740),StartPosition=FormStartPosition.CenterParent,BackColor=Color.Black};
-        var bar=new Panel{Dock=DockStyle.Bottom,Height=42,BackColor=Color.FromArgb(28,28,30),Padding=new Padding(12,6,12,6)};
+        var bar=new Panel{Dock=DockStyle.Bottom,Height=42,BackColor=MediaToolbar,Padding=new Padding(12,6,12,6)};
         popTxBadge=new Label{Text=callTxBadge.Text,Dock=DockStyle.Left,AutoSize=true,ForeColor=Color.FromArgb(255,179,64),TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(4,6,8,0),Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Bold)};
-        var fs=new Button{Text="全屏切换",AutoSize=true,Dock=DockStyle.Right};StyleTint(fs);
-        var back=new Button{Text="返回主窗口",AutoSize=true,Dock=DockStyle.Right};StyleNeutral(back);
+        var fs=new PressButton{Text="全屏切换",AutoSize=true,Dock=DockStyle.Right};StyleTint(fs);
+        var back=new PressButton{Text="返回主窗口",AutoSize=true,Dock=DockStyle.Right};StyleNeutral(back);
         bool isFs=false;
         fs.Click+=(s,e)=>{isFs=!isFs;pop.FormBorderStyle=isFs?FormBorderStyle.None:FormBorderStyle.Sizable;pop.WindowState=isFs?FormWindowState.Maximized:FormWindowState.Normal;fs.Text=isFs?"退出全屏":"全屏切换";};
         back.Click+=(s,e)=>pop.Close();
         bar.Controls.Add(popTxBadge);bar.Controls.Add(back);bar.Controls.Add(fs);
         poppedStageView=activeView;
         callStageHost.Controls.Remove(activeView);
-        pop.Controls.Add(activeView);pop.Controls.Add(bar);
+        pop.Controls.Add(bar);StyleOwnedWindow(pop);
+        pop.Controls.Add(activeView);activeView.BringToFront();
         pop.FormClosed+=(s,e)=>{
             var v=poppedStageView;poppedStageView=null;
             if(v!=null&&!v.IsDisposed){
@@ -184,6 +218,7 @@ sealed partial class Teacher {
         EnsureRoom();if(type!=0&&localRoom)throw new Exception("双向通话需要登录学校服务器。");
         if(type==0&&!callMic.Checked)throw new Exception("单向实时讲话需要勾选“开启教师端麦克风”。");
         var room=Selected(rooms);StopPreview();var stop=new CancellationTokenSource();streamStop=stop;streaming=true;
+        if(type==2)SetCallFocus(true);
         var lockAudio=new object();var pcm=new MemoryStream();string id=null;WaveInEvent input=null;WaveOutEvent output=null;
         var audioFormat=new WaveFormat(16000,16,1);
         var buffer=new BufferedWaveProvider(audioFormat){BufferDuration=TimeSpan.FromMilliseconds(1200),DiscardOnBufferOverflow=true};
@@ -278,6 +313,7 @@ sealed partial class Teacher {
         finally{
             callMic.CheckedChanged-=onMicToggle;
             stop.Cancel();stopMic();if(output!=null){output.Stop();output.Dispose();}
+            SetCallFocus(false);
             SetCallTx("通道：未连接",0);
             ClearFrame();connectionNote.Text="通话已结束。";
             try{if(opened){if(type==0)await Api("scene",Utf("E"+id),room:room);else await Call(room,"end",id,new byte[0],CancellationToken.None);}}catch{connectionNote.Text+=" 白板结束确认未收到。";}
@@ -289,12 +325,12 @@ sealed partial class Teacher {
     Task Camera(bool scan){
         var devices=new FilterInfoCollection(FilterCategory.VideoInputDevice);
         if(devices.Count==0)throw new Exception("未找到教师电脑摄像头。");
-        using(var f=new Form{Text=scan?"扫码连接教室":"拍照发往白板",Width=580,Height=485,StartPosition=FormStartPosition.CenterParent})
-        using(var screen=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom})
+        using(var f=new Form{Text=scan?"扫码连接教室":"拍照发往白板",Width=580,Height=485,StartPosition=FormStartPosition.CenterParent,BackColor=IosBg,Padding=new Padding(12)})
+        using(var screen=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black})
         using(var timer=new System.Windows.Forms.Timer{Interval=220}){
             var select=Choice();select.Dock=DockStyle.Top;foreach(FilterInfo d in devices)select.Items.Add(d.Name);select.SelectedIndex=0;
-            var snap=new Button{Dock=DockStyle.Bottom,Text=scan?"识别当前二维码":"使用这张照片",Height=44};StylePrimary(snap);
-            f.Controls.Add(screen);f.Controls.Add(select);f.Controls.Add(snap);
+            var snap=new PressButton{Dock=DockStyle.Bottom,Text=scan?"识别当前二维码":"使用这张照片",Height=44};StylePrimary(snap);
+            f.Controls.Add(screen);f.Controls.Add(select);f.Controls.Add(snap);StyleOwnedWindow(f);
             var sync=new object();Bitmap latest=null,chosen=null;VideoCaptureDevice device=null;string qr=null;
             Action close=()=>{if(device!=null){device.SignalToStop();device.WaitForStop();device=null;}lock(sync){if(latest!=null)latest.Dispose();latest=null;}};
             Action open=()=>{close();device=new VideoCaptureDevice(devices[select.SelectedIndex].MonikerString);

@@ -152,6 +152,7 @@ def main():
         ]
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.write(output, "ClassBoardTeacher.exe")
+            zf.writestr("ClassBoard.VERSION", version, compress_type=zipfile.ZIP_STORED)
             zf.writestr("使用说明.txt", readme.encode("utf-8-sig"))
             for src, arcname in licenses:
                 zf.write(src, arcname)

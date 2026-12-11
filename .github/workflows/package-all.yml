@@ -12,7 +12,6 @@ on:
           - linux
           - receiver
           - teacher
-          - android
           - ios
       publish_release:
         type: boolean
@@ -37,7 +36,6 @@ jobs:
       linux: ${{ steps.changes.outputs.linux }}
       receiver: ${{ steps.changes.outputs.receiver }}
       teacher: ${{ steps.changes.outputs.teacher }}
-      android: ${{ steps.changes.outputs.android }}
       ios: ${{ steps.changes.outputs.ios }}
     steps:
       - uses: actions/checkout@v4
@@ -49,17 +47,15 @@ jobs:
           linux=false
           receiver=false
           teacher=false
-          android=false
           ios=false
 
           if [[ "${{ github.ref }}" == refs/tags/v* ]] || [[ "${{ github.event_name }}" == "workflow_dispatch" && ( "${{ inputs.publish_release }}" == "true" || "${{ inputs.target }}" == "all" ) ]]; then
-            linux=true; receiver=true; teacher=true; android=true; ios=true
+            linux=true; receiver=true; teacher=true; ios=true
           elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             case "${{ inputs.target }}" in
               linux) linux=true ;;
               receiver) receiver=true ;;
               teacher) teacher=true ;;
-              android) android=true ;;
               ios) ios=true ;;
             esac
           else
@@ -73,11 +69,10 @@ jobs:
             echo "$FILES"
             while IFS= read -r f; do
               case "$f" in
-                VERSION) linux=true; receiver=true; teacher=true; android=true; ios=true ;;
+                VERSION) linux=true; receiver=true; teacher=true; ios=true ;;
                 Linux/*) linux=true ;;
                 Windows-Receiver/*) receiver=true ;;
                 Windows-Teacher/*) teacher=true ;;
-                Android/*) android=true ;;
                 iOS/*) ios=true ;;
               esac
             done <<< "$FILES"
@@ -86,9 +81,8 @@ jobs:
           echo "linux=$linux" >> "$GITHUB_OUTPUT"
           echo "receiver=$receiver" >> "$GITHUB_OUTPUT"
           echo "teacher=$teacher" >> "$GITHUB_OUTPUT"
-          echo "android=$android" >> "$GITHUB_OUTPUT"
           echo "ios=$ios" >> "$GITHUB_OUTPUT"
-          echo "Build plan: linux=$linux receiver=$receiver teacher=$teacher android=$android ios=$ios"
+          echo "Build plan: linux=$linux receiver=$receiver teacher=$teacher ios=$ios"
 
   linux-server:
     name: Package Linux Server Bundle
@@ -122,8 +116,9 @@ jobs:
               zi = zipfile.ZipInfo("Linux/bin/classboard-x86_64")
               zi.external_attr = 0o755 << 16
               zf.writestr(zi, bin_path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+              zf.writestr("Linux/VERSION", Path("VERSION").read_text().strip(), compress_type=zipfile.ZIP_STORED)
               for path in sorted(Path("Linux").rglob("*")):
-                  if path == bin_path:
+                  if path == bin_path or path == Path("Linux/VERSION"):
                       continue
                   if path.is_file() and not path.is_symlink():
                       zf.write(path, path.as_posix())
@@ -213,8 +208,20 @@ jobs:
           with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
               for src, arcname in files:
                   zf.write(src, arcname)
+              zf.writestr("ClassBoard.VERSION", ver, compress_type=zipfile.ZIP_STORED)
               zf.writestr("使用说明.txt", readme.encode("utf-8-sig"))
               zf.writestr("Voices/来源与许可.txt", notice.encode("utf-8-sig"))
+          light = Path("ClassBoard-Windows-Receiver-Light.zip")
+          with zipfile.ZipFile(light, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for src, arcname in files:
+                  if not arcname.startswith("Voices/"):
+                      zf.write(src, arcname)
+              zf.writestr("ClassBoard.VERSION", ver, compress_type=zipfile.ZIP_STORED)
+              zf.writestr("白板更新说明.txt", (
+                  "此包供已安装 ClassBoard 的 Windows 白板更新，复用原有配置和语音资源。\r\n"
+                  "请从学校后台发布后在白板检查更新，或退出程序、覆盖安装目录后重启。\r\n"
+                  "首次安装请使用白板完整 ZIP。\r\n"
+              ).encode("utf-8-sig"))
           size = out.stat().st_size
           assert size <= 128 * 1024 * 1024, f"ZIP exceeds 128 MB limit: {size}"
           sha = hashlib.sha256(out.read_bytes()).hexdigest()
@@ -225,6 +232,7 @@ jobs:
           name: ClassBoard-Windows-Receiver
           path: |
             ClassBoard-Windows-Receiver.zip
+            ClassBoard-Windows-Receiver-Light.zip
             ClassBoard.exe
           if-no-files-found: error
 
@@ -247,34 +255,6 @@ jobs:
           path: |
             ClassBoard-Windows-Teacher.zip
             ClassBoardTeacher.exe
-          if-no-files-found: error
-
-  android:
-    name: Package Android Teacher APK
-    needs: detect
-    if: needs.detect.outputs.android == 'true'
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: Android
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Install Android SDK 35 & Build Tools
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0"
-      - run: gradle --no-daemon :app:assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ClassBoard-Android-APK
-          path: Android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
   ios-personal:
@@ -303,7 +283,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [detect, linux-server, windows-receiver, windows-teacher, android, ios-personal]
+    needs: [detect, linux-server, windows-receiver, windows-teacher, ios-personal]
     if: ${{ !failure() && !cancelled() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)) }}
     runs-on: ubuntu-24.04
     steps:
@@ -317,47 +297,82 @@ jobs:
           cp raw-artifacts/ClassBoard-Linux-Server/ClassBoard-Linux-Server.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard.exe release-assets/
+          cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver-Light.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoardTeacher.exe release-assets/
-          cp raw-artifacts/ClassBoard-Android-APK/app-debug.apk release-assets/ClassBoardTeacher-android.apk
           cp raw-artifacts/ClassBoard-iOS/ClassBoardTeacher.ipa release-assets/ClassBoardTeacher-ios.ipa
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           ls -lh release-assets/
-      - name: Create or update GitHub Release
+      - name: Verify release packages
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import plistlib
+          import zipfile
+
+          assets = Path("release-assets")
+          version = Path("VERSION").read_text().strip()
+          packages = (
+              ("ClassBoard-Linux-Server.zip", "Linux/VERSION", "Linux/bin/classboard-x86_64", ""),
+              ("ClassBoard-Windows-Receiver.zip", "ClassBoard.VERSION", "ClassBoard.exe", "ClassBoard.exe"),
+              ("ClassBoard-Windows-Receiver-Light.zip", "ClassBoard.VERSION", "ClassBoard.exe", "ClassBoard.exe"),
+              ("ClassBoard-Windows-Teacher.zip", "ClassBoard.VERSION", "ClassBoardTeacher.exe", "ClassBoardTeacher.exe"),
+          )
+          for name, version_member, executable, standalone in packages:
+              with zipfile.ZipFile(assets / name) as archive:
+                  assert archive.testzip() is None, name
+                  assert archive.getinfo(version_member).compress_type == zipfile.ZIP_STORED, name
+                  assert archive.read(version_member).decode().strip() == version, name
+                  payload = archive.read(executable)
+                  if standalone:
+                      assert payload.startswith(b"MZ") and payload == (assets / standalone).read_bytes(), name
+                  else:
+                      assert payload.startswith(b"\x7fELF") and "Linux/deploy.sh" in archive.namelist(), name
+          root = "Payload/ClassBoard.app/"
+          source_info = plistlib.loads(Path("iOS/ClassBoard/Sources/Info.plist").read_bytes())
+          with zipfile.ZipFile(assets / "ClassBoardTeacher-ios.ipa") as archive:
+              assert archive.testzip() is None
+              info = plistlib.loads(archive.read(root + "Info.plist"))
+              assert info["CFBundleIdentifier"] == "org.classboard.localremote"
+              assert info["CFBundleName"] == info["CFBundleDisplayName"] == "ClassroomWhiteboard"
+              assert info["CFBundleShortVersionString"] == version
+              assert info["CFBundleVersion"] == source_info["CFBundleVersion"]
+              local = archive.read(root + "zh-Hans.lproj/InfoPlist.strings")
+              if local.startswith(b"bplist"):
+                  assert plistlib.loads(local)["CFBundleDisplayName"] == "课堂白板"
+              else:
+                  encoding = "utf-16" if local.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+                  assert "课堂白板" in local.decode(encoding)
+              assert archive.getinfo(root + "Frameworks/WebRTC.framework/WebRTC").file_size > 0
+              assert root + "embedded.mobileprovision" not in archive.namelist()
+          PY
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+      - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.release_tag }}
         run: |
+          set -eu
           VER=$(tr -d ' \r\n' < VERSION)
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "${{ inputs.release_tag }}" ]]; then
-            TAG="${{ inputs.release_tag }}"
+            TAG="$GITHUB_REF_NAME"
           else
-            TAG="v${VER}"
+            TAG="${REQUESTED_TAG:-v$VER}"
           fi
-          NOTES=$(cat <<EOF
-          ClassBoard ${TAG} 全平台完整发行包（统一版本号 \`v${VER}\`，由 GitHub Actions run ${GITHUB_RUN_ID} 构建，commit \`${GITHUB_SHA}\`）。
-
-          ### 核心能力（${TAG}）
-          - 服务端统一程序下载中心（\`/downloads\`、\`/downloads/list\`），展示各端独立版本号并支持 64 KB 流式直链下载
-          - 各端统一显示「教室名称（编号）」与当前版本号
-          - 「看白板画面」内置远程桌面键鼠操控与 Windows 原生 WASAPI 电脑声音/麦克风双路实时监听
-          - 「实时通话」支持 WebRTC（H.264 + Opus）+ 动态 TURN 中继，自动保底 HTTPS 音视频分离双通道
-          - 白板端内置离线 SenseVoice 语音转文字字幕与一键模型下载
-
-          ### 包含文件（全部为 \`v${VER}\`）
-          - \`ClassBoard-Linux-Server.zip\`：Linux x86_64 服务端完整包（含静态链接 \`classboard-x86_64\`、部署/自动更新/TURN 脚本与网页端）
-          - \`ClassBoard-Windows-Receiver.zip\`：Windows x64 白板接收端完整包（含 \`ClassBoard.exe\`、\`Voices/\` 离线中文语音包、通话与守护脚本）
-          - \`ClassBoard.exe\`：Windows x64 白板接收端单程序
-          - \`ClassBoard-Windows-Teacher.zip\`：Windows x64 教师端完整包（含外层自更新启动器 \`ClassBoardTeacher.exe\`、内置依赖库与说明）
-          - \`ClassBoardTeacher.exe\`：Windows x64 教师端完整自更新单程序
-          - \`ClassBoardTeacher-android.apk\`：Android 教师端安装包
-          - \`ClassBoardTeacher-ios.ipa\`：iOS 教师端个人签安装包
-          - \`SHA256SUMS.txt\`：所有文件 SHA-256 校验值
-          EOF
-          )
-          gh release delete "$TAG" --repo "${{ github.repository }}" --yes 2>/dev/null || true
+          {
+            printf 'ClassBoard %s\n\n' "$TAG"
+            awk -v heading="## v$VER" '$0 == heading { found=1; next } found && /^## / { exit } found { print }' CHANGELOG.md
+            printf '\n### 下载与安装\n\n'
+            printf '%s\n' '- Linux 服务端、Windows 白板与教师端提供完整 ZIP。Windows 同时提供单独 EXE。'
+            printf '%s\n' '- 已安装白板可选 ClassBoard-Windows-Receiver-Light.zip，复用现有语音资源。'
+            printf '%s\n' '- iOS IPA 适用于 SideStore 或 AltStore 签名侧载。'
+            printf '%s\n' '- Android 原生端暂停维护，原有 APK 可在 v3.6.10 获取。'
+            printf '%s\n' '- SHA256SUMS.txt 提供发行文件校验值。'
+            printf '\n构建记录 https://github.com/%s/actions/runs/%s\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          } > release-notes.md
           gh release create "$TAG" release-assets/* \
-            --repo "${{ github.repository }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
             --title "ClassBoard $TAG" \
-            --notes "$NOTES"
+            --notes-file release-notes.md \
+            --latest

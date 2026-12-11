@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as scratch:
         f'-DCB_VERSION="{version}"',
         "board.c", str(resource), "-Wl,-e,entry", "-Wl,--subsystem,windows",
         "-Wl,--nxcompat,--dynamicbase,--high-entropy-va", "-Wl,--stack,4194304",
-        "-lshell32", "-lgdiplus", "-lgdi32", "-luser32", "-lshlwapi", "-lwinmm", "-loleaut32",
+        "-lshell32", "-lcomdlg32", "-lgdiplus", "-lgdi32", "-luser32", "-lshlwapi", "-lwinmm", "-loleaut32",
         "-lole32", "-lbcrypt", "-lcrypt32", "-lwinhttp", "-liphlpapi", "-lws2_32", "-lmsvcrt", "-lgcc", "-lkernel32",
         "-o", str(output),
     ]

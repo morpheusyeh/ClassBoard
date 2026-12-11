@@ -7,8 +7,32 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 sealed partial class Teacher {
+    sealed class PressButton : Button {
+        bool mouseDown, spaceDown;
+        protected override void OnMouseDown(MouseEventArgs e){
+            base.OnMouseDown(e);
+            mouseDown=e.Button==MouseButtons.Left;Invalidate();
+        }
+        protected override void OnMouseUp(MouseEventArgs e){mouseDown=false;Invalidate();base.OnMouseUp(e);}
+        protected override void OnMouseCaptureChanged(EventArgs e){
+            if(!Capture){mouseDown=false;Invalidate();}
+            base.OnMouseCaptureChanged(e);
+        }
+        protected override void OnMouseEnter(EventArgs e){if(mouseDown)Invalidate();base.OnMouseEnter(e);}
+        protected override void OnMouseLeave(EventArgs e){if(mouseDown)Invalidate();base.OnMouseLeave(e);}
+        protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Space){spaceDown=true;Invalidate();}base.OnKeyDown(e);}
+        protected override void OnKeyUp(KeyEventArgs e){if(e.KeyCode==Keys.Space){spaceDown=false;Invalidate();}base.OnKeyUp(e);}
+        protected override void OnLostFocus(EventArgs e){spaceDown=false;Invalidate();base.OnLostFocus(e);}
+        protected override void OnPaint(PaintEventArgs e){
+            base.OnPaint(e);
+            if(!Enabled||!(spaceDown||mouseDown&&ClientRectangle.Contains(PointToClient(System.Windows.Forms.Cursor.Position))))return;
+            using(var inset=new Pen(SystemInformation.HighContrast?ForeColor:Color.FromArgb(96,Color.Black),2f))
+                e.Graphics.DrawLine(inset,2,2,Width-3,2);
+        }
+    }
     readonly ComboBox themeChoice=Choice(), fontChoice=Choice();
     readonly Dictionary<Control,Tuple<Color,Color,Font>> originalStyles=new Dictionary<Control,Tuple<Color,Color,Font>>();
+    readonly Dictionary<Button,Tuple<Color,Color>> originalButtonColors=new Dictionary<Button,Tuple<Color,Color>>();
     readonly Dictionary<Font,Font> scaledFonts=new Dictionary<Font,Font>();
     bool darkMode;
     float fontScale { get { return 1f+.15f*Math.Max(0,fontChoice.SelectedIndex); } }
@@ -39,45 +63,81 @@ sealed partial class Teacher {
         ApplyAppearance();
         FormClosed+=(s,e)=>{foreach(var f in scaledFonts.Values)f.Dispose();};
     }
-    void RememberStyles(Control c){
+    void RememberStyles(Control c,bool apply=false){
         originalStyles[c]=Tuple.Create(c.BackColor,c.ForeColor,c.Font);
-        foreach(Control child in c.Controls)RememberStyles(child);
+        var button=c as Button;
+        if(button!=null)RememberButtonColors(button);
+        if(apply)c.Disposed+=(s,e)=>{
+            originalStyles.Remove(c);
+            if(button!=null)originalButtonColors.Remove(button);
+        };
+        // Capture inherited fonts and colors before styling the parent.
+        foreach(Control child in c.Controls)RememberStyles(child,apply);
+        if(apply)ApplyControlAppearance(c);
+    }
+    void RememberButtonColors(Button button){
+        if(button.FlatStyle==FlatStyle.Flat)
+            originalButtonColors[button]=Tuple.Create(button.FlatAppearance.MouseOverBackColor,button.FlatAppearance.MouseDownBackColor);
+    }
+    void RefreshControlAppearance(Control control){
+        Tuple<Color,Color,Font> style;
+        if(!originalStyles.TryGetValue(control,out style))return;
+        originalStyles[control]=Tuple.Create(control.BackColor,control.ForeColor,style.Item3);
+        var button=control as Button;
+        if(button!=null)RememberButtonColors(button);
+        ApplyControlAppearance(control);
     }
     Color Background(Color c){
-        if(!darkMode||c.GetBrightness()<.55f)return c;
+        if(!darkMode||c.A==0||c.GetBrightness()<.55f)return c;
         if(c.B>c.R+8)return Color.FromArgb(39,56,75);
         if(c.R>c.G+10)return Color.FromArgb(69,43,45);
-        return c.ToArgb()==Color.White.ToArgb()?Color.FromArgb(38,38,41):Color.FromArgb(29,30,33);
+        return c.ToArgb()==Color.White.ToArgb()||c.ToArgb()==SystemColors.Window.ToArgb()
+            ?Color.FromArgb(31,44,54):Color.FromArgb(23,34,42);
     }
     Color Foreground(Color c){
         if(!darkMode||c.GetBrightness()>.76f)return c;
-        return c.GetSaturation()>.45f?ControlPaint.LightLight(c):Color.Gainsboro;
+        return c.GetSaturation()>.45f?ControlPaint.LightLight(c):Color.FromArgb(227,236,242);
+    }
+    void ApplyControlAppearance(Control c){
+        var style=originalStyles[c];
+        c.BackColor=Background(style.Item1);c.ForeColor=Foreground(style.Item2);
+        Font f=style.Item3;
+        if(fontScale!=1&&!scaledFonts.TryGetValue(style.Item3,out f)){
+            f=new Font(style.Item3.FontFamily,style.Item3.Size*fontScale,style.Item3.Style);
+            scaledFonts[style.Item3]=f;
+        }
+        c.Font=f;
+        var button=c as Button;
+        Tuple<Color,Color> colors;
+        if(button==null||!originalButtonColors.TryGetValue(button,out colors))return;
+        bool useDarkColors=darkMode&&style.Item1.GetBrightness()>.55f;
+        button.FlatAppearance.MouseOverBackColor=useDarkColors?ControlPaint.Light(button.BackColor,.1f):colors.Item1;
+        button.FlatAppearance.MouseDownBackColor=useDarkColors?ControlPaint.Dark(button.BackColor,.15f):colors.Item2;
     }
     void ApplyAppearance(){
         darkMode=WantsDark();
         var oldFonts=scaledFonts.Values.ToArray();scaledFonts.Clear();
-        foreach(var entry in originalStyles){
-            var c=entry.Key;var style=entry.Value;
-            if(c.IsDisposed)continue;
-            c.BackColor=Background(style.Item1);c.ForeColor=Foreground(style.Item2);
-            Font f=style.Item3;
-            if(fontScale!=1&&!scaledFonts.TryGetValue(style.Item3,out f)){
-                f=new Font(style.Item3.FontFamily,style.Item3.Size*fontScale,style.Item3.Style);
-                scaledFonts[style.Item3]=f;
-            }
-            c.Font=f;
-        }
+        foreach(var c in originalStyles.Keys.ToArray())if(!c.IsDisposed)ApplyControlAppearance(c);
         foreach(var font in oldFonts)font.Dispose();
         Invalidate(true);
+        foreach(Form window in OwnedForms)window.Invalidate(true);
+    }
+    void StyleOwnedWindow(Form window){
+        window.SuspendLayout();
+        try{
+            window.Font=originalStyles[this].Item3;
+            RememberStyles(window,true);
+        }finally{window.ResumeLayout(true);}
     }
     void MessagePanel(string title,string text,int width,int height){
         using(var dlg=new Form{Text=title,Size=new Size(width,height),StartPosition=FormStartPosition.CenterParent,
-            MinimizeBox=false,MaximizeBox=false,Font=Font}){
+            MinimizeBox=false,MaximizeBox=false,BackColor=IosBg,Padding=new Padding(14)}){
             var body=new TextBox{ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,
-                BackColor=Background(Color.White),ForeColor=Foreground(Color.Black),Text=text};
-            var ok=new Button{Text="关闭",Dock=DockStyle.Bottom,Height=42,DialogResult=DialogResult.OK,
-                BackColor=Background(IosFill),ForeColor=Foreground(IosInk)};
+                BackColor=IosCard,ForeColor=IosInk,Text=text};
+            var ok=new PressButton{Text="关闭",Dock=DockStyle.Bottom,Height=44,DialogResult=DialogResult.OK};
+            StylePrimary(ok);
             dlg.Controls.Add(body);dlg.Controls.Add(ok);dlg.CancelButton=ok;dlg.AcceptButton=ok;
+            StyleOwnedWindow(dlg);
             dlg.ShowDialog(this);
         }
     }

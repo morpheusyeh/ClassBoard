@@ -91,3 +91,5 @@
    sudo journalctl -u classboard-bark.service -n 30 --no-pager
 
 完整开发指引见 docs/development.md，部署、发布槽位和回退见 docs/deployment.md。
+
+新版网页后台上传 Linux 部署 ZIP、Windows 教师端 ZIP 和白板完整版 ZIP 时自动读取包内版本。旧包仍可上传，缺少版本记录时下载中心显示版本未知。

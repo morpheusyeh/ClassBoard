@@ -83,6 +83,7 @@ static void label(H dc,const W *s,Rect r,int size,int weight,U color,U style){
     DrawTextW(dc,s,-1,&r,style|0x800);SelectObject(dc,old);DeleteObject(f);
 }
 static Rect rect(int l,int t,int r,int b){Rect v={l,t,r,b};return v;}
+#include "appearance.h"
 static void wide(const char *s,W *w,int n){if(!MultiByteToWideChar(65001,0,s,-1,w,n))w[0]=0;}
 static void list_ips(void){
     char name[256];ipCount=0;
@@ -157,7 +158,7 @@ static void pop(void){
 #include "interrupt.h"
 #include "countdown.h"
 static int lesson_frame(Command *,int desktop);
-static int lesson_frame_bin(Command *,const char *);
+static int lesson_frame_bin(Command *,const char *,int);
 static int launch_call(char mode,const char *sid,Command *cmd);
 static int remote_input_command(Command *c);
 static int audmon_command(Command *cmd,int mask);
@@ -165,10 +166,10 @@ static void audmon_stop(void);
 static int handle_request(Command *c){
     if(c->cloudLease&&(c->cloudLease!=cloudGeneration||GetTickCount64()>=c->deadline)){sprintf(c->result,"expired");return 409;}
     if(c->remoteLease&&c->remoteLease!=mesh_state())return 403;
-    if(c->action==A_PLAN&&c->size==17&&bytes_eq(c->data,"hdframe2|",9)){
+    if(c->action==A_PLAN&&c->size==17&&(bytes_eq(c->data,"hdframe2|",9)||bytes_eq(c->data,"hdframe3|",9))){
         if(!c->cloudLease)return 403;
         for(int i=9;i<17;i++){unsigned char ch=c->data[i];if(!((ch>='0'&&ch<='9')||(ch>='a'&&ch<='f')))return 400;}
-        return lesson_frame_bin(c,(const char*)c->data+9);
+        return lesson_frame_bin(c,(const char*)c->data+9,c->data[7]=='3');
     }
     if(c->action==A_PLAN&&c->size==7&&bytes_eq(c->data,"hdframe",7))return c->cloudLease?lesson_frame(c,2):403;
     if(c->action==A_PLAN&&c->size==8&&bytes_eq(c->data,"audmon|",7)&&c->data[7]>='0'&&c->data[7]<='3')
@@ -363,10 +364,10 @@ static void paint_message(H dc,Rect r){
     SelectObject(dc,old);DeleteObject(f);
 }
 static void draw_overlay(H dc,Rect r){
-    int w=r.right,h=r.bottom,margin=w/24,top=dp(68);solid(dc,&r,RGB(20,20,22));
-    closeArea=rect(w-dp(122),dp(12),w-dp(15),dp(54));solid(dc,&closeArea,RGB(44,44,46));
+    int w=r.right,h=r.bottom,margin=w/24,top=dp(68);solid(dc,&r,UI_MEDIA);
+    closeArea=rect(w-dp(122),dp(12),w-dp(15),dp(54));ui_round(dc,closeArea,dp(12),UI_MEDIA_BAR);
     label(dc,L"退出全屏",closeArea,dp(17),600,RGB(245,245,247),1|4|32);
-    label(dc,L"课堂白板",rect(margin,dp(12),w/2,dp(54)),dp(17),600,RGB(174,174,178),4|32);
+    label(dc,L"课堂白板",rect(margin,dp(12),w/2,dp(54)),dp(17),600,UI_MEDIA_MUTED,4|32);
     Rect body=rect(margin,top,w-margin,h-dp(35));
     if(questionRev==revision&&showing!=A_HIDE){
         int bottom=h-dp(22),y=bottom-dp(82);
@@ -374,10 +375,8 @@ static void draw_overlay(H dc,Rect r){
         answerArea[0]=rect(margin,y,w/2-dp(8),bottom);answerArea[1]=rect(w/2+dp(8),y,w-margin,bottom);
         for(int i=0;i<2;i++){
             Rect a=answerArea[i];
-            U color=answer&&answer!=i+1?RGB(58,63,73):i?RGB(132,62,12):RGB(19,94,194);
-            H brush=CreateSolidBrush(color),old=SelectObject(dc,brush),pen=SelectObject(dc,GetStockObject(8));
-            RoundRect(dc,a.left,a.top,a.right,a.bottom,dp(24),dp(24));
-            SelectObject(dc,pen);SelectObject(dc,old);DeleteObject(brush);
+            U color=answer&&answer!=i+1?RGB(58,63,73):i?RGB(132,62,12):UI_ACCENT;
+            ui_round(dc,a,dp(24),color);
             W caption[24];_snwprintf(caption,24,answer==i+1?L"✓ %ls":L"%ls",answerLabel[i]);
             label(dc,caption,a,dp(27),700,0xffffff,1|4|32);
         }
@@ -387,25 +386,25 @@ static void draw_overlay(H dc,Rect r){
     else if(showing==A_PHOTO&&picture){
         paint_photo(dc,body);
         smaller=rect(margin,dp(10),margin+dp(54),dp(54));fit=rect(smaller.right,dp(10),smaller.right+dp(82),dp(54));larger=rect(fit.right,dp(10),fit.right+dp(54),dp(54));
-        Rect tools=rect(smaller.left,smaller.top,larger.right,larger.bottom);solid(dc,&tools,RGB(44,44,46));
+        Rect tools=rect(smaller.left,smaller.top,larger.right,larger.bottom);ui_round(dc,tools,dp(12),UI_MEDIA_BAR);
         label(dc,L"−",smaller,dp(21),600,0xffffff,1|4|32);label(dc,L"适应",fit,dp(16),600,0xffffff,1|4|32);label(dc,L"+",larger,dp(21),600,0xffffff,1|4|32);
         if(slideCount>1){
             int sw=(closeArea.left-larger.right-dp(8))/slideCount;if(sw>dp(46))sw=dp(46);
             for(int i=0;i<slideCount;i++){
                 int left=larger.right+dp(4)+i*sw;slideAreas[i]=rect(left,dp(10),left+sw-1,dp(54));
                 if(sw<dp(16))continue;
-                W number[2]={(W)('1'+i),0};solid(dc,&slideAreas[i],i==currentSlide?RGB(0,122,255):RGB(44,44,46));
+                W number[2]={(W)('1'+i),0};ui_round(dc,slideAreas[i],dp(9),i==currentSlide?UI_ACCENT:UI_MEDIA_BAR);
                 label(dc,number,slideAreas[i],dp(16),600,0xffffff,1|4|32);
             }
         }
     }else if(showing==A_AUDIO){
         if(audioCaptionState==2&&message[0]){
-            label(dc,L"课堂语音 · 同步转写",rect(margin,top,w-margin,top+dp(36)),dp(20),600,RGB(10,132,255),1|4|32);
+            label(dc,L"课堂语音 · 同步转写",rect(margin,top,w-margin,top+dp(36)),dp(20),600,UI_MEDIA_ACCENT,1|4|32);
             Rect capBody=rect(margin,top+dp(46),w-margin,body.bottom);
             if(capBody.bottom>capBody.top)paint_message(dc,capBody);
         }else{
             label(dc,L"课堂语音",rect(0,h/2-dp(78),w,h/2+dp(15)),dp(62),650,RGB(245,245,247),1|4|32);
-            label(dc,audioCaptionState==1?L"正在语音转文字…":L"点击“退出全屏”返回课件",rect(0,h/2+dp(19),w,h/2+dp(64)),dp(20),400,RGB(174,174,178),1|4|32);
+            label(dc,audioCaptionState==1?L"正在语音转文字…":L"点击“退出全屏”返回课件",rect(0,h/2+dp(19),w,h/2+dp(64)),dp(20),400,UI_MEDIA_MUTED,1|4|32);
         }
     }
 }
@@ -413,29 +412,29 @@ static void draw_overlay(H dc,Rect r){
 #include "remote_input.h"
 #include "audio_monitor.h"
 static void draw_home(H dc,Rect r){
-    solid(dc,&r,RGB(242,242,247));U ink=RGB(28,28,30),muted=RGB(108,108,112),accent=RGB(0,122,255);int pad=dp(26);
-    label(dc,L"课堂白板",rect(pad,dp(16),r.right-pad,dp(65)),dp(33),700,ink,4|32);
+    ui_panel(dc,r,dp(102));int pad=dp(26);
+    label(dc,L"课堂白板",rect(pad,dp(16),r.right-pad,dp(65)),dp(33),700,UI_INK,4|32);
 #ifdef CB_VERSION
     W ver[32];wide("v" CB_VERSION,ver,32);
-    label(dc,ver,rect(pad,dp(24),r.right-pad,dp(56)),dp(15),600,accent,2|4|32);
+    label(dc,ver,rect(pad,dp(24),r.right-pad,dp(56)),dp(15),600,UI_ACCENT,2|4|32);
 #endif
     if(outbox.count){
         W pending[45];_snwprintf(pending,45,L"待发送给教师：%u 条",outbox.count);
-        label(dc,pending,rect(pad,dp(630),r.right-pad,dp(655)),dp(15),500,accent,4|32);
+        label(dc,pending,rect(pad,dp(630),r.right-pad,dp(655)),dp(15),500,UI_ACCENT,4|32);
     }
-    label(dc,(cloudGeneration&1)?(cloudStatus==1?L"服务器已连接。iPhone 请使用下方地址和老师账号登录。":cloudStatus==3?L"服务器拒绝设备密钥。请核对本教室的配置文件。":cloudStatus==4?L"此教室已有电脑在线。请为每台电脑分配不同的教室。":L"正在连接服务器。请检查网络、HTTPS 证书和配置。"):(U)mesh_state()?L"异地连接已开启。手机连上 Tailscale，扫码或输入下方地址。":L"同一网络可直接扫码。手机在外地时，请先开启异地连接。",rect(pad,dp(65),r.right-pad,dp(97)),dp(15),400,muted,4|32);
-    if(!address[0]){label(dc,L"尚未找到局域网地址。可连接 Wi-Fi 后重启，或连接 Tailscale 后点击“开启异地连接”。",rect(pad,dp(120),r.right-pad,dp(265)),dp(20),600,ink,16);return;}
+    label(dc,(cloudGeneration&1)?(cloudStatus==1?L"服务器已连接。iPhone 请使用下方地址和老师账号登录。":cloudStatus==3?L"服务器拒绝设备密钥。请核对本教室的配置文件。":cloudStatus==4?L"此教室已有电脑在线。请为每台电脑分配不同的教室。":L"正在连接服务器。请检查网络、HTTPS 证书和配置。"):(U)mesh_state()?L"异地连接已开启。手机连上 Tailscale，扫码或输入下方地址。":L"同一网络可直接扫码。手机在外地时，请先开启异地连接。",rect(pad,dp(65),r.right-pad,dp(97)),dp(15),400,UI_MUTED,4|32);
+    if(!address[0]){label(dc,L"尚未找到局域网地址。可连接 Wi-Fi 后重启，或连接 Tailscale 后点击“开启异地连接”。",rect(pad,dp(120),r.right-pad,dp(265)),dp(20),600,UI_INK,16);return;}
     int cell=dp(5);int left=pad,top=dp(113);
-    Rect card=rect(pad-dp(6),top-dp(8),r.right-pad+dp(6),top+41*cell+dp(8));solid(dc,&card,RGB(255,255,255));
+    Rect card=rect(pad-dp(6),top-dp(8),r.right-pad+dp(6),top+41*cell+dp(8));ui_round(dc,card,dp(16),RGB(255,255,255));
     Rect white=rect(left,top,left+41*cell,top+41*cell);solid(dc,&white,RGB(255,255,255));
     H b=GetStockObject(4);
     for(int y=0;y<33;y++)for(int x=0;x<33;x++)if(qr[y][x]){Rect tile=rect(left+(x+4)*cell,top+(y+4)*cell,left+(x+5)*cell,top+(y+5)*cell);FillRect(dc,&tile,b);}
     int start=white.right+dp(21);W addr[96],pin[12];wide(address,addr,96);wide(pairPin,pin,12);
-    label(dc,(cloudGeneration&1)?L"服务器教室地址":(U)mesh_state()?L"手机异地控制地址":L"手机局域网地址",rect(start,top+dp(12),r.right-pad,top+dp(42)),dp(15),500,muted,4|32);
-    label(dc,addr,rect(start,top+dp(42),r.right-dp(16),top+dp(83)),(cloudGeneration&1)?dp(15):dp(19),600,ink,(cloudGeneration&1)?16:4|32);
-    if(cloudGeneration&1){label(dc,L"使用管理员分配的手机账号登录",rect(start,top+dp(95),r.right-pad,top+dp(155)),dp(15),400,muted,4|32);return;}
-    label(dc,L"配对码",rect(start,top+dp(95),r.right-pad,top+dp(125)),dp(15),500,muted,4|32);
-    label(dc,pin,rect(start,top+dp(125),r.right-pad,top+dp(192)),dp(39),700,accent,4|32);
+    label(dc,(cloudGeneration&1)?L"服务器教室地址":(U)mesh_state()?L"手机异地控制地址":L"手机局域网地址",rect(start,top+dp(12),r.right-pad,top+dp(42)),dp(15),500,UI_MUTED,4|32);
+    label(dc,addr,rect(start,top+dp(42),r.right-dp(16),top+dp(83)),(cloudGeneration&1)?dp(15):dp(19),600,UI_INK,(cloudGeneration&1)?16:4|32);
+    if(cloudGeneration&1){label(dc,L"使用管理员分配的手机账号登录",rect(start,top+dp(95),r.right-pad,top+dp(155)),dp(15),400,UI_MUTED,4|32);return;}
+    label(dc,L"配对码",rect(start,top+dp(95),r.right-pad,top+dp(125)),dp(15),500,UI_MUTED,4|32);
+    label(dc,pin,rect(start,top+dp(125),r.right-pad,top+dp(192)),dp(39),700,UI_ACCENT,4|32);
 }
 extern H ShellExecuteW(H,const W *,const W *,const W *,const W *,int);
 extern H CreateEventW(void *,int,int,const W *);
