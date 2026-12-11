@@ -249,6 +249,23 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
 .appearance summary{cursor:pointer}.appearance select{font:inherit;color:var(--ink);background:var(--fill)}
 #allInboxDialog{width:min(680px,92vw);max-height:80vh;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:22px}
 #allInboxText{white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto}
+#inboxClassPicker{margin:0 0 12px}
+.inbox-room{white-space:normal;margin:0 0 10px;padding:12px;border:1px solid var(--line);border-radius:12px}
+.inbox-room h3{margin:0 0 10px}
+.inbox-room-entries,.inbox-room-history div{white-space:pre-wrap}
+.inbox-room-history{margin-top:12px}
+.inbox-room-history summary{cursor:pointer;color:var(--blue);font-weight:600}
+.inbox-room-history div{margin-top:8px}
+#inboxImageDialog{width:min(1000px,94vw);max-width:94vw;box-sizing:border-box;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:14px}
+#inboxImageDialog::backdrop{background:rgba(12,16,22,.65)}
+#inboxImageDialog h2{margin:0 0 10px}
+#inboxImageStage{height:min(58vh,660px);overflow:auto;scrollbar-width:none;overscroll-behavior:contain;touch-action:none;background:#121519;border-radius:8px}
+#inboxImageSurface{display:grid;place-items:center;width:max-content;height:max-content;min-width:100%;min-height:100%}
+#inboxImage{display:block;user-select:none;pointer-events:none}
+#inboxImageDialog .toolbar{margin-top:10px}
+#inboxImageStatus{margin:0}
+#inboxImageStatus:not(:empty){margin-top:8px}
+
 </style>
 <main><details class="appearance"><summary>外观</summary><label>主题<select id="appearanceTheme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">夜间</option></select></label><label>界面字号<select id="appearanceFont"><option value="1">标准</option><option value="1.15">大</option><option value="1.3">更大</option></select></label></details><script>
 (()=>{
@@ -277,7 +294,9 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
   </div>
 </header>
 <button id="install" class="tint" hidden>安装到主屏幕</button>
-<dialog id="allInboxDialog"><h2>所有教室 · 白板消息</h2><div id="allInboxText"></div>
+<dialog id="allInboxDialog"><h2>白板消息</h2>
+  <label id="inboxClassPicker" hidden>班级<select id="inboxClassFilter" disabled><option value="">所有班级</option></select></label>
+  <div id="allInboxText"></div>
   <section id="inboxReply" hidden>
     <h3 id="inboxReplyHeading">回复</h3>
     <p id="inboxReplyWindow" class="muted" role="status"></p>
@@ -287,7 +306,22 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
     <button type="button" id="inboxReplySend" class="primary">发送回复</button>
     <button type="button" id="inboxReplyCancel">取消回复</button>
   </section>
-  <p id="inboxReplyStatus" role="status"></p><form method="dialog"><button>关闭</button></form></dialog><form id="login">
+  <p id="inboxReplyStatus" role="status"></p><form method="dialog"><button>关闭</button></form></dialog>
+<dialog id="inboxImageDialog" aria-labelledby="inboxImageTitle">
+  <h2 id="inboxImageTitle">白板图片</h2>
+  <div id="inboxImageStage" tabindex="0" aria-label="图片预览，可用方向键滚动">
+    <div id="inboxImageSurface"><img id="inboxImage" alt="白板来图" draggable="false" hidden></div>
+  </div>
+  <p id="inboxImageStatus" role="status"></p>
+  <form class="toolbar" method="dialog">
+    <button type="button" id="inboxZoomOut" disabled>缩小 −</button>
+    <button type="button" id="inboxZoomIn" disabled>放大 +</button>
+    <button type="button" id="inboxZoomFit" disabled>适应窗口</button>
+    <button type="button" id="inboxImageSave" disabled>保存原图</button>
+    <button autofocus>关闭</button>
+  </form>
+</dialog>
+<form id="login">
   <h2>教师登录</h2>
   <p class="login-hint">登录学校服务器账号以管理授权教室</p>
   <label>账号<input id="user" autocomplete="username" placeholder="请输入教师账号" required></label>
@@ -306,6 +340,7 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
     </div>
     <label class="search">查找教室<input type="search" id="findRoom" placeholder="输入教室名称或编号筛选"></label>
     <p class="selection" id="selection"></p>
+    <button type="button" id="resumeRoom" class="tint" hidden>继续上次教室</button>
     <ul id="rooms"></ul>
     <p id="empty" hidden style="color:var(--muted)">账号尚未分配教室，请联系管理员。</p>
     <div class="toolbar"><button id="refresh" class="tint">刷新教室状态</button></div>
@@ -420,7 +455,7 @@ if(android){
  el('install').onclick=async()=>{if(!prompt)return;const p=prompt;prompt=null;el('install').hidden=true;await p.prompt()};
 }
 function signed(yes){el('desk').hidden=el('out').hidden=!yes;el('login').hidden=yes}
-function logout(){fileReceipt=null;fileNote.textContent='';fileCheck.disabled=true;el('classroomFile').value='';stopDictation();if(el("allInboxDialog").open)el("allInboxDialog").close();closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
+function logout(){fileReceipt=null;fileNote.textContent='';fileCheck.disabled=true;el('classroomFile').value='';stopDictation();if(imageDialog.open)imageDialog.close();if(el("allInboxDialog").open)el("allInboxDialog").close();closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';inboxClassFilter.selectedIndex=0;lastRoom=lastFileRoom='';el('messageCount').value='0';el('findRoom').value='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
 async function post(path,body='',rev=null,raw=false,signal=null){
  const headers={'X-Board-Client':'1'};if(token)headers['X-Board-Key']=token;if(rev!==null)headers['X-Board-Revision']=rev;
  const r=await fetch(path,{method:'POST',headers,body,signal,redirect:'error',cache:'no-store'});
@@ -473,41 +508,171 @@ async function fetchInbox(room){
  for(const line of (await post(endpoint(room.id,'inbox'),'images')).trimEnd().split('\n')){
   const [seq,time,body,attachment]=line.split('\t');if(!body)continue;
   rows.push({seq:Number(seq),room:room.id,roomName:room.name,hasImage:attachment==='image',
-    text:room.name+' · '+new Date(Number(time)*1000).toLocaleString()+'\n'+body});
+    text:new Date(Number(time)*1000).toLocaleString()+'\n'+body});
  }
  return rows;
 }
-function renderInbox(container,rows,failed=[]){
+async function fetchReplyHistory(room){
+ const raw=await post(endpoint(room.id,'replyhistory'));
+ return raw.split('\n').flatMap(line=>{
+  const [seq,source,time,mode,body]=line.split('\t');
+  if(!/^\d+$/.test(seq)||!/^\d+$/.test(time)||!body||!['window','display'].includes(mode))return [];
+  const destination=mode==='display'?'全屏展示':'白板发消息窗口';
+  return [{seq:Number(seq),text:new Date(Number(time)*1000).toLocaleString()+' · '+destination+' · 原消息 #'+source+'\n'+body}];
+ });
+}
+async function loadClassReplyHistory(group,session,view){
+ const load=++group.historyLoad;
+ let rows;
+ try{rows=await fetchReplyHistory(group.room)}catch{}
+ if(session!==token||view!==inboxView||load!==group.historyLoad||!inboxDialog.open)return;
+ group.historyText.textContent=rows?.length?rows.sort((a,b)=>b.seq-a.seq).map(row=>row.text).join('\n\n'):
+  rows?'暂无回复':'未能读取该班回复记录';
+ group.historyLabel.textContent='回复记录'+(rows?.length?'（'+rows.length+'）':'');
+}
+function createClassInbox(room){
+ const panel=document.createElement('section'),title=document.createElement('h3'),entries=document.createElement('div');
+ panel.className='inbox-room';panel.dataset.room=room.id;
+ title.textContent=room.name;entries.className='inbox-room-entries';entries.textContent='正在读取消息…';
+ const history=document.createElement('details'),historyLabel=document.createElement('summary'),historyText=document.createElement('div');
+ history.className='inbox-room-history';historyLabel.textContent='回复记录';historyText.textContent='正在读取回复记录…';
+ history.append(historyLabel,historyText);panel.append(title,entries,history);
+ return {room,panel,entries,historyLabel,historyText,historyLoad:0};
+}
+function applyClassFilter(){
+ const current=inboxClassFilter.value;
+ for(const [id,group] of classroomInboxes)group.panel.hidden=!!current&&current!==id;
+}
+function renderInbox(container,rows,showRoom=true){
  container.replaceChildren();
  for(const row of rows.sort((a,b)=>b.seq-a.seq)){
   if(container.hasChildNodes())container.append('\n\n');
-  container.append(row.text);
+  container.append(showRoom?row.roomName+' · '+row.text:row.text);
   const reply=document.createElement('button');reply.type='button';reply.textContent='回复';
   reply.onclick=()=>openInboxReply(row);
   container.append('\n',reply);
   if(row.hasImage){
-   const button=document.createElement('button');button.type='button';button.textContent='下载原图';
-   container.append('\n',button);
-   button.onclick=async()=>{
-    button.disabled=true;
+   const preview=document.createElement('button');preview.type='button';preview.textContent='查看图片';
+   preview.onclick=()=>openInboxImage(row);
+   const download=document.createElement('button');download.type='button';download.textContent='下载原图';
+   download.onclick=async()=>{
+    download.disabled=true;
+    const session=token;
     try{
-     const data=await post(endpoint(row.room,'inboximage'),String(row.seq),null,true);
-     const png=data[0]===137;
-     const url=URL.createObjectURL(new Blob([data],{type:png?'image/png':'image/jpeg'}));
-     const link=document.createElement('a');link.href=url;link.download='ClassBoard-'+row.seq+(png?'.png':'.jpg');
-     document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
-    }catch{button.textContent='下载失败，重试'}finally{button.disabled=false}
+     const file=await readInboxImage(row);
+     if(token===session)saveInboxImage(file);
+     setTimeout(()=>URL.revokeObjectURL(file.url),60000);
+    }catch{download.textContent='下载失败，重试'}finally{download.disabled=false}
    };
+   container.append('\n',preview,' ',download);
   }
  }
- if(failed.length)container.append((rows.length?'\n\n':'')+'未能读取：'+failed.join('、'));
  if(!container.hasChildNodes())container.textContent='暂无白板消息或任务反馈。';
 }
+async function readInboxImage(row,signal){
+ const data=await post(endpoint(row.room,'inboximage'),String(row.seq),null,true,signal);
+ const png=data[0]===137;
+ const url=URL.createObjectURL(new Blob([data],{type:png?'image/png':'image/jpeg'}));
+ return {url,name:'ClassBoard-'+row.seq+(png?'.png':'.jpg')};
+}
+function saveInboxImage(file){
+ const link=document.createElement('a');link.href=file.url;link.download=file.name;
+ document.body.append(link);link.click();link.remove();
+}
+const imageDialog=el('inboxImageDialog'),imageStage=el('inboxImageStage'),inboxImage=el('inboxImage');
+const zoomOut=el('inboxZoomOut'),zoomIn=el('inboxZoomIn'),zoomFit=el('inboxZoomFit'),imageSave=el('inboxImageSave');
+const imagePointers=new Map();
+let previewFile=null,imageRequest=null,imageZoom=1;
+
+function layoutInboxImage(next,anchor){
+ if(inboxImage.hidden)return;
+ const stage=imageStage.getBoundingClientRect(),before=inboxImage.getBoundingClientRect();
+ const point=anchor||{x:stage.left+stage.width/2,y:stage.top+stage.height/2};
+ imageZoom=Math.max(1,Math.min(8,next));
+ const fit=Math.min(1,imageStage.clientWidth/inboxImage.naturalWidth,imageStage.clientHeight/inboxImage.naturalHeight);
+ inboxImage.style.width=inboxImage.naturalWidth*fit*imageZoom+'px';
+ inboxImage.style.height=inboxImage.naturalHeight*fit*imageZoom+'px';
+ const after=inboxImage.getBoundingClientRect();
+ if(imageZoom===1)imageStage.scrollTo(0,0);
+ else if(before.width&&before.height){
+  imageStage.scrollLeft+=after.left+(point.x-before.left)*after.width/before.width-point.x;
+  imageStage.scrollTop+=after.top+(point.y-before.top)*after.height/before.height-point.y;
+ }
+ zoomIn.disabled=imageZoom>=8;
+ zoomOut.disabled=zoomFit.disabled=imageZoom<=1;
+ imageStage.style.cursor=imageZoom>1?'grab':'default';
+}
+
+function clearInboxImage(){
+ imageRequest?.abort();imageRequest=null;
+ inboxImage.onload=inboxImage.onerror=null;
+ inboxImage.hidden=true;inboxImage.removeAttribute('src');
+ if(previewFile)URL.revokeObjectURL(previewFile.url);
+ previewFile=null;imageZoom=1;imagePointers.clear();
+ zoomOut.disabled=zoomIn.disabled=zoomFit.disabled=imageSave.disabled=true;
+}
+
+async function openInboxImage(row){
+ clearInboxImage();
+ const request=new AbortController(),session=token;
+ imageRequest=request;
+ el('inboxImageTitle').textContent='白板图片 · '+row.roomName;
+ el('inboxImageStatus').textContent='正在读取原图…';
+ imageDialog.showModal();
+ try{
+  const file=await readInboxImage(row,request.signal);
+  if(imageRequest!==request||token!==session||!imageDialog.open){URL.revokeObjectURL(file.url);return}
+  previewFile=file;
+  inboxImage.onload=()=>{
+   inboxImage.hidden=false;layoutInboxImage(1);imageSave.disabled=false;el('inboxImageStatus').textContent='';
+  };
+  inboxImage.onerror=()=>{el('inboxImageStatus').textContent='图片格式无法预览。';imageSave.disabled=false};
+  inboxImage.src=file.url;
+ }catch{
+  if(imageRequest===request&&imageDialog.open)el('inboxImageStatus').textContent='未能读取图片，请关闭后重试。';
+ }
+}
+
+imageDialog.addEventListener('close',()=>{if(!imageDialog.open)clearInboxImage()});
+zoomIn.onclick=()=>layoutInboxImage(imageZoom*1.25);
+zoomOut.onclick=()=>layoutInboxImage(imageZoom/1.25);
+zoomFit.onclick=()=>layoutInboxImage(1);
+imageSave.onclick=()=>{if(previewFile)saveInboxImage(previewFile)};
+new ResizeObserver(()=>layoutInboxImage(imageZoom)).observe(imageStage);
+imageStage.addEventListener('wheel',event=>{
+ if(inboxImage.hidden||!event.deltaY)return;
+ event.preventDefault();
+ layoutInboxImage(imageZoom*(event.deltaY<0?1.25:0.8),{x:event.clientX,y:event.clientY});
+},{passive:false});
+imageStage.addEventListener('pointerdown',event=>{
+ if(event.button!==0||inboxImage.hidden||imagePointers.size>=2)return;
+ imageStage.setPointerCapture(event.pointerId);
+ imagePointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+});
+imageStage.addEventListener('pointermove',event=>{
+ const previous=imagePointers.get(event.pointerId);
+ if(!previous)return;
+ const next={x:event.clientX,y:event.clientY};
+ imagePointers.set(event.pointerId,next);
+ const other=Array.from(imagePointers.entries()).find(([id])=>id!==event.pointerId)?.[1];
+ if(other){
+  const distance=Math.hypot(previous.x-other.x,previous.y-other.y);
+  if(distance>0)layoutInboxImage(imageZoom*Math.hypot(next.x-other.x,next.y-other.y)/distance,
+   {x:(previous.x+other.x)/2,y:(previous.y+other.y)/2});
+ }
+ imageStage.scrollLeft-=(next.x-previous.x)/(other?2:1);
+ imageStage.scrollTop-=(next.y-previous.y)/(other?2:1);
+});
+for(const eventName of ['pointerup','pointercancel','lostpointercapture']){
+ imageStage.addEventListener(eventName,event=>imagePointers.delete(event.pointerId));
+}
+
 let inboxView=0,checkingInbox=false;
+const classroomInboxes=new Map(),inboxClassFilter=el('inboxClassFilter');
 const inboxDialog=el('allInboxDialog'),inboxTitle=inboxDialog.querySelector('h2');
 const replyPanel=el('inboxReply'),replyDraft=el('inboxReplyDraft'),replyStatus=el('inboxReplyStatus');
 const replyWindow=el('inboxReplyWindow'),replyFullscreen=el('inboxReplyFullscreen'),replySend=el('inboxReplySend');
-let replyTarget=null,replySession='',replyBody='',replyNonce='',checkingReplyWindow=null;
+let replyTarget=null,replySession='',replyBody='',replyNonce='',replyDisplay=false,checkingReplyWindow=null;
 const windowLabels={open:'白板发消息窗口已打开',closed:'白板发消息窗口已关闭',offline:'白板离线'};
 async function refreshReplyWindow(){
  const row=replyTarget,session=replySession;
@@ -539,41 +704,77 @@ replySend.onclick=async()=>{
  if(activeDictation){replyStatus.textContent='请先结束听写。';return}
  const body=replyDraft.value.replace(/[\u0000-\u001f\u007f]/g,' ').trim();
  if(!body){replyStatus.textContent='请输入回复。';return}
- if(body!==replyBody){
-  replyBody=body;replyNonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
- }
  const display=replyFullscreen.checked,session=replySession;
+ if(body!==replyBody||display!==replyDisplay){
+  replyBody=body;replyDisplay=display;replyNonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+ }
  const controls=[replyDraft,replySend,el('inboxReplyCancel'),el('inboxReplyDictate'),replyFullscreen];
  controls.forEach(control=>control.disabled=true);replyStatus.textContent='正在发送…';
  try{
+  let revision=null;
   if(display){
-   const [kind,revision]=(await post(endpoint(row.room,'status'))).split('|');
+   const [kind,current]=(await post(endpoint(row.room,'status'))).split('|');
    if(replyTarget!==row||token!==session)return;
    if(kind==='offline')throw Error('白板离线，无法全屏展示。');
-   if(!/^\d+$/.test(revision))throw Error('无法获取白板的展示状态。');
-   await post(endpoint(row.room,'text'),body,revision);
-  }else{
-   const ack=await post(endpoint(row.room,'reply'),row.seq+'\n'+replyNonce+'\n'+body);
-   if(ack!=='reply-saved')throw Error();
+   if(!/^\d+$/.test(current))throw Error('无法获取白板的展示状态。');
+   revision=current;
   }
+  const ack=await post(endpoint(row.room,display?'replydisplay':'reply'),row.seq+'\n'+replyNonce+'\n'+body,revision);
+  if(ack!=='reply-saved')throw Error();
+  const group=classroomInboxes.get(row.room);
+  if(group&&session===token)loadClassReplyHistory(group,session,inboxView);
   if(replyTarget===row)closeInboxReply(display?'白板已确认全屏展示。':'回复已保存，白板联网后可在发件窗口查看。');
  }catch(error){
-  if(replyTarget===row)replyStatus.textContent=display?(error.message||'白板未确认全屏展示。'):error.raw==='source-missing'?'原消息已过期，无法回复。':'回复未获确认，请检查连接、教室权限或服务端版本后重试。';
+  if(replyTarget===row)replyStatus.textContent=error.raw==='source-missing'?'原消息已过期，无法回复。':
+   error.raw==='reply-in-progress'?'正在等待白板确认，请稍后查看回复记录。':
+   error.raw==='reply-record'?'白板已展示，回复记录暂未保存。':
+   display?(error.message||'白板未确认全屏展示。'):'回复未获确认，请检查连接、教室权限或服务端版本后重试。';
  }finally{controls.forEach(control=>control.disabled=false)}
 };
-inboxDialog.addEventListener('close',()=>{inboxView++;closeInboxReply()});
+inboxClassFilter.onchange=()=>{
+ const next=inboxClassFilter.value;
+ if(replyTarget&&next&&replyTarget.room!==next){
+  if(replySend.disabled||(replyDraft.value.trim()&&!confirm('放弃当前回复草稿？'))){
+   inboxClassFilter.value=appliedInboxClass;
+   return;
+  }
+  closeInboxReply();
+ }
+ appliedInboxClass=next;
+ applyClassFilter();
+};
+let appliedInboxClass='';
+inboxDialog.addEventListener('close',()=>{
+ if(imageDialog.open)imageDialog.close();
+ inboxView++;classroomInboxes.clear();closeInboxReply();
+});
 async function openAllInbox(){
- const session=token,view=++inboxView,text=el('allInboxText');
+ const session=token,view=++inboxView,text=el('allInboxText'),previous=inboxClassFilter.value;
  closeInboxReply();
  if(!inboxDialog.open)inboxDialog.showModal();
- inboxTitle.textContent='所有教室 · 白板消息';text.textContent='正在读取各班消息…';
- const rows=[],failed=[];
- for(const room of rooms.slice()){
-  if(token!==session||view!==inboxView)return;
-  try{rows.push(...await fetchInbox(room))}catch{failed.push(room.name)}
+ inboxTitle.textContent='白板消息与定时反馈';
+ el('inboxClassPicker').hidden=false;
+ inboxClassFilter.replaceChildren(new Option('所有班级',''),...rooms.map(room=>new Option(room.name,room.id)));
+ inboxClassFilter.value=rooms.some(room=>room.id===previous)?previous:'';
+ appliedInboxClass=inboxClassFilter.value;
+ inboxClassFilter.disabled=!rooms.length;
+ classroomInboxes.clear();text.replaceChildren();
+ for(const room of rooms){
+  const group=createClassInbox(room);
+  classroomInboxes.set(room.id,group);
+  text.append(group.panel);
  }
- if(token!==session||view!==inboxView||!inboxDialog.open)return;
- renderInbox(text,rows,failed);
+ if(!classroomInboxes.size)text.textContent='暂无授权班级。';
+ applyClassFilter();
+ for(const group of classroomInboxes.values()){
+  if(token!==session||view!==inboxView||!inboxDialog.open)return;
+  try{
+   const rows=await fetchInbox(group.room);
+   if(token!==session||view!==inboxView||!inboxDialog.open)return;
+   renderInbox(group.entries,rows,false);
+  }catch{group.entries.textContent='未能读取该班消息。'}
+  await loadClassReplyHistory(group,session,view);
+ }
 }
 el('allInbox').onclick=openAllInbox;
 async function pollInbox(){
@@ -592,6 +793,7 @@ async function pollInbox(){
   if(token!==session||document.hidden||inboxDialog.open)return;
   if(updates.length){
    closeInboxReply();
+   el('inboxClassPicker').hidden=true;
    inboxTitle.textContent='新白板消息';renderInbox(el('allInboxText'),updates);
    inboxDialog.showModal();
   }
@@ -611,10 +813,11 @@ function updateFileButtons(){
 }
 function updateFileRooms(){
  const direct=location.hash.match(/^#files(?:\/([a-z0-9-]+))?$/);
- const current=direct?.[1]||fileRoom.value;
+ const current=direct?.[1]||lastFileRoom;
  fileRoom.replaceChildren(...rooms.map(room=>new Option(room.name,room.id)));
  if(rooms.some(room=>room.id===current))fileRoom.value=current;
  if(direct)el('fileDelivery').open=true;
+ lastFileRoom=fileRoom.value;
  updateFileButtons();
 }
 async function fileRequest(room,op,body='',offset=null){
@@ -949,8 +1152,12 @@ document.addEventListener('keydown',e=>{
 function fmtRoom(id,name){return name&&name!==id?name+'（'+id+'）':(name||id);}
 fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v&&el('teacherVer'))el('teacherVer').textContent='v'+v.trim()}).catch(()=>{});
 async function load(){
- owner=await post('/account/who');await Promise.all([options('Group','groups'),options('Template','templates')]);
- const data=await post('/account/rooms'),list=el('rooms'),selected=new Set(rooms.filter(r=>r.check.checked).map(r=>r.id));list.textContent='';rooms=[];
+ const identity=await post('/account/who');
+ const data=await post('/account/rooms'),list=el('rooms');
+ const changed=owner!==identity;owner=identity;
+ await Promise.all([options('Group','groups'),options('Template','templates')]);
+ const selected=changed||!rooms.length?restoreDeskOptions():new Set(rooms.filter(r=>r.check.checked).map(r=>r.id));
+ list.textContent='';rooms=[];
  for(const line of data.split('\n').filter(Boolean)){
   const [id,name]=line.split('\t');if(!/^[a-z0-9][a-z0-9-]{0,30}$/.test(id))continue;
   const labelText=name||id,displayText=fmtRoom(id,labelText);
@@ -960,11 +1167,11 @@ async function load(){
   status.className='badge';status.textContent='查询中';
   const roomObj={id,name:displayText,rawName:labelText,check,status};
   const view=document.createElement('button');view.type='button';view.className='tint';view.textContent='看白板画面';
-  view.onclick=()=>openBoardModal(roomObj);
+  view.onclick=()=>{rememberDeskRoom(roomObj);openBoardModal(roomObj)};
   const call=document.createElement('button');call.type='button';call.className='call-btn';call.textContent='实时通话';
-  call.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,labelText]));location.href='/call#'+id+(android?'/android':'')};
+  call.onclick=()=>{rememberDeskRoom(roomObj);location.href='/call#'+id+(android?'/android':'')};
   const open=document.createElement('button');open.type='button';open.textContent='进入控制';
-  open.onclick=()=>{sessionStorage.setItem('classboard.teacher.room',JSON.stringify([id,labelText]));location.href='/b/'+id+(android?'/#android':'/#teacher')};
+  open.onclick=()=>enterDeskRoom(roomObj);
   const messaging=document.createElement('button');messaging.type='button';messaging.textContent='白板发件设置';
   let messagingState=null;
   const updateMessaging=state=>{
@@ -987,7 +1194,7 @@ async function load(){
   topRow.append(label,status);actions.append(view,call,open,messaging);li.append(topRow,actions);list.append(li);rooms.push(roomObj);
  }
  el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;signed(true);if(location.hash==='#inbox'){history.replaceState(null,'',location.pathname);openAllInbox()}
- updateFileRooms();syncSelection();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
+ updateFileRooms();updateResumeRoom();syncSelection();saveDeskOptions();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
 }
 async function run(fn){if(busy)return;busy=true;el('msg').textContent='';for(const b of document.querySelectorAll('main button'))b.disabled=true;
  try{await fn()}catch(e){el('msg').textContent=e.message}finally{busy=false;for(const b of document.querySelectorAll('main button'))b.disabled=false;updateFileButtons()}}
@@ -1042,6 +1249,47 @@ async function wav(file){
  return new Blob([buf],{type:'audio/wav'});
 }
 let owner='',shelf,media=null,prepared=null,previewURL='';
+const deskOptions=['kind','messageCount','expiry','deskVoice'];
+let lastRoom='',lastFileRoom='';
+function readDeskOptions(){
+ try{return JSON.parse(localStorage.getItem('classboard.teacher.preferences.'+owner))||{}}
+ catch{return {}}
+}
+function saveDeskOptions(){
+ if(!owner)return;
+ const options=Object.fromEntries(deskOptions.map(id=>[id,el(id).value]));
+ options.checked=rooms.filter(r=>r.check.checked).map(r=>r.id);
+ options.room=lastRoom;options.fileRoom=lastFileRoom;
+ try{localStorage.setItem('classboard.teacher.preferences.'+owner,JSON.stringify(options))}catch{}
+}
+function restoreDeskOptions(){
+ const options=readDeskOptions();
+ for(const id of deskOptions){
+  const select=el(id);
+  select.selectedIndex=Math.max(0,Array.from(select.options).findIndex(option=>option.value===options[id]));
+ }
+ showKind();
+ lastRoom=typeof options.room==='string'?options.room:'';
+ lastFileRoom=typeof options.fileRoom==='string'?options.fileRoom:'';
+ return new Set(Array.isArray(options.checked)?options.checked:[]);
+}
+function updateResumeRoom(){
+ const room=rooms.find(item=>item.id===lastRoom),button=el('resumeRoom');
+ button.hidden=!room;
+ if(room)button.textContent='继续上次教室 · '+room.name;
+}
+function rememberDeskRoom(room){
+ lastRoom=room.id;updateResumeRoom();saveDeskOptions();
+ sessionStorage.setItem('classboard.teacher.room',JSON.stringify([room.id,room.rawName]));
+}
+function enterDeskRoom(room){
+ rememberDeskRoom(room);
+ location.href='/b/'+room.id+(android?'/#android':'/#teacher');
+}
+el('resumeRoom').onclick=()=>{const room=rooms.find(item=>item.id===lastRoom);if(room)enterDeskRoom(room)};
+for(const id of deskOptions)el(id).addEventListener('change',saveDeskOptions);
+fileRoom.addEventListener('change',()=>{lastFileRoom=fileRoom.value;saveDeskOptions()});
+
 function openShelf(){
  return new Promise((resolve,reject)=>{
   const request=indexedDB.open('ClassBoard-teacher-library',1);
@@ -1079,7 +1327,8 @@ function syncSelection(){
  for(const r of rooms)r.check.closest('li').hidden=!((r.name+' '+r.id).toLowerCase().includes(q));
  el('selection').textContent='已勾选 '+rooms.filter(r=>r.check.checked).length+' / '+rooms.length+' 间教室';
 }
-el('rooms').onchange=el('findRoom').oninput=syncSelection;
+el('rooms').onchange=()=>{syncSelection();saveDeskOptions()};
+el('findRoom').oninput=syncSelection;
 const selected=()=>rooms.filter(r=>r.check.checked);
 el('applyDeskVoice').onclick=()=>run(async()=>{
  const targets=selected(),value=el('deskVoice').value,label=el('deskVoice').selectedOptions[0].text;
@@ -1096,7 +1345,7 @@ el('applyDeskVoice').onclick=()=>run(async()=>{
  }
 });
 
-bindShelf('Group','groups',()=>{const ids=selected().map(r=>r.id);if(!ids.length)throw Error('请先勾选教室。');return ids},ids=>{rooms.forEach(r=>r.check.checked=ids.includes(r.id));syncSelection()});
+bindShelf('Group','groups',()=>{const ids=selected().map(r=>r.id);if(!ids.length)throw Error('请先勾选教室。');return ids},ids=>{rooms.forEach(r=>r.check.checked=ids.includes(r.id));syncSelection();saveDeskOptions()});
 function showKind(){
  const kind=el('kind').value;el('imageRow').hidden=kind!=='photo';el('soundRow').hidden=kind!=='audio';
  el('messageCountRow').hidden=kind!=='read';el('wordRow').hidden=kind==='photo'||kind==='audio';el('expiry').disabled=kind==='interrupt';
@@ -1111,7 +1360,7 @@ function draft(){
  else if(!text||text.split(/\r\n|\n|\r/).length>16)throw Error('请填写最多 600 字、16 行的文字。');
  return {kind,text,media,count:kind==='read'?Number(el('messageCount').value):0};
 }
-bindShelf('Template','templates',draft,v=>{el('kind').value=v.kind;el('words').value=v.text;media=v.media;el('messageCount').value=v.count||0;showKind()});
+bindShelf('Template','templates',draft,v=>{el('kind').value=v.kind;el('words').value=v.text;media=v.media;el('messageCount').value=v.count||0;showKind();saveDeskOptions()});
 function clearPreview(){
  el('review').hidden=true;el('read').setAttribute('aria-expanded','false');prepared=null;if(previewURL)URL.revokeObjectURL(previewURL);previewURL='';el('sample').textContent='';
 }
@@ -1169,7 +1418,7 @@ el('confirmSend').onclick=()=>run(async()=>{
   }catch(e){result.push(room.name+' · '+e.message)}
   el('msg').textContent=result.join('\n');
  }
- if(p.kind==='readn')el('messageCount').value='0';
+ if(p.kind==='readn'){el('messageCount').value='0';saveDeskOptions()}
 });
 
 if(token)run(async()=>{try{await load()}catch(e){if(e.code===403)logout();throw e}});

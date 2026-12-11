@@ -257,7 +257,7 @@ static int handle_request(Command *c){
             int lines=1;for(int i=0;i<n;i++)if(newText[i]=='\n')lines++;
             if(lines>16)return 400;
             if(c->action==A_READ){
-                newSound=render_speech(newText);if(!newSound){sprintf(c->result,"voice");return 503;}
+                newSound=render_speech(newText);if(!newSound){receipt_start(c,R_FAILED,R_NORMAL,repeats+1,0,R_VOICE_ERROR);sprintf(c->result,"voice");return 503;}
                 if(c->cloudLease&&GetTickCount64()>=c->deadline){free(newSound);sprintf(c->result,"expired");return 409;}
             }
         }else if(c->action==A_PHOTO){
@@ -267,7 +267,7 @@ static int handle_request(Command *c){
                 release_stream(newStream);return 415;
             }
         }else if(c->action==A_AUDIO){
-            newSound=decode_audio_wav(c->data,c->size,&wavLen);if(!newSound)return 503;
+            newSound=decode_audio_wav(c->data,c->size,&wavLen);if(!newSound){receipt_start(c,R_FAILED,R_NORMAL,repeats+1,0,R_DECODE_ERROR);return 503;}
         }
         if(c->cloudLease&&GetTickCount64()>=c->deadline){
             if(newPic)GdipDisposeImage(newPic);
@@ -277,10 +277,11 @@ static int handle_request(Command *c){
         if(showing==A_PHOTO){remember_image(c->data,c->size);picture=newPic;stream=newStream;imageWidth=w;imageHeight=h;}
         if(showing==A_AUDIO||showing==A_READ){
             sound=newSound;
-            if(!start_playback()){receipt_start(c,R_FAILED);hide_message();speechProblem=L"Windows 未能播放音频。请在系统声音设置中选择白板扬声器或 HDMI 音频输出。";sprintf(c->result,"sound");return 503;}
-            remaining=repeats;receipt_start(c,R_PLAYING);
+            if(!start_playback()){receipt_start(c,R_FAILED,R_NORMAL,repeats+1,sound,R_AUDIO_ERROR);hide_message();speechProblem=L"Windows 未能播放音频。请在系统声音设置中选择白板扬声器或 HDMI 音频输出。";sprintf(c->result,"sound");return 503;}
+            remaining=repeats;playbackReceipt=receipt_start(c,R_PLAYING,R_NORMAL,repeats+1,sound,R_NO_ERROR);
             if(showing==A_AUDIO)asr_start_async(newSound,wavLen,revision);
         }
+        if(showing==A_TEXT||showing==A_PHOTO)receipt_start(c,R_DONE,R_NORMAL,0,0,R_NO_ERROR);
         if(showing==A_TEXT||showing==A_READ){
             int i=0;do{message[i]=newText[i];}while(newText[i++]!=0);
         }

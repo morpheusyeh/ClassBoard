@@ -261,7 +261,7 @@ sealed partial class Teacher {
         var roomBtns=Row();multiRooms.Controls.Add(roomBtns);
         ActionButton(roomBtns,"刷新教室",ReadRooms);ActionButton(roomBtns,"修改备注",RenameRoom);ActionButton(roomBtns,"本机隐藏",()=>HideRoom(false));ActionButton(roomBtns,"恢复已隐藏",()=>HideRoom(true));
         search.TextChanged+=(s,e)=>RefreshTargets();
-        targets.ItemCheck+=(s,e)=>{if(!filling){var id=((Item)targets.Items[e.Index]).Id;if(e.NewValue==CheckState.Checked)checkedIds.Add(id);else checkedIds.Remove(id);}};
+        targets.ItemCheck+=(s,e)=>{if(!filling){var id=((Item)targets.Items[e.Index]).Id;if(e.NewValue==CheckState.Checked)checkedIds.Add(id);else checkedIds.Remove(id);SaveTeacherTargets();}};
         var multiSend=Card(multi,"群发内容与操作");
         Add(multiSend,"消息类型（内容取自文字、图片或语音页）",mode);
         Choices(mode,"朗读文字","展示文字","图片","语音","插播后恢复");
@@ -331,7 +331,7 @@ sealed partial class Teacher {
                     else {var bytes=Content();w.Write(mode.SelectedIndex);w.Write((int)count.Value);w.Write(bytes.Length);w.Write(bytes);}
                     w.Flush();Atomic(path,m.ToArray());}
             }else using(var rd=new BinaryReader(File.OpenRead(path))){
-                rd.ReadString();if(group){checkedIds.Clear();foreach(var id in rd.ReadString().Split(','))checkedIds.Add(id);RefreshTargets();}
+                rd.ReadString();if(group){checkedIds.Clear();foreach(var id in rd.ReadString().Split(','))checkedIds.Add(id);RefreshTargets();SaveTeacherTargets();}
                 else{int k=rd.ReadInt32(),c=rd.ReadInt32(),length=rd.ReadInt32();if(k<0||k>=5||c<0||c>10||length<0||length>7*1024*1024)throw new Exception("模板无效。");
                     var bytes=rd.ReadBytes(length);if(bytes.Length!=length)throw new Exception("模板文件不完整。");mode.SelectedIndex=k;count.Value=c;
                     if(k==2){using(var stream=new MemoryStream(bytes))using(var im=Image.FromStream(stream)){ResetImage();preview.Image=new Bitmap(im);}photo=bytes;}

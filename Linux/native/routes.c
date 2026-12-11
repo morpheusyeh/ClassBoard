@@ -220,11 +220,12 @@ Reply dispatch(Request *r){
         char key[65];if(!room_key(room,key)||!constant_equal(key,r->device))return message(403,"denied");
         return r->length?message(400,"replies"):board_replies(room);
     }
-    if(parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&(!strcmp(action,"reply")||!strcmp(action,"inbox")||!strcmp(action,"inboxdelete")||!strcmp(action,"inboximage")||!strcmp(action,"messagepolicy"))){
+    if(parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&(!strcmp(action,"reply")||!strcmp(action,"replydisplay")||!strcmp(action,"replyhistory")||!strcmp(action,"inbox")||!strcmp(action,"inboxdelete")||!strcmp(action,"inboximage")||!strcmp(action,"messagepolicy"))){
         char user[32];
         if(strcmp(r->client,"1")||!permitted(r->token,room,0,user))return message(403,"denied");
         if(!strcmp(action,"inboxdelete"))return delete_inbox_entry(r,room,user);
-        if(!strcmp(action,"reply"))return save_teacher_reply(r,room);
+        if(!strcmp(action,"reply")||!strcmp(action,"replydisplay"))return save_teacher_reply(r,room,!strcmp(action,"replydisplay"));
+        if(!strcmp(action,"replyhistory"))return r->length?message(400,"replyhistory"):teacher_reply_history(room);
         if(!strcmp(action,"inboximage"))return inbox_image(r,room);
         if(!strcmp(action,"messagepolicy"))return message_policy(r,room);
         return room_inbox(room,user,r->length==6&&!memcmp(r->body,"images",6));

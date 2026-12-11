@@ -9,10 +9,12 @@
 | Linux HTTPS 中转服务 | `Linux/native/main.c` 启动监听和 TLS，`routes.c` 分发请求，`relay.c` 管理白板连接、指令和回执，`storage.c` 管理 SQLite，`calls.c` 管理通话，`release.h` 管理发布槽位 | `Linux/deploy.sh`、systemd 单元、管理页和各端请求 |
 | 浏览器教师端与 Android PWA | `Linux/teacher.html` 聚合教室，`Linux/phone.html` 提供单教室控制，`Linux/call.html` 提供通话 | `Linux/android-worker.js`、`Linux/pcm.js`、白板局域网内嵌页 |
 | Windows 白板接收端 | `Windows-Receiver/source/board.c` 是 Win32 入口，`cloud.h` 管理出站 HTTPS，`server.h` 处理直连，`playlist.h` 与 `tasktimer.h` 管理本地定时任务，`audio_monitor.h` 采集 WASAPI | 打包脚本会将 `Windows-Receiver/source/phone.html` 编入 EXE。通话另由 `ClassBoardCall.py` 处理 |
-| Windows 教师端 | `Windows-Teacher/source/Teacher.cs` 管理主界面与请求，`Desktop.cs` 管理画面，`Media.cs` 与 `WebRtcView.cs` 管理通话 | `source/build.ps1` 编译 WinForms，`launcher/build_launcher.py` 生成可自更新的发布包 |
+| Windows 教师端 | `Windows-Teacher/source/Teacher.cs` 管理主界面与请求，`Desktop.cs` 管理画面，`TeacherPreferences.cs` 恢复本机工作台偏好，`InboxImagePreview.cs` 负责收件原图预览，`Media.cs` 与 `WebRtcView.cs` 管理通话 | `source/build.ps1` 编译 WinForms，`launcher/build_launcher.py` 生成可自更新的发布包 |
 | Android 原生端 | `Android/app/src/main/java/school/classboard/teacher/` 下的 `MainActivity.java`、`BoardApi.java`、`CallActivity.java` 与 `BoardAudioMonitor.java` | Gradle 配置、原生 APK 与网页 PWA 的测试范围 |
 | iOS 原生端 | `iOS/ClassBoard/Sources/BoardApp.swift`、`Info.plist` 及 Xcode 项目 | `NativeCall`、`BoardViewport`、`BoardListening`、`NativeInbox`，以及 IPA 内的名称、本地化和 WebRTC 框架 |
 | iPhone Scriptable | `Scriptable/ClassBoard-iPhone-HD.scriptable` 的 JSON `script` 字段 | v3.6.10 后停止打包脚本。脚本部分页面还会加载服务端网页 |
+
+学校单教室控制页与白板局域网网页分别随 Linux 和 Windows 白板发布。更改单教室表单的可记忆选项时，两份页面需同步核对，并保留各自的登录流程。新增偏好明确读取范围和默认值，旧设备没有对应数据时直接使用现有默认值。
 
 ## 各端本地构建
 

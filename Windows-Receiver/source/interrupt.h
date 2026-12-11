@@ -11,9 +11,10 @@ static unsigned char *noticeSound;
 static uint64_t pauseBegan;
 static void finish_notice(void){
     if(!noticeDevice)return;
+    receipt_finish(&noticeReceipt,(noticeHeader.flags&1)?R_DONE:R_STOPPED,R_NO_ERROR);
     waveOutReset(noticeDevice);waveOutUnprepareHeader(noticeDevice,&noticeHeader,sizeof noticeHeader);
     waveOutClose(noticeDevice);noticeDevice=0;free(noticeSound);noticeSound=0;
-    if(outputDevice&&!output_finished()&&waveOutRestart(outputDevice))receipt_finish(R_FAILED);
+    if(outputDevice&&!output_finished()&&waveOutRestart(outputDevice))receipt_finish(&playbackReceipt,R_FAILED,R_AUDIO_ERROR);
     if(activeTask[0])taskEnd+=GetTickCount64()-pauseBegan;
 }
 static int interrupt_read(Command *c){
@@ -21,8 +22,9 @@ static int interrupt_read(Command *c){
     if(size<=0||!valid_task_data(A_READ,c->data+1,(U)size))return 400;
     if(noticeDevice||liveDevice||c->revision!=revision)return 409;
     W words[601];int n=MultiByteToWideChar(65001,8,(char*)c->data+1,size,words,600);words[n]=0;
+    Command spoken={.action=A_READ,.data=c->data+1,.size=size};
     unsigned char *clip=render_speech(words);
-    if(!clip)return plan_error(c,503,"voice");
+    if(!clip){receipt_start(&spoken,R_FAILED,R_INTERRUPT,1,0,R_VOICE_ERROR);return plan_error(c,503,"voice");}
     if(c->cloudLease&&GetTickCount64()>=c->deadline){free(clip);return 409;}
     U bytes=le32(clip+40);
     for(U i=44;i<44+bytes;i+=2){
@@ -30,15 +32,16 @@ static int interrupt_read(Command *c){
         clip[i]=(unsigned char)sample;clip[i+1]=(unsigned char)((U)sample>>8);
     }
     unsigned char format[18]={0};memcpy(format,clip+20,16);
-    H dev=0;if(waveOutOpen(&dev,0xffffffffu,format,0,0,0)){free(clip);return plan_error(c,503,"sound");}
+    H dev=0;if(waveOutOpen(&dev,0xffffffffu,format,0,0,0)){receipt_start(&spoken,R_FAILED,R_INTERRUPT,1,clip,R_AUDIO_ERROR);free(clip);return plan_error(c,503,"sound");}
     if(outputDevice&&!output_finished()&&waveOutPause(outputDevice)){
-        waveOutClose(dev);free(clip);return plan_error(c,503,"sound");
+        waveOutClose(dev);receipt_start(&spoken,R_FAILED,R_INTERRUPT,1,clip,R_AUDIO_ERROR);free(clip);return plan_error(c,503,"sound");
     }
     noticeSound=clip;noticeDevice=dev;pauseBegan=GetTickCount64();memset(&noticeHeader,0,sizeof noticeHeader);
     noticeHeader.data=clip+44;noticeHeader.size=bytes;
     if(waveOutPrepareHeader(dev,&noticeHeader,sizeof noticeHeader)||waveOutWrite(dev,&noticeHeader,sizeof noticeHeader)){
-        finish_notice();return plan_error(c,503,"sound");
+        receipt_start(&spoken,R_FAILED,R_INTERRUPT,1,clip,R_AUDIO_ERROR);finish_notice();return plan_error(c,503,"sound");
     }
+    noticeReceipt=receipt_start(&spoken,R_PLAYING,R_INTERRUPT,1,clip,R_NO_ERROR);
     revision++;return 200;
 }
 typedef struct {unsigned short mid,pid;U version;W name[32];U formats;unsigned short channels,reserved;U support;} DeviceCaps;

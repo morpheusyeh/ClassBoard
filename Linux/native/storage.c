@@ -47,7 +47,7 @@ static int sql(const char *q){return sqlite3_exec(db,q,NULL,NULL,NULL)==SQLITE_O
 int storage_open(void){
     if(sqlite3_open(dbpath,&db)!=SQLITE_OK)return 0;
     sqlite3_busy_timeout(db,5000);
-    return sql("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;"
+    if(!sql("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;"
         "CREATE TABLE IF NOT EXISTS rooms(id TEXT PRIMARY KEY,label TEXT NOT NULL,secret TEXT NOT NULL);"
         "CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,salt TEXT NOT NULL,hash TEXT NOT NULL,enabled INTEGER NOT NULL,admin INTEGER NOT NULL);"
         "CREATE TABLE IF NOT EXISTS grants(uid TEXT REFERENCES users(id),room TEXT REFERENCES rooms(id),PRIMARY KEY(uid,room));"
@@ -57,7 +57,7 @@ int storage_open(void){
         "CREATE TABLE IF NOT EXISTS room_message_policy(room TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,blocked INTEGER NOT NULL CHECK(blocked IN (0,1)));"
         "CREATE TABLE IF NOT EXISTS inbox(seq INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT NOT NULL,event TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(room,event));"
         "CREATE INDEX IF NOT EXISTS inbox_room ON inbox(room,seq DESC);"
-        "CREATE TABLE IF NOT EXISTS teacher_replies(seq INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,source INTEGER NOT NULL,nonce TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(room,nonce));"
+        "CREATE TABLE IF NOT EXISTS teacher_replies(seq INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,source INTEGER NOT NULL,nonce TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,mode INTEGER NOT NULL DEFAULT 0,UNIQUE(room,nonce));"
         "CREATE INDEX IF NOT EXISTS teacher_replies_room ON teacher_replies(room,seq DESC);"
         "CREATE TABLE IF NOT EXISTS inbox_hidden(uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,seq INTEGER NOT NULL REFERENCES inbox(seq) ON DELETE CASCADE,PRIMARY KEY(uid,seq));"
         "CREATE TABLE IF NOT EXISTS inbox_images(seq INTEGER PRIMARY KEY REFERENCES inbox(seq) ON DELETE CASCADE,type INTEGER NOT NULL,data BLOB NOT NULL);"
@@ -69,7 +69,10 @@ int storage_open(void){
         "CREATE TRIGGER IF NOT EXISTS bark_changed AFTER UPDATE OF device_key ON bark_subscriptions WHEN new.device_key<>old.device_key BEGIN "
         "DELETE FROM bark_queue WHERE uid=old.uid; END;"
         "CREATE INDEX IF NOT EXISTS token_user ON tokens(uid);"
-        "CREATE TABLE IF NOT EXISTS network(id INTEGER PRIMARY KEY,ip TEXT NOT NULL,port INTEGER NOT NULL,publicip TEXT NOT NULL);");
+        "CREATE TABLE IF NOT EXISTS network(id INTEGER PRIMARY KEY,ip TEXT NOT NULL,port INTEGER NOT NULL,publicip TEXT NOT NULL);"))return 0;
+    sqlite3_stmt *mode=statement("SELECT mode FROM teacher_replies LIMIT 0");
+    if(mode){sqlite3_finalize(mode);return 1;}
+    return sql("ALTER TABLE teacher_replies ADD COLUMN mode INTEGER NOT NULL DEFAULT 0");
 }
 int config_store(const Network *cfg){
     pthread_mutex_lock(&lock);
@@ -418,7 +421,13 @@ Reply room_inbox(const char *room,const char *user,int images){
     return res;
 }
 
-Reply save_teacher_reply(Request *r,const char *room){
+typedef struct ReplyInFlight {
+    const char *room,*nonce;
+    struct ReplyInFlight *next;
+} ReplyInFlight;
+static ReplyInFlight *replies_in_flight;
+
+Reply save_teacher_reply(Request *r,const char *room,int display){
     // Original message sequence, stable retry ID, then one line of UTF-8.
     if(r->length<36||r->length>1253||memchr(r->body,0,r->length))return message(400,"reply");
     const char *start=(const char *)r->body,*end=start+r->length;
@@ -439,30 +448,90 @@ Reply save_teacher_reply(Request *r,const char *room){
     }
     if(!content)return message(400,"reply");
     pthread_mutex_lock(&lock);
-    int code=503;
-    sqlite3_stmt *s=statement("INSERT OR IGNORE INTO teacher_replies(room,source,nonce,body,created) "
-        "SELECT room,seq,?,?,CAST(strftime('%s','now') AS INTEGER) FROM inbox WHERE room=? AND seq=?");
+    int code=503,shown=0;
+    sqlite3_stmt *s=statement("SELECT source=? AND body=? AND mode=? FROM teacher_replies WHERE room=? AND nonce=?");
     if(s){
-        bindstr(s,1,nonce);bindstr(s,2,body);bindstr(s,3,room);bindstr(s,4,source);
-        if(done(s)){
-            if(sqlite3_changes(db))code=200;
-            else{
-                s=statement("SELECT source=? AND body=? FROM teacher_replies WHERE room=? AND nonce=?");
-                if(s){
-                    bindstr(s,1,source);bindstr(s,2,body);bindstr(s,3,room);bindstr(s,4,nonce);
-                    int rc=sqlite3_step(s);
-                    code=rc==SQLITE_ROW?(sqlite3_column_int(s,0)?200:409):rc==SQLITE_DONE?404:503;
-                    sqlite3_finalize(s);
-                }
+        bindstr(s,1,source);bindstr(s,2,body);sqlite3_bind_int(s,3,display);
+        bindstr(s,4,room);bindstr(s,5,nonce);
+        int rc=sqlite3_step(s);
+        code=rc==SQLITE_ROW?(sqlite3_column_int(s,0)?200:409):rc==SQLITE_DONE?202:503;
+        sqlite3_finalize(s);
+    }
+    if(code==202){
+        s=statement("SELECT 1 FROM inbox WHERE room=? AND seq=?");
+        if(s){
+            bindstr(s,1,room);bindstr(s,2,source);
+            int rc=sqlite3_step(s);
+            code=rc==SQLITE_ROW?202:rc==SQLITE_DONE?404:503;
+            sqlite3_finalize(s);
+        }else code=503;
+    }
+    if(code==202){
+        for(ReplyInFlight *item=replies_in_flight;item;item=item->next){
+            if(!strcmp(item->room,room)&&!strcmp(item->nonce,nonce)){
+                pthread_mutex_unlock(&lock);
+                return message(409,"reply-in-progress");
             }
         }
     }
-    if(code==200){
-        s=statement("DELETE FROM teacher_replies WHERE room=? AND seq<(SELECT seq FROM teacher_replies WHERE room=? ORDER BY seq DESC LIMIT 1 OFFSET 199)");
-        if(s){bindstr(s,1,room);bindstr(s,2,room);done(s);}
+    if(code==202&&display){
+        ReplyInFlight sending={room,nonce,replies_in_flight};
+        replies_in_flight=&sending;
+        pthread_mutex_unlock(&lock);
+        Request text=*r;
+        text.body=(unsigned char *)body;text.length=body_len;
+        Reply confirmed=room_request(&text,room,"api","text");
+        pthread_mutex_lock(&lock);
+        ReplyInFlight **item=&replies_in_flight;
+        while(*item!=&sending)item=&(*item)->next;
+        *item=sending.next;
+        if(confirmed.code!=200){
+            pthread_mutex_unlock(&lock);
+            return confirmed;
+        }
+        free(confirmed.data);
+        shown=1;
+    }
+    if(code==202){
+        code=503;
+        s=statement("INSERT OR IGNORE INTO teacher_replies(room,source,nonce,body,created,mode) "
+            "VALUES(?,?,?,?,CAST(strftime('%s','now') AS INTEGER),?)");
+        if(s){
+            bindstr(s,1,room);bindstr(s,2,source);bindstr(s,3,nonce);bindstr(s,4,body);sqlite3_bind_int(s,5,display);
+            if(done(s))code=sqlite3_changes(db)?200:409;
+        }
+        if(code==200){
+            s=statement("DELETE FROM teacher_replies WHERE room=? AND mode=? AND seq<"
+                "(SELECT seq FROM teacher_replies WHERE room=? AND mode=? ORDER BY seq DESC LIMIT 1 OFFSET 199)");
+            if(s){
+                bindstr(s,1,room);sqlite3_bind_int(s,2,display);
+                bindstr(s,3,room);sqlite3_bind_int(s,4,display);
+                done(s);
+            }
+        }
     }
     pthread_mutex_unlock(&lock);
-    return message(code,code==200?"reply-saved":code==404?"source-missing":code==409?"reply-conflict":"storage");
+    return message(code,code==200?"reply-saved":code==404?"source-missing":code==409?"reply-conflict":shown?"reply-record":"storage");
+}
+
+Reply teacher_reply_history(const char *room){
+    char *text=NULL;size_t n=0;
+    FILE *out=open_memstream(&text,&n);
+    if(!out)return message(503,"storage");
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("SELECT seq,source,created,mode,body FROM teacher_replies WHERE room=? ORDER BY seq DESC LIMIT 50");
+    int rc=SQLITE_ERROR;
+    if(s){
+        bindstr(s,1,room);
+        while((rc=sqlite3_step(s))==SQLITE_ROW)
+            fprintf(out,"%s\t%s\t%s\t%s\t%s\n",value(s,0),value(s,1),value(s,2),sqlite3_column_int(s,3)?"display":"window",value(s,4));
+        sqlite3_finalize(s);
+    }
+    pthread_mutex_unlock(&lock);
+    int ok=fclose(out)==0&&rc==SQLITE_DONE;
+    Reply res=ok?bytes(200,"text/plain; charset=utf-8",text,n):message(503,"storage");
+    free(text);
+    return res;
 }
 
 Reply board_replies(const char *room){
@@ -471,7 +540,7 @@ Reply board_replies(const char *room){
     if(!out)return message(503,"storage");
     pthread_mutex_lock(&lock);
     sqlite3_stmt *s=statement("SELECT source,datetime(created,'unixepoch'),body FROM "
-        "(SELECT seq,source,created,body FROM teacher_replies WHERE room=? ORDER BY seq DESC LIMIT 12) ORDER BY seq");
+        "(SELECT seq,source,created,body FROM teacher_replies WHERE room=? AND mode=0 ORDER BY seq DESC LIMIT 12) ORDER BY seq");
     int rc=SQLITE_ERROR;
     if(s){
         bindstr(s,1,room);

@@ -42,16 +42,20 @@
 ## 定时任务、反馈与白板发件
 
 - `plan` 的 `list4` 读取当前任务版本、播放设置和任务列表。发起 `addtask` 时正文首行为 `版本|任务ID|Unix开始秒|展示秒数|类型`，换行后是媒体或文本。重复任务使用 `~` 前缀，并增加一行逗号分隔的后续发生时间。
+- `POST /b/{room}/api/receiptdetails` 使用当前教室授权，正文为空。服务转发为 `plan` 的 `receipts2`，局域直连也使用 `plan: receipts2`。首行 `H2|脏标志`，每行依次为 `序号|开始Unix秒|结束Unix秒|状态|类型|任务ID|方式|设定次数|单遍毫秒|失败原因|旧摘要标记|Base64 UTF-8文字`。最近最多 20 条，按序号倒序，响应上限 112000 字节。
+- 状态 1 至 5 分别为进行中、完成、中断、结束未知、失败。类型为 `read`、`audio`、`text` 或 `photo`；后两种记录展示时刻。方式 0 至 3 为普通、保留画面朗读、配图讲解、插播。失败原因 0 至 3 为无细分原因、语音合成失败、音频输出失败、音频解码失败。结束和时长为 0 时表示无该数据，脏标志为 1 时表示未能写盘。旧客户端继续读取 `plan: receipts` 的 `H1|...`，新版遇到不支持详细读取的 400 或 404 时回退到 H1。
 - 普通类型为 `read`、`text`、`photo`、`audio`。反馈类型为 `readfeedback`、`feedback`、`photofeedback`、`audiofeedback`。定时任务由 Windows 白板本地持久化和执行。学生可点「已收到」或「需要讲解」，未作答结束也有反馈。
 - `POST /b/{room}/board/event` 的正文由 32 位十六进制事件 ID、换行及 UTF-8 消息组成。白板重试保持事件 ID，服务端按教室和事件 ID 去重。
 - `POST /b/{room}/api/messagepolicy` 复用学校教师身份和教室授权。空正文读取状态，正文 `allow` 或 `block` 更新状态。返回 `allowed` 或 `blocked`，默认允许。
 - 白板的成功 `poll` 响应含 `X-Board-Messaging: allowed|blocked`。禁止时，手动文字和原图发件返回 HTTP 423 和 `message-blocked`。新版白板使用 `POST /b/{room}/board/taskfeedback` 回传定时任务反馈，保持原事件格式和教室设备鉴权。
 - `POST /b/{room}/board/eventimage` 的请求体为 32 位十六进制事件 ID、换行、最多 1200 字节的 UTF-8 说明、换行及 JPEG 或 PNG 原文件。说明可以为空，图片上限 8 MiB。身份校验沿用教室设备密钥，复用事件去重。
-- 教师从 `POST /b/{room}/api/inbox` 读取最近 30 项。每行包含 `序号<TAB>Unix秒<TAB>正文`，按新到旧排列。统一收件箱复用账号教室列表和逐教室接口，合并各班最近 30 条并按消息序号倒序显示；单班失败时标出班级。iOS 以各教室最高已提示序号避免重复弹窗，首次读取时建立基线。
+- 教师从 `POST /b/{room}/api/inbox` 读取最近 30 项。每行包含 `序号<TAB>Unix秒<TAB>正文`，按新到旧排列。统一收件箱复用账号教室列表和逐教室接口，按教室 ID 分组，各班最近 30 条按消息序号倒序显示；单班失败时在该班内提示。班级筛选只改变展示范围。iOS 以各教室最高已提示序号避免重复弹窗，首次读取时建立基线。
 - 收件箱请求体为 `images` 时，可下载的图片消息行追加 `<TAB>image`。下载使用 `POST /b/{room}/api/inboximage`，正文为消息序号，响应为原文件字节。服务端同时核对教室授权和该消息的教室归属。每班保留最近 12 张原图。
 - `POST /b/{room}/api/reply` 需要教师会话与教室授权。正文为 `原消息序号<LF>32 位小写十六进制重试 ID<LF>UTF-8 回复`，回复以单行为限，最多 1200 字节。服务器确认原消息属于请求教室，成功返回 `reply-saved`。同一教室内对相同 ID、原消息及正文的重试幂等。ID 已绑定其他内容返回 409 和 `reply-conflict`，原消息不存在返回 404 和 `source-missing`。
-- `POST /b/{room}/board/replies` 使用该教室设备密钥，正文为空。每行包含 `原消息序号<TAB>UTC 日期时间<TAB>回复正文`，最近 12 条从旧到新排列。回复在 SQLite 每班最多保留 200 条，接收端发件窗口可见时定期读取。此接口继续向禁止发件的教室提供回复。
-- 新版白板在 `POST /b/{room}/board/poll` 中传 `X-Board-Composer: open|closed`。服务端只接收有效设备租约的轮询状态。获授权的教师通过空正文 `POST /b/{room}/api/replywindow` 读取 `open`、`closed`、`unknown`（白板在线但未上报）或 `offline`。默认回复沿用 `/api/reply`。全屏展示选项从同一教室读取 `/api/status` 版本，再发送 `/api/text` 并等待原有白板回执。全屏文字沿用原有展示限制和免打扰规则。
+- `POST /b/{room}/board/replies` 使用该教室设备密钥，正文为空。每行包含 `原消息序号<TAB>UTC 日期时间<TAB>回复正文`，最近 12 条窗口回复从旧到新排列。SQLite 按教室分别保留最近 200 条窗口回复与最近 200 条全屏回复，接收端发件窗口可见时定期读取窗口回复。此接口继续向禁止发件的教室提供回复。
+- 新版白板在 `POST /b/{room}/board/poll` 中传 `X-Board-Composer: open|closed`。服务端只接收有效设备租约的轮询状态。获授权的教师通过空正文 `POST /b/{room}/api/replywindow` 读取 `open`、`closed`、`unknown`（白板在线但未上报）或 `offline`。默认回复沿用 `/api/reply`。
+- `POST /b/{room}/api/replydisplay` 使用相同回复正文格式，并携带从 `/api/status` 读取的 `X-Board-Revision`。服务器复用原有 `text` 命令及免打扰规则，白板确认后保存并返回 `reply-saved`。同一重试 ID 仍在等待白板确认时返回 409 和 `reply-in-progress`。同一个 ID 只绑定一种发送方式，已确认的相同回复可幂等重试。
+- `POST /b/{room}/api/replyhistory` 需要教师会话和当前教室授权，正文为空。返回最近 50 条，按回复序号倒序，每行 `回复序号<TAB>原消息序号<TAB>Unix秒<TAB>window或display<TAB>回复正文`。服务器升级时自动为旧回复补充 `window` 类型。旧版客户端直接使用 `text` 进行的全屏展示没有可回溯记录。
 - `POST /account/bark` 接受 `status`、`disable` 或 `set\n<设备键>`。每个学校账号保存一个 Bark 设备键。服务器仅向 `https://api.day.app/push` 发送带班级名称和事件正文的提醒，消息也保存在 ClassBoard 收件箱。Bark 服务为后台提醒，iOS 前台消息通过收件箱轮询显示。
 
 ## 错误处理与发布接口

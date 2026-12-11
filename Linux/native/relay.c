@@ -223,6 +223,13 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
                     j->frame=strdup(second);complete(j,j->frame?200:503,j->frame?"ok":"busy");
                     c->seen=now();pthread_cond_broadcast(&c->changed);break;
                 }
+                if(!strcmp(j->action,"plan")&&j->length==9&&!memcmp(j->body,"receipts2",9)){
+                    if(payload_len<5||payload_len>112000u||strncmp(second,"H2|",3))return message(400,"history");
+                    j->frame=malloc(payload_len);
+                    if(j->frame){memcpy(j->frame,second,payload_len);j->frame_len=payload_len;}
+                    complete(j,j->frame?200:503,j->frame?"ok":"busy");
+                    c->seen=now();pthread_cond_broadcast(&c->changed);break;
+                }
                 int history=!strcmp(j->action,"plan")&&j->length==8&&!memcmp(j->body,"receipts",8);
                 int diag=!strcmp(j->action,"plan")&&j->length==4&&!memcmp(j->body,"diag",4);
                 if(strncmp(second,diag?"D1|":history?"H1|":"B1|",3)||payload_len>=sizeof j->result)return message(400,"plan");
@@ -285,6 +292,12 @@ Reply room_request(Request *r,const char *id,const char *channel,const char *act
     int later=!strcmp(channel,"later");
     if(!board&&!later&&strcmp(channel,"api"))return message(404,"route");
     if(!board&&(strcmp(r->client,"1")||!permitted(r->token,id,0,NULL)))return message(403,"account");
+    Request details;
+    if(!strcmp(channel,"api")&&!strcmp(action,"receiptdetails")){
+        if(r->length)return message(400,"history");
+        details=*r;details.body=(unsigned char *)"receipts2";details.length=9;
+        r=&details;action="plan";
+    }
     if(!board&&!strcmp(action,"readn")&&(r->length<2||r->length>4000||r->body[0]<'0'||r->body[0]>'9'||memchr(r->body,0,r->length)))return message(400,"repeat");
     if(later){
         if(strcmp(action,"text")&&strcmp(action,"readn")&&strcmp(action,"read")&&strcmp(action,"photo")&&strcmp(action,"audio"))return message(400,"type");

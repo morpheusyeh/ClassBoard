@@ -13,7 +13,7 @@ static OutputHeader outputHeader;
 static U outputOffset;
 static U remaining;
 static int output_finished(void){return outputDevice&&(outputHeader.flags&1);}
-static void check_receipt(void){if(!remaining&&output_finished())receipt_finish(R_DONE);}
+static void check_receipt(void){if(!remaining&&output_finished())receipt_finish(&playbackReceipt,R_DONE,R_NO_ERROR);}
 static void close_output(void){
     if(outputDevice){
         waveOutReset(outputDevice);waveOutUnprepareHeader(outputDevice,&outputHeader,sizeof outputHeader);
@@ -22,7 +22,7 @@ static void close_output(void){
     free(adjustedSound);adjustedSound=0;
 }
 static void release_playback(void){
-    check_receipt();receipt_finish(R_STOPPED);remaining=0;close_output();
+    check_receipt();receipt_finish(&playbackReceipt,R_STOPPED,R_NO_ERROR);remaining=0;close_output();
     free(sound);sound=0;
 }
 static int play_volume(U volume,U offset){
@@ -48,7 +48,7 @@ static int play_volume(U volume,U offset){
 static void repeat_tick(void){
     if(remaining&&output_finished()){
         remaining--;
-        if(!play_volume(plan.volume,0)){remaining=0;receipt_finish(R_FAILED);close_output();}
+        if(!play_volume(plan.volume,0)){remaining=0;receipt_finish(&playbackReceipt,R_FAILED,R_AUDIO_ERROR);close_output();}
     }
 }
 static int start_playback(void){return play_volume(plan.volume,0);}
@@ -63,6 +63,6 @@ static int apply_volume(void){
     bytes+=outputOffset;
     if(bytes>=le32(sound+40))return 1;
     int ok=play_volume(plan.volume,(U)bytes&~1u);
-    if(!ok&&!outputDevice)receipt_finish(R_FAILED);
+    if(!ok&&!outputDevice)receipt_finish(&playbackReceipt,R_FAILED,R_AUDIO_ERROR);
     return ok;
 }

@@ -151,6 +151,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private var aliases: [String: String]
     private var removed: Set<URL>
     init() {
+        let seconds = UserDefaults.standard.integer(forKey: Self.expiryKey)
+        expiry = [0, 60, 600, 3600, 86400].contains(seconds) ? seconds : 0
         let saved = StoredBoard.load()
         aliases = saved.aliases
         removed = saved.removed
@@ -159,7 +161,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         connection = list.first(where: { $0.base.absoluteString == UserDefaults.standard.string(forKey: "classboard.active") }) ?? list.first
     }
     func choose(_ room: Connection?) {
-        connection = room; expiry = 0; password = ""; pin = ""; address = ""; nickname = ""; status = ""; text = ""
+        connection = room; password = ""; pin = ""; address = ""; nickname = ""; status = ""; text = ""
         UserDefaults.standard.set(room?.base.absoluteString, forKey: "classboard.active")
     }
     func rename(_ base: URL, to input: String) throws {
@@ -189,7 +191,10 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
     @Published var address = ""
     @Published var pin = ""
-    @Published var expiry = 0
+    private static let expiryKey = "teacher.delivery.expiry"
+    @Published var expiry: Int {
+        didSet { UserDefaults.standard.set(expiry, forKey: Self.expiryKey) }
+    }
     @Published var text = ""
     @Published var status = ""
     @Published var busy = false
@@ -291,9 +296,16 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             throw PreviewFailure.unsupported
         }
         let reply = String(decoding: data, as: UTF8.self)
+        if (code == 400 || code == 404) && (action == "receiptdetails" || (action == "plan" && text == "receipts2")) {
+            throw DetailedPlaybackHistoryUnavailable()
+        }
         switch code {
         case 400 where reply == "file-name": throw BoardError("文件名不适用于 Windows，请重命名后再发送。")
         case 409 where reply == "file-busy": throw BoardError("这个教室还有文件等待保存，请稍后重试。")
+        case 404 where reply == "source-missing": throw BoardError("原消息已过期，无法回复。")
+        case 404 where action == "replydisplay": throw BoardError("请先更新学校服务器，以记录全屏回复。")
+        case 409 where reply == "reply-in-progress": throw BoardError("正在等待白板确认，请稍后查看回复记录。")
+        case 503 where reply == "reply-record": throw BoardError("白板已展示，回复记录暂未保存。")
         case 404 where action == "filebegin": throw BoardError("学校服务器需要更新后才能发送文件。")
         case 404 where action == "filestatus": throw BoardError("服务器已没有这条送达记录，请到白板下载文件夹核对。")
         case 403 where reply == "remote-stopped":
@@ -530,7 +542,7 @@ private struct LocalShelf: View {
     var body: some View {
         DisclosureGroup("本机常用"+kind) {
             TextField("素材名称",text:$name)
-            Button("保存到素材库") {
+            BoardRowButton("保存到素材库") {
                 do {
                     let n = name.trimmingCharacters(in:.whitespacesAndNewlines)
                     guard !n.isEmpty, n.count<=40, !n.hasPrefix("."), !n.contains("/"), !n.contains(":") else { throw BoardError("请输入有效的素材名称，最多 40 字。") }
@@ -543,9 +555,18 @@ private struct LocalShelf: View {
             }
             ForEach(entries,id:\.self) { file in
                 HStack {
-                    Button(file.lastPathComponent) { do { try choose(Data(contentsOf:file)); note="已载入" } catch { note=error.localizedDescription } }
-                    Spacer()
-                    Button(role:.destructive) { do { try FileManager.default.removeItem(at:file);reload() } catch { note=error.localizedDescription } } label:{ Image(systemName:"trash") }
+                    Button {
+                        do { try choose(Data(contentsOf: file)); note = "已载入" }
+                        catch { note = error.localizedDescription }
+                    } label: {
+                        Text(file.lastPathComponent).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    Button(role: .destructive) {
+                        do { try FileManager.default.removeItem(at: file); reload() }
+                        catch { note = error.localizedDescription }
+                    } label: {
+                        Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel("删除素材")
                 }.buttonStyle(BoardPressStyle(.plain))
             }
             if !note.isEmpty { Text(note).font(.caption) }
@@ -570,6 +591,7 @@ private struct VoiceClip: Identifiable {
 }
 
 @MainActor private struct VoiceComposer: View {
+    @Environment(\.boardFamily) private var boardFamily
     @ObservedObject var board: BoardControl
     let beforeRecord: () -> Void
     let onClip: (VoiceClip) -> Void
@@ -608,14 +630,13 @@ private struct VoiceClip: Identifiable {
                 .transition(.opacity)
             }
             Button {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 if recording { finish() } else { beforeRecord(); start() }
             } label: {
                 Label(recording ? String(format: "结束录音 %02d:%02d", elapsed / 60, elapsed % 60) : (hasRecorded ? "重新录音" : "开始录音"),
                       systemImage: recording ? "stop.circle.fill" : "mic.fill")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(BoardPressStyle(.prominent)).tint(recording ? .red : BoardPalette.action)
+            .buttonStyle(BoardPressStyle(.prominent)).tint(recording ? BoardPalette.recording : boardFamily.action)
             .disabled(requesting || board.busy)
             if !prompt.isEmpty { Text(prompt).font(.footnote) }
         }
@@ -730,8 +751,8 @@ private struct VoiceClip: Identifiable {
 @MainActor private struct RoomTools: View {
     @ObservedObject var board: BoardControl
     let room: Connection
-    @State private var minutes = 3
-    @State private var bell = true
+    @AppStorage("teacher.timer.minutes") private var minutes = 3
+    @AppStorage("teacher.timer.bell") private var bell = true
     @State private var start = Date()
     @State private var end = Date()
     @State private var note = ""
@@ -742,22 +763,22 @@ private struct VoiceClip: Identifiable {
                 Text("3 分钟").tag(3); Text("5 分钟").tag(5); Text("10 分钟").tag(10)
             }
             Toggle("结束时响铃",isOn:$bell)
-            Button("开始倒计时") { scene("K" + (bell ? "1" : "0") + String(minutes*60)) }
-            Button("暂停 / 继续") { scene("KP") }
-            Button("加一分钟") { scene("KA") }
-            Button("测试白板中文语音") { scene("I同学们好，这是课堂白板中文试音。") }
+            BoardRowButton("开始倒计时") { scene("K" + (bell ? "1" : "0") + String(minutes*60)) }
+            BoardRowButton("暂停 / 继续") { scene("KP") }
+            BoardRowButton("加一分钟") { scene("KA") }
+            BoardRowButton("测试白板中文语音") { scene("I同学们好，这是课堂白板中文试音。") }
         }.disabled(busy)
         if room.base.scheme == "https" {
             Section("每日免打扰（手机当地时间）") {
                 DatePicker("开始",selection:$start,displayedComponents:.hourAndMinute)
                 DatePicker("结束",selection:$end,displayedComponents:.hourAndMinute)
-                Button("保存免打扰") {
+                BoardRowButton("保存免打扰") {
                     let a = minute(start), b = minute(end)
                     if a == b { note = "请选择不同的开始和结束时间。"; return }
                     quiet("\(a)|\(b)|\(TimeZone.current.secondsFromGMT()/60)")
                 }
-                Button("查询免打扰") { quiet("") }
-                Button("关闭免打扰") { quiet("0|0|0") }
+                BoardRowButton("查询免打扰") { quiet("") }
+                BoardRowButton("关闭免打扰") { quiet("0|0|0") }
             }.disabled(busy)
         }
         if !note.isEmpty { Text(note).font(.footnote) }
@@ -933,7 +954,7 @@ private struct WaveDocument: FileDocument {
                 Button("停止上传", role: .cancel) { upload?.cancel() }
             }
             if let receipt {
-                Button("查看保存状态") {
+                BoardRowButton("查看保存状态") {
                     checking = true
                     Task {
                         defer { checking = false }
@@ -956,6 +977,8 @@ private struct WaveDocument: FileDocument {
 }
 
 @MainActor private struct MediaPanel: View {
+    @Environment(\.boardFamily) private var boardFamily
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var board: BoardControl
     let room: Connection
     @Binding var photo: Data?
@@ -974,14 +997,16 @@ private struct WaveDocument: FileDocument {
     @State private var player: AVAudioPlayer?
     @State private var playbackProgress = 0.0
     private var currentRecording: VoiceClip? { recordings.first { $0.id == selectedRecording } }
-    @State private var finishDisplay = false
+    @AppStorage("teacher.media.finishDisplay") private var finishDisplay = false
     @State private var busy = false
     @State private var note = ""
-    @State private var page = 0
+    @AppStorage("teacher.media.page") private var lastMediaPage = 0
+    private var page: Int { lastMediaPage == 2 && room.base.scheme != "https" ? 0 : lastMediaPage }
     @State private var confirmClearWhiteboard = false
+    @State private var showPhotoAdjustment = false
     var body: some View {
         Form {
-            Picker("素材类型",selection:$page) {
+            Picker("素材类型",selection: Binding(get: { page }, set: { lastMediaPage = $0 })) {
                 Text("图片").tag(0)
                 Text("语音").tag(1)
                 if room.base.scheme == "https" { Text("文件").tag(2) }
@@ -990,7 +1015,7 @@ private struct WaveDocument: FileDocument {
             if page == 2 {
                 ClassroomFileDelivery(board: board, room: room).id(room.base)
             } else {
-                if room.base.scheme == "https" { InlineBoard(board: board, room: room, drag: page == 0).id(page) }
+                if room.base.scheme == "https" { InlineBoard(board: board, room: room, active: !showPhotoAdjustment).id(page) }
                 if page == 0 { pictureControls } else { audioControls }
                 if room.base.scheme == "https" { Section("投递") { ExpiryPicker(value: $board.expiry) } }
             }
@@ -1001,6 +1026,7 @@ private struct WaveDocument: FileDocument {
                 mediaSendBar
             }
         }
+        .sheet(isPresented: $showPhotoAdjustment) { BoardPhotoPanel(board: board, room: room) }
         .confirmationDialog("清空白板上已收到的图片？", isPresented: $confirmClearWhiteboard) {
             Button("清空白板图片", role: .destructive) { scene("J") }
         } message: { Text("将退出当前图片展示，并删除白板本次会话接收的图片。") }
@@ -1047,15 +1073,17 @@ private struct WaveDocument: FileDocument {
     @ViewBuilder var pictureControls: some View {
         Section("图片") {
             PhotosPicker(selection: $picked, matching: .images) { Label("从相册选择", systemImage:"photo.on.rectangle") }
-            Button { camera = true } label: { Label("拍照",systemImage:"camera") }.disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
-            Button { importingAudio = false; importing = true } label: { Label("从文件选择",systemImage:"folder") }
+                .buttonStyle(BoardPressStyle(.row)).listRowInsets(EdgeInsets())
+            BoardRowButton { camera = true } label: { Label("拍照",systemImage:"camera") }
+                .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+            BoardRowButton { importingAudio = false; importing = true } label: { Label("从文件选择",systemImage:"folder") }
             if let photo, let image = UIImage(data: photo) {
                 Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
-                Button("加入并排展示组") {
+                BoardRowButton("加入并排展示组") {
                     guard pictures.count<9 else { note="每组最多 9 张";return }
                     selected.insert(pictures.count);pictures.append(photo)
                 }
-                Button(role: .destructive) {
+                BoardRowButton(role: .destructive) {
                     self.photo = nil
                     picked = nil
                     note = ""
@@ -1076,7 +1104,7 @@ private struct WaveDocument: FileDocument {
                     pictures = kept.map { pictures[$0] }
                     selected = checked
                 }
-                Button("展示勾选图片") {
+                BoardRowButton("展示勾选图片") {
                     let items=selected.sorted().map { pictures[$0] }
                     guard !items.isEmpty else {send("hide",Data());return}
                     let cols=Int(ceil(sqrt(Double(items.count)))),rows=(items.count+cols-1)/cols
@@ -1094,17 +1122,14 @@ private struct WaveDocument: FileDocument {
                     }
                     if let data=sheet.jpegData(compressionQuality:0.86){send("photo",data)}
                 }
-                Button("逐张发送，白板可点编号选图"){
+                BoardRowButton("逐张发送，白板可点编号选图"){
                     let items=selected.sorted().map{ pictures[$0] }
                     busy=true;Task {defer{busy=false};do{for item in items{try await board.deliver(room,"photo",item)};note="图片已发送。"}catch{note=error.localizedDescription}}
                 }.disabled(selected.isEmpty||busy)
-                Button("清空本机图片组"){selected.removeAll();pictures.removeAll()}
+                BoardRowButton("清空本机图片组"){selected.removeAll();pictures.removeAll()}
             }
-            HStack {
-                Button("缩小") { scene("-") }; Spacer(); Button("适应屏幕") { scene("=") }; Spacer(); Button("放大") { scene("+") }
-            }.buttonStyle(BoardPressStyle(.plain))
-            Button("退出图片，保留声音") { scene("D") }
-            Button("清空白板图片", role: .destructive) { confirmClearWhiteboard = true }
+            BoardRowButton("退出图片，保留声音") { scene("D") }
+            BoardRowButton("清空白板图片", role: .destructive) { confirmClearWhiteboard = true }
         }.disabled(busy)
     }
     @ViewBuilder var audioControls: some View {
@@ -1114,7 +1139,7 @@ private struct WaveDocument: FileDocument {
                 if recordings.count > 8 { recordings.removeLast() }
                 useAudio(clip.data, recording: clip.id)
             }
-            Button("选择本地音频") { importingAudio = true; importing = true }
+            BoardRowButton("选择本地音频") { importingAudio = true; importing = true }
         }.disabled(busy)
         if !recordings.isEmpty {
             Section("本次会话的录音") {
@@ -1157,39 +1182,45 @@ private struct WaveDocument: FileDocument {
                         .frame(maxWidth: .infinity, minHeight: 32)
                 }
                 .buttonStyle(player == nil ? BoardPressStyle(.bordered) : BoardPressStyle(.prominent))
-                .tint(player == nil ? BoardPalette.accent : BoardPalette.action)
+                .tint(player == nil ? boardFamily.tint(colorScheme) : boardFamily.action)
                 if player != nil {
                     ProgressView(value: playbackProgress).accessibilityLabel("试听进度")
                 }
-                Button("保存 WAV 到文件") { exporting = true }
+                BoardRowButton("保存 WAV 到文件") { exporting = true }
                 if selectedRecording == nil {
-                    Button("移除当前本地音频", role: .destructive) { stopPreview(); self.sound = nil }
+                    BoardRowButton("移除当前本地音频", role: .destructive) { stopPreview(); self.sound = nil }
                 }
                 Toggle("讲解结束时退出图片", isOn: $finishDisplay)
-                Button("在当前图片上播放讲解") { send("scene", Data((finishDisplay ? "V1" : "V0").utf8) + sound) }
+                BoardRowButton("在当前图片上播放讲解") { send("scene", Data((finishDisplay ? "V1" : "V0").utf8) + sound) }
             }
             LocalShelf(kind:"语音",current:{
                 guard let sound else {throw BoardError("请先选择或录制语音。")};return sound
             },choose:{ data in useAudio(data) })
-            Button("停止讲解声音") { scene("S") }
+            BoardRowButton("停止讲解声音") { scene("S") }
         }.disabled(busy)
         LiveSpeechPanel(board: board, room: room)
 
     }
     private var mediaSendBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                let media = page == 0 ? photo : sound
-                if let media { send(page == 0 ? "photo" : "audio", media) }
-            } label: {
-                Label(page == 0 ? "发送图片" : "发送语音", systemImage: "paperplane.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 36)
+        VStack(spacing: 6) {
+            if page == 0 {
+                Button { showPhotoAdjustment = true } label: {
+                    Label("调整白板图片", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+                        .frame(maxWidth: .infinity)
+                }.buttonStyle(BoardPressStyle(.bordered)).disabled(busy || board.busy)
             }
-            .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
-            .disabled(busy || board.busy || (page == 0 ? photo : sound) == nil)
-            StopDisplayButton { send("hide", Data()) }
-                .disabled(busy || board.busy)
+            HStack(spacing: 10) {
+                Button {
+                    let media = page == 0 ? photo : sound
+                    if let media { send(page == 0 ? "photo" : "audio", media) }
+                } label: {
+                    Label(page == 0 ? "发送图片" : "发送语音", systemImage: "paperplane.fill")
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
+                .disabled(busy || board.busy || (page == 0 ? photo : sound) == nil)
+                StopDisplayButton { send("hide", Data()) }.disabled(busy || board.busy)
+            }
         }
         .padding(.horizontal, 16).padding(.vertical, 6)
         .background { BoardActionBar() }
@@ -1237,6 +1268,46 @@ private struct WaveDocument: FileDocument {
     }
 }
 
+private struct DetailedPlaybackHistoryUnavailable: Error {}
+
+private struct PlaybackHistoryEntry: Identifiable {
+    let id: UInt32
+    let title: String
+    let detail: String
+    let text: String
+
+    init?(line: String, detailed: Bool) {
+        let fields = line.components(separatedBy: "|")
+        guard fields.count == (detailed ? 12 : 7),
+              let serial = UInt32(fields[0]), let start = UInt32(fields[1]), let end = UInt32(fields[2]),
+              let state = Int(fields[3]), (1...5).contains(state),
+              let kind = ["read":"文字朗读", "audio":"语音播放", "text":"文字展示", "photo":"图片展示"][fields[4]] else { return nil }
+        id = serial
+        let styles = ["", "保留画面朗读", "配图讲解", "插播朗读"]
+        let style = detailed ? Int(fields[6]).flatMap { styles.indices.contains($0) ? styles[$0] : nil } ?? "" : ""
+        let display = fields[4] == "text" || fields[4] == "photo"
+        let states = ["", "播放中", display ? "已展示" : "已完整播放", "已中断", "结束情况未知", "播放失败"]
+        title = "#\(serial) · \(fields[5].isEmpty ? "即时" : "定时") · \(style.isEmpty ? kind : style) · \(states[state])"
+        func stamp(_ value: UInt32) -> String {
+            Date(timeIntervalSince1970: Double(value)).formatted(date: .abbreviated, time: .standard)
+        }
+        var lines = [display ? "展示 \(stamp(start))" : "开始 \(stamp(start))"]
+        if !display && end > 0 { lines.append("结束 \(stamp(end))") }
+        if !fields[5].isEmpty { lines.append("任务编号 \(fields[5])") }
+        if detailed {
+            guard let decoded = Data(base64Encoded: fields[11]), let content = String(data: decoded, encoding: .utf8) else { return nil }
+            text = content
+            if let count = UInt32(fields[7]), count > 0 { lines.append("设定播放 \(count) 遍") }
+            if let ms = UInt32(fields[8]), ms > 0 { lines.append("单遍时长 \(String(format: "%.1f", Double(ms) / 1000)) 秒") }
+            if let failure = ["1":"语音合成失败", "2":"音频输出失败", "3":"音频解码失败"][fields[9]] {
+                lines.append("原因：\(failure)")
+            }
+            if fields[10] == "1" && !content.isEmpty { lines.append("旧版文字摘要") }
+        } else { text = fields[6] }
+        detail = lines.joined(separator: "\n")
+    }
+}
+
 private struct PlannedItem: Identifiable {
     let id: String, due: Int, title: String
 }
@@ -1259,12 +1330,14 @@ private struct PlannedItem: Identifiable {
     @State private var items: [PlannedItem] = []
     @State private var due = Date().addingTimeInterval(120)
     @State private var end = Date().addingTimeInterval(7*86400)
-    @State private var days: Set<Int> = [2,3,4,5,6]
-    @State private var cycle = 0
-    @State private var hold = 10
+    @AppStorage("teacher.planner.weekdays") private var weekdays = 62
+    private var days: Set<Int> { Set((1...7).filter { weekdays & (1 << ($0 - 1)) != 0 }) }
+    @AppStorage("teacher.planner.cycle") private var cycle = 0
+    @AppStorage("teacher.planner.hold") private var hold = 10
     @State private var skip = ""
-    @State private var kind = "read"
-    @State private var receipts: [String] = []
+    @AppStorage("teacher.planner.kind") private var kind = "read"
+    @State private var receipts: [PlaybackHistoryEntry] = []
+    @State private var historyWarning = ""
     @State private var note = ""
     @State private var busy = false
     var body: some View {
@@ -1273,7 +1346,7 @@ private struct PlannedItem: Identifiable {
                 Text("播放设置").tag(0); Text("任务队列").tag(1); Text("课堂工具").tag(2)
             }.pickerStyle(.segmented)
             if pane != 2 {
-                Button("刷新白板设置与任务") { run { try await refresh() } }
+                BoardRowButton("刷新白板设置与任务") { run { try await refresh() } }
             }
             if pane == 0, !version.isEmpty { Section("文字与声音") { prefs } }
             if pane == 1 {
@@ -1295,11 +1368,14 @@ private struct PlannedItem: Identifiable {
                         DatePicker("有效期至", selection: $end, displayedComponents: .date)
                         ForEach(1...7, id: \.self) { n in
                             Toggle(["周日","周一","周二","周三","周四","周五","周六"][n-1],
-                                   isOn: Binding(get: { days.contains(n) }, set: { if $0 { days.insert(n) } else { days.remove(n) } }))
+                                   isOn: Binding(get: { days.contains(n) }, set: { enabled in
+                                       let bit = 1 << (n - 1)
+                                       weekdays = enabled ? weekdays | bit : weekdays & ~bit
+                                   }))
                         }
                         TextField("跳过日期，如 2026-12-25，多个用空格分隔", text: $skip)
                     }
-                    Button("添加到白板") { run { try await add() } }.disabled(version.isEmpty)
+                    BoardRowButton("添加到白板") { run { try await add() } }.disabled(version.isEmpty)
                 }
                 Section("白板待执行队列") {
                     if items.isEmpty { Text("暂无任务").foregroundStyle(.secondary) }
@@ -1318,12 +1394,20 @@ private struct PlannedItem: Identifiable {
             }
             if pane == 2 {
                 Section("最近播放记录") {
-                    Button("读取播放回执") { run { try await readHistory() } }
-                    ForEach(receipts.indices, id: \.self) { Text(receipts[$0]) }
+                    Text(room.label).font(.subheadline).foregroundStyle(.secondary)
+                    BoardRowButton("刷新播放记录") { run { try await readHistory() } }
+                    if !historyWarning.isEmpty { Text(historyWarning).font(.footnote).foregroundStyle(.secondary) }
+                    ForEach(receipts) { record in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(record.title).font(.headline)
+                            Text(record.detail).font(.footnote).foregroundStyle(.secondary)
+                            if !record.text.isEmpty { Text(record.text).textSelection(.enabled) }
+                        }.padding(.vertical, 4)
+                    }
                 }
                 RoomTools(board:board,room:room)
                 Section("音频自检") {
-                    Button("检查白板音频输出") { run {
+                    BoardRowButton("检查白板音频输出") { run {
                         let s = try await board.call(room,"plan","diag").components(separatedBy:"|")
                         guard s.count >= 7, s[0] == "D1" else { throw BoardError("白板未提供自检结果。") }
                         note = "设备：\(s[5].isEmpty ? s[1] + " 个输出" : s[5])\n中文朗读：\(s[2] == "1" ? "正常" : "不可用")\n播报音量：\(s[3])%\n系统静音：\(s[6] == "1" ? "是" : s[6] == "0" ? "否" : "未知")"
@@ -1347,18 +1431,18 @@ private struct PlannedItem: Identifiable {
         Text("白板播报音量 \(Int(volume))%"); Slider(value: $volume, in: 0...100, step: 1)
         Stepper("默认播报 \(repeats) 遍", value: $repeats, in: 1...10)
         Picker("语速", selection: $speed) { ForEach(0..<5) { n in Text(["很慢","较慢","标准","较快","很快"][n]).tag(n) } }
-        Button("保存播放设置") {
+        BoardRowButton("保存播放设置") {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
             guard UIColor(ink).getRed(&r, green: &g, blue: &b, alpha: &a) else { note = "请选择 RGB 颜色。"; return }
             let rgb = (Int((r*255).rounded()) << 16) | (Int((g*255).rounded()) << 8) | Int((b*255).rounded())
             edit("prefs4|\(version)|\(size)|\(Int(volume))|\(face)|\(rgb)|\(repeats)|\(speed)")
         }
-        Button("读取可用音色") { run { try await loadVoices("voices") } }
+        BoardRowButton("读取可用音色") { run { try await loadVoices("voices") } }
         if !voiceIDs.isEmpty {
             Picker("朗读音色", selection: $voice) {
                 ForEach(voiceIDs.indices, id: \.self) { i in Text(labels[i]).tag(voiceIDs[i]) }
             }
-            Button("保存音色") { run { try await loadVoices("voice|" + voice); note = "已保存音色。" } }
+            BoardRowButton("保存音色") { run { try await loadVoices("voice|" + voice); note = "已保存音色。" } }
         }
     }
     func run(_ operation: @escaping @MainActor () async throws -> Void) {
@@ -1394,15 +1478,25 @@ private struct PlannedItem: Identifiable {
         voiceIDs = options.map { $0[0] }; labels = options.map { $0[1] }; voice = h[2]
     }
     func readHistory() async throws {
-        let raw = try await board.call(room,"plan","receipts")
-        guard raw.hasPrefix("H1|") else { throw BoardError("无法读取播放回执。") }
-        let states = ["","播放中","已完整播放","已中断","结束情况未知","播放失败"]
-        receipts = raw.split(separator:"\n").dropFirst().compactMap {
-            let row = String($0).components(separatedBy:"|")
-            guard row.count >= 7, let i = Int(row[3]), states.indices.contains(i), let t = Double(row[1]) else { return nil }
-            return "\(Date(timeIntervalSince1970:t).formatted()) · \(states[i])\n\(row[6])"
+        let raw: String
+        do {
+            if room.base.scheme == "https" { raw = try await board.call(room, "receiptdetails") }
+            else { raw = try await board.call(room, "plan", "receipts2") }
+        } catch is DetailedPlaybackHistoryUnavailable {
+            raw = try await board.call(room, "plan", "receipts")
         }
-        note = receipts.isEmpty ? "暂无播放记录。" : ""
+        let rows = raw.split(separator: "\n")
+        guard let head = rows.first, ["H1|0", "H1|1", "H2|0", "H2|1"].contains(String(head)) else {
+            throw BoardError("无法读取播放记录。")
+        }
+        let detailed = head.hasPrefix("H2|")
+        receipts = rows.dropFirst().compactMap { PlaybackHistoryEntry(line: String($0), detailed: detailed) }
+        var notices: [String] = []
+        if head.hasSuffix("|1") { notices.append("白板暂时无法将记录写入磁盘。") }
+        if !detailed { notices.append("当前白板或服务器提供旧版记录，文字仅保留摘要。") }
+        if receipts.count < rows.count - 1 { notices.append("部分播放记录无法读取。") }
+        if receipts.isEmpty { notices.append("暂无播放记录。") }
+        historyWarning = notices.joined(separator: "\n")
     }
     func add() async throws {
         let data: Data
@@ -1531,7 +1625,7 @@ private final class SpeechPackets {
     let room: Connection
     @StateObject private var live = SpeechSession()
     @Environment(\.scenePhase) private var phase
-    @State private var exitImage = false
+    @AppStorage("teacher.live.exitImage") private var exitImage = false
     var body: some View {
         Section("实时讲话到白板") {
             if live.active {
@@ -1547,7 +1641,7 @@ private final class SpeechPackets {
                 }
             }
             Toggle("讲话结束时退出图片",isOn:$exitImage).disabled(live.active)
-            Button(live.active ? "结束实时讲话" : "开始实时讲话") {
+            BoardRowButton(live.active ? "结束实时讲话" : "开始实时讲话") {
                 if live.active { live.stop() } else { live.start(board,room:room,exitImage:exitImage) }
             }
             if !live.note.isEmpty { Text(live.note).font(.footnote) }
@@ -1838,8 +1932,8 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         return Button { listening.toggle(source, board: board, room: room) } label: {
             Label(title, systemImage: enabled ? icon + ".fill" : icon)
         }
-        .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
-        .tint(enabled ? .green : .gray)
+        .buttonStyle(BoardPressStyle(.prominent))
+        .tint(enabled ? BoardPalette.active : Color(uiColor: .darkGray))
         .accessibilityValue(enabled ? "开" : "关")
     }
 }
@@ -2269,9 +2363,10 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
 }
 
 @MainActor private struct NativeCallSheet: View {
+    @Environment(\.boardFamily) private var boardFamily
     let room: Connection
     @StateObject private var call = NativeCall()
-    @State private var video = true
+    @AppStorage("teacher.call.video") private var video = true
     @State private var expandedVideo = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -2414,7 +2509,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                             .frame(maxWidth: .infinity, minHeight: 32)
                     }
                     .buttonStyle(BoardPressStyle(.prominent))
-                    .tint(call.active ? .red : BoardPalette.action)
+                    .tint(call.active ? BoardPalette.recording : boardFamily.action)
                 }
                 .padding(.horizontal, 18).padding(.vertical, 10)
                 .background { BoardActionBar() }
@@ -2441,25 +2536,31 @@ private struct ReadCountPicker: View {
 
 @MainActor private struct GroupPanel: View {
     @ObservedObject var board: BoardControl
-    @State private var count = 0
-    @State private var selected: Set<URL> = []
+    @AppStorage("teacher.group.count") private var count = 0
+    @AppStorage("teacher.group.rooms") private var savedRooms = Data()
     @State private var message = ""
     @Environment(\.dismiss) private var dismiss
+    private var selected: Set<URL> {
+        let saved = (try? JSONDecoder().decode(Set<URL>.self, from: savedRooms)) ?? []
+        return saved.intersection(board.rooms.map(\.base))
+    }
     var body: some View {
         NavigationStack {
             Form {
                 Section("选择要操作的教室") {
                     ForEach(board.rooms, id: \.base) { room in
                         Toggle(room.label, isOn: Binding(get: { selected.contains(room.base) }, set: { on in
-                            if on { selected.insert(room.base) } else { selected.remove(room.base) }
+                            var rooms = selected
+                            if on { rooms.insert(room.base) } else { rooms.remove(room.base) }
+                            if let encoded = try? JSONEncoder().encode(rooms) { savedRooms = encoded }
                         }))
                     }
                 }
                 Section("朗读文字") { TextEditor(text: $message).frame(minHeight: 90); ReadCountPicker(count: $count) }
                 Section {
-                    Button("让所选白板朗读") { board.sendGroup(to: selected, stop: false, message: message, count: count); dismiss() }
+                    BoardRowButton("让所选白板朗读") { board.sendGroup(to: selected, stop: false, message: message, count: count); dismiss() }
                         .disabled(selected.isEmpty || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("停止所选白板并退出", role: .destructive) { board.sendGroup(to: selected, stop: true, message: ""); dismiss() }
+                    BoardRowButton("停止所选白板并退出", role: .destructive) { board.sendGroup(to: selected, stop: true, message: ""); dismiss() }
                         .disabled(selected.isEmpty)
                 }
             }.boardForm().boardBar().navigationTitle("多教室操作").onAppear { message = board.text }
@@ -2643,7 +2744,7 @@ private enum RemotePacket {
 @MainActor private struct HDCanvas: View {
     @ObservedObject var board: BoardControl
     let room: Connection
-    var interactive = false
+    var onPhotoDrag: ((CGSize) -> Void)? = nil
     var rotated = false
     var localViewport = false
     var showZoomControls = true
@@ -2654,9 +2755,7 @@ private enum RemotePacket {
     @State private var note = "正在连接教室…"
     @State private var recovering = false
     @Environment(\.scenePhase) private var phase
-    @State private var last = CGSize.zero
-    @State private var pending = CGSize.zero
-    @State private var sending = false
+    @State private var lastPhotoTranslation = CGSize.zero
     @State private var zoom = CGFloat(1)
     @GestureState private var pinch = CGFloat(1)
     @State private var pan = CGSize.zero
@@ -2703,14 +2802,12 @@ private enum RemotePacket {
             }
             .clipped()
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: remoteControl ? 0 : 3)
+            .gesture(DragGesture(minimumDistance: remoteControl ? 0 : onPhotoDrag == nil ? 3 : 7)
                 .updating($translation) { value, current, _ in
                     if localViewport && !remoteControl { current = value.translation }
                 }
                 .onChanged { value in
-                    if !localViewport && !remoteControl && interactive && !recovering && image != nil {
-                        move(value.translation, size: geo.size)
-                    }
+                    sendPhotoMovement(value.translation, size: geo.size)
                 }
                 .onEnded { value in
                     if remoteControl {
@@ -2719,11 +2816,11 @@ private enum RemotePacket {
                         pan = clampedPan(CGSize(width: pan.width + value.translation.width,
                                                height: pan.height + value.translation.height),
                                          image: image, size: geo.size, scale: zoom)
-                    } else if interactive && !recovering && image != nil {
-                        move(value.translation, size: geo.size)
+                    } else {
+                        sendPhotoMovement(value.translation, size: geo.size)
                     }
-                    last = .zero
-                }, including: localViewport || remoteControl || interactive ? .all : .none)
+                    lastPhotoTranslation = .zero
+                }, including: localViewport || remoteControl || onPhotoDrag != nil ? .all : .none)
             .simultaneousGesture(MagnificationGesture()
                 .updating($pinch) { value, current, _ in current = value }
                 .onEnded {
@@ -2790,7 +2887,8 @@ private enum RemotePacket {
                         return
                     }
                     let viewingDelay: UInt64 = unchangedFrames == 3 ? 750_000_000 : 450_000_000
-                    try await Task.sleep(nanoseconds: remoteControl ? 220_000_000 : viewingDelay)
+                    let editingDelay: UInt64 = unchangedFrames == 3 ? 480_000_000 : 220_000_000
+                    try await Task.sleep(nanoseconds: onPhotoDrag != nil ? editingDelay : remoteControl ? 220_000_000 : viewingDelay)
                 } catch PreviewFailure.unsupported {
                     hash = original ? "00000000" : nil
                     original = false
@@ -2810,7 +2908,7 @@ private enum RemotePacket {
                 }
             }
         }
-        .onDisappear { image = nil; pending = .zero; ripplePos = nil; recovering = false }
+        .onDisappear { image = nil; lastPhotoTranslation = .zero; ripplePos = nil; recovering = false }
     }
     private func fittedSize(_ image: UIImage, in size: CGSize, zoom: CGFloat) -> CGSize {
         let scale = min(size.width / image.size.width, size.height / image.size.height) * zoom
@@ -2867,40 +2965,142 @@ private enum RemotePacket {
         }
         onRemoteSend?(RemotePacket.mouse(clickMode, end.0, end.1))
     }
-    private func move(_ total:CGSize,size:CGSize){
-        guard let image, image.size.width>0,image.size.height>0 else{return}
-        let scale=min(size.width/image.size.width,size.height/image.size.height)
-        pending.width += (total.width-last.width)*10000/max(1,image.size.width*scale)
-        pending.height += (total.height-last.height)*10000/max(1,image.size.height*scale)
-        last=total
-        guard !sending else{return};sending=true
-        Task {
-            defer {sending=false}
-            while abs(pending.width)>=1 || abs(pending.height)>=1 {
-                let x=Int16(max(-10000,min(10000,pending.width))),y=Int16(max(-10000,min(10000,pending.height)))
-                pending = .zero
-                do {try await board.deliver(room,"scene",Data([80,UInt8(truncatingIfNeeded:x),UInt8(truncatingIfNeeded:x>>8),UInt8(truncatingIfNeeded:y),UInt8(truncatingIfNeeded:y>>8)]))}
-                catch {note=error.localizedDescription;return}
-            }
-        }
+    private func sendPhotoMovement(_ translation: CGSize, size: CGSize) {
+        guard let onPhotoDrag, let image, !recovering else { return }
+        let fitted = fittedSize(image, in: size, zoom: 1)
+        guard fitted.width > 0, fitted.height > 0 else { return }
+        let dx = (translation.width - lastPhotoTranslation.width) * 10_000 / fitted.width
+        let dy = (translation.height - lastPhotoTranslation.height) * 10_000 / fitted.height
+        lastPhotoTranslation = translation
+        onPhotoDrag(CGSize(width: dx, height: dy))
     }
 }
 @MainActor private struct InlineBoard: View {
     @ObservedObject var board:BoardControl
     let room:Connection
-    var drag=false
     var active = true
     @State private var expanded=false
     var body:some View {
         DisclosureGroup("白板实时画面",isExpanded:$expanded) {
             if expanded && active {
-                HDCanvas(board: board, room: room, interactive: drag)
+                HDCanvas(board: board, room: room)
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
         }.onDisappear {expanded=false}
     }
 }
+private enum BoardPhotoAdjustment {
+    case move(CGSize)
+    case zoom(String)
+
+    var payload: Data {
+        switch self {
+        case .zoom(let command): return Data(command.utf8)
+        case .move(let offset):
+            let x = Int16(min(10_000, max(-10_000, offset.width)).rounded())
+            let y = Int16(min(10_000, max(-10_000, offset.height)).rounded())
+            return Data([80, UInt8(truncatingIfNeeded: x), UInt8(truncatingIfNeeded: x >> 8),
+                         UInt8(truncatingIfNeeded: y), UInt8(truncatingIfNeeded: y >> 8)])
+        }
+    }
+}
+
+@MainActor private struct BoardPhotoPanel: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @State private var pending: [BoardPhotoAdjustment] = []
+    @State private var worker: Task<Void, Never>?
+    @State private var note = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                HDCanvas(board: board, room: room, onPhotoDrag: { enqueue(.move($0)) })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .accessibilityLabel("白板上的图片")
+                VStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        adjustmentButton("向左移动", icon: "arrow.left", action: .move(CGSize(width: -500, height: 0)))
+                        adjustmentButton("向上移动", icon: "arrow.up", action: .move(CGSize(width: 0, height: -500)))
+                        adjustmentButton("向下移动", icon: "arrow.down", action: .move(CGSize(width: 0, height: 500)))
+                        adjustmentButton("向右移动", icon: "arrow.right", action: .move(CGSize(width: 500, height: 0)))
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        zoomControls(iconOnly: false).fixedSize(horizontal: true, vertical: false)
+                        zoomControls(iconOnly: true)
+                    }
+                    if !note.isEmpty || verticalSize != .compact {
+                        Text(note.isEmpty ? "拖动预览或点方向键，移动白板上的图片。" : note)
+                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .padding(12)
+            .background { BoardBackdrop() }
+            .boardBar().navigationTitle("调整白板图片")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .onDisappear { worker?.cancel(); pending.removeAll() }
+        }
+    }
+
+    private func zoomControls(iconOnly: Bool) -> some View {
+        HStack(spacing: 6) {
+            adjustmentButton("缩小", icon: "minus", action: .zoom("-"), iconOnly: iconOnly)
+            adjustmentButton("适应并居中", icon: "arrow.down.right.and.arrow.up.left", action: .zoom("="), iconOnly: iconOnly)
+            adjustmentButton("放大", icon: "plus", action: .zoom("+"), iconOnly: iconOnly)
+        }
+    }
+
+    private func adjustmentButton(_ title: String, icon: String, action: BoardPhotoAdjustment, iconOnly: Bool = true) -> some View {
+        Button { enqueue(action) } label: {
+            Group {
+                if iconOnly { Image(systemName: icon) }
+                else { Label(title, systemImage: icon) }
+            }.frame(minWidth: 24)
+        }
+        .buttonStyle(BoardPressStyle(.bordered))
+        .accessibilityLabel(title)
+    }
+
+    private func enqueue(_ adjustment: BoardPhotoAdjustment) {
+        if case let .move(delta) = adjustment, case let .move(previous)? = pending.last {
+            pending[pending.count-1] = .move(CGSize(width: previous.width+delta.width, height: previous.height+delta.height))
+        } else if pending.count < 8 {
+            pending.append(adjustment)
+        }
+        guard worker == nil, !pending.isEmpty else { return }
+        worker = Task {
+            defer { worker = nil }
+            do {
+                let status = try await board.call(room, "status", observing: true).components(separatedBy: "|")
+                guard status.count == 2, status[0] == "photo", var revision = Int(status[1]) else {
+                    throw BoardError("请先确认白板正在展示图片。")
+                }
+                note = ""
+                while !pending.isEmpty {
+                    try Task.checkCancellation()
+                    let command = pending.removeFirst()
+                    let reply = try await board.call(room, "scene", revision: revision,
+                                                     payload: command.payload, observing: true).components(separatedBy: "|")
+                    guard reply.count == 2, reply[0] == "photo", let next = Int(reply[1]) else {
+                        throw BoardError("白板的图片展示已经改变。")
+                    }
+                    revision = next
+                }
+            } catch {
+                pending.removeAll()
+                if !Task.isCancelled { note = error.localizedDescription }
+            }
+        }
+    }
+}
+
 // Ask the scene that owns the preview to rotate. BoardViewport keeps its
 // rotated layout for windows that cannot enter landscape.
 @MainActor private struct BoardLandscapeRequest: UIViewRepresentable {
@@ -2946,6 +3146,7 @@ private enum RemotePacket {
 }
 
 @MainActor private struct BoardViewport: View {
+    @Environment(\.boardFamily) private var boardFamily
     @ObservedObject var board:BoardControl
     @ObservedObject var listening: BoardListening
     let room: Connection
@@ -2953,7 +3154,7 @@ private enum RemotePacket {
     @Binding var clickMode: UInt8
     @Binding var remoteStatus: String
     let sendRemote: (Data) -> Void
-    @State private var showBar = true
+    @AppStorage("teacher.preview.showBar") private var showBar = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showTextAlert = false
     @State private var textDraft = ""
@@ -2982,7 +3183,7 @@ private enum RemotePacket {
                                     remoteControl.toggle()
                                     remoteStatus = ""
                                 }
-                                .buttonStyle(BoardPressStyle(.prominent)).tint(remoteControl ? .green : BoardPalette.action)
+                                .buttonStyle(BoardPressStyle(.prominent)).tint(remoteControl ? BoardPalette.active : boardFamily.action)
                             }
                             Button("隐藏工具栏") { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showBar = false } }
                                 .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
@@ -3078,7 +3279,92 @@ private struct InboxEntry: Identifiable {
     var roomLabel: String { source.label }
 }
 
+@MainActor private struct ZoomableInboxImage: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> ImageViewport { ImageViewport(frame: .zero) }
+    func updateUIView(_ viewport: ImageViewport, context: Context) { viewport.show(image) }
+
+    final class ImageViewport: UIScrollView, UIScrollViewDelegate {
+        private let picture = UIImageView()
+        private var viewportSize = CGSize.zero
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            delegate = self
+            minimumZoomScale = 1
+            maximumZoomScale = 8
+            contentInsetAdjustmentBehavior = .never
+            picture.isAccessibilityElement = true
+            picture.accessibilityTraits = .image
+            picture.accessibilityLabel = "白板来图"
+            picture.accessibilityHint = "双指捏合缩放，也可双击切换放大。"
+            picture.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: "放大", target: self, selector: #selector(accessibilityZoomIn(_:))),
+                UIAccessibilityCustomAction(name: "缩小", target: self, selector: #selector(accessibilityZoomOut(_:)))
+            ]
+            addSubview(picture)
+
+            let doubleTap = UITapGestureRecognizer(target: self, action: #selector(toggleZoom(_:)))
+            doubleTap.numberOfTapsRequired = 2
+            addGestureRecognizer(doubleTap)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        func show(_ image: UIImage) {
+            guard picture.image !== image else { return }
+            picture.image = image
+            viewportSize = .zero
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let image = picture.image, bounds.width > 0, bounds.height > 0,
+                  viewportSize != bounds.size else { return }
+            viewportSize = bounds.size
+            setZoomScale(1, animated: false)
+            let scale = min(1, min(bounds.width / image.size.width, bounds.height / image.size.height))
+            picture.frame = CGRect(origin: .zero, size: CGSize(width: image.size.width * scale, height: image.size.height * scale))
+            contentSize = picture.frame.size
+            centerPicture()
+            contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { picture }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPicture() }
+
+        private func centerPicture() {
+            let x = max(0, (bounds.width - picture.frame.width) / 2)
+            let y = max(0, (bounds.height - picture.frame.height) / 2)
+            contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+        }
+
+        @objc private func toggleZoom(_ tap: UITapGestureRecognizer) {
+            if zoomScale > 1.01 {
+                setZoomScale(1, animated: true)
+                return
+            }
+            let point = tap.location(in: picture)
+            let width = bounds.width / 2, height = bounds.height / 2
+            zoom(to: CGRect(x: point.x - width / 2, y: point.y - height / 2, width: width, height: height), animated: true)
+        }
+
+        @objc private func accessibilityZoomIn(_ action: UIAccessibilityCustomAction) -> Bool {
+            setZoomScale(min(maximumZoomScale, zoomScale * 1.5), animated: true)
+            return true
+        }
+
+        @objc private func accessibilityZoomOut(_ action: UIAccessibilityCustomAction) -> Bool {
+            setZoomScale(max(minimumZoomScale, zoomScale / 1.5), animated: true)
+            return true
+        }
+    }
+}
+
 @MainActor private struct InboxImagePreview: View {
+    @Environment(\.boardFamily) private var boardFamily
     @ObservedObject var board: BoardControl
     let entry: InboxEntry
     @Environment(\.dismiss) private var dismiss
@@ -3108,8 +3394,7 @@ private struct InboxEntry: Identifiable {
         NavigationStack {
             Group {
                 if let image {
-                    Image(uiImage: image).resizable().scaledToFit()
-                        .padding(12).accessibilityLabel("白板来图")
+                    ZoomableInboxImage(image: image).padding(12)
                 } else if status.isEmpty { ProgressView("正在读取原图…") }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3121,7 +3406,7 @@ private struct InboxEntry: Identifiable {
                         Button { Task { await saveImage() } } label: {
                             Label(saving ? "正在保存…" : "保存到相册", systemImage: "arrow.down.to.line")
                         }
-                        .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
+                        .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
                         .disabled(saving)
                     }
                 }.frame(maxWidth: .infinity).padding(12).background { BoardActionBar() }
@@ -3143,7 +3428,28 @@ private struct InboxEntry: Identifiable {
     }
 }
 
+private struct InboxReplyRecord: Identifiable {
+    let id: Int64
+    let sourceID: String
+    let date: Date
+    let fullScreen: Bool
+    let text: String
+}
+
 private extension BoardControl {
+    func replyHistory(for room: Connection) async throws -> [InboxReplyRecord] {
+        let raw = try await call(room, "replyhistory", observing: true)
+        return raw.split(separator: "\n").compactMap { row in
+            let fields = row.split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false)
+            guard fields.count == 5, let id = Int64(fields[0]), id > 0,
+                  let time = Double(fields[2]), time.isFinite,
+                  fields[3] == "window" || fields[3] == "display" else { return nil }
+            return InboxReplyRecord(id: id, sourceID: String(fields[1]),
+                                    date: Date(timeIntervalSince1970: time), fullScreen: fields[3] == "display",
+                                    text: String(fields[4]))
+        }
+    }
+
     func inboxEntries(for room: Connection) async throws -> [InboxEntry] {
         let raw = try await call(room, "inbox", "images", observing: true)
         return raw.split(separator: "\n").compactMap { row in
@@ -3164,14 +3470,19 @@ private extension BoardControl {
     @ObservedObject var board: BoardControl
     let room: Connection
     @Environment(\.dismiss) private var dismiss
-    @State private var entries: [InboxEntry] = []
+    private struct ClassroomInbox: Identifiable {
+        let source: Connection
+        var entries: [InboxEntry]?
+        let replies: [InboxReplyRecord]?
+        var id: URL { source.base }
+    }
+
+    @State private var classrooms: [ClassroomInbox] = []
+    @State private var classroomFilter: URL?
     @State private var replyEntry: InboxEntry?
+    @State private var refreshing = false
     @State private var error = ""
     @State private var loading = true
-    @State private var barkAddress = ""
-    @State private var barkEnabled: Bool?
-    @State private var barkBusy = false
-    @State private var barkStatus = ""
     @State private var messagePolicy: Bool?
     @State private var policyBusy = false
     @State private var policyError = ""
@@ -3194,21 +3505,23 @@ private extension BoardControl {
     @State private var imageEntry: InboxEntry?
     @State private var deletingEntry: InboxEntry?
     @State private var hiddenEntries = Set<Int64>()
-    @State private var barkExpanded = false
+    @AppStorage("teacher.inbox.barkExpanded") private var barkExpanded = false
 
     private func delete(_ entry: InboxEntry) async {
         do {
             let ack = try await board.call(entry.source, "inboxdelete", String(entry.id), observing: true)
             guard ack == "deleted" else { throw BoardError("无法删除消息。") }
             hiddenEntries.insert(entry.id)
-            entries.removeAll { $0.id == entry.id }
+            if let index = classrooms.firstIndex(where: { $0.id == entry.source.base }) {
+                classrooms[index].entries?.removeAll { $0.id == entry.id }
+            }
         } catch { self.error = "无法删除消息，请检查连接或更新学校服务器。" }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                Section("当前教室 · 白板发件") {
+                Section("当前控制教室 · 白板发件") {
                     Text(room.label).font(.subheadline).foregroundStyle(.secondary)
                     if let messagePolicy {
                         Toggle("允许白板发件", isOn: Binding(
@@ -3216,64 +3529,60 @@ private extension BoardControl {
                             set: { value in Task { await loadMessagePolicy(value) } }
                         )).disabled(policyBusy)
                     } else if policyBusy { ProgressView("正在读取发件设置") }
-                    else { Button("读取发件设置") { Task { await loadMessagePolicy() } } }
+                    else { BoardRowButton("读取发件设置") { Task { await loadMessagePolicy() } } }
                     if !policyError.isEmpty { Text(policyError).font(.footnote).foregroundStyle(.secondary) }
                 }
-                Section("所有教室的消息与定时反馈") {
+                Section("白板消息与定时反馈") {
+                    Picker("班级", selection: $classroomFilter) {
+                        Text("所有班级").tag(nil as URL?)
+                        ForEach(classrooms) { group in
+                            Text(group.source.label).tag(Optional(group.id))
+                        }
+                    }
                     if loading { ProgressView("正在读取") }
                     if !error.isEmpty { Label(error, systemImage: "exclamationmark.circle") }
-                    else if !loading && entries.isEmpty { Text("暂无消息").foregroundStyle(.secondary) }
-                    ForEach(entries) { entry in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(entry.roomLabel).font(.headline)
-                            Text(entry.text)
-                            if entry.hasImage {
-                                Button { imageEntry = entry } label: {
-                                    Label("查看图片", systemImage: "photo")
-                                }.buttonStyle(.borderless)
-                            }
-                            Button("回复") { replyEntry = entry }.buttonStyle(.borderless)
-                            Text(entry.date.formatted()).font(.caption).foregroundStyle(.secondary)
-                        }.padding(.vertical, 4)
-                        .swipeActions(allowsFullSwipe: false) {
-                            Button(role: .destructive) { deletingEntry = entry } label: {
-                                Label("删除", systemImage: "trash")
-                            }
+                    else if !loading && classrooms.isEmpty {
+                        Text("暂无授权班级").foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(classrooms.filter { classroomFilter == nil || $0.id == classroomFilter }) { group in
+                    Section(group.source.label) {
+                        if let entries = group.entries {
+                            if entries.isEmpty { Text("暂无消息或定时反馈").foregroundStyle(.secondary) }
+                            ForEach(entries) { entry in messageRow(entry) }
+                        } else {
+                            Text("未能读取该班消息").foregroundStyle(.secondary)
                         }
-                        .contextMenu {
-                            Button(role: .destructive) { deletingEntry = entry } label: { Label("删除消息", systemImage: "trash") }
+                        DisclosureGroup("回复记录") {
+                            if let replies = group.replies {
+                                if replies.isEmpty { Text("暂无回复").foregroundStyle(.secondary) }
+                                ForEach(replies) { reply in
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(reply.text)
+                                        Text("\(reply.fullScreen ? "全屏展示" : "白板发消息窗口") · 原消息 #\(reply.sourceID)")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                        Text(reply.date.formatted()).font(.caption).foregroundStyle(.secondary)
+                                    }.padding(.vertical, 4)
+                                }
+                            } else {
+                                Text("未能读取该班回复记录").foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
                 Section {
                     DisclosureGroup("Bark 通知设置", isExpanded: $barkExpanded) {
-                        if let barkEnabled {
-                            Label(barkEnabled ? "Bark 已配置" : "Bark 未配置", systemImage: barkEnabled ? "bell.badge" : "bell.slash")
-                        }
-                        SecureField("粘贴 Bark 推送地址", text: $barkAddress)
-                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button(barkEnabled == true ? "更新推送地址" : "启用 Bark") {
-                            Task { await saveBark() }
-                        }.disabled(barkBusy || barkAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        if barkEnabled == true {
-                            Button("关闭 Bark", role: .destructive) { Task { await updateBark("disable") } }
-                                .disabled(barkBusy)
-                        }
-                        if barkBusy { ProgressView() }
-                        if !barkStatus.isEmpty { Text(barkStatus).font(.footnote).foregroundStyle(.secondary) }
-                        Text("在 Bark App 复制 api.day.app 的推送地址。启用后，各授权教室的班级名称和消息正文会发送到 Bark。")
-                            .font(.footnote).foregroundStyle(.secondary)
+                        BarkSettingsFields(board: board, room: room)
                     }
                 }
             }
             .boardForm()
             .boardBar()
             .navigationTitle("白板消息")
-            .sheet(item: $replyEntry) { entry in
+            .sheet(item: $replyEntry, onDismiss: { Task { await refresh() } }) { entry in
                 InboxNotice(board: board, title: "白板消息", messages: [entry], initialReply: entry, close: { replyEntry = nil })
             }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-            .task { await updateBark("status") }
             .task { await loadMessagePolicy() }
             .task { await refresh() }
             .refreshable { await refresh() }
@@ -3288,46 +3597,54 @@ private extension BoardControl {
         }
     }
 
-    private func saveBark() async {
-        let input = barkAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URLComponents(string: input), url.scheme?.lowercased() == "https",
-              url.host?.lowercased() == "api.day.app", url.port == nil || url.port == 443,
-              url.user == nil, url.password == nil,
-              let key = url.percentEncodedPath.split(separator: "/").first,
-              key.range(of: "^[A-Za-z0-9_-]{8,128}$", options: .regularExpression) != nil else {
-            barkStatus = "请粘贴 Bark 提供的 https://api.day.app/ 推送地址。"
-            return
+    private func messageRow(_ entry: InboxEntry) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(entry.text)
+            if entry.hasImage {
+                Button { imageEntry = entry } label: {
+                    Label("查看图片", systemImage: "photo")
+                }.buttonStyle(BoardPressStyle())
+            }
+            Button("回复") { replyEntry = entry }.buttonStyle(BoardPressStyle())
+            Text(entry.date.formatted()).font(.caption).foregroundStyle(.secondary)
+        }.padding(.vertical, 4)
+        .swipeActions(allowsFullSwipe: false) {
+            Button(role: .destructive) { deletingEntry = entry } label: {
+                Label("删除", systemImage: "trash")
+            }
         }
-        await updateBark("set\n" + String(key))
-    }
-
-    private func updateBark(_ command: String) async {
-        guard !barkBusy else { return }
-        barkBusy = true
-        barkStatus = ""
-        defer { barkBusy = false }
-        do {
-            barkEnabled = try await board.barkSettings(room, command: command)
-            if command != "status" { barkAddress = "" }
-        } catch {
-            if !Task.isCancelled { barkStatus = error.localizedDescription }
+        .contextMenu {
+            Button(role: .destructive) { deletingEntry = entry } label: { Label("删除消息", systemImage: "trash") }
         }
     }
 
     private func refresh() async {
-        defer { loading = false }
+        guard !refreshing else { return }
+        refreshing = true
+        defer { loading = false; refreshing = false }
         do {
-            var merged: [InboxEntry] = []
-            var failed: [String] = []
+            var groups: [ClassroomInbox] = []
             for source in try await board.inboxRooms(for: room) {
-                do { merged += try await board.inboxEntries(for: source) }
-                catch { failed.append(source.label) }
+                let entries = try? await board.inboxEntries(for: source)
                 try Task.checkCancellation()
+                let replies = try? await board.replyHistory(for: source)
+                try Task.checkCancellation()
+                groups.append(ClassroomInbox(source: source, entries: entries?.sorted { $0.id > $1.id },
+                                             replies: replies?.sorted { $0.id > $1.id }))
             }
-            entries = merged.filter { !hiddenEntries.contains($0.id) }.sorted { $0.id > $1.id }
-            error = failed.isEmpty ? "" : "未能读取：" + failed.joined(separator: "、")
+            for index in groups.indices {
+                groups[index].entries?.removeAll { hiddenEntries.contains($0.id) }
+            }
+            classrooms = groups
+            if let classroomFilter, !groups.contains(where: { $0.id == classroomFilter }) {
+                self.classroomFilter = nil
+            }
+            error = ""
         } catch {
-            if !Task.isCancelled { self.error = "无法读取消息，请检查学校服务器和教室权限。" }
+            if !Task.isCancelled {
+                classrooms = []
+                error = "无法读取消息，请检查学校服务器和教室权限。"
+            }
         }
     }
 }
@@ -3336,10 +3653,7 @@ private struct StopDisplayButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            action()
-        } label: {
+        Button(action: action) {
             Label("退出展示", systemImage: "stop.fill").font(.subheadline.weight(.semibold))
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .frame(minWidth: 82, minHeight: 44)
@@ -3355,7 +3669,7 @@ private struct StopDisplayPressStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12)
-        let pressed = configuration.isPressed
+        let pressed = enabled && configuration.isPressed
         configuration.label
             .foregroundStyle(Color.white)
             .padding(.horizontal, 8)
@@ -3369,11 +3683,14 @@ private struct StopDisplayPressStyle: ButtonStyle {
             .opacity(enabled ? 1 : 0.55)
             .contentShape(shape)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: pressed)
+            .onChange(of: pressed) { down in
+                if down { Task { @MainActor in UIImpactFeedbackGenerator(style: .soft).impactOccurred() } }
+            }
     }
 }
 
 private struct BoardPressStyle: ButtonStyle {
-    enum Kind: Equatable { case standard, plain, bordered, prominent }
+    enum Kind: Equatable { case standard, plain, bordered, prominent, row }
     private let kind: Kind
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -3382,21 +3699,31 @@ private struct BoardPressStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let padded = kind == .bordered || kind == .prominent
+        let pressed = enabled && configuration.isPressed
         configuration.label
             .foregroundStyle(labelStyle(role: configuration.role))
-            .padding(.horizontal, padded ? 12 : 0)
-            .padding(.vertical, padded ? 5 : 0)
+            .padding(.horizontal, padded ? 12 : kind == .row ? 16 : 0)
+            .padding(.vertical, padded || kind == .row ? 4 : 0)
+            .frame(maxWidth: kind == .row ? .infinity : nil,
+                   minHeight: padded || kind == .row ? 44 : nil,
+                   alignment: kind == .row ? .leading : .center)
             .background {
                 if padded {
                     let shape = RoundedRectangle(cornerRadius: 10)
-                    if kind == .prominent { shape.fill(.tint) }
-                    else { shape.fill(.tint).opacity(0.14) }
+                    shape.fill(.tint).opacity(kind == .prominent ? 1 : pressed ? 0.24 : 0.14)
+                    if kind == .prominent && pressed { shape.fill(.black.opacity(0.14)) }
+                } else if pressed {
+                    Rectangle().fill(.tint).opacity(0.13)
                 }
             }
             .contentShape(Rectangle())
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .opacity(enabled ? (configuration.isPressed ? 0.76 : 1) : 0.48)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+            .scaleEffect(pressed && !reduceMotion && kind != .row ? 0.96 : 1)
+            .offset(y: pressed && !reduceMotion ? 1 : 0)
+            .opacity(enabled ? (pressed && !padded ? 0.82 : 1) : 0.48)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: pressed)
+            .onChange(of: pressed) { down in
+                if down { Task { @MainActor in UIImpactFeedbackGenerator(style: .soft).impactOccurred() } }
+            }
     }
 
     private func labelStyle(role: ButtonRole?) -> AnyShapeStyle {
@@ -3407,8 +3734,99 @@ private struct BoardPressStyle: ButtonStyle {
     }
 }
 
+private struct BoardRowButton<Title: View>: View {
+    let role: ButtonRole?
+    let action: () -> Void
+    let title: Title
+
+    init(role: ButtonRole? = nil, action: @escaping () -> Void, @ViewBuilder label: () -> Title) {
+        self.role = role
+        self.action = action
+        title = label()
+    }
+
+    var body: some View {
+        Button(role: role, action: action) { title }
+            .buttonStyle(BoardPressStyle(.row))
+            .listRowInsets(EdgeInsets())
+    }
+}
+
+private extension BoardRowButton where Title == Text {
+    init(_ title: String, role: ButtonRole? = nil, action: @escaping () -> Void) {
+        self.init(role: role, action: action) { Text(title) }
+    }
+}
+
+private enum BoardColorFamily: String, CaseIterable, Identifiable {
+    case ocean, pine, iris, clay
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .ocean: return "海蓝"
+        case .pine: return "松绿"
+        case .iris: return "鸢尾紫"
+        case .clay: return "陶棕"
+        }
+    }
+    var action: Color {
+        switch self {
+        case .ocean: return Color(red: 0.09, green: 0.35, blue: 0.55)
+        case .pine: return Color(red: 0.08, green: 0.38, blue: 0.31)
+        case .iris: return Color(red: 0.37, green: 0.26, blue: 0.58)
+        case .clay: return Color(red: 0.52, green: 0.29, blue: 0.17)
+        }
+    }
+    var highlight: Color {
+        switch self {
+        case .ocean: return Color(red: 0.42, green: 0.73, blue: 0.97)
+        case .pine: return Color(red: 0.39, green: 0.80, blue: 0.66)
+        case .iris: return Color(red: 0.74, green: 0.65, blue: 0.96)
+        case .clay: return Color(red: 0.94, green: 0.67, blue: 0.48)
+        }
+    }
+    func tint(_ scheme: ColorScheme) -> Color { scheme == .dark ? highlight : action }
+}
+
+private enum BoardTextTone: String, CaseIterable, Identifiable {
+    case system, graphite, navy, sepia
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .system: return "系统"
+        case .graphite: return "石墨灰"
+        case .navy: return "墨蓝"
+        case .sepia: return "暖棕"
+        }
+    }
+    func color(_ scheme: ColorScheme) -> Color {
+        switch (self, scheme == .dark) {
+        case (.system, _): return .primary
+        case (.graphite, false): return Color(red: 0.18, green: 0.21, blue: 0.24)
+        case (.graphite, true): return Color(red: 0.85, green: 0.88, blue: 0.91)
+        case (.navy, false): return Color(red: 0.12, green: 0.23, blue: 0.37)
+        case (.navy, true): return Color(red: 0.80, green: 0.87, blue: 0.99)
+        case (.sepia, false): return Color(red: 0.32, green: 0.22, blue: 0.16)
+        case (.sepia, true): return Color(red: 0.96, green: 0.86, blue: 0.74)
+        }
+    }
+}
+
+private struct BoardFamilyKey: EnvironmentKey {
+    static let defaultValue = BoardColorFamily.ocean
+}
+private extension EnvironmentValues {
+    var boardFamily: BoardColorFamily {
+        get { self[BoardFamilyKey.self] }
+        set { self[BoardFamilyKey.self] = newValue }
+    }
+}
+
 private struct BoardAppearance: ViewModifier {
     @Environment(\.dynamicTypeSize) private var systemSize
+    @Environment(\.colorScheme) private var inheritedScheme
+    @AppStorage("appearance.family") private var family = BoardColorFamily.ocean
+    @AppStorage("appearance.textTone") private var textTone = BoardTextTone.system
     @AppStorage("appearance.theme") private var appearance = "system"
     @AppStorage("appearance.font") private var fontSize = "system"
 
@@ -3418,7 +3836,9 @@ private struct BoardAppearance: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .tint(BoardPalette.accent)
+            .environment(\.boardFamily, family)
+            .tint(family.tint(scheme ?? inheritedScheme))
+            .foregroundStyle(textTone.color(scheme ?? inheritedScheme))
             .buttonStyle(BoardPressStyle())
             .preferredColorScheme(scheme)
             .dynamicTypeSize(fontSize == "large" ? max(systemSize, .xxLarge) :
@@ -3427,25 +3847,21 @@ private struct BoardAppearance: ViewModifier {
 }
 
 private enum BoardPalette {
-    static let uiAccent = UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.38, green: 0.70, blue: 0.95, alpha: 1)
-            : UIColor(red: 0.09, green: 0.35, blue: 0.55, alpha: 1)
-    }
-    static let accent = Color(uiColor: uiAccent)
-    static let action = Color(red: 0.09, green: 0.35, blue: 0.55)
     static let mediaBar = Color(red: 0.10, green: 0.15, blue: 0.19)
+    static let recording = Color(red: 0.68, green: 0.13, blue: 0.20)
+    static let active = Color(red: 0.08, green: 0.43, blue: 0.31)
     static let surface = Color(uiColor: .secondarySystemGroupedBackground)
 }
 
 private struct BoardBackdrop: View {
+    @Environment(\.boardFamily) private var boardFamily
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         ZStack {
             Color(uiColor: .systemGroupedBackground)
             if !reduceTransparency {
-                LinearGradient(colors: [BoardPalette.accent.opacity(0.14), .clear, Color.teal.opacity(0.09)],
+                LinearGradient(colors: [boardFamily.highlight.opacity(0.22), .clear, boardFamily.action.opacity(0.08)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             }
         }
@@ -3663,6 +4079,7 @@ private extension View {
 }
 
 @MainActor private struct InboxNotice: View {
+    @AppStorage("appearance.family") private var boardFamily = BoardColorFamily.ocean
     @ObservedObject var board: BoardControl
     let title: String
     let messages: [InboxEntry]
@@ -3674,6 +4091,7 @@ private extension View {
     @State private var previewEntry: InboxEntry?
     @State private var draft = ""
     @State private var retryBody = ""
+    @State private var retryDisplay = false
     @State private var nonce = ""
     @State private var sending = false
     @State private var status = ""
@@ -3712,20 +4130,22 @@ private extension View {
             status = "此教室连接已更改，请刷新白板消息。"
             return
         }
-        if retryBody != body {
+        let display = fullScreenReply
+        if retryBody != body || retryDisplay != display {
             retryBody = body
+            retryDisplay = display
             nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         }
-        let display = fullScreenReply
         sending = true
         editing = false
         Task {
             defer { sending = false }
             do {
+                let request = "\(entry.id)\n\(nonce)\n\(body)"
                 if display {
-                    try await board.deliver(entry.source, "text", Data(body.utf8))
+                    try await board.deliver(entry.source, "replydisplay", Data(request.utf8))
                 } else {
-                    let ack = try await board.call(entry.source, "reply", "\(entry.id)\n\(nonce)\n\(body)", observing: true)
+                    let ack = try await board.call(entry.source, "reply", request, observing: true)
                     guard ack == "reply-saved" else { throw BoardError("未获回复确认") }
                 }
                 selected = nil
@@ -3770,7 +4190,7 @@ private extension View {
                             }.disabled(sending)
                             Spacer()
                             Button(fullScreenReply ? "发送全屏回复" : "发送回复") { send(entry) }
-                                .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
+                                .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
                                 .disabled(sending || dictation.listening || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf16.count > 300)
                         }
                         Text("\(draft.utf16.count) / 300").font(.caption).foregroundStyle(.secondary)
@@ -3876,12 +4296,187 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
     }
 }
 
+@MainActor private struct BarkSettingsFields: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    @State private var barkAddress = ""
+    @State private var barkEnabled: Bool?
+    @State private var barkBusy = false
+    @State private var barkStatus = ""
+
+    var body: some View {
+        Group {
+            if let barkEnabled {
+                Label(barkEnabled ? "Bark 已配置" : "Bark 未配置", systemImage: barkEnabled ? "bell.badge" : "bell.slash")
+            }
+            SecureField("粘贴 Bark 推送地址", text: $barkAddress)
+                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            BoardRowButton(barkEnabled == true ? "更新推送地址" : "启用 Bark") {
+                Task { await saveBark() }
+            }.disabled(barkBusy || barkAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if barkEnabled == true {
+                BoardRowButton("关闭 Bark", role: .destructive) { Task { await updateBark("disable") } }
+                    .disabled(barkBusy)
+            }
+            if barkBusy { ProgressView() }
+            if !barkStatus.isEmpty { Text(barkStatus).font(.footnote).foregroundStyle(.secondary) }
+            Text("在 Bark App 复制 api.day.app 的推送地址。启用后，各授权教室的班级名称和消息正文会发送到 Bark。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .task { await updateBark("status") }
+    }
+
+    private func saveBark() async {
+        let input = barkAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URLComponents(string: input), url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "api.day.app", url.port == nil || url.port == 443,
+              url.user == nil, url.password == nil,
+              let key = url.percentEncodedPath.split(separator: "/").first,
+              key.range(of: "^[A-Za-z0-9_-]{8,128}$", options: .regularExpression) != nil else {
+            barkStatus = "请粘贴 Bark 提供的 https://api.day.app/ 推送地址。"
+            return
+        }
+        await updateBark("set\n" + String(key))
+    }
+
+    private func updateBark(_ command: String) async {
+        guard !barkBusy else { return }
+        barkBusy = true
+        barkStatus = ""
+        defer { barkBusy = false }
+        do {
+            barkEnabled = try await board.barkSettings(room, command: command)
+            if command != "status" { barkAddress = "" }
+        } catch {
+            if !Task.isCancelled { barkStatus = error.localizedDescription }
+        }
+    }
+
+}
+
+@MainActor private struct BoardSettings: View {
+    @ObservedObject var board: BoardControl
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("appearance.theme") private var appearance = "system"
+    @AppStorage("appearance.font") private var fontSize = "system"
+    @AppStorage("appearance.family") private var family = BoardColorFamily.ocean
+    @AppStorage("appearance.textTone") private var textTone = BoardTextTone.system
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("外观") {
+                    Picker("显示模式", selection: $appearance) {
+                        Text("跟随系统").tag("system")
+                        Text("浅色").tag("light")
+                        Text("夜间").tag("dark")
+                    }
+                    Picker("界面字号", selection: $fontSize) {
+                        Text("系统字号").tag("system")
+                        Text("大").tag("large")
+                        Text("更大").tag("larger")
+                    }
+                    Picker("界面色系", selection: $family) {
+                        ForEach(BoardColorFamily.allCases) { option in
+                            Label { Text(option.title) } icon: {
+                                Image(systemName: "circle.fill").foregroundStyle(option.tint(colorScheme))
+                            }.tag(option)
+                        }
+                    }
+                    Picker("正文颜色", selection: $textTone) {
+                        ForEach(BoardTextTone.allCases) { option in
+                            Label { Text(option.title) } icon: {
+                                Image(systemName: "textformat").foregroundStyle(option.color(colorScheme))
+                            }.tag(option)
+                        }
+                    }
+                    Label("课堂通知预览", systemImage: "text.bubble")
+                        .foregroundStyle(textTone.color(colorScheme))
+                    BoardRowButton("恢复默认外观") {
+                        appearance = "system"
+                        fontSize = "system"
+                        family = .ocean
+                        textTone = .system
+                    }
+                }
+                Section("通知") {
+                    if let room = board.connection, room.roomId != nil {
+                        NavigationLink {
+                            Form { Section { BarkSettingsFields(board: board, room: room) } }
+                                .boardForm().boardBar().navigationTitle("Bark 通知")
+                        } label: { Label("Bark 通知", systemImage: "bell.badge") }
+                    } else {
+                        Label("Bark 通知需先连接学校班级", systemImage: "bell")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section("支持") {
+                    NavigationLink { BoardHelp() } label: { Label("使用帮助", systemImage: "questionmark.circle") }
+                    NavigationLink { BoardAbout() } label: { Label("关于课堂白板", systemImage: "info.circle") }
+                }
+            }
+            .pickerStyle(.navigationLink)
+            .boardForm().boardBar().navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+    }
+}
+
+private struct BoardHelp: View {
+    var body: some View {
+        Form {
+            Section("连接与切换班级") {
+                Text("用学校 HTTPS 地址和教师账号登录，或扫描白板二维码。局域网直连时输入白板显示的地址和配对码。")
+                Text("点左上角切换班级。可在管理班级中修改本机名称。")
+            }
+            Section("看白板与收件") {
+                Text("在首页点「看白板」，可全屏查看白板。按需开启声音监听或桌面操控。")
+                Text("从「白板消息」按班级查看消息、图片和回复。点图片后可双指缩放。")
+            }
+            Section("发送和调整图片") {
+                Text("在「图片与语音」发送图片后，点底部的「调整白板图片」。在独立预览内拖动，或用方向、缩放和居中按钮调整白板上的图片。")
+            }
+            Section("通知与排查") {
+                Text("后台消息提醒使用 Bark。先在 Bark 开启系统通知，再到「设置 → Bark 通知」粘贴地址。白板离线时，先检查接收端是否运行及学校连接是否正常。")
+            }
+        }
+        .boardForm().boardBar().navigationTitle("使用帮助")
+    }
+}
+
+private struct BoardAbout: View {
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—" }
+    private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—" }
+
+    var body: some View {
+        Form {
+            Section {
+                Label("课堂白板", systemImage: "display").font(.title2.weight(.semibold))
+                Text("查看白板、发送课堂素材、安排定时任务和回复班级消息。")
+                    .foregroundStyle(.secondary)
+                LabeledContent("版本", value: version)
+                LabeledContent("构建号", value: build)
+            }
+            Section {
+                if let project = URL(string: "https://github.com/morpheusyeh/ClassBoard") {
+                    Link(destination: project) { Label("项目主页", systemImage: "arrow.up.right.square") }
+                        .buttonStyle(BoardPressStyle(.row)).listRowInsets(EdgeInsets())
+                }
+            }
+        }
+        .boardForm().boardBar().navigationTitle("关于课堂白板")
+    }
+}
+
 @MainActor private struct ControlView: View {
     @StateObject private var board = BoardControl()
     @StateObject private var shortcuts = ShortcutNavigation.shared
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var textSize
     @AppStorage("appearance.theme") private var appearance = "system"
-    @AppStorage("appearance.font") private var fontSize = "system"
+    @State private var showSettings = false
     @State private var managing = false
     @State private var scanner = false
 
@@ -3951,7 +4546,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                             TextField("教室名称（可选）", text: $board.nickname)
                             SecureField("8 位配对码", text: $board.pin).keyboardType(.numberPad)
                         }
-                        Button("连接") { board.pair() }.disabled(board.busy)
+                        BoardRowButton("连接") { board.pair() }.disabled(board.busy)
                         if let origin = (try? Connection.parse(board.address, pin: ""))?.serverOrigin {
                             serverPages(origin)
                         }
@@ -3966,15 +4561,17 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                 }
             }
             .boardBar()
-            .navigationTitle((board.connection == nil ? "连接教室" : "课堂白板") + " · v" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.6.11"))
+            .navigationTitle(board.connection == nil ? "连接教室" : "课堂白板")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { roomMenu }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { scanner = true } label: { Label("扫码连接",systemImage:"qrcode.viewfinder") }
+                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                         .disabled(board.busy)
                 }
             }
+            .sheet(isPresented: $showSettings) { BoardSettings(board: board) }
             .sheet(isPresented: $managing) {
                 NavigationStack {
                     List {
@@ -4112,34 +4709,41 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                 serverPages(origin)
             }
             Button("添加教室") { board.choose(nil) }
-            Picker("外观", selection: $appearance) {
-                Text("跟随系统").tag("system"); Text("浅色").tag("light"); Text("夜间").tag("dark")
-            }
-            Picker("界面字号", selection: $fontSize) {
-                Text("系统字号").tag("system"); Text("大").tag("large"); Text("更大").tag("larger")
-            }
             Button("管理班级") { managing = true }
-        } label: { Label("切换班级",systemImage:"arrow.left.arrow.right").labelStyle(.titleAndIcon) }
+            Button { showSettings = true } label: { Label("设置", systemImage: "gearshape") }
+        } label: {
+            if textSize >= .xxLarge {
+                Image(systemName: "arrow.left.arrow.right").frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("切换班级")
+            } else {
+                Label("切换班级", systemImage: "arrow.left.arrow.right")
+                    .labelStyle(.titleAndIcon).frame(minHeight: 44)
+            }
+        }
         .disabled(board.busy)
     }
 }
 
 @MainActor private struct ClassroomDesk: View {
+    @Environment(\.boardFamily) private var boardFamily
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSize
     @ObservedObject var board: BoardControl
     @ObservedObject var shortcuts: ShortcutNavigation
     @StateObject private var listening = BoardListening()
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let room: Connection
-    @State private var tab = 0
+    @AppStorage("teacher.desk.tab") private var tab = 0
     @State private var taskDraft = ""
-    @State private var pane = 0
-    @State private var hold = 0
-    @State private var ask = false
-    @State private var speak = true
-    @State private var firstChoice = "已收到"
-    @State private var secondChoice = "需要讲解"
-    @State private var count = 0
+    @AppStorage("teacher.desk.pane") private var pane = 0
+    @AppStorage("teacher.desk.hold") private var hold = 0
+    @AppStorage("teacher.desk.ask") private var ask = false
+    @AppStorage("teacher.desk.speak") private var speak = true
+    @AppStorage("teacher.desk.firstChoice") private var firstChoice = "已收到"
+    @AppStorage("teacher.desk.secondChoice") private var secondChoice = "需要讲解"
+    @AppStorage("teacher.desk.count") private var count = 0
     @State private var feedback = "正在读取回应…"
     @State private var viewport = false
     @State private var group = false
@@ -4155,7 +4759,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
     @State private var showCallSheet = false
     @State private var showInbox = false
     @StateObject private var noticeDictation = TeacherDictation()
-    @State private var inlineTools = true
+    @AppStorage("teacher.desk.inlineTools") private var inlineTools = true
     private enum NoticeField: Hashable { case message, firstChoice, secondChoice }
     @FocusState private var noticeFocus: NoticeField?
 
@@ -4202,39 +4806,58 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
         }
     }
 
-    @ViewBuilder private var roomTools: some View {
+    private func quickAction(_ title: String, icon: String, primary: Bool = false,
+                             fullWidth: Bool = false, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: fullWidth ? .infinity : nil, alignment: fullWidth ? .leading : .center)
+        }
+        .buttonStyle(BoardPressStyle(primary ? .prominent : .bordered))
+        .tint(primary ? boardFamily.action : boardFamily.tint(colorScheme))
+        .disabled(disabled)
+    }
+
+    private func openInbox() {
+        noticeFocus = nil
+        showInbox = true
+    }
+
+    private func openCall() {
+        noticeFocus = nil
+        listening.stop()
+        showCallSheet = true
+    }
+
+    private func previewButton(fullWidth: Bool = false) -> some View {
+        quickAction("看白板", icon: "display", primary: true, fullWidth: fullWidth,
+                    disabled: board.busy, action: preview)
+    }
+
+    @ViewBuilder private func roomTools(fullWidth: Bool = false) -> some View {
         if room.roomId != nil {
-            Button { noticeFocus = nil; showInbox = true } label: {
-                Label("白板消息", systemImage: "tray").frame(minHeight: 36)
-            }
-            .buttonStyle(BoardPressStyle(.bordered))
-            Button { noticeFocus = nil; listening.stop(); showCallSheet = true } label: {
-                Label("实时通话", systemImage: "video").frame(minHeight: 36)
-            }
-            .buttonStyle(BoardPressStyle(.bordered))
-            .disabled(board.busy)
+            quickAction("白板消息", icon: "tray", fullWidth: fullWidth, action: openInbox)
+            quickAction("实时通话", icon: "video", fullWidth: fullWidth, disabled: board.busy, action: openCall)
         }
     }
 
-    private var previewButton: some View {
-        Button(action: preview) {
-            Label("看白板", systemImage: "display")
-                .font(.subheadline.weight(.semibold)).frame(minHeight: 36)
+    private var stackedRoomActions: some View {
+        VStack(spacing: 8) {
+            previewButton(fullWidth: true)
+            if room.roomId != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { roomTools() }.fixedSize(horizontal: true, vertical: false)
+                    VStack(spacing: 8) { roomTools(fullWidth: true) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
-        .disabled(board.busy)
     }
 
     private var roomActions: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                previewButton
-                roomTools
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                previewButton
-                roomTools
-            }
+            HStack(spacing: 8) { previewButton(); roomTools() }.fixedSize(horizontal: true, vertical: false)
+            stackedRoomActions
         }
     }
 
@@ -4244,7 +4867,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
             .fill(BoardPalette.surface)
             .overlay {
                 if emphasized && !reduceTransparency {
-                    shape.fill(LinearGradient(colors: [BoardPalette.accent.opacity(0.12), Color.teal.opacity(0.08), .clear],
+                    shape.fill(LinearGradient(colors: [boardFamily.highlight.opacity(0.18), boardFamily.action.opacity(0.07), .clear],
                                               startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
             }
@@ -4259,22 +4882,35 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
     }
 
     private var classroomHeader: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 14) {
-                roomHeading.fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 0)
-                roomActions
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                roomHeading
-                roomActions
+        Group {
+            if verticalSize == .compact {
+                HStack(spacing: 10) {
+                    Text(room.label).font(.headline).lineLimit(2).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Button(action: preview) {
+                        Label("看白板", systemImage: "display").labelStyle(.iconOnly)
+                    }.buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action).disabled(board.busy)
+                    if room.roomId != nil {
+                        Button(action: openInbox) {
+                            Label("白板消息", systemImage: "tray").labelStyle(.iconOnly)
+                        }.buttonStyle(BoardPressStyle(.bordered))
+                        Button(action: openCall) {
+                            Label("实时通话", systemImage: "video").labelStyle(.iconOnly)
+                        }.buttonStyle(BoardPressStyle(.bordered)).disabled(board.busy)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    roomHeading
+                    if textSize.isAccessibilitySize { stackedRoomActions } else { roomActions }
+                }
             }
         }
-        .padding(16)
+        .padding(verticalSize == .compact ? 8 : 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { deskSurface(radius: 22, emphasized: true) }
-        .shadow(color: BoardPalette.accent.opacity(reduceTransparency ? 0 : 0.08), radius: 8, x: 0, y: 3)
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background { deskSurface(radius: 20, emphasized: true) }
+        .shadow(color: boardFamily.highlight.opacity(reduceTransparency ? 0 : 0.08), radius: 8, x: 0, y: 3)
+        .padding(.horizontal, 12).padding(.vertical, 6)
     }
 
     var body: some View {
@@ -4391,7 +5027,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                             Label(remoteControl ? "切回浏览" : "操控白板", systemImage: "cursorarrow")
                         }
                         .buttonStyle(BoardPressStyle(.bordered))
-                        .tint(remoteControl ? BoardPalette.accent : .secondary)
+                        .tint(remoteControl ? boardFamily.tint(colorScheme) : .secondary)
                         .accessibilityValue(remoteControl ? "开" : "关")
                     }
                     if remoteControl {
@@ -4405,7 +5041,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                     Button(action: preview) {
                         Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
                     }
-                    .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
+                    .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
                     Menu {
                         Button("退出展示", role: .destructive) { board.stop() }
                     } label: {
@@ -4444,7 +5080,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
             Section {
                 TextField("输入课堂通知，可换行",text:$board.text,axis:.vertical)
                     .lineLimit(3...8).focused($noticeFocus, equals: .message).accessibilityLabel("通知正文")
-                Button {
+                BoardRowButton {
                     noticeFocus = nil
                     noticeDictation.toggle { board.text = TeacherDictation.appended($0, to: board.text, limit: 600) }
                 } label: {
@@ -4509,7 +5145,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
-                .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
+                .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
                 .disabled(!valid || board.busy || noticeDictation.listening)
                 StopDisplayButton {
                     noticeFocus = nil
@@ -4535,12 +5171,12 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
     private var textTools: some View {
         Section("文字工具") {
             LocalShelf(kind:"文字",current:{ Data(board.text.utf8) },choose:{ board.text=String(decoding:$0,as:UTF8.self) })
-            Button("字体、音量与音色") { pane = 0;tab = 3 }
-            Button("用这段文字安排任务") { taskDraft = board.text;pane = 1;tab = 3 }
-            if board.rooms.count > 1 { Button("多班级发送") { noticeFocus=nil;group=true } }
+            BoardRowButton("字体、音量与音色") { pane = 0;tab = 3 }
+            BoardRowButton("用这段文字安排任务") { taskDraft = board.text;pane = 1;tab = 3 }
+            if board.rooms.count > 1 { BoardRowButton("多班级发送") { noticeFocus=nil;group=true } }
             DisclosureGroup("更多播报方式") {
-                Button("保留当前画面并朗读") { noticeFocus=nil;board.send(read:true,scene:"T0") }
-                Button("插播朗读，结束后恢复") { noticeFocus=nil;board.send(read:true,scene:"I") }
+                BoardRowButton("保留当前画面并朗读") { noticeFocus=nil;board.send(read:true,scene:"T0") }
+                BoardRowButton("插播朗读，结束后恢复") { noticeFocus=nil;board.send(read:true,scene:"I") }
             }
         }.disabled(board.busy)
     }
@@ -4565,12 +5201,12 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
             Section("本机班级名称") {
                 TextField("班级名称", text: $name)
                 Text(room.base.absoluteString).font(.caption).foregroundStyle(.secondary)
-                Button("保存名称") {
+                BoardRowButton("保存名称") {
                     do { try board.rename(room.base, to: name); dismiss() }
                     catch { self.error = error.localizedDescription }
                 }
             }
-            Button("从本机移除", role: .destructive) { confirming = true }
+            BoardRowButton("从本机移除", role: .destructive) { confirming = true }
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
         }
         .boardForm()
@@ -4595,8 +5231,6 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                      appearance.compactInlineLayoutAppearance] {
             item.normal.iconColor = .label
             item.normal.titleTextAttributes = [.foregroundColor: UIColor.label]
-            item.selected.iconColor = BoardPalette.uiAccent
-            item.selected.titleTextAttributes = [.foregroundColor: BoardPalette.uiAccent]
         }
         let tabBar = UITabBar.appearance()
         tabBar.standardAppearance = appearance

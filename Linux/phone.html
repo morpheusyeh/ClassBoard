@@ -141,6 +141,8 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 [data-night=true] :is(header,.topbar,.dockin,.manage>div,input:focus,textarea:focus,select:focus){background:var(--surface);color:var(--ink)}
 .appearance{width:fit-content;margin:.6em 0 .6em auto;color:var(--ink);background:var(--surface);padding:.5em .9em;border:1px solid var(--line);border-radius:12px}
 .appearance summary{cursor:pointer}.appearance select{font:inherit;color:var(--ink);background:var(--fill)}
+#receiptList small,.receipt-content{white-space:pre-wrap}
+.receipt-content{margin-top:6px}
 </style></head><body>
 <main><details class="appearance"><summary>外观</summary><label>主题<select id="appearanceTheme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">夜间</option></select></label><label>界面字号<select id="appearanceFont"><option value="1">标准</option><option value="1.15">大</option><option value="1.3">更大</option></select></label></details><script>
 (()=>{
@@ -343,7 +345,16 @@ $('pairForm').onsubmit=async e=>{e.preventDefault();try{if(cloudMode){
  const token=await res.text();if(!/^[0-9a-f]{32}$/.test(token))throw Error('登录未完成。');
  $('pw').value='';saveKey(token);showState(await api('status'));showPanel(true);note('');
  }else await pair($('pin').value)}catch(e){note(e.message,true)}};
-document.querySelector('.tabs').onclick=e=>{const m=e.target.dataset.mode;if(!m||recording||pending)return;mode=m;for(const k of ['text','photo','audio'])$(k+'box').hidden=k!==m;document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===m?'true':'false'));$('sendBtn').textContent=captions[m];$('textOnly').hidden=m!=='text';note('')};
+function setEditorMode(next){
+ mode=next;
+ for(const kind of ['text','photo','audio'])$(kind+'box').hidden=kind!==mode;
+ document.querySelectorAll('[data-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.mode===mode)));
+ $('sendBtn').textContent=captions[mode];$('textOnly').hidden=mode!=='text';
+}
+document.querySelector('.tabs').onclick=e=>{
+ const next=e.target.dataset.mode;if(!next||recording||pending)return;
+ setEditorMode(next);note('');saveRoomOptions();
+};
 $('message').oninput=()=>$('count').textContent=$('message').value.length+' / 600';
 let chosenPicture=null;
  for(const id of ['picture','cameraPic','diskPic'])$(id).onchange=()=>{const f=$(id).files[0];if(!f)return;chosenPicture=f;if(imageURL)URL.revokeObjectURL(imageURL);imageURL=URL.createObjectURL(f);$('preview').hidden=false;$('preview').src=imageURL;note('已选择 '+f.name)};
@@ -568,14 +579,14 @@ async function sendContent(kind){
   const count=kind==='read'?Number($('messageCount').value):0,action=count?'readn':kind;
   const data=kind==='photo'?await photo(pic):kind==='audio'?await wav(audio):count?String(count-1)+text:text;
   if(v!==version)return;
-  if(cloudMode&&Number($('singleTTL').value)){await api('../later/'+action,data,Number($('singleTTL').value),controller.signal);if(count)$('messageCount').value='0';note('已加入有效期队列，过期后不会补播。');return}
+  if(cloudMode&&Number($('singleTTL').value)){await api('../later/'+action,data,Number($('singleTTL').value),controller.signal);if(count){$('messageCount').value='0';saveRoomOptions()}note('已加入有效期队列，过期后不会补播。');return}
   note('正在发送…');
   let sent;
   if(kind==='audio'&&cbadOk&&data.size>=65536){
    try{sent=await api(action,await encodeCbad(data),rev,controller.signal)}
    catch(e){if(e.status===415){cbadOk=false;const s2=await api('status','',null,controller.signal);showState(s2);sent=await api(action,data,Number(s2.split('|')[1]),controller.signal)}else throw e}
   }else sent=await api(action,data,rev,controller.signal);
-  showState(sent);if(count)$('messageCount').value='0';if(v===version)note(count?'白板已接收，将朗读 '+count+' 遍。':kind==='read'?'朗读文字已发送到白板。':'白板已接收。');
+  showState(sent);if(count){$('messageCount').value='0';saveRoomOptions()}if(v===version)note(count?'白板已接收，将朗读 '+count+' 遍。':kind==='read'?'朗读文字已发送到白板。':'白板已接收。');
  }catch(e){if(v===version)note(e.message,true)}
  finally{if(v===version){pending=null;$('sendBtn').disabled=false}}
 }
@@ -761,24 +772,69 @@ $('timeGroup').onchange=switchTime;$('taskKind').onchange=switchKind;
 $('planVolume').oninput=()=>{$('volumeValue').textContent=$('planVolume').value+'%'};
 $('savePrefs').onclick=()=>editPlan(speedSupported?'prefs4':'prefs',$('planFont').value,$('planVolume').value,$('typeface').value,parseInt($('ink').value.slice(1),16),$('repeatCount').value,...(speedSupported?[$('speechSpeed').value]:[]));
 $('refreshPlan').onclick=refreshPlan;
-let readingReceipts=false;
+const receiptLabels={read:'文字朗读',audio:'语音播放',text:'文字展示',photo:'图片展示'};
+const receiptStyles=['','保留画面朗读','配图讲解','插播朗读'];
+const receiptErrors=['','语音合成失败','音频输出失败','音频解码失败'];
+function playbackRecord(row,detailed){
+ const f=row.split('|');
+ if(f.length!==(detailed?12:7)||f.slice(0,4).some(part=>!/^\d+$/.test(part)||Number(part)>4294967295)||!Object.hasOwn(receiptLabels,f[4]))return null;
+ const display=f[4]==='text'||f[4]==='photo';
+ const states=['','播放中',display?'已展示':'已完整播放','已中断','结束情况未知','播放失败'];
+ const serial=Number(f[0]),start=Number(f[1]),end=Number(f[2]),state=states[Number(f[3])];
+ if(!state)return null;
+ const kind=(detailed&&receiptStyles[Number(f[6])])||receiptLabels[f[4]],task=f[5];
+ const stamp=seconds=>new Date(seconds*1000).toLocaleString();
+ const details=[(display?'展示 ':'开始 ')+stamp(start)];
+ if(!display&&end)details.push('结束 '+stamp(end));
+ if(task)details.push('任务编号 '+task);
+ let text=f[6];
+ if(detailed){
+  try{text=new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(f[11]),ch=>ch.charCodeAt(0)))}catch{return null}
+  if(Number(f[7])>0)details.push('设定播放 '+f[7]+' 遍');
+  if(Number(f[8])>0)details.push('单遍时长 '+(Number(f[8])/1000).toFixed(1)+' 秒');
+  const failure=receiptErrors[Number(f[9])];
+  if(failure)details.push('原因：'+failure);
+  if(f[10]==='1'&&text)details.push('旧版文字摘要');
+ }
+ return {title:'#'+serial+' · '+(task?'定时':'即时')+' · '+kind+' · '+state,details,text};
+}
+
+let readingReceipts=false,lastReceiptData=null;
 async function readReceipts(){
  if(readingReceipts||!key||!$('planner').open)return;
+ const session=key;
  readingReceipts=true;
  try{
-  const data=await api('plan','receipts'),rows=data.trimEnd().split('\n'),head=rows.shift();
-  if(!head.startsWith('H1|'))throw Error('请更新 Windows 白板程序。');
-  const list=$('receiptList');list.textContent='';
-  const statuses=['','播放中','已完整播放','已中断','结束情况未知','播放启动或音量调整失败'];
-  for(const row of rows){
-   const [serial,begin,end,status,kind,task,title]=row.split('|');
-   const item=document.createElement('li'),label=document.createElement('b'),time=document.createElement('small');
-   label.textContent='#'+serial+' '+(task?'定时':'即时')+(kind==='read'?'朗读':'录音')+' · '+statuses[Number(status)];
-   time.textContent=timeLabel(Number(begin))+(Number(end)?' 至 '+timeLabel(Number(end)):'')+(title?' · '+title:'');
-   item.append(label,time);list.append(item);
+  let data;
+  try{data=await (cloudMode?api('receiptdetails'):api('plan','receipts2'))}
+  catch(error){
+   if(error.status!==400&&error.status!==404)throw error;
+   data=await api('plan','receipts');
   }
-  $('receiptNote').textContent=head==='H1|1'?'白板暂时无法将记录写入磁盘。':rows.length?'':'暂无播放记录。';
- }catch(e){$('receiptNote').textContent='记录未更新：'+e.message}
+  if(session!==key)return;
+  const rows=data.trimEnd().split('\n'),head=rows.shift();
+  if(!['H1|0','H1|1','H2|0','H2|1'].includes(head))throw Error('白板返回的记录无效。');
+  const detailed=head.startsWith('H2|'),records=rows.map(row=>playbackRecord(row,detailed)).filter(Boolean);
+  if(data!==lastReceiptData){
+   const list=$('receiptList');
+   const items=records.map(record=>{
+    const item=document.createElement('li'),title=document.createElement('b'),info=document.createElement('small');
+    title.textContent=record.title;info.textContent=record.details.join('\n');item.append(title,info);
+    if(record.text){
+     const text=document.createElement('div');text.className='receipt-content';text.textContent=record.text;item.append(text);
+    }
+    return item;
+   });
+   list.replaceChildren(...items);
+   lastReceiptData=data;
+  }
+  $('receiptNote').textContent=[
+   head.endsWith('|1')?'白板暂时无法将记录写入磁盘。':'',
+   detailed?'':'当前白板或服务器提供旧版记录，文字仅保留摘要。',
+   records.length<rows.length?'部分播放记录无法读取。':'',
+   records.length?'':'暂无播放记录。'
+  ].filter(Boolean).join(' ');
+ }catch(e){if(session===key)$('receiptNote').textContent='记录未更新：'+e.message}
  finally{readingReceipts=false}
 }
 $('refreshReceipts').onclick=readReceipts;
@@ -946,6 +1002,40 @@ const more=document.createElement('details');more.innerHTML='<summary>更多播�
 for(const id of ['messageCountRow','readOver','interrupt'])if($(id))more.appendChild($(id));
 quick.style.display='grid';quick.style.gap='10px';
 $('quickAsk').onchange=()=>{$('choices').hidden=!$('quickAsk').checked};
+const roomOptionsKey='classboard.room.preferences.'+roomPath;
+const roomSelectOptions=['messageCount','singleTTL','quickHold','taskKind','repeatWeeks','minutes'];
+const roomChecks=['quickRead','quickAsk','bell'];
+const roomChoiceOptions=['optA','optB'];
+const weekdaysOptions=Array.from(document.querySelectorAll('#weekdays input'));
+function saveRoomOptions(){
+ const options={mode,taskHold:$('taskHold').value,days:weekdaysOptions.filter(day=>day.checked).map(day=>day.value)};
+ for(const id of [...roomSelectOptions,...roomChoiceOptions])options[id]=$(id).value;
+ for(const id of roomChecks)options[id]=$(id).checked;
+ try{localStorage.setItem(roomOptionsKey,JSON.stringify(options))}catch{}
+}
+function restoreRoomOptions(){
+ let options;
+ try{options=JSON.parse(localStorage.getItem(roomOptionsKey))}catch{}
+ if(!options||typeof options!=='object')return;
+ if(['text','photo','audio'].includes(options.mode))setEditorMode(options.mode);
+ for(const id of roomSelectOptions){
+  const select=$(id);
+  if(Array.from(select.options).some(option=>option.value===options[id]))select.value=options[id];
+ }
+ for(const id of roomChecks)if(typeof options[id]==='boolean')$(id).checked=options[id];
+ for(const id of roomChoiceOptions){
+  const value=options[id];
+  if(typeof value==='string'&&value.length<=$(id).maxLength&&!/[\x00-\x1f\x7f]/.test(value))$(id).value=value;
+ }
+ const hold=Number(options.taskHold);
+ if(Number.isInteger(hold)&&hold>=1&&hold<=3600)$('taskHold').value=hold;
+ if(Array.isArray(options.days))for(const day of weekdaysOptions)day.checked=options.days.includes(day.value);
+ switchKind();$('repeatWeeks').onchange();$('quickAsk').onchange();
+}
+restoreRoomOptions();
+for(const id of [...roomSelectOptions,...roomChecks,...roomChoiceOptions,'taskHold'])$(id).addEventListener('change',saveRoomOptions);
+for(const day of weekdaysOptions)day.addEventListener('change',saveRoomOptions);
+
 $('quickSend').onclick=async()=>{
  const text=$('message').value.trim();if(!text||text.length>600||text.split(/\r\n|[\r\n]/).length>16){note('请输入最多 600 字、16 行的文字。',true);return}
  $('quickSend').disabled=true;

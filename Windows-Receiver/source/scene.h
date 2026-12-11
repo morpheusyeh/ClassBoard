@@ -76,20 +76,21 @@ static int scene_command(Command *c){
     if(p[0]=='V'||p[0]=='T'){
         unsigned char *clip=0;Command audio={0};audio.data=p+2;audio.size=n-2;
         audio.action=p[0]=='V'?A_AUDIO:A_READ;
+        U style=audio.action==A_AUDIO?R_ON_PICTURE:R_KEEP_FRAME;
         if(audio.action==A_AUDIO){
             if(!valid_audio(audio.data,audio.size))return 415;
-            int wavLen=0;clip=decode_audio_wav(audio.data,audio.size,&wavLen);if(!clip)return 503;
+            int wavLen=0;clip=decode_audio_wav(audio.data,audio.size,&wavLen);if(!clip){receipt_start(&audio,R_FAILED,style,plan.extra+1,0,R_DECODE_ERROR);return 503;}
         }else{
             W words[601];if(!valid_task_data(A_READ,audio.data,audio.size))return 400;
             int count=MultiByteToWideChar(65001,8,(char*)audio.data,audio.size,words,600);
             if(count<=0)return 400;
             words[count]=0;clip=render_speech(words);
-            if(!clip){sprintf(c->result,"voice");return 503;}
+            if(!clip){receipt_start(&audio,R_FAILED,style,plan.extra+1,0,R_VOICE_ERROR);sprintf(c->result,"voice");return 503;}
             if(c->cloudLease&&GetTickCount64()>=c->deadline){free(clip);return 409;}
         }
         live_close();release_playback();sound=clip;
-        if(!start_playback()){release_playback();receipt_start(&audio,R_FAILED);exitAfter=0;return 503;}
-        remaining=plan.extra;receipt_start(&audio,R_PLAYING);
+        if(!start_playback()){receipt_start(&audio,R_FAILED,style,plan.extra+1,sound,R_AUDIO_ERROR);release_playback();exitAfter=0;return 503;}
+        remaining=plan.extra;playbackReceipt=receipt_start(&audio,R_PLAYING,style,plan.extra+1,sound,R_NO_ERROR);
     }else{
         if(n!=18||!task_id((char*)p+2))return 400;
         live_close();release_playback();

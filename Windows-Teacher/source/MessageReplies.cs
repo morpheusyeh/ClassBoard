@@ -80,7 +80,7 @@ sealed partial class Teacher {
         return button;
     }
 
-    void ReplyPanel(string title,IReadOnlyList<InboxMessage> entries){
+    void ReplyPanel(string title,IReadOnlyList<InboxMessage> entries,Func<Task> refreshHistory=null){
         var session=key;
         using(var dlg=new Form{Text=title,Size=new Size(570,480),MinimumSize=new Size(420,400),
             StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,BackColor=IosBg,Padding=new Padding(14)}){
@@ -104,7 +104,7 @@ sealed partial class Teacher {
             dlg.CancelButton=close;
             picker.SelectedIndexChanged+=(s,e)=>{original.Text=((InboxMessage)picker.SelectedItem).Body;};
             picker.SelectedIndex=0;
-            var retryText="";var nonce="";
+            var retryText="";var nonce="";bool retryDisplay=false;
             bool checkingWindow=false;
             using(var windowPoll=new Timer{Interval=2500}){
                 Func<Task> refreshWindow=async()=>{
@@ -136,16 +136,23 @@ sealed partial class Teacher {
                     if(text.Length==0){line.Text="请输入回复。";return;}
                     if(key!=session||localRoom){line.Text="连接已更改，请重新打开消息。";return;}
                     var entry=(InboxMessage)picker.SelectedItem;
-                    if(retryText!=text){retryText=text;nonce=Guid.NewGuid().ToString("N");}
                     bool display=fullScreen.Checked;
+                    if(retryText!=text||retryDisplay!=display){
+                        retryText=text;retryDisplay=display;nonce=Guid.NewGuid().ToString("N");
+                    }
                     draft.Enabled=reply.Enabled=dictate.Enabled=fullScreen.Enabled=false;
                     line.Text="正在发送…";
                     try{
-                        if(display)await Send("text",Utf(text),entry.Room,allowDeferred:false);
-                        else{
-                            var result=await Api("reply",Utf(entry.Seq.ToString(CultureInfo.InvariantCulture)+"\n"+nonce+"\n"+text),room:entry.Room);
-                            if(result!="reply-saved")throw new Exception();
+                        var payload=Utf(entry.Seq.ToString(CultureInfo.InvariantCulture)+"\n"+nonce+"\n"+text);
+                        string revision=null;
+                        if(display){
+                            var state=(await Api("status",room:entry.Room)).Split('|');
+                            if(state.Length!=2||state[0]=="offline")throw new Exception("白板离线或状态无效。");
+                            revision=state[1];
                         }
+                        var result=await Api(display?"replydisplay":"reply",payload,revision,entry.Room);
+                        if(result!="reply-saved")throw new Exception("未获回复确认。");
+                        if(refreshHistory!=null)_=refreshHistory();
                         if(dlg.IsDisposed)return;
                         windowPoll.Stop();
                         draft.Clear();draft.Visible=dictate.Visible=destination.Visible=false;

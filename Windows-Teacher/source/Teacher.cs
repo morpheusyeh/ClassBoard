@@ -42,7 +42,8 @@ sealed partial class Teacher : Form {
     readonly TextBox message=new TextBox {Multiline=true, AcceptsReturn=true, WordWrap=true, Width=610, Height=110, MaxLength=600, ScrollBars=ScrollBars.Vertical};
     readonly NumericUpDown count=Number(0,10,0),size=Number(0,192,0),volume=Number(0,100,100),repeat=Number(1,10,1);
     readonly PictureBox preview=new PictureBox {Width=580,Height=175,SizeMode=PictureBoxSizeMode.Zoom};
-    readonly ListBox history=new ListBox {Width=640,Height=130,HorizontalScrollbar=true};
+    readonly TextBox history=new TextBox{Width=760,Height=390,ReadOnly=true,Multiline=true,
+        ScrollBars=ScrollBars.Vertical,AccessibleName="最近播放记录"};
     readonly DateTimePicker due=new DateTimePicker {Format=DateTimePickerFormat.Custom,CustomFormat="yyyy-MM-dd HH:mm",Width=190,Value=DateTime.Now.AddMinutes(3)};
     readonly ListBox tasks=new ListBox {Width=640,Height=110};
     readonly ComboBox taskKind=Choice();
@@ -82,7 +83,7 @@ sealed partial class Teacher : Form {
         var topCall=new PressButton{Text="实时通话",AutoSize=true};StyleGreen(topCall);topCall.Click+=(s,e)=>SelectPage("实时通话");top.Controls.Add(topCall);
         var topState=ActionButton(top,"刷新状态",async()=>{status.Text=State(await Api("status"));});StyleTint(topState);
         var topOut=ActionButton(top,"退出账号",()=>{ForgetSession();localRoom=false;online.Text="";checkedIds.Clear();StopPreview();recordingFiles.Items.Clear();recordingFiles.Enabled=false;key="";rooms.Items.Clear();message.Clear();audio=photo=null;audioName=null;ResetImage();fileLabel.Text="尚未选择音频"; targets.Items.Clear();groups.Items.Clear();templates.Items.Clear();ShowLogin(true);return Task.CompletedTask;});StyleDanger(topOut);
-        rooms.SelectedIndexChanged+=(s,e)=>{online.Text="";feedbackLine.Text="等待教室反馈";version="";tasks.Items.Clear();voices.Items.Clear();history.Items.Clear();status.Text="";};
+        rooms.SelectedIndexChanged+=(s,e)=>{online.Text="";feedbackLine.Text="等待教室反馈";version="";tasks.Items.Clear();voices.Items.Clear();history.Clear();status.Text="";};
 
         AddBoardHomePage();
         AddInboxPage();
@@ -189,7 +190,7 @@ sealed partial class Teacher : Form {
         ActionButton(vs,"读取音色",()=>VoiceList("voices"));
         var applyVoiceBtn=ActionButton(vs,"应用音色",()=>VoiceList("voice|"+Selected(voices).Id));StylePrimary(applyVoiceBtn);
 
-        var logs=Page("播报记录","查看白板端最近的播报与执行记录");
+        var logs=Page("播报记录","查看当前教室的展示、朗读与语音播放记录");
         var logCard=Card(logs);
         var logBtn=ActionButton(logCard,"读取最近播放记录",Receipts);StyleTint(logBtn);
         logCard.Controls.Add(history);
@@ -221,6 +222,7 @@ sealed partial class Teacher : Form {
         tabs.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab!=voice.Parent)StopPreview();};
         FormClosed+=(s,e)=>StopPreview();
         Shown+=async(s,e)=>{await ResumeLogin();};
+        InitTeacherOptions(duration,ask,speak,first,second);
         ShowLogin(true);InitAppearance(appearanceCard);
     }
     static FlowLayoutPanel Column(){return new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(16)};}
@@ -271,9 +273,9 @@ sealed partial class Teacher : Form {
     }
     void ShowLogin(bool v){
         top.Visible=stopPanel.Visible=!v;
-        SelectPage(v?"账号连接":"白板画面");
+        if(v){teacherOptions=null;SelectPage("账号连接");}
         status.Text=v?"请先在「账号连接」登录学校服务器或局域网配对。":"已登录，可直接查看「白板画面」或从左侧切换功能。";
-        if(!v){RefreshTargets();LoadShelves();}
+        if(!v){RestoreTeacherOptions();RefreshTargets();LoadShelves();}
     }
     Button ActionButton(Control parent,string name,Func<Task> action){
         var b=new PressButton{Text=name,AutoSize=true};StyleNeutral(b);parent.Controls.Add(b);
@@ -325,7 +327,7 @@ sealed partial class Teacher : Form {
             using(var r=await http.SendAsync(req,cancellation)){
                 if(r.StatusCode!=HttpStatusCode.OK){
                     var body=await r.Content.ReadAsStringAsync();
-                    throw new ApiException((int)r.StatusCode,body,body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");
+                    throw new ApiException((int)r.StatusCode,body,body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":body=="source-missing"?"原消息已过期，无法回复。":body=="reply-in-progress"?"正在等待白板确认，请稍后查看回复记录。":body=="reply-record"?"白板已展示，回复记录暂未保存。":body=="route"&&path.EndsWith("/replydisplay",StringComparison.Ordinal)?"请先更新学校服务器，以记录全屏回复。":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");
                 }
                 return await r.Content.ReadAsByteArrayAsync();
             }
@@ -345,13 +347,19 @@ sealed partial class Teacher : Form {
     async Task ReadRooms(){
         if(key.Length==0)throw new Exception("请先登录学校服务器。");if(localRoom){status.Text=State(await Api("status"));return;}
         string list=await Post("/account/rooms",new ByteArrayContent(new byte[0]));
-        var before=rooms.SelectedItem as Item;
+        var before=teacherOptions==null?null:rooms.SelectedItem as Item;
         var entries=list.Split('\n').Select(row=>row.TrimEnd('\r').Split('\t')).Where(f=>f.Length==2&&Regex.IsMatch(f[0],"^[a-z0-9][a-z0-9-]{0,30}$")).ToList();
         var visible=entries.Where(f=>!File.Exists(Entry(f[0],".hidden"))||f[0]==requestedRoom).ToList();
         if(visible.Count==0)visible=entries;rooms.Items.Clear();foreach(var f in visible)rooms.Items.Add(new Item{Id=f[0],Name=FormatRoomName(f[0],f[1])});
         ApplyAliases();RefreshTargets();
         if(rooms.Items.Count==0)throw new Exception("此账号尚无授权教室。");
-        rooms.SelectedItem=rooms.Items.Cast<Item>().FirstOrDefault(x=>x.Id==requestedRoom)??rooms.Items.Cast<Item>().FirstOrDefault(x=>before!=null&&x.Id==before.Id)??rooms.Items[0];requestedRoom="";
+        string lastRoom=null;
+        if(before==null)ReadTeacherOptions().TryGetValue("room",out lastRoom);
+        var available=rooms.Items.Cast<Item>();
+        rooms.SelectedItem=available.FirstOrDefault(x=>x.Id==requestedRoom)
+            ??available.FirstOrDefault(x=>x.Id==(before?.Id??lastRoom))??rooms.Items[0];
+        requestedRoom="";
+        SaveCurrentTeacherRoom();
         try{File.WriteAllText(saved,origin.AbsoluteUri);}catch(IOException){}
     }
     Task<byte[]> ApiBytes(string action,byte[] body=null,string rev=null,Item room=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
@@ -729,107 +737,232 @@ sealed partial class Teacher : Form {
         if(result!=(block?"blocked":"allowed"))throw new IOException("服务器未确认白板发件设置。");
         status.Text=room.Name+" · 已"+action+"。";
     }
+    sealed class ClassroomInbox {
+        public Item Room;
+        public readonly List<InboxPhoto> Photos=new List<InboxPhoto>();
+        public readonly List<InboxMessage> Messages=new List<InboxMessage>();
+        public readonly SortedDictionary<long,string> Received=new SortedDictionary<long,string>();
+        public readonly SortedDictionary<long,string> Replies=new SortedDictionary<long,string>();
+        public bool InboxFailed,HistoryFailed;
+
+        public string ReplyText(){
+            if(HistoryFailed)return "未能读取该班回复记录";
+            return Replies.Count==0?"暂无回复":string.Join(Environment.NewLine+Environment.NewLine,Replies.Values.Reverse());
+        }
+        public string MessageText(){
+            if(InboxFailed)return "未能读取该班消息";
+            return Received.Count==0?"暂无消息或定时反馈":string.Join(Environment.NewLine+Environment.NewLine,Received.Values.Reverse());
+        }
+    }
+
     void AddInboxPage(){
         var inbox=new TabPage("白板消息"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
         var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,BackColor=IosCard,Padding=new Padding(12,8,12,8)};
         toolbar.Paint+=PaintSurface;
         var refresh=new PressButton{Text="刷新消息",AutoSize=true};StylePrimary(refresh);
-        var summary=new Label{Text="所有教室 · 白板消息与任务反馈",AutoSize=true,ForeColor=IosMuted,Margin=new Padding(8,10,8,6)};
+        var summary=new Label{Text="白板消息与定时反馈",AutoSize=true,ForeColor=IosMuted,Margin=new Padding(8,10,8,6)};
+        var classFilter=Choice();classFilter.Width=210;classFilter.Enabled=false;classFilter.AccessibleName="筛选白板消息班级";
+        var allClasses=new Item{Id="",Name="所有班级"};
+        var groups=new List<ClassroomInbox>();
         var body=new TextBox{Dock=DockStyle.Fill,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,
             BackColor=IosCard,ForeColor=IosInk,AccessibleName="各教室的白板消息与定时反馈"};
         var stage=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,0),BackColor=IosBg};
         var photos=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,Visible=false,Padding=new Padding(4,6,4,0)};
-        var choice=Choice();choice.Width=320;choice.AccessibleName="可下载的白板原图";
+        var choice=Choice();choice.Width=320;choice.AccessibleName="收到的白板图片";
+        var viewPhoto=new PressButton{Text="查看图片",AutoSize=true};StylePrimary(viewPhoto);
         var savePhoto=new PressButton{Text="保存原图",AutoSize=true};StyleTint(savePhoto);
-        photos.Controls.Add(choice);photos.Controls.Add(savePhoto);
+        photos.Controls.Add(choice);photos.Controls.Add(viewPhoto);photos.Controls.Add(savePhoto);
         stage.Controls.Add(body);stage.Controls.Add(photos);
-        savePhoto.Click+=async(s,e)=>{
+        Func<bool,Task> openPhoto=async preview=>{
             var selected=choice.SelectedItem as InboxPhoto;if(selected==null)return;
             var session=key;
-            savePhoto.Enabled=false;
+            viewPhoto.Enabled=savePhoto.Enabled=false;
             try{
-                var bytes=await ApiBytes("inboximage",Utf(selected.Seq.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                    room:new Item{Id=selected.Room});
-                if(IsDisposed||key!=session)return;
-                bool png=bytes.Length>0&&bytes[0]==137;
-                using(var picker=new SaveFileDialog{
-                    FileName="ClassBoard-"+selected.Seq+(png?".png":".jpg"),
-                    Filter=png?"PNG 图片|*.png":"JPEG 图片|*.jpg"
-                })if(picker.ShowDialog(this)==DialogResult.OK)File.WriteAllBytes(picker.FileName,bytes);
+                var bytes=await ReadInboxPhoto(selected);
+                if(IsDisposed||key!=session||tabs.SelectedTab!=inbox)return;
+                if(classFilter.SelectedItem is Item current&&current.Id!=""&&current.Id!=selected.Room)return;
+                if(preview)ShowInboxPhoto(selected,bytes);
+                else SaveInboxPhoto(this,selected,bytes);
             }catch(Exception ex){
-                if(!IsDisposed&&key==session)summary.Text="原图未能保存："+ex.GetBaseException().Message;
-            }finally{if(!savePhoto.IsDisposed)savePhoto.Enabled=true;}
+                if(!IsDisposed&&key==session)summary.Text=(preview?"无法查看图片：":"原图未能保存：")+ex.GetBaseException().Message;
+            }finally{if(!savePhoto.IsDisposed)viewPhoto.Enabled=savePhoto.Enabled=true;}
         };
+        viewPhoto.Click+=async(s,e)=>await openPhoto(true);
+        savePhoto.Click+=async(s,e)=>await openPhoto(false);
+        Add(toolbar,"班级",classFilter);
         toolbar.Controls.Add(refresh);
-        ActionButton(toolbar,"当前教室发件设置",ChangeBoardMessaging);
-        var recent=new System.Collections.Generic.List<InboxMessage>();
+        ActionButton(toolbar,"当前控制教室发件设置",ChangeBoardMessaging);
+        var recent=new List<InboxMessage>();
+        var replyHistory="";
+        var showHistory=new PressButton{Text="回复记录",AutoSize=true,Enabled=false};
+        StyleTint(showHistory);toolbar.Controls.Add(showHistory);
+        showHistory.Click+=(s,e)=>MessagePanel("回复记录",replyHistory,740,520);
         var reply=new PressButton{Text="回复白板消息",AutoSize=true,Enabled=false};
         StyleTint(reply);toolbar.Controls.Add(reply);
-        reply.Click+=(s,e)=>{if(recent.Count>0)ReplyPanel("回复白板消息",recent);};
         toolbar.Controls.Add(summary);
         inbox.Controls.Add(stage);inbox.Controls.Add(toolbar);
         tabs.TabPages.Add(inbox);
 
+        var gap=Environment.NewLine+Environment.NewLine;
+        Action render=()=>{
+            var filter=classFilter.SelectedItem as Item;
+            var shown=groups.Where(group=>filter==null||filter.Id==""||group.Room.Id==filter.Id).ToArray();
+            body.Text=shown.Length==0?"暂无授权班级":string.Join(gap+Environment.NewLine,
+                shown.Select(group=>group.Room.Name+gap+group.MessageText()+gap+"回复记录"+Environment.NewLine+group.ReplyText()));
+            replyHistory=string.Join(gap+Environment.NewLine,shown.Select(group=>group.Room.Name+gap+group.ReplyText()));
+            showHistory.Enabled=shown.Length>0;
+            recent.Clear();
+            recent.AddRange(shown.SelectMany(group=>group.Messages.OrderByDescending(entry=>entry.Seq)));
+            reply.Enabled=recent.Count>0;
+            var oldPhoto=choice.SelectedItem as InboxPhoto;
+            choice.Items.Clear();
+            choice.Items.AddRange(shown.SelectMany(group=>group.Photos.OrderByDescending(photo=>photo.Seq)).ToArray());
+            photos.Visible=choice.Items.Count>0;
+            if(photos.Visible){
+                var match=choice.Items.Cast<InboxPhoto>().FirstOrDefault(photo=>oldPhoto!=null&&photo.Room==oldPhoto.Room&&photo.Seq==oldPhoto.Seq);
+                choice.SelectedItem=match??choice.Items[0];
+            }
+        };
+        bool refilling=false;
+        classFilter.SelectedIndexChanged+=(s,e)=>{if(!refilling)render();};
+        Action clear=()=>{
+            groups.Clear();
+            classFilter.Items.Clear();classFilter.Enabled=false;
+            body.Clear();choice.Items.Clear();photos.Visible=false;recent.Clear();
+            reply.Enabled=showHistory.Enabled=false;replyHistory="";
+        };
+
         Func<Task> load=async()=>{
             if(localRoom||key.Length==0){
-                body.Clear();choice.Items.Clear();photos.Visible=false;recent.Clear();reply.Enabled=false;
+                clear();
                 summary.Text="请先在「账号连接」登录学校服务器。";
                 return;
             }
             if(!refresh.Enabled)return;
             var session=key;
             refresh.Enabled=false;
-            summary.Text="正在读取各教室消息…";
+            summary.Text="正在读取各班消息…";
             try{
-                var attachments=new List<InboxPhoto>();
-                var messages=new List<InboxMessage>();
-                var content=await ReadInbox(session,attachments,messages);
+                var content=await ReadInbox(session);
                 if(IsDisposed||key!=session)return;
-                body.Text=content;
-                recent.Clear();recent.AddRange(messages.OrderByDescending(entry=>entry.Seq));reply.Enabled=recent.Count>0;
-                choice.Items.Clear();
-                choice.Items.AddRange(attachments.OrderByDescending(item=>item.Seq).ToArray());
-                photos.Visible=choice.Items.Count>0;
-                if(photos.Visible)choice.SelectedIndex=0;
-                summary.Text="所有教室 · 白板消息与任务反馈";
+                var previous=classFilter.SelectedItem as Item;
+                groups=content;
+                refilling=true;
+                try{
+                    classFilter.Items.Clear();
+                    classFilter.Items.Add(allClasses);
+                    classFilter.Items.AddRange(groups.Select(group=>group.Room).ToArray());
+                    classFilter.SelectedItem=groups.Select(group=>group.Room).FirstOrDefault(item=>item.Id==previous?.Id)??allClasses;
+                    classFilter.Enabled=groups.Count>0;
+                }finally{refilling=false;}
+                render();
+                summary.Text="白板消息与定时反馈";
             }catch(Exception ex){
-                if(!IsDisposed&&key==session)summary.Text="未能读取消息："+ex.GetBaseException().Message;
+                if(!IsDisposed&&key==session){clear();summary.Text="未能读取消息："+ex.GetBaseException().Message;}
             }finally{
                 if(!refresh.IsDisposed)refresh.Enabled=true;
             }
         };
+        reply.Click+=(s,e)=>{if(recent.Count>0)ReplyPanel("回复白板消息",recent,load);};
         refresh.Click+=async(s,e)=>await load();
         tabs.SelectedIndexChanged+=async(s,e)=>{
-            if(key.Length==0){body.Clear();choice.Items.Clear();photos.Visible=false;recent.Clear();reply.Enabled=false;}
+            if(key.Length==0)clear();
             if(tabs.SelectedTab==inbox)await load();
         };
     }
-    async Task<string> ReadInbox(string session,List<InboxPhoto> attachments,List<InboxMessage> recent){
+
+    async Task<List<ClassroomInbox>> ReadInbox(string session){
         string allowed=await Post("/account/rooms",new ByteArrayContent(new byte[0]));
-        var messages=new SortedDictionary<long,string>();
-        var failed=new List<string>();
+        var groups=new List<ClassroomInbox>();
         foreach(string line in allowed.Split('\n')){
-            var r=line.Split('\t');
-            if(r.Length!=2||!Regex.IsMatch(r[0],"^[a-z0-9][a-z0-9-]{0,30}$"))continue;
-            if(key!=session||IsDisposed)return "";
-            string label=FormatRoomName(r[0],r[1]);
+            var fields=line.Split('\t');
+            if(fields.Length!=2||!Regex.IsMatch(fields[0],"^[a-z0-9][a-z0-9-]{0,30}$"))continue;
+            if(key!=session||IsDisposed)break;
+            var classroom=new Item{Id=fields[0],Name=FormatRoomName(fields[0],fields[1])};
+            var group=new ClassroomInbox{Room=classroom};
+            groups.Add(group);
             try{
-                var raw=await Api("inbox",Utf("images"),room:new Item{Id=r[0]});
+                var raw=await Api("inbox",Utf("images"),room:classroom);
                 foreach(var row in raw.Split('\n')){
-                    var fields=row.Split(new[]{'\t'},4);long seq,time;
-                    if(fields.Length<3||!long.TryParse(fields[0],out seq)||!long.TryParse(fields[1],out time))continue;
-                    var heading=label+" · "+DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime;
-                    messages[seq]=heading+Environment.NewLine+fields[2];
-                    recent.Add(new InboxMessage{Room=new Item{Id=r[0],Name=label},Seq=seq,Body=fields[2]});
-                    if(fields.Length==4&&fields[3]=="image")
-                        attachments.Add(new InboxPhoto{Room=r[0],Seq=seq,Title=heading});
+                    var record=row.Split(new[]{'\t'},4);
+                    if(record.Length<3||!long.TryParse(record[0],out var seq)||!long.TryParse(record[1],out var time))continue;
+                    var stamp=DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime;
+                    group.Received[seq]=stamp+Environment.NewLine+record[2];
+                    group.Messages.Add(new InboxMessage{Room=classroom,Seq=seq,Body=record[2]});
+                    if(record.Length==4&&record[3]=="image")
+                        group.Photos.Add(new InboxPhoto{Room=classroom.Id,Seq=seq,Title=classroom.Name+" · "+stamp});
                 }
-            }catch(Exception){failed.Add(label);}
+            }catch(Exception){group.InboxFailed=true;}
+            if(key!=session||IsDisposed)break;
+            try{
+                var raw=await Api("replyhistory",room:classroom);
+                foreach(var row in raw.Split('\n')){
+                    var record=row.Split(new[]{'\t'},5);
+                    if(record.Length!=5||!long.TryParse(record[0],out var seq)||!long.TryParse(record[2],out var time))continue;
+                    if(record[3]!="window"&&record[3]!="display")continue;
+                    var destination=record[3]=="display"?"全屏展示":"白板发消息窗口";
+                    group.Replies[seq]=DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime
+                        +" · "+destination+" · 原消息 #"+record[1]+Environment.NewLine+record[4];
+                }
+            }catch(Exception){group.HistoryFailed=true;}
         }
-        var content=string.Join(Environment.NewLine+Environment.NewLine,messages.Values.Reverse());
-        if(failed.Count>0)content+=Environment.NewLine+"未能读取："+string.Join("、",failed);
-        return content.Length==0?"暂无消息":content.Trim();
+        return groups;
     }
-    async Task Receipts(){var rows=(await Plan("receipts")).TrimEnd().Split('\n');if(!rows[0].StartsWith("H1|"))throw new Exception("白板返回的记录无效。");history.Items.Clear();var states=new[]{"","播放中","已完整播放","已中断","结束未知","播放失败"};
-        foreach(var row in rows.Skip(1)){var f=row.Split('|');int i;long t;if(f.Length>=7&&int.TryParse(f[3],out i)&&i>0&&i<states.Length&&long.TryParse(f[1],out t))history.Items.Add(DateTimeOffset.FromUnixTimeSeconds(t).LocalDateTime+"  "+states[i]+"  "+f[6]);}if(history.Items.Count==0)history.Items.Add("暂无记录");}
+    async Task Receipts(){
+        var room=Selected(rooms);var session=key;
+        string raw;
+        try{raw=localRoom?await Api("plan",Utf("receipts2"),room:room):await Api("receiptdetails",room:room);}
+        catch(ApiException ex) when(ex.Code==400||ex.Code==404){raw=await Api("plan",Utf("receipts"),room:room);}
+        if(key!=session||rooms.SelectedItem!=room||IsDisposed)return;
+        var rows=raw.TrimEnd('\r','\n').Split('\n');
+        if(rows.Length==0||!new[]{"H1|0","H1|1","H2|0","H2|1"}.Contains(rows[0]))throw new IOException("白板返回的记录无效。");
+        bool detailed=rows[0].StartsWith("H2|",StringComparison.Ordinal);
+        var result=new List<string>{room.Name};
+        if(rows[0].EndsWith("|1",StringComparison.Ordinal))result.Add("白板暂时无法将记录写入磁盘。");
+        if(!detailed)result.Add("当前白板或服务器提供旧版记录，文字仅保留摘要。");
+        var records=rows.Skip(1).Select(row=>FormatPlaybackRecord(row,detailed)).Where(row=>row!=null).ToList();
+        if(records.Count!=rows.Length-1)result.Add("部分播放记录无法读取。");
+        result.AddRange(records.Count==0?new[]{"暂无播放记录。"}:(IEnumerable<string>)records);
+        history.Text=string.Join(Environment.NewLine+Environment.NewLine,result);
+        history.SelectionStart=0;
+        history.ScrollToCaret();
+    }
+
+    static string FormatPlaybackRecord(string row,bool detailed){
+        var f=row.TrimEnd('\r').Split('|');
+        if(f.Length!=(detailed?12:7)||!uint.TryParse(f[0],out var serial)||!uint.TryParse(f[1],out var begin)
+            ||!uint.TryParse(f[2],out var end)||!int.TryParse(f[3],out var state)||state<1||state>5)return null;
+        string kind;
+        switch(f[4]){
+            case "read":kind="文字朗读";break;
+            case "audio":kind="语音播放";break;
+            case "text":kind="文字展示";break;
+            case "photo":kind="图片展示";break;
+            default:return null;
+        }
+        var display=f[4]=="text"||f[4]=="photo";
+        var states=new[]{"","播放中",display?"已展示":"已完整播放","已中断","结束情况未知","播放失败"};
+        var styles=new[]{"","保留画面朗读","配图讲解","插播朗读"};
+        if(detailed&&int.TryParse(f[6],out var style)&&style>0&&style<styles.Length)kind=styles[style];
+        var lines=new List<string>{
+            "#"+serial+" · "+(f[5]==""?"即时":"定时")+" · "+kind+" · "+states[state],
+            (display?"展示 ":"开始 ")+DateTimeOffset.FromUnixTimeSeconds(begin).LocalDateTime
+        };
+        if(!display&&end>0)lines.Add("结束 "+DateTimeOffset.FromUnixTimeSeconds(end).LocalDateTime);
+        if(f[5]!="")lines.Add("任务编号 "+f[5]);
+        string content=f[6];
+        if(detailed){
+            try{content=Encoding.UTF8.GetString(Convert.FromBase64String(f[11]));}catch(FormatException){return null;}
+            if(uint.TryParse(f[7],out var count)&&count>0)lines.Add("设定播放 "+count+" 遍");
+            if(uint.TryParse(f[8],out var ms)&&ms>0)lines.Add("单遍时长 "+(ms/1000.0).ToString("F1")+" 秒");
+            switch(f[9]){
+                case "1":lines.Add("原因：语音合成失败");break;
+                case "2":lines.Add("原因：音频输出失败");break;
+                case "3":lines.Add("原因：音频解码失败");break;
+            }
+            if(f[10]=="1"&&content.Length>0)lines.Add("旧版文字摘要");
+        }
+        if(content.Length>0)lines.Add(content.Replace("\r\n","\n").Replace("\n",Environment.NewLine));
+        return string.Join(Environment.NewLine,lines);
+    }
 }
