@@ -89,6 +89,8 @@ xcodebuild -project ClassBoard/ClassBoard.xcodeproj -scheme ClassBoard \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
 ```
 
+手动运行「Build personal iPhone IPA」时，可选择 macOS 15 或 macOS 26 托管 runner。两个选项使用同一 Xcode 项目并上传个人侧载 IPA。
+
 如需个人侧载包，将目标改为 `generic/platform=iOS`。把 `build/Build/Products/Release-iphoneos/ClassBoard.app` 复制到空的 `Payload/`，压缩为 IPA。务必保留 `Frameworks/WebRTC.framework`。IPA 内 `CFBundleName` 和默认 `CFBundleDisplayName` 为 `ClassroomWhiteboard`，中文显示名由 `zh-Hans.lproj/InfoPlist.strings` 提供。个人侧载用 `org.classboard.localremote`。学校签名版使用所选描述文件对应的显式 App ID，详见 [安装与签名说明](../iOS/安装说明.md)。
 
 ### Scriptable（历史版本）
