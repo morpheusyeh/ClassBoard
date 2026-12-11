@@ -82,6 +82,8 @@ gradle --no-daemon :app:assembleDebug
 
 `BoardApp.swift` 中的 `BoardAppearance` 处理应用主题和动态字号。普通页面使用共用背景和操作栏，全屏媒体控件使用独立的深色媒体配色。
 
+iOS 界面使用中文源文案作为本地化键，英文翻译放在 `en.lproj/Localizable.strings`。带变量的界面提示使用完整格式字符串，并保持中英文参数类型一致。权限说明和桌面显示名使用对应语言的 `InfoPlist.strings`。
+
 ```bash
 cd iOS
 xcodebuild -project ClassBoard/ClassBoard.xcodeproj -scheme ClassBoard \

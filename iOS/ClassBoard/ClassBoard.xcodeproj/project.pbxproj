@@ -32,13 +32,37 @@
 		};
 		"000000000000000000000016" = {
 			"isa" = "PBXVariantGroup";
-			"children" = ("000000000000000000000015");
+			"children" = ("000000000000000000000015", "00000000000000000000001B");
 			"name" = "InfoPlist.strings";
 			"sourceTree" = "<group>";
 		};
 		"000000000000000000000017" = {
 			"isa" = "PBXBuildFile";
 			"fileRef" = "000000000000000000000016";
+		};
+		"00000000000000000000001B" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "text.plist.strings";
+			"name" = "en";
+			"path" = "en.lproj/InfoPlist.strings";
+			"sourceTree" = "<group>";
+		};
+		"00000000000000000000001C" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "text.plist.strings";
+			"name" = "en";
+			"path" = "en.lproj/Localizable.strings";
+			"sourceTree" = "<group>";
+		};
+		"00000000000000000000001D" = {
+			"isa" = "PBXVariantGroup";
+			"children" = ("00000000000000000000001C");
+			"name" = "Localizable.strings";
+			"sourceTree" = "<group>";
+		};
+		"00000000000000000000001E" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "00000000000000000000001D";
 		};
 		"000000000000000000000018" = {
 			"isa" = "XCRemoteSwiftPackageReference";
@@ -79,7 +103,7 @@
 		};
 		"000000000000000000000004" = {
 			"isa" = "PBXGroup";
-			"children" = ("000000000000000000000006", "000000000000000000000007", "000000000000000000000014", "000000000000000000000016");
+			"children" = ("000000000000000000000006", "000000000000000000000007", "000000000000000000000014", "000000000000000000000016", "00000000000000000000001D");
 			"path" = "Sources";
 			"sourceTree" = "<group>";
 		};
@@ -98,7 +122,7 @@
 		"00000000000000000000000C" = {
 			"isa" = "PBXResourcesBuildPhase";
 			"buildActionMask" = "2147483647";
-			"files" = ("00000000000000000000000A", "000000000000000000000017");
+			"files" = ("00000000000000000000000A", "000000000000000000000017", "00000000000000000000001E");
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
 		"00000000000000000000000D" = {

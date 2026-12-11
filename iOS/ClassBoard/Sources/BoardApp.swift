@@ -11,6 +11,31 @@ import AVFoundation
 import Speech
 import WebRTC
 
+private enum BoardLanguage: String {
+    case system, chinese, english
+
+    static let storageKey = "appearance.language"
+    static let englishBundle = Bundle.main.path(forResource: "en", ofType: "lproj").flatMap { Bundle(path: $0) }
+
+    var resourceCode: String {
+        switch self {
+        case .system:
+            let preferred = Bundle.main.preferredLocalizations.first ?? Locale.preferredLanguages.first
+            return preferred?.lowercased().hasPrefix("zh") == true ? "zh-Hans" : "en"
+        case .chinese: return "zh-Hans"
+        case .english: return "en"
+        }
+    }
+}
+
+private func boardString(_ key: String, _ arguments: CVarArg...) -> String {
+    let preference = UserDefaults.standard.string(forKey: BoardLanguage.storageKey)
+    let code = (preference.flatMap { BoardLanguage(rawValue: $0) } ?? .system).resourceCode
+    let english = code == "en" ? BoardLanguage.englishBundle : nil
+    let text = english?.localizedString(forKey: key, value: key, table: nil) ?? key
+    return arguments.isEmpty ? text : String(format: text, locale: Locale(identifier: code), arguments: arguments)
+}
+
 private struct BoardError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -51,7 +76,7 @@ private struct Connection: Codable {
     }
 
     var label: String {
-        let baseName = alias ?? name ?? roomId ?? "未命名班级"
+        let baseName = alias ?? name ?? roomId ?? boardString("未命名班级")
         if let id = roomId, baseName != id, !baseName.hasSuffix("（\(id)）") {
             return "\(baseName)（\(id)）"
         }
@@ -69,32 +94,32 @@ private struct Connection: Codable {
             remote.fragment = nil
             if remote.port == 443 { remote.port = nil }
             if remote.path.hasSuffix("/") { remote.path.removeLast() }
-            guard let url = remote.url else { throw BoardError("服务器地址无效。") }
+            guard let url = remote.url else { throw BoardError(boardString("服务器地址无效。")) }
             return Self(base: url, pin: "", token: "")
         }
         guard let parts = URLComponents(string: text), parts.scheme == "http",
               let host = parts.host, parts.port == nil || parts.port == 18765,
               parts.user == nil, parts.password == nil, parts.query == nil,
               parts.path.isEmpty || parts.path == "/" else {
-            throw BoardError("请填写白板电脑显示的完整地址。")
+            throw BoardError(boardString("请填写白板电脑显示的完整地址。"))
         }
         let fields = host.split(separator: ".", omittingEmptySubsequences: false)
         let octets = fields.compactMap { part -> UInt8? in
             guard !part.isEmpty, part.count <= 3, part.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
             return UInt8(part)
         }
-        guard fields.count == 4, octets.count == 4 else { throw BoardError("请使用电脑上显示的 IPv4 地址。") }
+        guard fields.count == 4, octets.count == 4 else { throw BoardError(boardString("请使用电脑上显示的 IPv4 地址。")) }
         let a = octets[0], b = octets[1]
         guard a == 10 || (a == 172 && (16...31).contains(b)) || (a == 192 && b == 168)
                 || (a == 169 && b == 254) || (a == 100 && (64...127).contains(b)) else {
-            throw BoardError("请使用白板的局域网地址或 Tailscale 异地地址。")
+            throw BoardError(boardString("请使用白板的局域网地址或 Tailscale 异地地址。"))
         }
         let pin = input.isEmpty ? parts.fragment ?? "" : input
         guard pin.utf8.count == 8, pin.utf8.allSatisfy({ (48...57).contains($0) }) else {
-            throw BoardError("请输入电脑上的 8 位配对码。")
+            throw BoardError(boardString("请输入电脑上的 8 位配对码。"))
         }
         let ip = octets.map { String($0) }.joined(separator: ".")
-        guard let base = URL(string: "http://\(ip):18765") else { throw BoardError("地址无效。") }
+        guard let base = URL(string: "http://\(ip):18765") else { throw BoardError(boardString("地址无效。")) }
         return Self(base: base, pin: pin, token: "")
     }
 }
@@ -166,13 +191,13 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
     func rename(_ base: URL, to input: String) throws {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty && value.count <= 40 else { throw BoardError("请输入 1 至 40 个字的班级名称。") }
-        guard let i = rooms.firstIndex(where: { $0.base == base }) else { throw BoardError("找不到这个班级。") }
+        guard !value.isEmpty && value.count <= 40 else { throw BoardError(boardString("请输入 1 至 40 个字的班级名称。")) }
+        guard let i = rooms.firstIndex(where: { $0.base == base }) else { throw BoardError(boardString("找不到这个班级。")) }
         var next = rooms
         next[i].alias = value
         var names = aliases
         names[base.absoluteString] = value
-        guard StoredBoard.save(next, removed: removed, aliases: names) else { throw BoardError("无法保存到本机，请重试。") }
+        guard StoredBoard.save(next, removed: removed, aliases: names) else { throw BoardError(boardString("无法保存到本机，请重试。")) }
         aliases = names
         rooms = next
         if connection?.base == base { connection = next[i] }
@@ -183,7 +208,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         if base.scheme == "https" { hidden.insert(base) }
         var names = aliases
         names.removeValue(forKey: base.absoluteString)
-        guard StoredBoard.save(next, removed: hidden, aliases: names) else { throw BoardError("无法保存到本机，请重试。") }
+        guard StoredBoard.save(next, removed: hidden, aliases: names) else { throw BoardError(boardString("无法保存到本机，请重试。")) }
         aliases = names
         removed = hidden
         rooms = next
@@ -205,10 +230,10 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func barkSettings(_ room: Connection, command: String) async throws -> Bool {
         guard room.base.scheme == "https", !room.token.isEmpty,
               var origin = URLComponents(url: room.base, resolvingAgainstBaseURL: false) else {
-            throw BoardError("请先登录学校教师账号。")
+            throw BoardError(boardString("请先登录学校教师账号。"))
         }
         origin.path = "/account/bark"
-        guard let url = origin.url else { throw BoardError("服务器地址无效。") }
+        guard let url = origin.url else { throw BoardError(boardString("服务器地址无效。")) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         request.httpMethod = "POST"
         request.httpBody = Data(command.utf8)
@@ -223,12 +248,12 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             case "disabled": return false
             default: break
             }
-        case 400: throw BoardError("Bark 推送地址无效。")
-        case 403: throw BoardError("请重新登录学校账号。")
-        case 404: throw BoardError("请更新学校服务器以启用 Bark。")
+        case 400: throw BoardError(boardString("Bark 推送地址无效。"))
+        case 403: throw BoardError(boardString("请重新登录学校账号。"))
+        case 404: throw BoardError(boardString("请更新学校服务器以启用 Bark。"))
         default: break
         }
-        throw BoardError("无法读取或保存 Bark 设置。")
+        throw BoardError(boardString("无法读取或保存 Bark 设置。"))
     }
 
     func call(_ board: Connection, _ action: String, _ text: String = "", revision: Int? = nil, payload: Data? = nil, channel: String = "api", observing: Bool = false) async throws -> String {
@@ -300,30 +325,30 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             throw DetailedPlaybackHistoryUnavailable()
         }
         switch code {
-        case 400 where reply == "file-name": throw BoardError("文件名不适用于 Windows，请重命名后再发送。")
-        case 409 where reply == "file-busy": throw BoardError("这个教室还有文件等待保存，请稍后重试。")
-        case 404 where reply == "source-missing": throw BoardError("原消息已过期，无法回复。")
-        case 404 where action == "replydisplay": throw BoardError("请先更新学校服务器，以记录全屏回复。")
-        case 409 where reply == "reply-in-progress": throw BoardError("正在等待白板确认，请稍后查看回复记录。")
-        case 503 where reply == "reply-record": throw BoardError("白板已展示，回复记录暂未保存。")
-        case 404 where action == "filebegin": throw BoardError("学校服务器需要更新后才能发送文件。")
-        case 404 where action == "filestatus": throw BoardError("服务器已没有这条送达记录，请到白板下载文件夹核对。")
+        case 400 where reply == "file-name": throw BoardError(boardString("文件名不适用于 Windows，请重命名后再发送。"))
+        case 409 where reply == "file-busy": throw BoardError(boardString("这个教室还有文件等待保存，请稍后重试。"))
+        case 404 where reply == "source-missing": throw BoardError(boardString("原消息已过期，无法回复。"))
+        case 404 where action == "replydisplay": throw BoardError(boardString("请先更新学校服务器，以记录全屏回复。"))
+        case 409 where reply == "reply-in-progress": throw BoardError(boardString("正在等待白板确认，请稍后查看回复记录。"))
+        case 503 where reply == "reply-record": throw BoardError(boardString("白板已展示，回复记录暂未保存。"))
+        case 404 where action == "filebegin": throw BoardError(boardString("学校服务器需要更新后才能发送文件。"))
+        case 404 where action == "filestatus": throw BoardError(boardString("服务器已没有这条送达记录，请到白板下载文件夹核对。"))
         case 403 where reply == "remote-stopped":
-            throw BoardError("白板端已停止远程桌面操控。")
+            throw BoardError(boardString("白板端已停止远程桌面操控。"))
         case 403:
             if !observing && action != "pair" { rooms.removeAll { $0.base == board.base }; _ = StoredBoard.save(rooms, removed: removed, aliases: aliases); if connection?.base == board.base { choose(nil); address = board.base.absoluteString } }
-            if board.base.scheme == "https" { throw BoardError("登录失效或教室授权已撤销，请重新登录。") }
-            throw BoardError(action == "pair" ? "配对码有误，请核对 8 位数字。" : "接收端的配对已失效，请重新配对。")
-        case 409 where reply == "quiet": throw BoardError("教室处于免打扰时段。")
-        case 409 where reply == "plan-changed": throw BoardError("其他教师刚修改了队列或设置，请刷新后重试。")
-        case 409: throw BoardError("画面刚刚改变，请再点一次。")
-        case 429: throw BoardError("配对尝试太多，请稍后再试。")
-        case 503 where reply == "offline": throw BoardError("本教室白板离线，消息未发送。")
-        case 503 where reply == "unconfirmed": throw BoardError("未收到白板确认，请先查看状态。")
-        case 503 where reply == "input-blocked": throw BoardError("Windows 拒绝了这次操作。请检查白板是否处于锁屏或管理员窗口。")
-        case 503 where reply == "sound": throw BoardError("请在 Windows 声音设置中选择白板扬声器或 HDMI 输出。")
-        case 503 where reply == "voice": throw BoardError("请在白板点“测试中文朗读”，检查是否安装了中文文本转语音。")
-        default: throw BoardError("白板未能完成操作，请重试。")
+            if board.base.scheme == "https" { throw BoardError(boardString("登录失效或教室授权已撤销，请重新登录。")) }
+            throw BoardError(action == "pair" ? boardString("配对码有误，请核对 8 位数字。") : boardString("接收端的配对已失效，请重新配对。"))
+        case 409 where reply == "quiet": throw BoardError(boardString("教室处于免打扰时段。"))
+        case 409 where reply == "plan-changed": throw BoardError(boardString("其他教师刚修改了队列或设置，请刷新后重试。"))
+        case 409: throw BoardError(boardString("画面刚刚改变，请再点一次。"))
+        case 429: throw BoardError(boardString("配对尝试太多，请稍后再试。"))
+        case 503 where reply == "offline": throw BoardError(boardString("本教室白板离线，消息未发送。"))
+        case 503 where reply == "unconfirmed": throw BoardError(boardString("未收到白板确认，请先查看状态。"))
+        case 503 where reply == "input-blocked": throw BoardError(boardString("Windows 拒绝了这次操作。请检查白板是否处于锁屏或管理员窗口。"))
+        case 503 where reply == "sound": throw BoardError(boardString("请在 Windows 声音设置中选择白板扬声器或 HDMI 输出。"))
+        case 503 where reply == "voice": throw BoardError(boardString("请在白板点“测试中文朗读”，检查是否安装了中文文本转语音。"))
+        default: throw BoardError(boardString("白板未能完成操作，请重试。"))
         }
     }
 
@@ -335,7 +360,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         operation = Task {
             do { let result = try await work(); if id == generation { status = result } }
             catch { if id == generation {
-                status = (error as? BoardError)?.message ?? "无法连接当前教室，请检查服务器地址、手机网络和电脑接收端。"
+                status = (error as? BoardError)?.message ?? boardString("无法连接当前教室，请检查服务器地址、手机网络和电脑接收端。")
             } }
             if id == generation { busy = false; operation = nil }
         }
@@ -357,14 +382,14 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         req.setValue("1", forHTTPHeaderField: "X-Board-Client")
         req.setValue(room.token, forHTTPHeaderField: "X-Board-Key")
         let (data, response) = try await network.data(for: req)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw BoardError("无法读取授权教室。") }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw BoardError(boardString("无法读取授权教室。")) }
         return parseRooms(String(decoding: data, as: UTF8.self), origin: origin, token: room.token)
     }
 
     private func loginToServer(_ entered: Connection) async throws -> String {
-        guard var components = URLComponents(url: entered.base, resolvingAgainstBaseURL: false) else { throw BoardError("地址无效。") }
+        guard var components = URLComponents(url: entered.base, resolvingAgainstBaseURL: false) else { throw BoardError(boardString("地址无效。")) }
         components.path = ""
-        guard let origin = components.url else { throw BoardError("地址无效。") }
+        guard let origin = components.url else { throw BoardError(boardString("地址无效。")) }
         func exchange(_ action: String, _ body: String, _ token: String = "") async throws -> String {
             var req = URLRequest(url: origin.appendingPathComponent("account").appendingPathComponent(action))
             req.timeoutInterval = 20
@@ -374,20 +399,20 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Board-Key") }
             let (data, response) = try await network.data(for: req)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw BoardError("登录失败，请核对账号、密码或稍后重试。") }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw BoardError(boardString("登录失败，请核对账号、密码或稍后重试。")) }
             return String(decoding: data, as: UTF8.self)
         }
         let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
         guard let user = username.trimmingCharacters(in: .whitespacesAndNewlines).addingPercentEncoding(withAllowedCharacters: safe),
-              let secret = password.addingPercentEncoding(withAllowedCharacters: safe) else { throw BoardError("账号或密码无效。") }
+              let secret = password.addingPercentEncoding(withAllowedCharacters: safe) else { throw BoardError(boardString("账号或密码无效。")) }
         let token = try await exchange("login", "user="+user+"&password="+secret)
-        guard token.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil else { throw BoardError("登录响应无效。") }
+        guard token.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil else { throw BoardError(boardString("登录响应无效。")) }
         password = ""
         let rows = try await exchange("rooms", "", token)
         let allowed = parseRooms(rows, origin: origin, token: token)
-        guard !allowed.isEmpty else { throw BoardError("请让管理员给这个账号分配教室。") }
+        guard !allowed.isEmpty else { throw BoardError(boardString("请让管理员给这个账号分配教室。")) }
         let explicit = entered.base.path.hasPrefix("/b/")
-        if explicit && !allowed.contains(where: { $0.base == entered.base }) { throw BoardError("账号没有这间教室的权限。") }
+        if explicit && !allowed.contains(where: { $0.base == entered.base }) { throw BoardError(boardString("账号没有这间教室的权限。")) }
         let visible = allowed.filter { !removed.contains($0.base) || (explicit && $0.base == entered.base) }
         let previous = UserDefaults.standard.string(forKey: "classboard.active")
         let selected = explicit ? visible.first { $0.base == entered.base } : (visible.first { $0.base.absoluteString == previous } ?? visible.first)
@@ -396,24 +421,24 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         rooms.append(contentsOf: visible)
         choose(selected)
         let saved = StoredBoard.save(rooms, removed: removed, aliases: aliases)
-        if selected == nil { return "已移除本服务器的班级。可扫描班级二维码或输入完整班级地址重新添加。" }
-        return saved ? "已登录，授权教室已载入。" : "已登录，本次连接可用。"
+        if selected == nil { return boardString("已移除本服务器的班级。可扫描班级二维码或输入完整班级地址重新添加。") }
+        return saved ? boardString("已登录，授权教室已载入。") : boardString("已登录，本次连接可用。")
     }
     func scanned(_ result: Result<String, BoardError>) {
         do {
             let raw = try result.get()
-            guard raw.hasPrefix("https://") || raw.hasPrefix("http://") else { throw BoardError("请扫描白板接收端显示的教室二维码。") }
+            guard raw.hasPrefix("https://") || raw.hasPrefix("http://") else { throw BoardError(boardString("请扫描白板接收端显示的教室二维码。")) }
             let target = try Connection.parse(raw, pin: "")
             if let saved = rooms.first(where: { $0.base == target.base && (target.base.scheme == "https" || $0.pin == target.pin) }) {
                 choose(saved)
-                status = "已切换到扫描的教室。"
+                status = boardString("已切换到扫描的教室。")
             } else {
                 choose(nil)
                 address = target.base.absoluteString
                 pin = target.pin
-                status = target.base.scheme == "https" ? "已识别教室地址，请输入手机账号和密码。" : "已识别地址和配对码，请点连接。"
+                status = target.base.scheme == "https" ? boardString("已识别教室地址，请输入手机账号和密码。") : boardString("已识别地址和配对码，请点连接。")
             }
-        } catch { status = (error as? BoardError)?.message ?? "未能识别白板二维码。" }
+        } catch { status = (error as? BoardError)?.message ?? boardString("未能识别白板二维码。") }
     }
 
     func pair() {
@@ -423,53 +448,53 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             board.token = try await self.call(board, "pair", board.pin)
             guard board.token.utf8.count == 32,
                   board.token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
-                throw BoardError("未收到有效配对确认。")
+                throw BoardError(boardString("未收到有效配对确认。"))
             }
             if !self.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { board.name = self.nickname }
             board.alias = self.aliases[board.base.absoluteString]
             self.rooms.removeAll { $0.base == board.base }; self.rooms.append(board)
             self.choose(board)
-            return StoredBoard.save(self.rooms, removed: self.removed, aliases: self.aliases) ? "已配对。" : "已配对，本次连接可用。"
+            return StoredBoard.save(self.rooms, removed: self.removed, aliases: self.aliases) ? boardString("已配对。") : boardString("已配对，本次连接可用。")
         }
     }
 
     func deliver(_ room: Connection, _ action: String, _ payload: Data) async throws {
         let state = try await call(room,"status").components(separatedBy:"|")
-        guard state.count == 2, let revision = Int(state[1]) else { throw BoardError("白板状态无效。") }
-        guard state[0] != "offline" else { throw BoardError("白板当前离线。") }
+        guard state.count == 2, let revision = Int(state[1]) else { throw BoardError(boardString("白板状态无效。")) }
+        guard state[0] != "offline" else { throw BoardError(boardString("白板当前离线。")) }
         _ = try await call(room,action,revision:revision,payload:payload)
     }
 
     func submit(_ room: Connection, action: String, payload: Data) async throws -> String {
         if expiry > 0 && room.base.scheme == "https" {
             _ = try await call(room,action,revision:expiry,payload:payload,channel:"later")
-            return "已加入有效期队列。"
+            return boardString("已加入有效期队列。")
         }
         try await deliver(room,action,payload)
-        return "白板已确认接收。"
+        return boardString("白板已确认接收。")
     }
 
     func quickNotice(_ hold:Int,_ ask:Bool,_ read:Bool,_ first:String,_ second:String) {
         guard let room=connection else{return}
         let value=text.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !value.isEmpty,value.utf16.count<=600,value.components(separatedBy:"\n").count<=16 else {status="请输入最多 600 字、16 行的文字";return}
+        guard !value.isEmpty,value.utf16.count<=600,value.components(separatedBy:"\n").count<=16 else {status=boardString("请输入最多 600 字、16 行的文字");return}
         let a=first.trimmingCharacters(in:.whitespacesAndNewlines), b=second.trimmingCharacters(in:.whitespacesAndNewlines)
-        if ask && (a.isEmpty || b.isEmpty || a==b || max(a.utf16.count,b.utf16.count)>16 || (a+b).rangeOfCharacter(from:.controlCharacters) != nil){status="请填写两个不同的单行选项，每项最多 16 字";return}
+        if ask && (a.isEmpty || b.isEmpty || a==b || max(a.utf16.count,b.utf16.count)>16 || (a+b).rangeOfCharacter(from:.controlCharacters) != nil){status=boardString("请填写两个不同的单行选项，每项最多 16 字");return}
         let prefix="Q"+String(hold)+(ask ? "2":"0")+(read ? "1":"0")
         let data=Data((prefix+(ask ? a+"\n"+b+"\n":"")+value).utf8)
-        perform {try await self.deliver(room,"scene",data);return "白板已确认展示"}
+        perform {try await self.deliver(room,"scene",data);return boardString("白板已确认展示")}
     }
 
     func send(read: Bool, count: Int = 0, scene: String? = nil) {
         guard let room = connection else { return }
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, message.utf16.count <= 600, message.components(separatedBy:"\n").count <= 16 else {
-            status = "请输入 1 至 600 个字符，最多 16 行。"; return
+            status = boardString("请输入 1 至 600 个字符，最多 16 行。"); return
         }
         perform {
             if let scene {
                 try await self.deliver(room,"scene",Data((scene+message).utf8))
-                return "白板已开始朗读。"
+                return boardString("白板已开始朗读。")
             }
             let action = read ? (count > 0 ? "readn" : "read") : "text"
             let content = (read && count > 0 ? String(count-1) : "") + message
@@ -478,14 +503,14 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 
     func sendShortcutText(_ text: String, to target: Connection, read: Bool) {
-        guard !busy else { status = "请等当前操作完成后再发送。"; return }
+        guard !busy else { status = boardString("请等当前操作完成后再发送。"); return }
         guard let room = connection, room.base == target.base, room.token == target.token else {
-            status = "当前班级或连接已改变，请重新发起指令。"
+            status = boardString("当前班级或连接已改变，请重新发起指令。")
             return
         }
         perform {
             try await self.deliver(room, read ? "read" : "text", Data(text.utf8))
-            return "白板已确认接收。"
+            return boardString("白板已确认接收。")
         }
     }
 
@@ -494,7 +519,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let content = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targets.isEmpty else { return }
         guard stop || (!content.isEmpty && content.utf16.count <= 600 && content.components(separatedBy: "\n").count <= 16) else {
-            status = "请输入 1 至 600 个字符，最多 16 行。"; return
+            status = boardString("请输入 1 至 600 个字符，最多 16 行。"); return
         }
         perform {
             var results: [String] = []
@@ -504,13 +529,13 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                     if stop { _ = try await self.call(room, "hide") }
                     else {
                         let value = try await self.call(room, "status")
-                        if value.hasPrefix("offline|") { throw BoardError("离线") }
+                        if value.hasPrefix("offline|") { throw BoardError(boardString("离线")) }
                         let fields = value.split(separator: "|")
-                        guard fields.count == 2, let rev = Int(fields[1]) else { throw BoardError("状态无效") }
+                        guard fields.count == 2, let rev = Int(fields[1]) else { throw BoardError(boardString("状态无效")) }
                         _ = try await self.call(room, count > 0 ? "readn" : "read", count > 0 ? String(count - 1) + content : content, revision: rev)
                     }
-                    results.append(room.label + " · 已确认")
-                } catch { results.append(room.label + " · " + ((error as? BoardError)?.message ?? "未收到确认")) }
+                    results.append(room.label + boardString(" · 已确认"))
+                } catch { results.append(room.label + " · " + ((error as? BoardError)?.message ?? boardString("未收到确认"))) }
             }
             return results.joined(separator: "\n")
         }
@@ -518,7 +543,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
     func stop() {
         guard let board = connection else { return }
-        perform { _ = try await self.call(board, "hide"); return "已停止朗读并退出全屏。" }
+        perform { _ = try await self.call(board, "hide"); return boardString("已停止朗读并退出全屏。") }
     }
 
 
@@ -540,23 +565,23 @@ private struct LocalShelf: View {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
     var body: some View {
-        DisclosureGroup("本机常用"+kind) {
-            TextField("素材名称",text:$name)
-            BoardRowButton("保存到素材库") {
+        DisclosureGroup(boardString("本机常用")+kind) {
+            TextField(boardString("素材名称"),text:$name)
+            BoardRowButton(boardString("保存到素材库")) {
                 do {
                     let n = name.trimmingCharacters(in:.whitespacesAndNewlines)
-                    guard !n.isEmpty, n.count<=40, !n.hasPrefix("."), !n.contains("/"), !n.contains(":") else { throw BoardError("请输入有效的素材名称，最多 40 字。") }
+                    guard !n.isEmpty, n.count<=40, !n.hasPrefix("."), !n.contains("/"), !n.contains(":") else { throw BoardError(boardString("请输入有效的素材名称，最多 40 字。")) }
                     let data = try current()
-                    guard !data.isEmpty else { throw BoardError("请先准备素材。") }
+                    guard !data.isEmpty else { throw BoardError(boardString("请先准备素材。")) }
                     try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
                     try data.write(to:directory.appendingPathComponent(n),options:.withoutOverwriting)
-                    reload(); name=""; note="已保存"
+                    reload(); name=""; note=boardString("已保存")
                 } catch { note=error.localizedDescription }
             }
             ForEach(entries,id:\.self) { file in
                 HStack {
                     Button {
-                        do { try choose(Data(contentsOf: file)); note = "已载入" }
+                        do { try choose(Data(contentsOf: file)); note = boardString("已载入") }
                         catch { note = error.localizedDescription }
                     } label: {
                         Text(file.lastPathComponent).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -566,7 +591,7 @@ private struct LocalShelf: View {
                         catch { note = error.localizedDescription }
                     } label: {
                         Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
-                    }.accessibilityLabel("删除素材")
+                    }.accessibilityLabel(boardString("删除素材"))
                 }.buttonStyle(BoardPressStyle(.plain))
             }
             if !note.isEmpty { Text(note).font(.caption) }
@@ -615,7 +640,7 @@ private struct VoiceClip: Identifiable {
                 // 录音中横幅：闪烁红点 + 计时 + 实时音量条
                 HStack(spacing: 10) {
                     Circle().fill(Color.red).frame(width: 10, height: 10).opacity(blink ? 0.25 : 1)
-                    Text("正在录音").font(.subheadline.bold()).foregroundColor(.red)
+                    Text(boardString("正在录音")).font(.subheadline.bold()).foregroundColor(.red)
                     Text(String(format: "%02d:%02d / 01:59", elapsed / 60, elapsed % 60))
                         .font(.subheadline.monospacedDigit()).foregroundColor(.red)
                     Spacer(minLength: 4)
@@ -632,7 +657,7 @@ private struct VoiceClip: Identifiable {
             Button {
                 if recording { finish() } else { beforeRecord(); start() }
             } label: {
-                Label(recording ? String(format: "结束录音 %02d:%02d", elapsed / 60, elapsed % 60) : (hasRecorded ? "重新录音" : "开始录音"),
+                Label(recording ? String(format: boardString("结束录音 %02d:%02d"), elapsed / 60, elapsed % 60) : (hasRecorded ? boardString("重新录音") : boardString("开始录音")),
                       systemImage: recording ? "stop.circle.fill" : "mic.fill")
                     .frame(maxWidth: .infinity)
             }
@@ -672,13 +697,13 @@ private struct VoiceClip: Identifiable {
         recorder = nil
         recording = false
         deactivate()
-        prompt = "录音已结束，可试听或发送。"
+        prompt = boardString("录音已结束，可试听或发送。")
         if let url = clip {
             defer { try? FileManager.default.removeItem(at: url); clip = nil }
             do {
                 onClip(VoiceClip(data: try packet(url), recordedAt: startedAt))
                 hasRecorded = true
-            } catch { prompt = "录音未能读取，请重录。" }
+            } catch { prompt = boardString("录音未能读取，请重录。") }
         }
     }
     private func start() {
@@ -688,7 +713,7 @@ private struct VoiceClip: Identifiable {
             DispatchQueue.main.async {
                 requesting = false
                 guard visible else { return }
-                guard allowed else { prompt = "请在 iPhone 设置中允许课堂白板使用麦克风。"; return }
+                guard allowed else { prompt = boardString("请在 iPhone 设置中允许课堂白板使用麦克风。"); return }
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
                 do {
                     TeacherDictation.claimAudio(audioOwner)
@@ -699,7 +724,7 @@ private struct VoiceClip: Identifiable {
                         AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false]
                     let mic = try AVAudioRecorder(url: url, settings: settings)
                     mic.isMeteringEnabled = true
-                    guard mic.record(forDuration: 119) else { throw BoardError("无法开始录音。") }
+                    guard mic.record(forDuration: 119) else { throw BoardError(boardString("无法开始录音。")) }
                     if let old = clip { try? FileManager.default.removeItem(at: old) }
                     clip = url
                     recorder = mic
@@ -707,11 +732,11 @@ private struct VoiceClip: Identifiable {
                     elapsed = 0
                     levels = [CGFloat](repeating: 0.08, count: 12)
                     recording = true
-                    prompt = "录音中，点结束后可试听。"
+                    prompt = boardString("录音中，点结束后可试听。")
                 } catch {
                     try? FileManager.default.removeItem(at: url)
                     deactivate()
-                    prompt = "无法开始录音，请检查麦克风。"
+                    prompt = boardString("无法开始录音，请检查麦克风。")
                 }
             }
         }
@@ -721,10 +746,10 @@ private struct VoiceClip: Identifiable {
         let format = file.processingFormat
         guard format.sampleRate == 24000, format.channelCount == 1, file.length > 0, file.length <= 2880000,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else {
-            throw BoardError("录音格式有误。")
+            throw BoardError(boardString("录音格式有误。"))
         }
         try file.read(into: buffer)
-        guard let samples = buffer.int16ChannelData?[0], buffer.frameLength > 0 else { throw BoardError("录音为空。") }
+        guard let samples = buffer.int16ChannelData?[0], buffer.frameLength > 0 else { throw BoardError(boardString("录音为空。")) }
         let bytes = UInt32(buffer.frameLength) * 2
         var data = Data()
         func appendLE<T: FixedWidthInteger>(_ value: T) {
@@ -758,27 +783,27 @@ private struct VoiceClip: Identifiable {
     @State private var note = ""
     @State private var busy = false
     var body: some View {
-        Section("课堂工具") {
-            Picker("倒计时", selection:$minutes) {
-                Text("3 分钟").tag(3); Text("5 分钟").tag(5); Text("10 分钟").tag(10)
+        Section(boardString("课堂工具")) {
+            Picker(boardString("倒计时"), selection:$minutes) {
+                Text(boardString("3 分钟")).tag(3); Text(boardString("5 分钟")).tag(5); Text(boardString("10 分钟")).tag(10)
             }
-            Toggle("结束时响铃",isOn:$bell)
-            BoardRowButton("开始倒计时") { scene("K" + (bell ? "1" : "0") + String(minutes*60)) }
-            BoardRowButton("暂停 / 继续") { scene("KP") }
-            BoardRowButton("加一分钟") { scene("KA") }
-            BoardRowButton("测试白板中文语音") { scene("I同学们好，这是课堂白板中文试音。") }
+            Toggle(boardString("结束时响铃"),isOn:$bell)
+            BoardRowButton(boardString("开始倒计时")) { scene("K" + (bell ? "1" : "0") + String(minutes*60)) }
+            BoardRowButton(boardString("暂停 / 继续")) { scene("KP") }
+            BoardRowButton(boardString("加一分钟")) { scene("KA") }
+            BoardRowButton(boardString("测试白板中文语音")) { scene("I同学们好，这是课堂白板中文试音。") }
         }.disabled(busy)
         if room.base.scheme == "https" {
-            Section("每日免打扰（手机当地时间）") {
-                DatePicker("开始",selection:$start,displayedComponents:.hourAndMinute)
-                DatePicker("结束",selection:$end,displayedComponents:.hourAndMinute)
-                BoardRowButton("保存免打扰") {
+            Section(boardString("每日免打扰（手机当地时间）")) {
+                DatePicker(boardString("开始"),selection:$start,displayedComponents:.hourAndMinute)
+                DatePicker(boardString("结束"),selection:$end,displayedComponents:.hourAndMinute)
+                BoardRowButton(boardString("保存免打扰")) {
                     let a = minute(start), b = minute(end)
-                    if a == b { note = "请选择不同的开始和结束时间。"; return }
+                    if a == b { note = boardString("请选择不同的开始和结束时间。"); return }
                     quiet("\(a)|\(b)|\(TimeZone.current.secondsFromGMT()/60)")
                 }
-                BoardRowButton("查询免打扰") { quiet("") }
-                BoardRowButton("关闭免打扰") { quiet("0|0|0") }
+                BoardRowButton(boardString("查询免打扰")) { quiet("") }
+                BoardRowButton(boardString("关闭免打扰")) { quiet("0|0|0") }
             }.disabled(busy)
         }
         if !note.isEmpty { Text(note).font(.footnote) }
@@ -792,22 +817,22 @@ private struct VoiceClip: Identifiable {
                 let raw = try await board.call(room,"quiet",cmd)
                 if cmd.isEmpty {
                     let v = raw.split(separator:"|").compactMap { Int($0) }
-                    guard v.count == 3 else { throw BoardError("无法读取免打扰设置。") }
-                    note = v[0] == v[1] ? "免打扰已关闭。" : String(format:"%02d:%02d 至 %02d:%02d（UTC 偏移 %d 分钟）",v[0]/60,v[0]%60,v[1]/60,v[1]%60,v[2])
-                } else { note = "白板免打扰设置已保存。" }
+                    guard v.count == 3 else { throw BoardError(boardString("无法读取免打扰设置。")) }
+                    note = v[0] == v[1] ? boardString("免打扰已关闭。") : String(format:boardString("%02d:%02d 至 %02d:%02d（UTC 偏移 %d 分钟）"),v[0]/60,v[0]%60,v[1]/60,v[1]%60,v[2])
+                } else { note = boardString("白板免打扰设置已保存。") }
             } catch { note = error.localizedDescription }
         }
     }
     func scene(_ text: String) {
         guard !busy else { return }; busy = true
-        Task { defer { busy = false }; do { try await board.deliver(room,"scene",Data(text.utf8)); note = "白板已确认。" } catch { note = error.localizedDescription } }
+        Task { defer { busy = false }; do { try await board.deliver(room,"scene",Data(text.utf8)); note = boardString("白板已确认。") } catch { note = error.localizedDescription } }
     }
 }
 private struct ExpiryPicker: View {
     @Binding var value: Int
     var body: some View {
-        Picker("消息有效期",selection:$value) {
-            Text("立即发送").tag(0); Text("1 分钟").tag(60); Text("10 分钟").tag(600); Text("1 小时").tag(3600); Text("24 小时").tag(86400)
+        Picker(boardString("消息有效期"),selection:$value) {
+            Text(boardString("立即发送")).tag(0); Text(boardString("1 分钟")).tag(60); Text(boardString("10 分钟")).tag(600); Text(boardString("1 小时")).tag(3600); Text(boardString("24 小时")).tag(86400)
         }
     }
 }
@@ -838,7 +863,7 @@ private enum MediaFile {
             kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 3840]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
               let data = UIImage(cgImage: cg).jpegData(compressionQuality: 0.92), data.count <= 6*1024*1024 else {
-            throw BoardError("图片无法读取或太大，请换一张。")
+            throw BoardError(boardString("图片无法读取或太大，请换一张。"))
         }
         return data
     }
@@ -850,7 +875,7 @@ private enum MediaFile {
               let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: input, to: target),
               let chunk = AVAudioPCMBuffer(pcmFormat: input, frameCapacity: 8192),
-              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 8192) else { throw BoardError("无法读取这个音频文件。") }
+              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 8192) else { throw BoardError(boardString("无法读取这个音频文件。")) }
         var pcm = Data()
         var failed = false
         while true {
@@ -861,15 +886,15 @@ private enum MediaFile {
                 state.pointee = chunk.frameLength > 0 ? .haveData : .endOfStream
                 return chunk.frameLength > 0 ? chunk : nil
             }
-            if failed || result == .error { throw BoardError("无法转换这个音频文件。") }
+            if failed || result == .error { throw BoardError(boardString("无法转换这个音频文件。")) }
             if let p = output.int16ChannelData?[0], output.frameLength > 0 {
                 pcm.append(Data(bytes: p, count: Int(output.frameLength)*2))
             }
-            guard pcm.count <= maxPcm else { throw BoardError("音频转换后超过 64 MB（约 23 分钟）上限。") }
+            guard pcm.count <= maxPcm else { throw BoardError(boardString("音频转换后超过 64 MB（约 23 分钟）上限。")) }
             if result == .endOfStream { break }
-            if output.frameLength == 0 { throw BoardError("音频解码中断。") }
+            if output.frameLength == 0 { throw BoardError(boardString("音频解码中断。")) }
         }
-        guard !pcm.isEmpty else { throw BoardError("音频为空。") }
+        guard !pcm.isEmpty else { throw BoardError(boardString("音频为空。")) }
         var data = Data("RIFF".utf8)
         func number<T: FixedWidthInteger>(_ n: T) {
             var le = n.littleEndian
@@ -900,7 +925,7 @@ private struct WaveDocument: FileDocument {
     private func send(_ url: URL) {
         guard upload == nil else { return }
         receipt = nil
-        note = "正在准备 \(url.lastPathComponent)…"
+        note = boardString("正在准备 %@…", url.lastPathComponent)
         upload = Task {
             defer { upload = nil }
             let scoped = url.startAccessingSecurityScopedResource()
@@ -910,32 +935,32 @@ private struct WaveDocument: FileDocument {
                 let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                 let chunkSize = 1_048_576
                 guard size > 0, size <= 256 * chunkSize else {
-                    throw BoardError("请选择 1 字节至 256 MB 的文件。")
+                    throw BoardError(boardString("请选择 1 字节至 256 MB 的文件。"))
                 }
                 let file = try FileHandle(forReadingFrom: url)
                 defer { try? file.close() }
                 let token = try await board.call(room, "filebegin", "\(size)\n\(url.lastPathComponent)", observing: true)
                 guard token.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else {
-                    throw BoardError("学校服务器未返回有效的文件编号。")
+                    throw BoardError(boardString("学校服务器未返回有效的文件编号。"))
                 }
                 id = token
                 var offset = 0
                 while offset < size {
                     try Task.checkCancellation()
                     guard let data = try file.read(upToCount: min(chunkSize, size - offset)), !data.isEmpty else {
-                        throw BoardError("文件已更改，请重新选择。")
+                        throw BoardError(boardString("文件已更改，请重新选择。"))
                     }
                     var packet = Data(token.utf8)
                     packet.append(data)
                     _ = try await board.call(room, "filechunk", revision: offset, payload: packet, observing: true)
                     offset += data.count
-                    note = "正在上传 \(offset * 100 / size)%"
+                    note = boardString("正在上传 %d%%", Int(offset * 100 / size))
                 }
                 _ = try await board.call(room, "filefinish", token, observing: true)
                 receipt = token
-                note = "文件已上传，等待白板保存。"
+                note = boardString("文件已上传，等待白板保存。")
             } catch {
-                note = Task.isCancelled ? "发送已停止。" : error.localizedDescription
+                note = Task.isCancelled ? boardString("发送已停止。") : error.localizedDescription
                 if let id {
                     let cancel = Task { try? await board.call(room, "filecancel", id, observing: true) }
                     _ = await cancel.value
@@ -945,24 +970,24 @@ private struct WaveDocument: FileDocument {
     }
 
     var body: some View {
-        Section("发送文件到白板") {
-            Text("视频、课件和其他文件会保存到当前教室白板的 Windows 下载文件夹。每个文件最多 256 MB。")
+        Section(boardString("发送文件到白板")) {
+            Text(boardString("视频、课件和其他文件会保存到当前教室白板的 Windows 下载文件夹。每个文件最多 256 MB。"))
                 .font(.footnote).foregroundStyle(.secondary)
-            Button { importing = true } label: { Label("选择并发送文件", systemImage: "doc.badge.plus") }
+            Button { importing = true } label: { Label(boardString("选择并发送文件"), systemImage: "doc.badge.plus") }
                 .disabled(upload != nil || checking)
             if upload != nil {
-                Button("停止上传", role: .cancel) { upload?.cancel() }
+                Button(boardString("停止上传"), role: .cancel) { upload?.cancel() }
             }
             if let receipt {
-                BoardRowButton("查看保存状态") {
+                BoardRowButton(boardString("查看保存状态")) {
                     checking = true
                     Task {
                         defer { checking = false }
                         do {
                             let reply = try await board.call(room, "filestatus", receipt, observing: true)
-                            note = reply == "saved" ? "文件已保存到白板的下载文件夹。" :
-                                reply == "failed" ? "白板无法保存文件，请检查磁盘空间和文件夹权限。" :
-                                "文件已上传，等待白板保存。"
+                            note = reply == "saved" ? boardString("文件已保存到白板的下载文件夹。") :
+                                reply == "failed" ? boardString("白板无法保存文件，请检查磁盘空间和文件夹权限。") :
+                                boardString("文件已上传，等待白板保存。")
                         } catch { note = error.localizedDescription }
                     }
                 }.disabled(checking || upload != nil)
@@ -1006,10 +1031,10 @@ private struct WaveDocument: FileDocument {
     @State private var showPhotoAdjustment = false
     var body: some View {
         Form {
-            Picker("素材类型",selection: Binding(get: { page }, set: { lastMediaPage = $0 })) {
-                Text("图片").tag(0)
-                Text("语音").tag(1)
-                if room.base.scheme == "https" { Text("文件").tag(2) }
+            Picker(boardString("素材类型"),selection: Binding(get: { page }, set: { lastMediaPage = $0 })) {
+                Text(boardString("图片")).tag(0)
+                Text(boardString("语音")).tag(1)
+                if room.base.scheme == "https" { Text(boardString("文件")).tag(2) }
             }.pickerStyle(.segmented)
             if !note.isEmpty { Text(note).font(.callout) }
             if page == 2 {
@@ -1017,7 +1042,7 @@ private struct WaveDocument: FileDocument {
             } else {
                 if room.base.scheme == "https" { InlineBoard(board: board, room: room, active: !showPhotoAdjustment).id(page) }
                 if page == 0 { pictureControls } else { audioControls }
-                if room.base.scheme == "https" { Section("投递") { ExpiryPicker(value: $board.expiry) } }
+                if room.base.scheme == "https" { Section(boardString("投递")) { ExpiryPicker(value: $board.expiry) } }
             }
         }
         .boardForm()
@@ -1027,9 +1052,9 @@ private struct WaveDocument: FileDocument {
             }
         }
         .sheet(isPresented: $showPhotoAdjustment) { BoardPhotoPanel(board: board, room: room) }
-        .confirmationDialog("清空白板上已收到的图片？", isPresented: $confirmClearWhiteboard) {
-            Button("清空白板图片", role: .destructive) { scene("J") }
-        } message: { Text("将退出当前图片展示，并删除白板本次会话接收的图片。") }
+        .confirmationDialog(boardString("清空白板上已收到的图片？"), isPresented: $confirmClearWhiteboard) {
+            Button(boardString("清空白板图片"), role: .destructive) { scene("J") }
+        } message: { Text(boardString("将退出当前图片展示，并删除白板本次会话接收的图片。")) }
         .onChange(of: page) { _ in stopPreview(); note = "" }
         .onDisappear { stopPreview() }
         .onChange(of: phase) { if $0 != .active { stopPreview() } }
@@ -1049,7 +1074,7 @@ private struct WaveDocument: FileDocument {
             guard let item else { return }
             Task {
                 do {
-                    guard let bytes = try await item.loadTransferable(type: Data.self) else { throw BoardError("无法读取照片。") }
+                    guard let bytes = try await item.loadTransferable(type: Data.self) else { throw BoardError(boardString("无法读取照片。")) }
                     if item == picked { loadPhoto(bytes) }
                 } catch { note = error.localizedDescription }
             }
@@ -1059,35 +1084,35 @@ private struct WaveDocument: FileDocument {
                 let url = try result.get(), audio = importingAudio
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if audio { useAudio(try MediaFile.wave(url)); note = "音频已准备，可试听或发送。" }
+                if audio { useAudio(try MediaFile.wave(url)); note = boardString("音频已准备，可试听或发送。") }
                 else {
-                    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw BoardError("无法读取图片。") }
-                    photo = try MediaFile.jpeg(src); note = "图片已准备。"
+                    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw BoardError(boardString("无法读取图片。")) }
+                    photo = try MediaFile.jpeg(src); note = boardString("图片已准备。")
                 }
             } catch { note = error.localizedDescription }
         }
-        .fileExporter(isPresented: $exporting, document: WaveDocument(data: sound ?? Data()), contentType: .wav, defaultFilename: currentRecording?.name ?? "课堂语音") { result in
-            do { _ = try result.get(); note = "录音已保存。" } catch { note = error.localizedDescription }
+        .fileExporter(isPresented: $exporting, document: WaveDocument(data: sound ?? Data()), contentType: .wav, defaultFilename: currentRecording?.name ?? boardString("课堂语音")) { result in
+            do { _ = try result.get(); note = boardString("录音已保存。") } catch { note = error.localizedDescription }
         }
     }
     @ViewBuilder var pictureControls: some View {
-        Section("图片") {
-            PhotosPicker(selection: $picked, matching: .images) { Label("从相册选择", systemImage:"photo.on.rectangle") }
+        Section(boardString("图片")) {
+            PhotosPicker(selection: $picked, matching: .images) { Label(boardString("从相册选择"), systemImage:"photo.on.rectangle") }
                 .buttonStyle(BoardPressStyle(.row)).listRowInsets(EdgeInsets())
-            BoardRowButton { camera = true } label: { Label("拍照",systemImage:"camera") }
+            BoardRowButton { camera = true } label: { Label(boardString("拍照"),systemImage:"camera") }
                 .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
-            BoardRowButton { importingAudio = false; importing = true } label: { Label("从文件选择",systemImage:"folder") }
+            BoardRowButton { importingAudio = false; importing = true } label: { Label(boardString("从文件选择"),systemImage:"folder") }
             if let photo, let image = UIImage(data: photo) {
                 Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
-                BoardRowButton("加入并排展示组") {
-                    guard pictures.count<9 else { note="每组最多 9 张";return }
+                BoardRowButton(boardString("加入并排展示组")) {
+                    guard pictures.count<9 else { note=boardString("每组最多 9 张");return }
                     selected.insert(pictures.count);pictures.append(photo)
                 }
                 BoardRowButton(role: .destructive) {
                     self.photo = nil
                     picked = nil
                     note = ""
-                } label: { Label("删除当前本机图片", systemImage: "trash") }
+                } label: { Label(boardString("删除当前本机图片"), systemImage: "trash") }
             }
             if !pictures.isEmpty {
                 ForEach(pictures.indices,id:\.self) { i in
@@ -1095,7 +1120,7 @@ private struct WaveDocument: FileDocument {
                         if on {selected.insert(i)}else{selected.remove(i)}
                     })) { HStack {
                         if let im=UIImage(data:pictures[i]) { Image(uiImage:im).resizable().scaledToFit().frame(width:56,height:40) }
-                        Text("图片 "+String(i+1))
+                        Text(boardString("图片 ")+String(i+1))
                     }}
                 }
                 .onDelete { offsets in
@@ -1104,7 +1129,7 @@ private struct WaveDocument: FileDocument {
                     pictures = kept.map { pictures[$0] }
                     selected = checked
                 }
-                BoardRowButton("展示勾选图片") {
+                BoardRowButton(boardString("展示勾选图片")) {
                     let items=selected.sorted().map { pictures[$0] }
                     guard !items.isEmpty else {send("hide",Data());return}
                     let cols=Int(ceil(sqrt(Double(items.count)))),rows=(items.count+cols-1)/cols
@@ -1122,27 +1147,27 @@ private struct WaveDocument: FileDocument {
                     }
                     if let data=sheet.jpegData(compressionQuality:0.86){send("photo",data)}
                 }
-                BoardRowButton("逐张发送，白板可点编号选图"){
+                BoardRowButton(boardString("逐张发送，白板可点编号选图")){
                     let items=selected.sorted().map{ pictures[$0] }
-                    busy=true;Task {defer{busy=false};do{for item in items{try await board.deliver(room,"photo",item)};note="图片已发送。"}catch{note=error.localizedDescription}}
+                    busy=true;Task {defer{busy=false};do{for item in items{try await board.deliver(room,"photo",item)};note=boardString("图片已发送。")}catch{note=error.localizedDescription}}
                 }.disabled(selected.isEmpty||busy)
-                BoardRowButton("清空本机图片组"){selected.removeAll();pictures.removeAll()}
+                BoardRowButton(boardString("清空本机图片组")){selected.removeAll();pictures.removeAll()}
             }
-            BoardRowButton("退出图片，保留声音") { scene("D") }
-            BoardRowButton("清空白板图片", role: .destructive) { confirmClearWhiteboard = true }
+            BoardRowButton(boardString("退出图片，保留声音")) { scene("D") }
+            BoardRowButton(boardString("清空白板图片"), role: .destructive) { confirmClearWhiteboard = true }
         }.disabled(busy)
     }
     @ViewBuilder var audioControls: some View {
-        Section("录制与选取") {
+        Section(boardString("录制与选取")) {
             VoiceComposer(board: board, beforeRecord: stopPreview) { clip in
                 recordings.insert(clip, at: 0)
                 if recordings.count > 8 { recordings.removeLast() }
                 useAudio(clip.data, recording: clip.id)
             }
-            BoardRowButton("选择本地音频") { importingAudio = true; importing = true }
+            BoardRowButton(boardString("选择本地音频")) { importingAudio = true; importing = true }
         }.disabled(busy)
         if !recordings.isEmpty {
-            Section("本次会话的录音") {
+            Section(boardString("本次会话的录音")) {
                 ForEach(recordings) { clip in
                     Button {
                         useAudio(clip.data, recording: clip.id)
@@ -1159,44 +1184,44 @@ private struct WaveDocument: FileDocument {
                     }
                     .accessibilityAddTraits(selectedRecording == clip.id ? [.isSelected] : [])
                     .swipeActions(allowsFullSwipe: false) {
-                        Button(role: .destructive) { deleteRecording(clip.id) } label: { Label("删除录音", systemImage: "trash") }
+                        Button(role: .destructive) { deleteRecording(clip.id) } label: { Label(boardString("删除录音"), systemImage: "trash") }
                     }
                     .contextMenu {
-                        Button("删除录音", role: .destructive) { deleteRecording(clip.id) }
+                        Button(boardString("删除录音"), role: .destructive) { deleteRecording(clip.id) }
                     }
                 }
             }.disabled(busy)
         }
-        Section("语音播放") {
+        Section(boardString("语音播放")) {
             if let sound {
                 Button {
                     if player != nil { stopPreview(); return }
                     do {
                         let preview = try AVAudioPlayer(data: sound)
                         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-                        guard preview.play() else { throw BoardError("无法试听。") }
+                        guard preview.play() else { throw BoardError(boardString("无法试听。")) }
                         player = preview
-                    } catch { note = "无法试听。" }
+                    } catch { note = boardString("无法试听。") }
                 } label: {
-                    Label(player == nil ? "试听" : "正在播放 · 停止", systemImage: player == nil ? "play.fill" : "stop.fill")
+                    Label(player == nil ? boardString("试听") : boardString("正在播放 · 停止"), systemImage: player == nil ? "play.fill" : "stop.fill")
                         .frame(maxWidth: .infinity, minHeight: 32)
                 }
                 .buttonStyle(player == nil ? BoardPressStyle(.bordered) : BoardPressStyle(.prominent))
                 .tint(player == nil ? boardFamily.tint(colorScheme) : boardFamily.action)
                 if player != nil {
-                    ProgressView(value: playbackProgress).accessibilityLabel("试听进度")
+                    ProgressView(value: playbackProgress).accessibilityLabel(boardString("试听进度"))
                 }
-                BoardRowButton("保存 WAV 到文件") { exporting = true }
+                BoardRowButton(boardString("保存 WAV 到文件")) { exporting = true }
                 if selectedRecording == nil {
-                    BoardRowButton("移除当前本地音频", role: .destructive) { stopPreview(); self.sound = nil }
+                    BoardRowButton(boardString("移除当前本地音频"), role: .destructive) { stopPreview(); self.sound = nil }
                 }
-                Toggle("讲解结束时退出图片", isOn: $finishDisplay)
-                BoardRowButton("在当前图片上播放讲解") { send("scene", Data((finishDisplay ? "V1" : "V0").utf8) + sound) }
+                Toggle(boardString("讲解结束时退出图片"), isOn: $finishDisplay)
+                BoardRowButton(boardString("在当前图片上播放讲解")) { send("scene", Data((finishDisplay ? "V1" : "V0").utf8) + sound) }
             }
-            LocalShelf(kind:"语音",current:{
-                guard let sound else {throw BoardError("请先选择或录制语音。")};return sound
+            LocalShelf(kind:boardString("语音"),current:{
+                guard let sound else {throw BoardError(boardString("请先选择或录制语音。"))};return sound
             },choose:{ data in useAudio(data) })
-            BoardRowButton("停止讲解声音") { scene("S") }
+            BoardRowButton(boardString("停止讲解声音")) { scene("S") }
         }.disabled(busy)
         LiveSpeechPanel(board: board, room: room)
 
@@ -1205,7 +1230,7 @@ private struct WaveDocument: FileDocument {
         VStack(spacing: 6) {
             if page == 0 {
                 Button { showPhotoAdjustment = true } label: {
-                    Label("调整白板图片", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+                    Label(boardString("调整白板图片"), systemImage: "arrow.up.and.down.and.arrow.left.and.right")
                         .frame(maxWidth: .infinity)
                 }.buttonStyle(BoardPressStyle(.bordered)).disabled(busy || board.busy)
             }
@@ -1214,7 +1239,7 @@ private struct WaveDocument: FileDocument {
                     let media = page == 0 ? photo : sound
                     if let media { send(page == 0 ? "photo" : "audio", media) }
                 } label: {
-                    Label(page == 0 ? "发送图片" : "发送语音", systemImage: "paperplane.fill")
+                    Label(page == 0 ? boardString("发送图片") : boardString("发送语音"), systemImage: "paperplane.fill")
                         .font(.headline).frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
@@ -1249,19 +1274,19 @@ private struct WaveDocument: FileDocument {
 
     func loadPhoto(_ data: Data) {
         do {
-            guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { throw BoardError("无法读取图片。") }
-            photo = try MediaFile.jpeg(src); note = "图片已准备。"
+            guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { throw BoardError(boardString("无法读取图片。")) }
+            photo = try MediaFile.jpeg(src); note = boardString("图片已准备。")
         } catch { note = error.localizedDescription }
     }
     func scene(_ command: String) { send("scene", Data(command.utf8)) }
     func send(_ action: String, _ payload: Data) {
         guard !busy else { return }
-        busy = true; stopPreview(); note = "正在发送…"
+        busy = true; stopPreview(); note = boardString("正在发送…")
         Task {
             defer { busy = false }
             do {
                 if action == "audio" || action == "photo" { note = try await board.submit(room,action:action,payload:payload) }
-                else { try await board.deliver(room,action,payload); note = "白板已确认。" }
+                else { try await board.deliver(room,action,payload); note = boardString("白板已确认。") }
             }
             catch { note = error.localizedDescription }
         }
@@ -1281,28 +1306,28 @@ private struct PlaybackHistoryEntry: Identifiable {
         guard fields.count == (detailed ? 12 : 7),
               let serial = UInt32(fields[0]), let start = UInt32(fields[1]), let end = UInt32(fields[2]),
               let state = Int(fields[3]), (1...5).contains(state),
-              let kind = ["read":"文字朗读", "audio":"语音播放", "text":"文字展示", "photo":"图片展示"][fields[4]] else { return nil }
+              let kind = ["read":boardString("文字朗读"), "audio":boardString("语音播放"), "text":boardString("文字展示"), "photo":boardString("图片展示")][fields[4]] else { return nil }
         id = serial
-        let styles = ["", "保留画面朗读", "配图讲解", "插播朗读"]
+        let styles = ["", boardString("保留画面朗读"), boardString("配图讲解"), boardString("插播朗读")]
         let style = detailed ? Int(fields[6]).flatMap { styles.indices.contains($0) ? styles[$0] : nil } ?? "" : ""
         let display = fields[4] == "text" || fields[4] == "photo"
-        let states = ["", "播放中", display ? "已展示" : "已完整播放", "已中断", "结束情况未知", "播放失败"]
-        title = "#\(serial) · \(fields[5].isEmpty ? "即时" : "定时") · \(style.isEmpty ? kind : style) · \(states[state])"
+        let states = ["", boardString("播放中"), display ? boardString("已展示") : boardString("已完整播放"), boardString("已中断"), boardString("结束情况未知"), boardString("播放失败")]
+        title = "#\(serial) · \(fields[5].isEmpty ? boardString("即时") : boardString("定时")) · \(style.isEmpty ? kind : style) · \(states[state])"
         func stamp(_ value: UInt32) -> String {
             Date(timeIntervalSince1970: Double(value)).formatted(date: .abbreviated, time: .standard)
         }
-        var lines = [display ? "展示 \(stamp(start))" : "开始 \(stamp(start))"]
-        if !display && end > 0 { lines.append("结束 \(stamp(end))") }
-        if !fields[5].isEmpty { lines.append("任务编号 \(fields[5])") }
+        var lines = [display ? boardString("展示 %@", stamp(start)) : boardString("开始 %@", stamp(start))]
+        if !display && end > 0 { lines.append(boardString("结束 %@", stamp(end))) }
+        if !fields[5].isEmpty { lines.append(boardString("任务编号 %@", fields[5])) }
         if detailed {
             guard let decoded = Data(base64Encoded: fields[11]), let content = String(data: decoded, encoding: .utf8) else { return nil }
             text = content
-            if let count = UInt32(fields[7]), count > 0 { lines.append("设定播放 \(count) 遍") }
-            if let ms = UInt32(fields[8]), ms > 0 { lines.append("单遍时长 \(String(format: "%.1f", Double(ms) / 1000)) 秒") }
-            if let failure = ["1":"语音合成失败", "2":"音频输出失败", "3":"音频解码失败"][fields[9]] {
-                lines.append("原因：\(failure)")
+            if let count = UInt32(fields[7]), count > 0 { lines.append(boardString("设定播放 %d 遍", Int(count))) }
+            if let ms = UInt32(fields[8]), ms > 0 { lines.append(boardString("单遍时长 %@ 秒", String(format: "%.1f", Double(ms) / 1000))) }
+            if let failure = ["1":boardString("语音合成失败"), "2":boardString("音频输出失败"), "3":boardString("音频解码失败")][fields[9]] {
+                lines.append(boardString("原因：%@", failure))
             }
-            if fields[10] == "1" && !content.isEmpty { lines.append("旧版文字摘要") }
+            if fields[10] == "1" && !content.isEmpty { lines.append(boardString("旧版文字摘要")) }
         } else { text = fields[6] }
         detail = lines.joined(separator: "\n")
     }
@@ -1342,60 +1367,60 @@ private struct PlannedItem: Identifiable {
     @State private var busy = false
     var body: some View {
         Group {
-            Picker("课堂工具", selection:$pane) {
-                Text("播放设置").tag(0); Text("任务队列").tag(1); Text("课堂工具").tag(2)
+            Picker(boardString("课堂工具"), selection:$pane) {
+                Text(boardString("播放设置")).tag(0); Text(boardString("任务队列")).tag(1); Text(boardString("课堂工具")).tag(2)
             }.pickerStyle(.segmented)
             if pane != 2 {
-                BoardRowButton("刷新白板设置与任务") { run { try await refresh() } }
+                BoardRowButton(boardString("刷新白板设置与任务")) { run { try await refresh() } }
             }
-            if pane == 0, !version.isEmpty { Section("文字与声音") { prefs } }
+            if pane == 0, !version.isEmpty { Section(boardString("文字与声音")) { prefs } }
             if pane == 1 {
-                Section("定时任务") {
-                    Picker("内容", selection: $kind) {
-                        Text("朗读文字").tag("read"); Text("展示文字").tag("text")
-                        Text("朗读并请学生反馈").tag("readfeedback"); Text("展示并请学生反馈").tag("feedback")
-                        Text("已选图片").tag("photo"); Text("已选语音").tag("audio")
-                        Text("图片并请学生反馈").tag("photofeedback"); Text("语音并请学生反馈").tag("audiofeedback")
+                Section(boardString("定时任务")) {
+                    Picker(boardString("内容"), selection: $kind) {
+                        Text(boardString("朗读文字")).tag("read"); Text(boardString("展示文字")).tag("text")
+                        Text(boardString("朗读并请学生反馈")).tag("readfeedback"); Text(boardString("展示并请学生反馈")).tag("feedback")
+                        Text(boardString("已选图片")).tag("photo"); Text(boardString("已选语音")).tag("audio")
+                        Text(boardString("图片并请学生反馈")).tag("photofeedback"); Text(boardString("语音并请学生反馈")).tag("audiofeedback")
                     }
-                    if !kind.hasPrefix("photo") && !kind.hasPrefix("audio") { TextField("通知内容", text: $message, axis: .vertical) }
-                    else { Text(kind.hasPrefix("photo") ? (photo == nil ? "请先到媒体页选图" : "已选择图片") : (sound == nil ? "请先到媒体页选择或录制语音" : "已选择语音")) }
-                    DatePicker("首次时间", selection: $due)
-                    Stepper("至少展示 \(hold) 秒", value: $hold, in: 1...3600)
-                    Picker("循环", selection: $cycle) {
-                        Text("仅一次").tag(0); Text("每周").tag(1); Text("单周").tag(2); Text("双周").tag(3)
+                    if !kind.hasPrefix("photo") && !kind.hasPrefix("audio") { TextField(boardString("通知内容"), text: $message, axis: .vertical) }
+                    else { Text(kind.hasPrefix("photo") ? (photo == nil ? boardString("请先到媒体页选图") : boardString("已选择图片")) : (sound == nil ? boardString("请先到媒体页选择或录制语音") : boardString("已选择语音"))) }
+                    DatePicker(boardString("首次时间"), selection: $due)
+                    Stepper(boardString("至少展示 %d 秒", hold), value: $hold, in: 1...3600)
+                    Picker(boardString("循环"), selection: $cycle) {
+                        Text(boardString("仅一次")).tag(0); Text(boardString("每周")).tag(1); Text(boardString("单周")).tag(2); Text(boardString("双周")).tag(3)
                     }
                     if cycle != 0 {
-                        DatePicker("有效期至", selection: $end, displayedComponents: .date)
+                        DatePicker(boardString("有效期至"), selection: $end, displayedComponents: .date)
                         ForEach(1...7, id: \.self) { n in
-                            Toggle(["周日","周一","周二","周三","周四","周五","周六"][n-1],
+                            Toggle([boardString("周日"),boardString("周一"),boardString("周二"),boardString("周三"),boardString("周四"),boardString("周五"),boardString("周六")][n-1],
                                    isOn: Binding(get: { days.contains(n) }, set: { enabled in
                                        let bit = 1 << (n - 1)
                                        weekdays = enabled ? weekdays | bit : weekdays & ~bit
                                    }))
                         }
-                        TextField("跳过日期，如 2026-12-25，多个用空格分隔", text: $skip)
+                        TextField(boardString("跳过日期，如 2026-12-25，多个用空格分隔"), text: $skip)
                     }
-                    BoardRowButton("添加到白板") { run { try await add() } }.disabled(version.isEmpty)
+                    BoardRowButton(boardString("添加到白板")) { run { try await add() } }.disabled(version.isEmpty)
                 }
-                Section("白板待执行队列") {
-                    if items.isEmpty { Text("暂无任务").foregroundStyle(.secondary) }
+                Section(boardString("白板待执行队列")) {
+                    if items.isEmpty { Text(boardString("暂无任务")).foregroundStyle(.secondary) }
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         VStack(alignment: .leading) {
                             Text(item.title); Text(Date(timeIntervalSince1970: Double(item.due)).formatted()).font(.caption)
                             HStack {
-                                Button("接在此时间后") { due = Date(timeIntervalSince1970: Double(item.due)); cycle = 0 }
-                                if index > 0 && items[index-1].due == item.due { Button("上移") { edit("move|\(version)|\(item.id)|up") } }
-                                if index+1 < items.count && items[index+1].due == item.due { Button("下移") { edit("move|\(version)|\(item.id)|down") } }
-                                Button("取消任务", role: .destructive) { edit("drop|\(version)|\(item.id)") }
+                                Button(boardString("接在此时间后")) { due = Date(timeIntervalSince1970: Double(item.due)); cycle = 0 }
+                                if index > 0 && items[index-1].due == item.due { Button(boardString("上移")) { edit("move|\(version)|\(item.id)|up") } }
+                                if index+1 < items.count && items[index+1].due == item.due { Button(boardString("下移")) { edit("move|\(version)|\(item.id)|down") } }
+                                Button(boardString("取消任务"), role: .destructive) { edit("drop|\(version)|\(item.id)") }
                             }.buttonStyle(BoardPressStyle(.plain))
                         }
                     }
                 }
             }
             if pane == 2 {
-                Section("最近播放记录") {
+                Section(boardString("最近播放记录")) {
                     Text(room.label).font(.subheadline).foregroundStyle(.secondary)
-                    BoardRowButton("刷新播放记录") { run { try await readHistory() } }
+                    BoardRowButton(boardString("刷新播放记录")) { run { try await readHistory() } }
                     if !historyWarning.isEmpty { Text(historyWarning).font(.footnote).foregroundStyle(.secondary) }
                     ForEach(receipts) { record in
                         VStack(alignment: .leading, spacing: 6) {
@@ -1406,11 +1431,14 @@ private struct PlannedItem: Identifiable {
                     }
                 }
                 RoomTools(board:board,room:room)
-                Section("音频自检") {
-                    BoardRowButton("检查白板音频输出") { run {
+                Section(boardString("音频自检")) {
+                    BoardRowButton(boardString("检查白板音频输出")) { run {
                         let s = try await board.call(room,"plan","diag").components(separatedBy:"|")
-                        guard s.count >= 7, s[0] == "D1" else { throw BoardError("白板未提供自检结果。") }
-                        note = "设备：\(s[5].isEmpty ? s[1] + " 个输出" : s[5])\n中文朗读：\(s[2] == "1" ? "正常" : "不可用")\n播报音量：\(s[3])%\n系统静音：\(s[6] == "1" ? "是" : s[6] == "0" ? "否" : "未知")"
+                        guard s.count >= 7, s[0] == "D1" else { throw BoardError(boardString("白板未提供自检结果。")) }
+                        let output = s[5].isEmpty ? boardString("%@ 个输出", s[1]) : s[5]
+                        note = boardString("设备：%@\n中文朗读：%@\n播报音量：%@%%\n系统静音：%@", output,
+                                           boardString(s[2] == "1" ? "正常" : "不可用"), s[3],
+                                           boardString(s[6] == "1" ? "是" : s[6] == "0" ? "否" : "未知"))
                     } }
                 }
             }
@@ -1421,28 +1449,28 @@ private struct PlannedItem: Identifiable {
         .onAppear { if version.isEmpty { run { try await refresh() } } }
     }
     @ViewBuilder var prefs: some View {
-        Picker("字号", selection: $size) {
-            ForEach(Array(Set([0,32,48,72,96,144,192,size])).sorted(), id: \.self) { n in Text(n == 0 ? "自动" : String(n)).tag(n) }
+        Picker(boardString("字号"), selection: $size) {
+            ForEach(Array(Set([0,32,48,72,96,144,192,size])).sorted(), id: \.self) { n in Text(n == 0 ? boardString("自动") : String(n)).tag(n) }
         }
-        Picker("字体", selection: $face) {
-            ForEach(0..<5) { n in Text(["微软雅黑","宋体","楷体","黑体","Arial"][n]).tag(n) }
+        Picker(boardString("字体"), selection: $face) {
+            ForEach(0..<5) { n in Text([boardString("微软雅黑"),boardString("宋体"),boardString("楷体"),boardString("黑体"),"Arial"][n]).tag(n) }
         }
-        ColorPicker("文字颜色", selection: $ink, supportsOpacity: false)
-        Text("白板播报音量 \(Int(volume))%"); Slider(value: $volume, in: 0...100, step: 1)
-        Stepper("默认播报 \(repeats) 遍", value: $repeats, in: 1...10)
-        Picker("语速", selection: $speed) { ForEach(0..<5) { n in Text(["很慢","较慢","标准","较快","很快"][n]).tag(n) } }
-        BoardRowButton("保存播放设置") {
+        ColorPicker(boardString("文字颜色"), selection: $ink, supportsOpacity: false)
+        Text(boardString("白板播报音量 %d%%", Int(volume))); Slider(value: $volume, in: 0...100, step: 1)
+        Stepper(boardString("默认播报 %d 遍", repeats), value: $repeats, in: 1...10)
+        Picker(boardString("语速"), selection: $speed) { ForEach(0..<5) { n in Text([boardString("很慢"),boardString("较慢"),boardString("标准"),boardString("较快"),boardString("很快")][n]).tag(n) } }
+        BoardRowButton(boardString("保存播放设置")) {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            guard UIColor(ink).getRed(&r, green: &g, blue: &b, alpha: &a) else { note = "请选择 RGB 颜色。"; return }
+            guard UIColor(ink).getRed(&r, green: &g, blue: &b, alpha: &a) else { note = boardString("请选择 RGB 颜色。"); return }
             let rgb = (Int((r*255).rounded()) << 16) | (Int((g*255).rounded()) << 8) | Int((b*255).rounded())
             edit("prefs4|\(version)|\(size)|\(Int(volume))|\(face)|\(rgb)|\(repeats)|\(speed)")
         }
-        BoardRowButton("读取可用音色") { run { try await loadVoices("voices") } }
+        BoardRowButton(boardString("读取可用音色")) { run { try await loadVoices("voices") } }
         if !voiceIDs.isEmpty {
-            Picker("朗读音色", selection: $voice) {
+            Picker(boardString("朗读音色"), selection: $voice) {
                 ForEach(voiceIDs.indices, id: \.self) { i in Text(labels[i]).tag(voiceIDs[i]) }
             }
-            BoardRowButton("保存音色") { run { try await loadVoices("voice|" + voice); note = "已保存音色。" } }
+            BoardRowButton(boardString("保存音色")) { run { try await loadVoices("voice|" + voice); note = boardString("已保存音色。") } }
         }
     }
     func run(_ operation: @escaping @MainActor () async throws -> Void) {
@@ -1450,13 +1478,13 @@ private struct PlannedItem: Identifiable {
         Task { defer { busy = false }; do { try await operation() } catch { note = error.localizedDescription } }
     }
     func edit(_ command: String) {
-        run { try parse(try await board.call(room,"plan",command)); note = "白板已保存。" }
+        run { try parse(try await board.call(room,"plan",command)); note = boardString("白板已保存。") }
     }
     func refresh() async throws { try parse(try await board.call(room,"plan","list4")) }
     func parse(_ raw: String) throws {
         let lines = raw.split(separator:"\n").map(String.init)
         let h = (lines.first ?? "").components(separatedBy:"|")
-        guard [7,9,10,11].contains(h.count), h[0] == "B1", Int(h[1]) != nil, let s = Int(h[2]), let v = Double(h[3]) else { throw BoardError("请刷新或更新 Windows 白板接收端。") }
+        guard [7,9,10,11].contains(h.count), h[0] == "B1", Int(h[1]) != nil, let s = Int(h[2]), let v = Double(h[3]) else { throw BoardError(boardString("请刷新或更新 Windows 白板接收端。")) }
         version = h[1]; size = s; volume = v
         if h.count >= 9, let f = Int(h[7]), let rgb = Int(h[8]) {
             face = f
@@ -1473,7 +1501,7 @@ private struct PlannedItem: Identifiable {
     func loadVoices(_ cmd: String) async throws {
         let raw = try await board.call(room,"plan",cmd)
         let rows = raw.split(separator:"\n").map { String($0).components(separatedBy:"|") }
-        guard let h = rows.first, h.count == 3, h[1] == "voices" else { throw BoardError("白板未提供音色列表。") }
+        guard let h = rows.first, h.count == 3, h[1] == "voices" else { throw BoardError(boardString("白板未提供音色列表。")) }
         let options = rows.dropFirst().filter { $0.count == 2 }
         voiceIDs = options.map { $0[0] }; labels = options.map { $0[1] }; voice = h[2]
     }
@@ -1487,38 +1515,38 @@ private struct PlannedItem: Identifiable {
         }
         let rows = raw.split(separator: "\n")
         guard let head = rows.first, ["H1|0", "H1|1", "H2|0", "H2|1"].contains(String(head)) else {
-            throw BoardError("无法读取播放记录。")
+            throw BoardError(boardString("无法读取播放记录。"))
         }
         let detailed = head.hasPrefix("H2|")
         receipts = rows.dropFirst().compactMap { PlaybackHistoryEntry(line: String($0), detailed: detailed) }
         var notices: [String] = []
-        if head.hasSuffix("|1") { notices.append("白板暂时无法将记录写入磁盘。") }
-        if !detailed { notices.append("当前白板或服务器提供旧版记录，文字仅保留摘要。") }
-        if receipts.count < rows.count - 1 { notices.append("部分播放记录无法读取。") }
-        if receipts.isEmpty { notices.append("暂无播放记录。") }
+        if head.hasSuffix("|1") { notices.append(boardString("白板暂时无法将记录写入磁盘。")) }
+        if !detailed { notices.append(boardString("当前白板或服务器提供旧版记录，文字仅保留摘要。")) }
+        if receipts.count < rows.count - 1 { notices.append(boardString("部分播放记录无法读取。")) }
+        if receipts.isEmpty { notices.append(boardString("暂无播放记录。")) }
         historyWarning = notices.joined(separator: "\n")
     }
     func add() async throws {
         let data: Data
         switch kind {
-        case "photo", "photofeedback": guard let photo else { throw BoardError("请先到媒体页选择图片。") }; data = photo
-        case "audio", "audiofeedback": guard let sound else { throw BoardError("请先选择或录制音频。") }; data = sound
+        case "photo", "photofeedback": guard let photo else { throw BoardError(boardString("请先到媒体页选择图片。")) }; data = photo
+        case "audio", "audiofeedback": guard let sound else { throw BoardError(boardString("请先选择或录制音频。")) }; data = sound
         default:
             let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, text.utf16.count <= 600, text.components(separatedBy:"\n").count <= 16 else { throw BoardError("请输入 1 至 600 个字符，最多 16 行。") }
+            guard !text.isEmpty, text.utf16.count <= 600, text.components(separatedBy:"\n").count <= 16 else { throw BoardError(boardString("请输入 1 至 600 个字符，最多 16 行。")) }
             data = Data(text.utf8)
         }
         let calendar = Calendar.current
-        guard due > Date() else { throw BoardError("请选择未来的开始时间。") }
+        guard due > Date() else { throw BoardError(boardString("请选择未来的开始时间。")) }
         var dates = [Int(due.timeIntervalSince1970)]
         if cycle != 0 {
             let start = calendar.startOfDay(for: due), last = calendar.startOfDay(for: end)
             let span = calendar.dateComponents([.day], from: start, to: last).day ?? -1
-            guard (0...366).contains(span), !days.isEmpty else { throw BoardError("请选择星期与一年内的截止日期。") }
+            guard (0...366).contains(span), !days.isEmpty else { throw BoardError(boardString("请选择星期与一年内的截止日期。")) }
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier:"en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
             let skipped = Set(skip.components(separatedBy: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:",，"))).filter { !$0.isEmpty })
-            guard skipped.allSatisfy({ s in formatter.date(from:s).map { formatter.string(from:$0) == s } ?? false }) else { throw BoardError("跳过日期请按 YYYY-MM-DD 填写。") }
+            guard skipped.allSatisfy({ s in formatter.date(from:s).map { formatter.string(from:$0) == s } ?? false }) else { throw BoardError(boardString("跳过日期请按 YYYY-MM-DD 填写。")) }
             let monday = (calendar.component(.weekday, from: due)+5)%7
             dates = (0...span).compactMap { offset in
                 guard let date = calendar.date(byAdding:.day,value:offset,to:due),
@@ -1527,12 +1555,12 @@ private struct PlannedItem: Identifiable {
                 return Int(date.timeIntervalSince1970)
             }
         }
-        guard let first = dates.first else { throw BoardError("有效期内没有匹配的上课日。") }
+        guard let first = dates.first else { throw BoardError(boardString("有效期内没有匹配的上课日。")) }
         let id = String(UUID().uuidString.replacingOccurrences(of:"-",with:"").lowercased().prefix(16))
         var header = "\(version)|\(id)|\(first)|\(hold)|" + (dates.count > 1 ? "~" : "") + kind + "\n"
         if dates.count > 1 { header += dates.dropFirst().map { String($0) }.joined(separator:",") + "\n" }
         try parse(try await board.call(room,"addtask",payload:Data(header.utf8)+data))
-        note = "白板已保存 \(dates.count) 次任务。"
+        note = boardString("白板已保存 %d 次任务。", dates.count)
     }
 }
 
@@ -1568,7 +1596,7 @@ private final class SpeechPackets {
     }
     func start(_ board: BoardControl, room: Connection, exitImage: Bool) {
         guard job == nil else { return }
-        active = true; note = "正在连接白板…"
+        active = true; note = boardString("正在连接白板…")
         job = Task {
             let session = AVAudioSession.sharedInstance()
             let engine = AVAudioEngine()
@@ -1579,12 +1607,12 @@ private final class SpeechPackets {
                     session.requestRecordPermission { continuation.resume(returning:$0) }
                 }
                 try Task.checkCancellation()
-                guard allowed else { throw BoardError("请允许使用 iPhone 麦克风。") }
+                guard allowed else { throw BoardError(boardString("请允许使用 iPhone 麦克风。")) }
                 TeacherDictation.claimAudio(audioOwner)
                 try session.setCategory(.playAndRecord, mode:.default, options:[.defaultToSpeaker])
                 try session.setActive(true); configured = true
                 let input = engine.inputNode, format = input.outputFormat(forBus:0)
-                guard format.sampleRate >= 16000, format.channelCount > 0, format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else { throw BoardError("麦克风格式不支持。") }
+                guard format.sampleRate >= 16000, format.channelCount > 0, format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else { throw BoardError(boardString("麦克风格式不支持。")) }
                 try await board.deliver(room,"scene",Data(("B" + (exitImage ? "1" : "0") + id).utf8))
                 opened = true
                 try Task.checkCancellation()
@@ -1595,26 +1623,26 @@ private final class SpeechPackets {
                     input.installTap(onBus:0, bufferSize:2048, format:format) { buffer,_ in
                         packetizer.consume(buffer, rate:format.sampleRate) { data in
                             if case .dropped = continuation.yield(data) {
-                                continuation.finish(throwing:BoardError("网络较慢，实时讲话已结束。"))
+                                continuation.finish(throwing:BoardError(boardString("网络较慢，实时讲话已结束。")))
                             }
                         }
                     }
                 }
-                let ch = room.base.scheme == "https" ? "HTTPS 单向通道" : "局域网 HTTP 单向通道"
-                tap = true; try engine.start(); note = "[\(ch)] 正在把 iPhone 麦克风声音传到白板。"
+                let ch = room.base.scheme == "https" ? boardString("HTTPS 单向通道") : boardString("局域网 HTTP 单向通道")
+                tap = true; try engine.start(); note = boardString("[%@] 正在把 iPhone 麦克风声音传到白板。", ch)
                 for try await data in stream {
                     try Task.checkCancellation()
                     _ = try await board.call(room,"scene",payload:Data(("C"+id).utf8)+data)
                 }
-                note = "实时讲话已结束。"
-            } catch { note = Task.isCancelled ? "实时讲话已结束。" : error.localizedDescription }
+                note = boardString("实时讲话已结束。")
+            } catch { note = Task.isCancelled ? boardString("实时讲话已结束。") : error.localizedDescription }
             if tap { engine.inputNode.removeTap(onBus:0) }
             engine.stop(); closeInput = nil
             _ = TeacherDictation.releaseAudio(audioOwner)
             if configured { try? session.setActive(false,options:.notifyOthersOnDeactivation) }
             if opened {
                 let ending = Task { @MainActor in try await board.call(room,"scene","E"+id) }
-                do { _ = try await ending.value } catch { note += " 白板结束确认未收到。" }
+                do { _ = try await ending.value } catch { note += boardString(" 白板结束确认未收到。") }
             }
             job = nil; active = false
         }
@@ -1627,12 +1655,12 @@ private final class SpeechPackets {
     @Environment(\.scenePhase) private var phase
     @AppStorage("teacher.live.exitImage") private var exitImage = false
     var body: some View {
-        Section("实时讲话到白板") {
+        Section(boardString("实时讲话到白板")) {
             if live.active {
                 HStack {
-                    Text("当前传输通道").foregroundStyle(.secondary)
+                    Text(boardString("当前传输通道")).foregroundStyle(.secondary)
                     Spacer()
-                    Text(room.base.scheme == "https" ? "HTTPS 单向通道" : "局域网 HTTP 单向通道")
+                    Text(room.base.scheme == "https" ? boardString("HTTPS 单向通道") : boardString("局域网 HTTP 单向通道"))
                         .font(.caption.weight(.bold))
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(Color.orange.opacity(0.16))
@@ -1640,8 +1668,8 @@ private final class SpeechPackets {
                         .clipShape(Capsule())
                 }
             }
-            Toggle("讲话结束时退出图片",isOn:$exitImage).disabled(live.active)
-            BoardRowButton(live.active ? "结束实时讲话" : "开始实时讲话") {
+            Toggle(boardString("讲话结束时退出图片"),isOn:$exitImage).disabled(live.active)
+            BoardRowButton(live.active ? boardString("结束实时讲话") : boardString("开始实时讲话")) {
                 if live.active { live.stop() } else { live.start(board,room:room,exitImage:exitImage) }
             }
             if !live.note.isEmpty { Text(live.note).font(.footnote) }
@@ -1822,12 +1850,12 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                         }
                         guard generation == cycle else { break }
                         guard requested == mask else { continue }
-                        guard reply.hasPrefix("A1|") else { throw BoardError("请更新白板端和学校服务器以启用声音监听。") }
-                        if reply == "A1|stopped" { throw BoardError("白板声音监听已停止。") }
+                        guard reply.hasPrefix("A1|") else { throw BoardError(boardString("请更新白板端和学校服务器以启用声音监听。")) }
+                        if reply == "A1|stopped" { throw BoardError(boardString("白板声音监听已停止。")) }
                         if reply.count > 3 {
                             guard let pcm = Data(base64Encoded: String(reply.dropFirst(3))),
                                   pcm.count <= 32000, pcm.count.isMultiple(of: 2) else {
-                                throw BoardError("白板返回的音频格式无效。")
+                                throw BoardError(boardString("白板返回的音频格式无效。"))
                             }
                             play(pcm)
                         }
@@ -1921,8 +1949,8 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
 
     var body: some View {
         HStack(spacing: 8) {
-            sourceButton("电脑声音", icon: "speaker.wave.2", source: 1)
-            sourceButton("教室麦克风", icon: "mic", source: 2)
+            sourceButton(boardString("电脑声音"), icon: "speaker.wave.2", source: 1)
+            sourceButton(boardString("教室麦克风"), icon: "mic", source: 2)
         }
         .controlSize(.small)
     }
@@ -1934,7 +1962,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         }
         .buttonStyle(BoardPressStyle(.prominent))
         .tint(enabled ? BoardPalette.active : Color(uiColor: .darkGray))
-        .accessibilityValue(enabled ? "开" : "关")
+        .accessibilityValue(enabled ? boardString("开") : boardString("关"))
     }
 }
 
@@ -2008,7 +2036,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         TeacherDictation.claimAudio(audioOwner)
         active = true
         frame = nil
-        status = "正在连接教室…"
+        status = boardString("正在连接教室…")
         callTask = Task {
             var id: String?
             do {
@@ -2017,7 +2045,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                 let started = try await request(room, "start", body: Data((video ? "V" : "A").utf8))
                 let sessionID = String(decoding: started ?? Data(), as: UTF8.self)
                 guard sessionID.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else {
-                    throw BoardError("服务器返回的通话会话无效。")
+                    throw BoardError(boardString("服务器返回的通话会话无效。"))
                 }
                 id = sessionID
                 try Task.checkCancellation()
@@ -2025,7 +2053,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                 RTCAudioSession.sharedInstance().useManualAudio = true
                 RTCAudioSession.sharedInstance().isAudioEnabled = false
                 rtcTask = Task { await upgrade(room, id: sessionID, video: video) }
-                status = video ? "HTTPS 视频通话中" : "HTTPS 语音通话中"
+                status = video ? boardString("HTTPS 视频通话中") : boardString("HTTPS 语音通话中")
                 if video {
                     videoTask = Task {
                         while !Task.isCancelled {
@@ -2061,12 +2089,12 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                         audio = try await request(room, "media", id: sessionID, body: payload)
                     }
                     guard let reply = audio else {
-                        throw BoardError("通话已结束。")
+                        throw BoardError(boardString("通话已结束。"))
                     }
-                    guard reply.count >= 3 else { throw BoardError("通话音频格式无效。") }
+                    guard reply.count >= 3 else { throw BoardError(boardString("通话音频格式无效。")) }
                     let length = Int(reply[1]) * 256 + Int(reply[2])
                     guard length.isMultiple(of: 2), length <= reply.count - 3 else {
-                        throw BoardError("通话音频格式无效。")
+                        throw BoardError(boardString("通话音频格式无效。"))
                     }
                     if video || !rtcConnected, length > 0 { play(reply.subdata(in: 3..<(3 + length))) }
                     if !rtcConnected, video, !split, reply.count > 3 + length,
@@ -2076,7 +2104,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
             }
-            if Task.isCancelled { status = "通话已结束" }
+            if Task.isCancelled { status = boardString("通话已结束") }
             ready = false
             rtcTask?.cancel()
             closeRTC()
@@ -2115,11 +2143,11 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             AVAudioSession.sharedInstance().requestRecordPermission { continuation.resume(returning: $0) }
         }
         guard ready, !microphone else { return }
-        guard allowed else { status = "请在 iPhone 设置中允许使用麦克风。"; return }
+        guard allowed else { status = boardString("请在 iPhone 设置中允许使用麦克风。"); return }
         if videoSession {
             do { try configurePlayback(recording: true) }
             catch {
-                status = "无法启用麦克风。"
+                status = boardString("无法启用麦克风。")
                 restoreMediaPlayback()
                 return
             }
@@ -2130,7 +2158,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
 
     private func restoreMediaPlayback() {
         do { try configurePlayback(recording: false) }
-        catch { status = "无法恢复媒体播放，请重新连接教室。" }
+        catch { status = boardString("无法恢复媒体播放，请重新连接教室。") }
     }
 
     private func enableMicrophone() {
@@ -2143,7 +2171,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate >= 16000, inputFormat.channelCount > 0,
               inputFormat.commonFormat == .pcmFormatFloat32, !inputFormat.isInterleaved else {
-            status = "当前麦克风格式不可用。"; return
+            status = boardString("当前麦克风格式不可用。"); return
         }
         let packetizer = SpeechPackets(packetBytes: 3200)
         let queue = packets
@@ -2173,7 +2201,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                 let peer = try await connectRTC(room, id: id, video: video)
                 try Task.checkCancellation()
                 let track = peer.transceivers.compactMap { $0.receiver.track as? RTCVideoTrack }.first
-                if video && track == nil { throw BoardError("白板 WebRTC 视频不可用。") }
+                if video && track == nil { throw BoardError(boardString("白板 WebRTC 视频不可用。")) }
                 let mic = microphone
                 if !video {
                     disableMicrophone()
@@ -2195,7 +2223,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                     RTCAudioSession.sharedInstance().isAudioEnabled = true
                     if mic { enableMicrophone() }
                 }
-                status = "WebRTC 通话中"
+                status = boardString("WebRTC 通话中")
 
                 var disconnectedSince: Date?
                 while ready && !Task.isCancelled {
@@ -2222,10 +2250,10 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                     player.play()
                     if mic { enableMicrophone() }
                 } catch {
-                    status = "无法恢复 HTTPS 音频。"
+                    status = boardString("无法恢复 HTTPS 音频。")
                 }
             }
-            if engine.isRunning { status = "HTTPS 通话中" }
+            if engine.isRunning { status = boardString("HTTPS 通话中") }
             if let payload = try? JSONEncoder().encode(NativeSignal(type: "fallback")) {
                 _ = try? await request(room, "signal", id: id, body: payload)
             }
@@ -2244,7 +2272,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         try Task.checkCancellation()
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         guard let peer = rtcFactory.peerConnection(with: config, constraints: constraints, delegate: nil) else {
-            throw BoardError("无法启动 WebRTC。")
+            throw BoardError(boardString("无法启动 WebRTC。"))
         }
         rtcConnection = peer
         if !video {
@@ -2263,7 +2291,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         let offer: RTCSessionDescription = try await withCheckedThrowingContinuation { continuation in
             peer.offer(for: constraints) { description, error in
                 if let description { continuation.resume(returning: description) }
-                else { continuation.resume(throwing: error ?? BoardError("无法生成 WebRTC 握手。")) }
+                else { continuation.resume(throwing: error ?? BoardError(boardString("无法生成 WebRTC 握手。"))) }
             }
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -2275,7 +2303,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         while peer.iceGatheringState != .complete && Date() < gatherUntil {
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        guard let local = peer.localDescription else { throw BoardError("WebRTC 握手未就绪。") }
+        guard let local = peer.localDescription else { throw BoardError(boardString("WebRTC 握手未就绪。")) }
         let payload = try JSONEncoder().encode(NativeSignal(type: "offer", sdp: local.sdp))
         _ = try await request(room, "signal", id: id, body: payload)
         let answerUntil = Date().addingTimeInterval(10)
@@ -2285,7 +2313,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             if let data = try await request(room, "signal", id: id) {
                 for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
                     guard let reply = try? JSONDecoder().decode(NativeSignal.self, from: Data(line.utf8)) else { continue }
-                    if reply.type == "unavailable" { throw BoardError("白板未启用 WebRTC。") }
+                    if reply.type == "unavailable" { throw BoardError(boardString("白板未启用 WebRTC。")) }
                     if reply.type == "answer", let sdp = reply.sdp {
                         answer = RTCSessionDescription(type: .answer, sdp: sdp)
                         break
@@ -2293,7 +2321,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                 }
             }
         }
-        guard let answer else { throw BoardError("WebRTC 握手超时。") }
+        guard let answer else { throw BoardError(boardString("WebRTC 握手超时。")) }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             peer.setRemoteDescription(answer) { error in
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }
@@ -2304,11 +2332,11 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             try Task.checkCancellation()
             switch peer.iceConnectionState {
             case .connected, .completed: return peer
-            case .failed, .closed: throw BoardError("无法建立 WebRTC 通道。")
+            case .failed, .closed: throw BoardError(boardString("无法建立 WebRTC 通道。"))
             default: try await Task.sleep(nanoseconds: 100_000_000)
             }
         }
-        throw BoardError("WebRTC 连接超时。")
+        throw BoardError(boardString("WebRTC 连接超时。"))
     }
 
     private func closeRTC() {
@@ -2355,9 +2383,9 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         case 404 where action == "audio" || action == "video": return nil
         default:
             let error = String(decoding: data, as: UTF8.self)
-            let errors = ["busy": "教室正在通话。", "not-ready": "白板离线或通话组件尚未就绪。",
-                          "camera-off": "白板摄像头未启用。", "denied": "请重新登录并检查教室权限。"]
-            throw BoardError(errors[error] ?? "无法连接教室通话。")
+            let errors = ["busy": boardString("教室正在通话。"), "not-ready": boardString("白板离线或通话组件尚未就绪。"),
+                          "camera-off": boardString("白板摄像头未启用。"), "denied": boardString("请重新登录并检查教室权限。")]
+            throw BoardError(errors[error] ?? boardString("无法连接教室通话。"))
         }
     }
 }
@@ -2387,7 +2415,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             Image(systemName: call.outputMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                 .frame(minWidth: 32, minHeight: 32)
         }
-        .accessibilityLabel(call.outputMuted ? "恢复手机声音" : "静音手机播放")
+        .accessibilityLabel(call.outputMuted ? boardString("恢复手机声音") : boardString("静音手机播放"))
     }
 
     private var hasVideo: Bool { call.rtcVideo != nil || call.frame != nil }
@@ -2408,7 +2436,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                 if hasVideo {
                     videoPicture.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ProgressView("正在接收画面…").tint(.white).foregroundStyle(.white)
+                    ProgressView(boardString("正在接收画面…")).tint(.white).foregroundStyle(.white)
                 }
             }
             .frame(width: portrait ? size.height : size.width, height: portrait ? size.width : size.height)
@@ -2427,7 +2455,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                         .foregroundStyle(.white)
                         .background(BoardPalette.mediaBar.opacity(0.90), in: Circle())
                 }
-                .accessibilityLabel("退出全屏")
+                .accessibilityLabel(boardString("退出全屏"))
                 .padding(12)
             }
             .rotationEffect(.degrees(portrait ? 90 : 0))
@@ -2452,7 +2480,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                         } else {
                             VStack(spacing: 10) {
                                 Image(systemName: video ? "video" : "waveform").font(.largeTitle)
-                                Text(call.active ? "正在接通" : video ? "等待视频" : "语音通话")
+                                Text(call.active ? boardString("正在接通") : video ? boardString("等待视频") : boardString("语音通话"))
                                     .font(.subheadline)
                             }
                             .foregroundStyle(.white.opacity(0.8))
@@ -2464,7 +2492,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                     .overlay(alignment: .bottomTrailing) {
                         if hasVideo {
                             Button { expandedVideo = true } label: {
-                                Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                                Label(boardString("全屏"), systemImage: "arrow.up.left.and.arrow.down.right")
                                     .font(.subheadline.weight(.semibold))
                                     .padding(9)
                                     .foregroundStyle(.white)
@@ -2474,9 +2502,9 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                         }
                     }
                     if !call.active {
-                        Picker("通话模式", selection: $video) {
-                            Text("视频通话").tag(true)
-                            Text("语音通话").tag(false)
+                        Picker(boardString("通话模式"), selection: $video) {
+                            Text(boardString("视频通话")).tag(true)
+                            Text(boardString("语音通话")).tag(false)
                         }.pickerStyle(.segmented)
                     }
                     if !call.status.isEmpty {
@@ -2494,17 +2522,17 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                     if call.active {
                         outputMuteButton.buttonStyle(BoardPressStyle(.bordered))
                         Button { Task { await call.toggleMicrophone() } } label: {
-                            Label(call.microphone ? "关闭麦克风" : "开启麦克风",
+                            Label(call.microphone ? boardString("关闭麦克风") : boardString("开启麦克风"),
                                   systemImage: call.microphone ? "mic.fill" : "mic.slash")
                                 .labelStyle(.iconOnly).frame(minWidth: 32, minHeight: 32)
                         }
                         .buttonStyle(BoardPressStyle(.bordered))
-                        .accessibilityValue(call.microphone ? "开" : "关")
+                        .accessibilityValue(call.microphone ? boardString("开") : boardString("关"))
                     }
                     Button {
                         if call.active { call.stop() } else { call.start(room: room, video: video) }
                     } label: {
-                        Label(call.active ? "结束通话" : "开始通话",
+                        Label(call.active ? boardString("结束通话") : boardString("开始通话"),
                               systemImage: call.active ? "phone.down.fill" : "phone.fill")
                             .frame(maxWidth: .infinity, minHeight: 32)
                     }
@@ -2515,10 +2543,10 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                 .background { BoardActionBar() }
             }
             .boardBar()
-            .navigationTitle("实时通话")
+            .navigationTitle(boardString("实时通话"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { call.stop(); dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(boardString("关闭")) { call.stop(); dismiss() } }
             }
         }
     }
@@ -2527,9 +2555,9 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
 private struct ReadCountPicker: View {
     @Binding var count: Int
     var body: some View {
-        Picker("本条朗读次数", selection: $count) {
-            Text("沿用教室默认").tag(0)
-            ForEach(1...10, id: \.self) { n in Text("\(n) 遍").tag(n) }
+        Picker(boardString("本条朗读次数"), selection: $count) {
+            Text(boardString("沿用教室默认")).tag(0)
+            ForEach(1...10, id: \.self) { n in Text(boardString("%d 遍", n)).tag(n) }
         }
     }
 }
@@ -2547,7 +2575,7 @@ private struct ReadCountPicker: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("选择要操作的教室") {
+                Section(boardString("选择要操作的教室")) {
                     ForEach(board.rooms, id: \.base) { room in
                         Toggle(room.label, isOn: Binding(get: { selected.contains(room.base) }, set: { on in
                             var rooms = selected
@@ -2556,15 +2584,15 @@ private struct ReadCountPicker: View {
                         }))
                     }
                 }
-                Section("朗读文字") { TextEditor(text: $message).frame(minHeight: 90); ReadCountPicker(count: $count) }
+                Section(boardString("朗读文字")) { TextEditor(text: $message).frame(minHeight: 90); ReadCountPicker(count: $count) }
                 Section {
-                    BoardRowButton("让所选白板朗读") { board.sendGroup(to: selected, stop: false, message: message, count: count); dismiss() }
+                    BoardRowButton(boardString("让所选白板朗读")) { board.sendGroup(to: selected, stop: false, message: message, count: count); dismiss() }
                         .disabled(selected.isEmpty || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    BoardRowButton("停止所选白板并退出", role: .destructive) { board.sendGroup(to: selected, stop: true, message: ""); dismiss() }
+                    BoardRowButton(boardString("停止所选白板并退出"), role: .destructive) { board.sendGroup(to: selected, stop: true, message: ""); dismiss() }
                         .disabled(selected.isEmpty)
                 }
-            }.boardForm().boardBar().navigationTitle("多教室操作").onAppear { message = board.text }
-             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            }.boardForm().boardBar().navigationTitle(boardString("多教室操作")).onAppear { message = board.text }
+             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(boardString("取消")) { dismiss() } } }
         }
     }
 }
@@ -2621,7 +2649,7 @@ private final class BoardCameraController: UIViewController, AVCaptureMetadataOu
     private func openCamera() {
         guard active, !returned else { return }
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
-            finish(.failure(BoardError("请在 iPhone 设置中允许课堂白板访问相机，或手动填写地址。")))
+            finish(.failure(BoardError(boardString("请在 iPhone 设置中允许课堂白板访问相机，或手动填写地址。"))))
             return
         }
         let session = capture
@@ -2633,14 +2661,14 @@ private final class BoardCameraController: UIViewController, AVCaptureMetadataOu
                 guard let camera = AVCaptureDevice.default(for: .video),
                       let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input) else {
                     session.commitConfiguration()
-                    DispatchQueue.main.async { self.finish(.failure(BoardError("相机暂时不可用，请手动填写地址。"))) }
+                    DispatchQueue.main.async { self.finish(.failure(BoardError(boardString("相机暂时不可用，请手动填写地址。")))) }
                     return
                 }
                 session.addInput(input)
                 guard session.canAddOutput(output) else {
                     session.removeInput(input)
                     session.commitConfiguration()
-                    DispatchQueue.main.async { self.finish(.failure(BoardError("相机不支持扫码，请手动填写地址。"))) }
+                    DispatchQueue.main.async { self.finish(.failure(BoardError(boardString("相机不支持扫码，请手动填写地址。")))) }
                     return
                 }
                 session.addOutput(output)
@@ -2648,7 +2676,7 @@ private final class BoardCameraController: UIViewController, AVCaptureMetadataOu
                     session.removeOutput(output)
                     session.removeInput(input)
                     session.commitConfiguration()
-                    DispatchQueue.main.async { self.finish(.failure(BoardError("相机不支持二维码，请手动填写地址。"))) }
+                    DispatchQueue.main.async { self.finish(.failure(BoardError(boardString("相机不支持二维码，请手动填写地址。")))) }
                     return
                 }
                 output.setMetadataObjectsDelegate(self, queue: .main)
@@ -2712,26 +2740,26 @@ private enum RemotePacket {
 
     var body: some View {
         HStack(spacing: 8) {
-            Picker("鼠标模式", selection: $clickMode) {
-                Text("左键").tag(UInt8(76))
-                Text("双击").tag(UInt8(68))
-                Text("右键").tag(UInt8(82))
-                Text("拖拽").tag(UInt8(71))
+            Picker(boardString("鼠标模式"), selection: $clickMode) {
+                Text(boardString("左键")).tag(UInt8(76))
+                Text(boardString("双击")).tag(UInt8(68))
+                Text(boardString("右键")).tag(UInt8(82))
+                Text(boardString("拖拽")).tag(UInt8(71))
             }
             .pickerStyle(.segmented)
             .colorScheme(.dark)
             Menu {
-                Button("上一页") { send(RemotePacket.key(37)) }
-                Button("下一页") { send(RemotePacket.key(39)) }
-                Button("向上滚动") { send(RemotePacket.wheel(32768, 32768, 240)) }
-                Button("向下滚动") { send(RemotePacket.wheel(32768, 32768, -240)) }
-                Button("输入文字", action: onText)
-                Button("空格") { send(RemotePacket.key(32)) }
-                Button("回车") { send(RemotePacket.key(13)) }
+                Button(boardString("上一页")) { send(RemotePacket.key(37)) }
+                Button(boardString("下一页")) { send(RemotePacket.key(39)) }
+                Button(boardString("向上滚动")) { send(RemotePacket.wheel(32768, 32768, 240)) }
+                Button(boardString("向下滚动")) { send(RemotePacket.wheel(32768, 32768, -240)) }
+                Button(boardString("输入文字"), action: onText)
+                Button(boardString("空格")) { send(RemotePacket.key(32)) }
+                Button(boardString("回车")) { send(RemotePacket.key(13)) }
                 Button("Esc") { send(RemotePacket.key(27)) }
                 Button("F5") { send(RemotePacket.key(116)) }
             } label: {
-                Label("键盘和滚动", systemImage: "keyboard")
+                Label(boardString("键盘和滚动"), systemImage: "keyboard")
                     .labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 36)
             }
             .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
@@ -2752,7 +2780,7 @@ private enum RemotePacket {
     var clickMode: UInt8 = 76
     var onRemoteSend: ((Data) -> Void)? = nil
     @State private var image: UIImage?
-    @State private var note = "正在连接教室…"
+    @State private var note = boardString("正在连接教室…")
     @State private var recovering = false
     @Environment(\.scenePhase) private var phase
     @State private var lastPhotoTranslation = CGSize.zero
@@ -2791,7 +2819,7 @@ private enum RemotePacket {
             }
             .overlay(alignment: .topLeading) {
                 if recovering && image != nil {
-                    Label("正在重连", systemImage: "arrow.clockwise")
+                    Label(boardString("正在重连"), systemImage: "arrow.clockwise")
                         .font(.caption)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10).padding(.vertical, 6)
@@ -2841,13 +2869,13 @@ private enum RemotePacket {
                     HStack(spacing: 2) {
                         Button { changeZoom(zoom / 1.25, size: geo.size) } label: {
                             Image(systemName: "minus").frame(minWidth: 40, minHeight: 40)
-                        }.accessibilityLabel("缩小画面")
+                        }.accessibilityLabel(boardString("缩小画面"))
                         Button { changeZoom(1, size: geo.size) } label: {
-                            Text("适应").font(.footnote).frame(minWidth: 44, minHeight: 40)
-                        }.accessibilityLabel("适应屏幕")
+                            Text(boardString("适应")).font(.footnote).frame(minWidth: 44, minHeight: 40)
+                        }.accessibilityLabel(boardString("适应屏幕"))
                         Button { changeZoom(zoom * 1.25, size: geo.size) } label: {
                             Image(systemName: "plus").frame(minWidth: 40, minHeight: 40)
-                        }.accessibilityLabel("放大画面")
+                        }.accessibilityLabel(boardString("放大画面"))
                     }
                     .buttonStyle(BoardPressStyle(.plain)).foregroundStyle(.white)
                     .background(.black.opacity(0.74), in: Capsule()).padding(8)
@@ -2878,12 +2906,12 @@ private enum RemotePacket {
                         unchangedFrames = min(unchangedFrames + 1, 3)
                     case .idle:
                         image = nil
-                        note = "白板当前没有课堂展示"
+                        note = boardString("白板当前没有课堂展示")
                         try await Task.sleep(nanoseconds: 850_000_000)
                         continue
                     case .stopped:
                         image = nil
-                        note = "白板端已停止共享"
+                        note = boardString("白板端已停止共享")
                         return
                     }
                     let viewingDelay: UInt64 = unchangedFrames == 3 ? 750_000_000 : 450_000_000
@@ -2896,13 +2924,13 @@ private enum RemotePacket {
                     guard !Task.isCancelled else { return }
                     image = nil
                     recovering = false
-                    note = "请重新登录并核对这个教室的访问权限"
+                    note = boardString("请重新登录并核对这个教室的访问权限")
                     return
                 } catch {
                     guard !Task.isCancelled else { return }
                     failures = min(failures + 1, 3)
                     recovering = true
-                    note = error is PreviewFailure ? "画面数据异常，正在重试" : error.localizedDescription
+                    note = error is PreviewFailure ? boardString("画面数据异常，正在重试") : error.localizedDescription
                     let retry = [600_000_000, 1_200_000_000, 2_400_000_000][failures - 1]
                     do { try await Task.sleep(nanoseconds: UInt64(retry)) } catch { return }
                 }
@@ -2981,7 +3009,7 @@ private enum RemotePacket {
     var active = true
     @State private var expanded=false
     var body:some View {
-        DisclosureGroup("白板实时画面",isExpanded:$expanded) {
+        DisclosureGroup(boardString("白板实时画面"),isExpanded:$expanded) {
             if expanded && active {
                 HDCanvas(board: board, room: room)
                     .aspectRatio(16 / 9, contentMode: .fit)
@@ -3021,20 +3049,20 @@ private enum BoardPhotoAdjustment {
                 HDCanvas(board: board, room: room, onPhotoDrag: { enqueue(.move($0)) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .accessibilityLabel("白板上的图片")
+                    .accessibilityLabel(boardString("白板上的图片"))
                 VStack(spacing: 8) {
                     HStack(spacing: 6) {
-                        adjustmentButton("向左移动", icon: "arrow.left", action: .move(CGSize(width: -500, height: 0)))
-                        adjustmentButton("向上移动", icon: "arrow.up", action: .move(CGSize(width: 0, height: -500)))
-                        adjustmentButton("向下移动", icon: "arrow.down", action: .move(CGSize(width: 0, height: 500)))
-                        adjustmentButton("向右移动", icon: "arrow.right", action: .move(CGSize(width: 500, height: 0)))
+                        adjustmentButton(boardString("向左移动"), icon: "arrow.left", action: .move(CGSize(width: -500, height: 0)))
+                        adjustmentButton(boardString("向上移动"), icon: "arrow.up", action: .move(CGSize(width: 0, height: -500)))
+                        adjustmentButton(boardString("向下移动"), icon: "arrow.down", action: .move(CGSize(width: 0, height: 500)))
+                        adjustmentButton(boardString("向右移动"), icon: "arrow.right", action: .move(CGSize(width: 500, height: 0)))
                     }
                     ViewThatFits(in: .horizontal) {
                         zoomControls(iconOnly: false).fixedSize(horizontal: true, vertical: false)
                         zoomControls(iconOnly: true)
                     }
                     if !note.isEmpty || verticalSize != .compact {
-                        Text(note.isEmpty ? "拖动预览或点方向键，移动白板上的图片。" : note)
+                        Text(note.isEmpty ? boardString("拖动预览或点方向键，移动白板上的图片。") : note)
                             .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     }
                 }
@@ -3042,18 +3070,18 @@ private enum BoardPhotoAdjustment {
             }
             .padding(12)
             .background { BoardBackdrop() }
-            .boardBar().navigationTitle("调整白板图片")
+            .boardBar().navigationTitle(boardString("调整白板图片"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(boardString("完成")) { dismiss() } } }
             .onDisappear { worker?.cancel(); pending.removeAll() }
         }
     }
 
     private func zoomControls(iconOnly: Bool) -> some View {
         HStack(spacing: 6) {
-            adjustmentButton("缩小", icon: "minus", action: .zoom("-"), iconOnly: iconOnly)
-            adjustmentButton("适应并居中", icon: "arrow.down.right.and.arrow.up.left", action: .zoom("="), iconOnly: iconOnly)
-            adjustmentButton("放大", icon: "plus", action: .zoom("+"), iconOnly: iconOnly)
+            adjustmentButton(boardString("缩小"), icon: "minus", action: .zoom("-"), iconOnly: iconOnly)
+            adjustmentButton(boardString("适应并居中"), icon: "arrow.down.right.and.arrow.up.left", action: .zoom("="), iconOnly: iconOnly)
+            adjustmentButton(boardString("放大"), icon: "plus", action: .zoom("+"), iconOnly: iconOnly)
         }
     }
 
@@ -3080,7 +3108,7 @@ private enum BoardPhotoAdjustment {
             do {
                 let status = try await board.call(room, "status", observing: true).components(separatedBy: "|")
                 guard status.count == 2, status[0] == "photo", var revision = Int(status[1]) else {
-                    throw BoardError("请先确认白板正在展示图片。")
+                    throw BoardError(boardString("请先确认白板正在展示图片。"))
                 }
                 note = ""
                 while !pending.isEmpty {
@@ -3089,7 +3117,7 @@ private enum BoardPhotoAdjustment {
                     let reply = try await board.call(room, "scene", revision: revision,
                                                      payload: command.payload, observing: true).components(separatedBy: "|")
                     guard reply.count == 2, reply[0] == "photo", let next = Int(reply[1]) else {
-                        throw BoardError("白板的图片展示已经改变。")
+                        throw BoardError(boardString("白板的图片展示已经改变。"))
                     }
                     revision = next
                 }
@@ -3179,16 +3207,16 @@ private enum BoardPhotoAdjustment {
                             if canRemote { BoardListeningControls(listening: listening, board: board, room: room) }
                             Spacer(minLength: 0)
                             if canRemote {
-                                Button(remoteControl ? "切回浏览" : "操控白板") {
+                                Button(remoteControl ? boardString("切回浏览") : boardString("操控白板")) {
                                     remoteControl.toggle()
                                     remoteStatus = ""
                                 }
                                 .buttonStyle(BoardPressStyle(.prominent)).tint(remoteControl ? BoardPalette.active : boardFamily.action)
                             }
-                            Button("隐藏工具栏") { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showBar = false } }
+                            Button(boardString("隐藏工具栏")) { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showBar = false } }
                                 .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
                             Button { dismiss() } label: { Image(systemName: "xmark") }
-                                .buttonStyle(BoardPressStyle(.bordered)).tint(.white).accessibilityLabel("结束预览")
+                                .buttonStyle(BoardPressStyle(.bordered)).tint(.white).accessibilityLabel(boardString("结束预览"))
                         }.controlSize(.small)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 6)
@@ -3202,7 +3230,7 @@ private enum BoardPhotoAdjustment {
                     Button {
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showBar = true }
                     } label: {
-                        Label("显示工具栏", systemImage: "slider.horizontal.3")
+                        Label(boardString("显示工具栏"), systemImage: "slider.horizontal.3")
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 14)
                             .frame(minHeight: 44)
@@ -3218,13 +3246,13 @@ private enum BoardPhotoAdjustment {
         }
         .background(Color.black.ignoresSafeArea())
         .background { BoardLandscapeRequest() }
-        .alert("发送到白板输入框", isPresented: $showTextAlert) {
-            TextField("输入文字", text: $textDraft)
-            Button("发送") {
+        .alert(boardString("发送到白板输入框"), isPresented: $showTextAlert) {
+            TextField(boardString("输入文字"), text: $textDraft)
+            Button(boardString("发送")) {
                 if let pkt = RemotePacket.text(textDraft) { sendRemote(pkt) }
                 textDraft = ""
             }
-            Button("取消", role: .cancel) { textDraft = "" }
+            Button(boardString("取消"), role: .cancel) { textDraft = "" }
         }
     }
 }
@@ -3234,35 +3262,35 @@ private enum BoardPhotoAdjustment {
     let board: BoardControl
     @Environment(\.scenePhase) private var phase
     @Binding var feedback: String
-    @State private var label = "正在查询白板状态…"
+    @State private var label = boardString("正在查询白板状态…")
     var body: some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(label.hasPrefix("白板在线") ? Color.green : Color.secondary)
+                .fill(label.hasPrefix(boardString("白板在线")) ? Color.green : Color.secondary)
                 .frame(width: 6, height: 6)
                 .accessibilityHidden(true)
             Text(label).font(.footnote)
         }
             .task(id: phase) {
                 guard phase == .active else { return }
-                label = "正在查询白板状态…"
-                let states = ["offline":"白板离线", "idle":"白板在线 · 待机", "text":"白板在线 · 展示文字",
-                              "read":"白板在线 · 正在朗读", "photo":"白板在线 · 展示图片", "audio":"白板在线 · 播放音频"]
+                label = boardString("正在查询白板状态…")
+                let states = ["offline":boardString("白板离线"), "idle":boardString("白板在线 · 待机"), "text":boardString("白板在线 · 展示文字"),
+                              "read":boardString("白板在线 · 正在朗读"), "photo":boardString("白板在线 · 展示图片"), "audio":boardString("白板在线 · 播放音频")]
                 while !Task.isCancelled {
                     do {
                         let reply = try await board.call(room, "status", observing: true)
                         try Task.checkCancellation()
                         let fields = reply.components(separatedBy:"|")
-                        label = fields.count == 2 && Int(fields[1]) != nil ? states[fields[0]] ?? "白板状态未知" : "白板状态未知"
-                        if fields.first == "offline" { feedback = "白板离线" }
+                        label = fields.count == 2 && Int(fields[1]) != nil ? states[fields[0]] ?? boardString("白板状态未知") : boardString("白板状态未知")
+                        if fields.first == "offline" { feedback = boardString("白板离线") }
                         else if let f = try? await board.call(room,"plan","feedback",observing:true), f.hasPrefix("B1|") {
                             try Task.checkCancellation()
                             feedback = String(f.dropFirst(3))
-                        } else if !Task.isCancelled { feedback = "暂时无法读取回应" }
+                        } else if !Task.isCancelled { feedback = boardString("暂时无法读取回应") }
                     } catch {
                         guard !Task.isCancelled else { return }
-                        feedback = "暂时无法读取回应"
-                        label = "状态未知 · 请检查连接或班级授权"
+                        feedback = boardString("暂时无法读取回应")
+                        label = boardString("状态未知 · 请检查连接或班级授权")
                     }
                     do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
                 }
@@ -3297,11 +3325,11 @@ private struct InboxEntry: Identifiable {
             contentInsetAdjustmentBehavior = .never
             picture.isAccessibilityElement = true
             picture.accessibilityTraits = .image
-            picture.accessibilityLabel = "白板来图"
-            picture.accessibilityHint = "双指捏合缩放，也可双击切换放大。"
+            picture.accessibilityLabel = boardString("白板来图")
+            picture.accessibilityHint = boardString("双指捏合缩放，也可双击切换放大。")
             picture.accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: "放大", target: self, selector: #selector(accessibilityZoomIn(_:))),
-                UIAccessibilityCustomAction(name: "缩小", target: self, selector: #selector(accessibilityZoomOut(_:)))
+                UIAccessibilityCustomAction(name: boardString("放大"), target: self, selector: #selector(accessibilityZoomIn(_:))),
+                UIAccessibilityCustomAction(name: boardString("缩小"), target: self, selector: #selector(accessibilityZoomOut(_:)))
             ]
             addSubview(picture)
 
@@ -3379,15 +3407,15 @@ private struct InboxEntry: Identifiable {
         defer { saving = false }
         let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard access == .authorized || access == .limited else {
-            status = "请在 iPhone 设置中允许课堂白板添加照片。"
+            status = boardString("请在 iPhone 设置中允许课堂白板添加照片。")
             return
         }
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
             }
-            status = "原图已保存到相册。"
-        } catch { status = "保存原图失败，请重试。" }
+            status = boardString("原图已保存到相册。")
+        } catch { status = boardString("保存原图失败，请重试。") }
     }
 
     var body: some View {
@@ -3395,7 +3423,7 @@ private struct InboxEntry: Identifiable {
             Group {
                 if let image {
                     ZoomableInboxImage(image: image).padding(12)
-                } else if status.isEmpty { ProgressView("正在读取原图…") }
+                } else if status.isEmpty { ProgressView(boardString("正在读取原图…")) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { BoardBackdrop() }
@@ -3404,24 +3432,24 @@ private struct InboxEntry: Identifiable {
                     if !status.isEmpty { Text(status).font(.footnote) }
                     if image != nil {
                         Button { Task { await saveImage() } } label: {
-                            Label(saving ? "正在保存…" : "保存到相册", systemImage: "arrow.down.to.line")
+                            Label(saving ? boardString("正在保存…") : boardString("保存到相册"), systemImage: "arrow.down.to.line")
                         }
                         .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
                         .disabled(saving)
                     }
                 }.frame(maxWidth: .infinity).padding(12).background { BoardActionBar() }
             }
-            .navigationTitle("白板图片")
+            .navigationTitle(boardString("白板图片"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(boardString("关闭")) { dismiss() } } }
             .task {
                 do {
                     let bytes = try await board.inboxImage(entry)
-                    guard let preview = UIImage(data: bytes) else { throw BoardError("图片格式无效。") }
+                    guard let preview = UIImage(data: bytes) else { throw BoardError(boardString("图片格式无效。")) }
                     data = bytes
                     image = preview
                 } catch {
-                    if !Task.isCancelled { status = "无法加载图片，请重新打开消息再试。" }
+                    if !Task.isCancelled { status = boardString("无法加载图片，请重新打开消息再试。") }
                 }
             }
         }
@@ -3495,10 +3523,10 @@ private extension BoardControl {
         do {
             let command = allow.map { $0 ? "allow" : "block" } ?? ""
             let result = try await board.call(room, "messagepolicy", command, observing: true)
-            guard result == "allowed" || result == "blocked" else { throw BoardError("发件状态无效") }
+            guard result == "allowed" || result == "blocked" else { throw BoardError(boardString("发件状态无效")) }
             messagePolicy = result == "allowed"
         } catch {
-            if !Task.isCancelled { policyError = "无法更新白板发件设置，请检查服务器版本或连接。" }
+            if !Task.isCancelled { policyError = boardString("无法更新白板发件设置，请检查服务器版本或连接。") }
         }
     }
 
@@ -3510,90 +3538,90 @@ private extension BoardControl {
     private func delete(_ entry: InboxEntry) async {
         do {
             let ack = try await board.call(entry.source, "inboxdelete", String(entry.id), observing: true)
-            guard ack == "deleted" else { throw BoardError("无法删除消息。") }
+            guard ack == "deleted" else { throw BoardError(boardString("无法删除消息。")) }
             hiddenEntries.insert(entry.id)
             if let index = classrooms.firstIndex(where: { $0.id == entry.source.base }) {
                 classrooms[index].entries?.removeAll { $0.id == entry.id }
             }
-        } catch { self.error = "无法删除消息，请检查连接或更新学校服务器。" }
+        } catch { self.error = boardString("无法删除消息，请检查连接或更新学校服务器。") }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                Section("当前控制教室 · 白板发件") {
+                Section(boardString("当前控制教室 · 白板发件")) {
                     Text(room.label).font(.subheadline).foregroundStyle(.secondary)
                     if let messagePolicy {
-                        Toggle("允许白板发件", isOn: Binding(
+                        Toggle(boardString("允许白板发件"), isOn: Binding(
                             get: { messagePolicy },
                             set: { value in Task { await loadMessagePolicy(value) } }
                         )).disabled(policyBusy)
-                    } else if policyBusy { ProgressView("正在读取发件设置") }
-                    else { BoardRowButton("读取发件设置") { Task { await loadMessagePolicy() } } }
+                    } else if policyBusy { ProgressView(boardString("正在读取发件设置")) }
+                    else { BoardRowButton(boardString("读取发件设置")) { Task { await loadMessagePolicy() } } }
                     if !policyError.isEmpty { Text(policyError).font(.footnote).foregroundStyle(.secondary) }
                 }
-                Section("白板消息与定时反馈") {
-                    Picker("班级", selection: $classroomFilter) {
-                        Text("所有班级").tag(nil as URL?)
+                Section(boardString("白板消息与定时反馈")) {
+                    Picker(boardString("班级"), selection: $classroomFilter) {
+                        Text(boardString("所有班级")).tag(nil as URL?)
                         ForEach(classrooms) { group in
                             Text(group.source.label).tag(Optional(group.id))
                         }
                     }
-                    if loading { ProgressView("正在读取") }
+                    if loading { ProgressView(boardString("正在读取")) }
                     if !error.isEmpty { Label(error, systemImage: "exclamationmark.circle") }
                     else if !loading && classrooms.isEmpty {
-                        Text("暂无授权班级").foregroundStyle(.secondary)
+                        Text(boardString("暂无授权班级")).foregroundStyle(.secondary)
                     }
                 }
                 ForEach(classrooms.filter { classroomFilter == nil || $0.id == classroomFilter }) { group in
                     Section(group.source.label) {
                         if let entries = group.entries {
-                            if entries.isEmpty { Text("暂无消息或定时反馈").foregroundStyle(.secondary) }
+                            if entries.isEmpty { Text(boardString("暂无消息或定时反馈")).foregroundStyle(.secondary) }
                             ForEach(entries) { entry in messageRow(entry) }
                         } else {
-                            Text("未能读取该班消息").foregroundStyle(.secondary)
+                            Text(boardString("未能读取该班消息")).foregroundStyle(.secondary)
                         }
-                        DisclosureGroup("回复记录") {
+                        DisclosureGroup(boardString("回复记录")) {
                             if let replies = group.replies {
-                                if replies.isEmpty { Text("暂无回复").foregroundStyle(.secondary) }
+                                if replies.isEmpty { Text(boardString("暂无回复")).foregroundStyle(.secondary) }
                                 ForEach(replies) { reply in
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text(reply.text)
-                                        Text("\(reply.fullScreen ? "全屏展示" : "白板发消息窗口") · 原消息 #\(reply.sourceID)")
+                                        Text(boardString("%@ · 原消息 #%@", boardString(reply.fullScreen ? "全屏展示" : "白板发消息窗口"), reply.sourceID))
                                             .font(.caption).foregroundStyle(.secondary)
                                         Text(reply.date.formatted()).font(.caption).foregroundStyle(.secondary)
                                     }.padding(.vertical, 4)
                                 }
                             } else {
-                                Text("未能读取该班回复记录").foregroundStyle(.secondary)
+                                Text(boardString("未能读取该班回复记录")).foregroundStyle(.secondary)
                             }
                         }
                     }
                 }
                 Section {
-                    DisclosureGroup("Bark 通知设置", isExpanded: $barkExpanded) {
+                    DisclosureGroup(boardString("Bark 通知设置"), isExpanded: $barkExpanded) {
                         BarkSettingsFields(board: board, room: room)
                     }
                 }
             }
             .boardForm()
             .boardBar()
-            .navigationTitle("白板消息")
+            .navigationTitle(boardString("白板消息"))
             .sheet(item: $replyEntry, onDismiss: { Task { await refresh() } }) { entry in
-                InboxNotice(board: board, title: "白板消息", messages: [entry], initialReply: entry, close: { replyEntry = nil })
+                InboxNotice(board: board, title: boardString("白板消息"), messages: [entry], initialReply: entry, close: { replyEntry = nil })
             }
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(boardString("完成")) { dismiss() } } }
             .task { await loadMessagePolicy() }
             .task { await refresh() }
             .refreshable { await refresh() }
             .sheet(item: $imageEntry) { entry in InboxImagePreview(board: board, entry: entry) }
-            .alert("删除这条消息？", isPresented: Binding(
+            .alert(boardString("删除这条消息？"), isPresented: Binding(
                 get: { deletingEntry != nil },
                 set: { if !$0 { deletingEntry = nil } }
             ), presenting: deletingEntry) { entry in
-                Button("删除", role: .destructive) { Task { await delete(entry) } }
-                Button("取消", role: .cancel) {}
-            } message: { _ in Text("消息将从当前学校账号的收件箱移除。") }
+                Button(boardString("删除"), role: .destructive) { Task { await delete(entry) } }
+                Button(boardString("取消"), role: .cancel) {}
+            } message: { _ in Text(boardString("消息将从当前学校账号的收件箱移除。")) }
         }
     }
 
@@ -3602,19 +3630,19 @@ private extension BoardControl {
             Text(entry.text)
             if entry.hasImage {
                 Button { imageEntry = entry } label: {
-                    Label("查看图片", systemImage: "photo")
+                    Label(boardString("查看图片"), systemImage: "photo")
                 }.buttonStyle(BoardPressStyle())
             }
-            Button("回复") { replyEntry = entry }.buttonStyle(BoardPressStyle())
+            Button(boardString("回复")) { replyEntry = entry }.buttonStyle(BoardPressStyle())
             Text(entry.date.formatted()).font(.caption).foregroundStyle(.secondary)
         }.padding(.vertical, 4)
         .swipeActions(allowsFullSwipe: false) {
             Button(role: .destructive) { deletingEntry = entry } label: {
-                Label("删除", systemImage: "trash")
+                Label(boardString("删除"), systemImage: "trash")
             }
         }
         .contextMenu {
-            Button(role: .destructive) { deletingEntry = entry } label: { Label("删除消息", systemImage: "trash") }
+            Button(role: .destructive) { deletingEntry = entry } label: { Label(boardString("删除消息"), systemImage: "trash") }
         }
     }
 
@@ -3643,7 +3671,7 @@ private extension BoardControl {
         } catch {
             if !Task.isCancelled {
                 classrooms = []
-                self.error = "无法读取消息，请检查学校服务器和教室权限。"
+                self.error = boardString("无法读取消息，请检查学校服务器和教室权限。")
             }
         }
     }
@@ -3654,12 +3682,12 @@ private struct StopDisplayButton: View {
 
     var body: some View {
         Button(action: action) {
-            Label("退出展示", systemImage: "stop.fill").font(.subheadline.weight(.semibold))
+            Label(boardString("退出展示"), systemImage: "stop.fill").font(.subheadline.weight(.semibold))
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .frame(minWidth: 82, minHeight: 44)
         }
         .buttonStyle(StopDisplayPressStyle())
-        .accessibilityHint("关闭白板当前的全屏展示")
+        .accessibilityHint(boardString("关闭白板当前的全屏展示"))
     }
 }
 
@@ -3763,10 +3791,10 @@ private enum BoardColorFamily: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .ocean: return "海蓝"
-        case .pine: return "松绿"
-        case .iris: return "鸢尾紫"
-        case .clay: return "陶棕"
+        case .ocean: return boardString("海蓝")
+        case .pine: return boardString("松绿")
+        case .iris: return boardString("鸢尾紫")
+        case .clay: return boardString("陶棕")
         }
     }
     var action: Color {
@@ -3793,10 +3821,10 @@ private enum BoardTextTone: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .system: return "系统"
-        case .graphite: return "石墨灰"
-        case .navy: return "墨蓝"
-        case .sepia: return "暖棕"
+        case .system: return boardString("系统")
+        case .graphite: return boardString("石墨灰")
+        case .navy: return boardString("墨蓝")
+        case .sepia: return boardString("暖棕")
         }
     }
     func color(_ scheme: ColorScheme) -> Color {
@@ -3827,6 +3855,7 @@ private struct BoardAppearance: ViewModifier {
     @Environment(\.colorScheme) private var inheritedScheme
     @AppStorage("appearance.family") private var family = BoardColorFamily.ocean
     @AppStorage("appearance.textTone") private var textTone = BoardTextTone.system
+    @AppStorage(BoardLanguage.storageKey) private var language = BoardLanguage.system
     @AppStorage("appearance.theme") private var appearance = "system"
     @AppStorage("appearance.font") private var fontSize = "system"
 
@@ -3837,6 +3866,7 @@ private struct BoardAppearance: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.boardFamily, family)
+            .environment(\.locale, Locale(identifier: language.resourceCode))
             .tint(family.tint(scheme ?? inheritedScheme))
             .foregroundStyle(textTone.color(scheme ?? inheritedScheme))
             .buttonStyle(BoardPressStyle())
@@ -3928,7 +3958,7 @@ private extension View {
     private static weak var active: TeacherDictation?
     private static var audioOwners = Set<UUID>()
     static func claimAudio(_ owner: UUID) {
-        active?.cancel("已结束听写，麦克风或通话正在使用。")
+        active?.cancel(boardString("已结束听写，麦克风或通话正在使用。"))
         audioOwners.insert(owner)
     }
     static func releaseAudio(_ owner: UUID) -> Bool { audioOwners.remove(owner) != nil }
@@ -3945,36 +3975,36 @@ private extension View {
 
     func toggle(_ accept: @escaping (String) -> Void) {
         if listening { stopRecording(); return }
-        guard Self.active == nil else { status = "另一个输入框正在听写。"; return }
+        guard Self.active == nil else { status = boardString("另一个输入框正在听写。"); return }
         Self.active = self
         attempt = UUID()
         let id = attempt
         listening = true
-        status = "正在准备听写…"
+        status = boardString("正在准备听写…")
         finish = accept
         starting = Task {
             let speechAllowed: Bool = await withCheckedContinuation { continuation in
                 SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
             }
             guard !Task.isCancelled, id == attempt else { return }
-            guard speechAllowed else { cancel("请在系统设置中允许 ClassBoard 使用语音识别。"); return }
+            guard speechAllowed else { cancel(boardString("请在系统设置中允许 ClassBoard 使用语音识别。")); return }
             let microphoneAllowed: Bool = await withCheckedContinuation { continuation in
                 AVAudioSession.sharedInstance().requestRecordPermission { continuation.resume(returning: $0) }
             }
             guard !Task.isCancelled, id == attempt else { return }
-            guard microphoneAllowed else { cancel("请在系统设置中允许使用麦克风。"); return }
+            guard microphoneAllowed else { cancel(boardString("请在系统设置中允许使用麦克风。")); return }
             prepare(id)
         }
     }
 
     private func prepare(_ id: UUID) {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable else {
-            cancel("中文语音识别暂时不可用，可继续手动输入。")
+            cancel(boardString("中文语音识别暂时不可用，可继续手动输入。"))
             return
         }
         let audio = AVAudioSession.sharedInstance()
         if !Self.audioOwners.isEmpty {
-            cancel("麦克风正在使用，请结束录音或通话后再听写。")
+            cancel(boardString("麦克风正在使用，请结束录音或通话后再听写。"))
             return
         }
         self.recognizer = recognizer
@@ -3985,7 +4015,7 @@ private extension View {
             let capture = AVAudioEngine()
             let input = capture.inputNode
             let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else { throw BoardError("麦克风不可用") }
+            guard format.sampleRate > 0, format.channelCount > 0 else { throw BoardError(boardString("麦克风不可用")) }
             let buffer = SFSpeechAudioBufferRecognitionRequest()
             buffer.shouldReportPartialResults = true
             buffer.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
@@ -4001,19 +4031,19 @@ private extension View {
                     if let value { self.transcript = value }
                     if final { self.complete() }
                     else if failed {
-                        if self.transcript.isEmpty { self.cancel("听写中断，请检查网络或麦克风。") }
+                        if self.transcript.isEmpty { self.cancel(boardString("听写中断，请检查网络或麦克风。")) }
                         else { self.complete() }
                     }
                 }
             }
             capture.prepare()
             try capture.start()
-            status = "正在听写…"
+            status = boardString("正在听写…")
             timeout = Task {
                 do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
                 if id == attempt { stopRecording() }
             }
-        } catch { cancel("无法启动听写，请检查麦克风。") }
+        } catch { cancel(boardString("无法启动听写，请检查麦克风。")) }
     }
 
     private func stopRecording() {
@@ -4022,7 +4052,7 @@ private extension View {
         engine.inputNode.removeTap(onBus: 0)
         self.engine = nil
         request?.endAudio()
-        status = "正在整理识别结果…"
+        status = boardString("正在整理识别结果…")
         timeout?.cancel()
         let id = attempt
         timeout = Task {
@@ -4034,7 +4064,7 @@ private extension View {
     private func complete() {
         let text = transcript
         let accept = finish
-        cancel(text.isEmpty ? "没有识别到文字，可重试。" : "")
+        cancel(text.isEmpty ? boardString("没有识别到文字，可重试。") : "")
         if !text.isEmpty { accept?(text) }
     }
 
@@ -4096,7 +4126,7 @@ private extension View {
     @State private var sending = false
     @State private var status = ""
     @State private var fullScreenReply = false
-    @State private var replyWindowStatus = "正在读取白板窗口状态…"
+    @State private var replyWindowStatus = boardString("正在读取白板窗口状态…")
 
     init(board: BoardControl, title: String, messages: [InboxEntry], initialReply: InboxEntry? = nil, close: @escaping () -> Void) {
         self.board = board
@@ -4108,15 +4138,15 @@ private extension View {
 
     private func refreshReplyWindow() async {
         guard let entry = selected else { return }
-        replyWindowStatus = "正在读取白板窗口状态…"
+        replyWindowStatus = boardString("正在读取白板窗口状态…")
         while !Task.isCancelled {
             let state = try? await board.call(entry.source, "replywindow", observing: true)
             guard !Task.isCancelled, selected?.id == entry.id else { return }
             switch state {
-            case "open": replyWindowStatus = "白板发消息窗口已打开"
-            case "closed": replyWindowStatus = "白板发消息窗口已关闭"
-            case "offline": replyWindowStatus = "白板离线"
-            default: replyWindowStatus = "白板发消息窗口状态未知"
+            case "open": replyWindowStatus = boardString("白板发消息窗口已打开")
+            case "closed": replyWindowStatus = boardString("白板发消息窗口已关闭")
+            case "offline": replyWindowStatus = boardString("白板离线")
+            default: replyWindowStatus = boardString("白板发消息窗口状态未知")
             }
             do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
         }
@@ -4127,7 +4157,7 @@ private extension View {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, body.utf16.count <= 300, !sending, !dictation.listening else { return }
         guard board.rooms.contains(where: { $0.base.host == entry.source.base.host && $0.base.port == entry.source.base.port && $0.token == entry.source.token }) else {
-            status = "此教室连接已更改，请刷新白板消息。"
+            status = boardString("此教室连接已更改，请刷新白板消息。")
             return
         }
         let display = fullScreenReply
@@ -4146,15 +4176,15 @@ private extension View {
                     try await board.deliver(entry.source, "replydisplay", Data(request.utf8))
                 } else {
                     let ack = try await board.call(entry.source, "reply", request, observing: true)
-                    guard ack == "reply-saved" else { throw BoardError("未获回复确认") }
+                    guard ack == "reply-saved" else { throw BoardError(boardString("未获回复确认")) }
                 }
                 selected = nil
                 draft = ""
                 retryBody = ""
                 fullScreenReply = false
-                status = display ? "白板已确认全屏展示。" : "回复已保存，白板联网后可在发件窗口查看。"
+                status = display ? boardString("白板已确认全屏展示。") : boardString("回复已保存，白板联网后可在发件窗口查看。")
             } catch {
-                status = display ? error.localizedDescription : "回复未获确认，请检查连接、教室权限或服务端版本后重试。"
+                status = display ? error.localizedDescription : boardString("回复未获确认，请检查连接、教室权限或服务端版本后重试。")
             }
         }
     }
@@ -4164,32 +4194,32 @@ private extension View {
             HStack {
                 Text(title).font(.title2.bold())
                 Spacer()
-                Button("关闭", action: close).disabled(sending)
+                Button(boardString("关闭"), action: close).disabled(sending)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if let entry = selected {
-                        Text("回复 \(entry.roomLabel)").font(.headline)
+                        Text(boardString("回复 %@", entry.roomLabel)).font(.headline)
                         Text(entry.text).foregroundStyle(.secondary)
-                        if entry.hasImage { Button("查看图片") { previewEntry = entry } }
+                        if entry.hasImage { Button(boardString("查看图片")) { previewEntry = entry } }
                         Text(replyWindowStatus).font(.footnote).foregroundStyle(.secondary)
-                        Toggle("在白板全屏展示回复（全班可见）", isOn: $fullScreenReply)
+                        Toggle(boardString("在白板全屏展示回复（全班可见）"), isOn: $fullScreenReply)
                             .font(.subheadline).disabled(sending)
-                        TextField("输入回复", text: $draft, axis: .vertical)
+                        TextField(boardString("输入回复"), text: $draft, axis: .vertical)
                             .lineLimit(3...6).textFieldStyle(.roundedBorder).focused($editing).disabled(sending)
                         Button {
                             editing = false
                             dictation.toggle { draft = TeacherDictation.appended($0, to: draft, limit: 300) }
                         } label: {
-                            Label(dictation.listening ? "结束听写" : "语音转文字", systemImage: "mic")
+                            Label(dictation.listening ? boardString("结束听写") : boardString("语音转文字"), systemImage: "mic")
                         }.disabled(sending)
                         if !dictation.status.isEmpty { Text(dictation.status).font(.footnote) }
                         HStack {
-                            Button("取消回复") {
+                            Button(boardString("取消回复")) {
                                 dictation.cancel(); selected = nil; draft = ""; retryBody = ""; status = ""; fullScreenReply = false
                             }.disabled(sending)
                             Spacer()
-                            Button(fullScreenReply ? "发送全屏回复" : "发送回复") { send(entry) }
+                            Button(fullScreenReply ? boardString("发送全屏回复") : boardString("发送回复")) { send(entry) }
                                 .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
                                 .disabled(sending || dictation.listening || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf16.count > 300)
                         }
@@ -4199,15 +4229,15 @@ private extension View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(entry.roomLabel).font(.headline)
                                 Text(entry.text)
-                                if entry.hasImage { Button("查看图片") { previewEntry = entry } }
-                                Button("回复") { selected = entry; status = "" }.buttonStyle(BoardPressStyle(.bordered))
+                                if entry.hasImage { Button(boardString("查看图片")) { previewEntry = entry } }
+                                Button(boardString("回复")) { selected = entry; status = "" }.buttonStyle(BoardPressStyle(.bordered))
                             }.frame(maxWidth: .infinity, alignment: .leading)
                             Divider()
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.scrollDismissesKeyboard(.interactively)
-            if sending { ProgressView("正在发送…") }
+            if sending { ProgressView(boardString("正在发送…")) }
             if !status.isEmpty { Text(status).font(.footnote) }
         }
         .padding(24)
@@ -4307,20 +4337,20 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
     var body: some View {
         Group {
             if let barkEnabled {
-                Label(barkEnabled ? "Bark 已配置" : "Bark 未配置", systemImage: barkEnabled ? "bell.badge" : "bell.slash")
+                Label(barkEnabled ? boardString("Bark 已配置") : boardString("Bark 未配置"), systemImage: barkEnabled ? "bell.badge" : "bell.slash")
             }
-            SecureField("粘贴 Bark 推送地址", text: $barkAddress)
+            SecureField(boardString("粘贴 Bark 推送地址"), text: $barkAddress)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            BoardRowButton(barkEnabled == true ? "更新推送地址" : "启用 Bark") {
+            BoardRowButton(barkEnabled == true ? boardString("更新推送地址") : boardString("启用 Bark")) {
                 Task { await saveBark() }
             }.disabled(barkBusy || barkAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if barkEnabled == true {
-                BoardRowButton("关闭 Bark", role: .destructive) { Task { await updateBark("disable") } }
+                BoardRowButton(boardString("关闭 Bark"), role: .destructive) { Task { await updateBark("disable") } }
                     .disabled(barkBusy)
             }
             if barkBusy { ProgressView() }
             if !barkStatus.isEmpty { Text(barkStatus).font(.footnote).foregroundStyle(.secondary) }
-            Text("在 Bark App 复制 api.day.app 的推送地址。启用后，各授权教室的班级名称和消息正文会发送到 Bark。")
+            Text(boardString("在 Bark App 复制 api.day.app 的推送地址。启用后，各授权教室的班级名称和消息正文会发送到 Bark。"))
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .task { await updateBark("status") }
@@ -4333,7 +4363,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
               url.user == nil, url.password == nil,
               let key = url.percentEncodedPath.split(separator: "/").first,
               key.range(of: "^[A-Za-z0-9_-]{8,128}$", options: .regularExpression) != nil else {
-            barkStatus = "请粘贴 Bark 提供的 https://api.day.app/ 推送地址。"
+            barkStatus = boardString("请粘贴 Bark 提供的 https://api.day.app/ 推送地址。")
             return
         }
         await updateBark("set\n" + String(key))
@@ -4358,6 +4388,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
     @ObservedObject var board: BoardControl
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(BoardLanguage.storageKey) private var language = BoardLanguage.system
     @AppStorage("appearance.theme") private var appearance = "system"
     @AppStorage("appearance.font") private var fontSize = "system"
     @AppStorage("appearance.family") private var family = BoardColorFamily.ocean
@@ -4366,60 +4397,67 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
     var body: some View {
         NavigationStack {
             Form {
-                Section("外观") {
-                    Picker("显示模式", selection: $appearance) {
-                        Text("跟随系统").tag("system")
-                        Text("浅色").tag("light")
-                        Text("夜间").tag("dark")
+                Section(boardString("语言")) {
+                    Picker(boardString("界面语言"), selection: $language) {
+                        Text(boardString("跟随系统")).tag(BoardLanguage.system)
+                        Text(verbatim: "简体中文").tag(BoardLanguage.chinese)
+                        Text(verbatim: "English").tag(BoardLanguage.english)
                     }
-                    Picker("界面字号", selection: $fontSize) {
-                        Text("系统字号").tag("system")
-                        Text("大").tag("large")
-                        Text("更大").tag("larger")
+                }
+                Section(boardString("外观")) {
+                    Picker(boardString("显示模式"), selection: $appearance) {
+                        Text(boardString("跟随系统")).tag("system")
+                        Text(boardString("浅色")).tag("light")
+                        Text(boardString("夜间")).tag("dark")
                     }
-                    Picker("界面色系", selection: $family) {
+                    Picker(boardString("界面字号"), selection: $fontSize) {
+                        Text(boardString("系统字号")).tag("system")
+                        Text(boardString("大")).tag("large")
+                        Text(boardString("更大")).tag("larger")
+                    }
+                    Picker(boardString("界面色系"), selection: $family) {
                         ForEach(BoardColorFamily.allCases) { option in
                             Label { Text(option.title) } icon: {
                                 Image(systemName: "circle.fill").foregroundStyle(option.tint(colorScheme))
                             }.tag(option)
                         }
                     }
-                    Picker("正文颜色", selection: $textTone) {
+                    Picker(boardString("正文颜色"), selection: $textTone) {
                         ForEach(BoardTextTone.allCases) { option in
                             Label { Text(option.title) } icon: {
                                 Image(systemName: "textformat").foregroundStyle(option.color(colorScheme))
                             }.tag(option)
                         }
                     }
-                    Label("课堂通知预览", systemImage: "text.bubble")
+                    Label(boardString("课堂通知预览"), systemImage: "text.bubble")
                         .foregroundStyle(textTone.color(colorScheme))
-                    BoardRowButton("恢复默认外观") {
+                    BoardRowButton(boardString("恢复默认外观")) {
                         appearance = "system"
                         fontSize = "system"
                         family = .ocean
                         textTone = .system
                     }
                 }
-                Section("通知") {
+                Section(boardString("通知")) {
                     if let room = board.connection, room.roomId != nil {
                         NavigationLink {
                             Form { Section { BarkSettingsFields(board: board, room: room) } }
-                                .boardForm().boardBar().navigationTitle("Bark 通知")
-                        } label: { Label("Bark 通知", systemImage: "bell.badge") }
+                                .boardForm().boardBar().navigationTitle(boardString("Bark 通知"))
+                        } label: { Label(boardString("Bark 通知"), systemImage: "bell.badge") }
                     } else {
-                        Label("Bark 通知需先连接学校班级", systemImage: "bell")
+                        Label(boardString("Bark 通知需先连接学校班级"), systemImage: "bell")
                             .foregroundStyle(.secondary)
                     }
                 }
-                Section("支持") {
-                    NavigationLink { BoardHelp() } label: { Label("使用帮助", systemImage: "questionmark.circle") }
-                    NavigationLink { BoardAbout() } label: { Label("关于课堂白板", systemImage: "info.circle") }
+                Section(boardString("支持")) {
+                    NavigationLink { BoardHelp() } label: { Label(boardString("使用帮助"), systemImage: "questionmark.circle") }
+                    NavigationLink { BoardAbout() } label: { Label(boardString("关于课堂白板"), systemImage: "info.circle") }
                 }
             }
             .pickerStyle(.navigationLink)
-            .boardForm().boardBar().navigationTitle("设置")
+            .boardForm().boardBar().navigationTitle(boardString("设置"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(boardString("完成")) { dismiss() } } }
         }
     }
 }
@@ -4427,22 +4465,22 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
 private struct BoardHelp: View {
     var body: some View {
         Form {
-            Section("连接与切换班级") {
-                Text("用学校 HTTPS 地址和教师账号登录，或扫描白板二维码。局域网直连时输入白板显示的地址和配对码。")
-                Text("点左上角切换班级。可在管理班级中修改本机名称。")
+            Section(boardString("连接与切换班级")) {
+                Text(boardString("用学校 HTTPS 地址和教师账号登录，或扫描白板二维码。局域网直连时输入白板显示的地址和配对码。"))
+                Text(boardString("点左上角切换班级。可在管理班级中修改本机名称。"))
             }
-            Section("看白板与收件") {
-                Text("在首页点「看白板」，可全屏查看白板。按需开启声音监听或桌面操控。")
-                Text("从「白板消息」按班级查看消息、图片和回复。点图片后可双指缩放。")
+            Section(boardString("看白板与收件")) {
+                Text(boardString("在首页点「看白板」，可全屏查看白板。按需开启声音监听或桌面操控。"))
+                Text(boardString("从「白板消息」按班级查看消息、图片和回复。点图片后可双指缩放。"))
             }
-            Section("发送和调整图片") {
-                Text("在「图片与语音」发送图片后，点底部的「调整白板图片」。在独立预览内拖动，或用方向、缩放和居中按钮调整白板上的图片。")
+            Section(boardString("发送和调整图片")) {
+                Text(boardString("在「图片与语音」发送图片后，点底部的「调整白板图片」。在独立预览内拖动，或用方向、缩放和居中按钮调整白板上的图片。"))
             }
-            Section("通知与排查") {
-                Text("后台消息提醒使用 Bark。先在 Bark 开启系统通知，再到「设置 → Bark 通知」粘贴地址。白板离线时，先检查接收端是否运行及学校连接是否正常。")
+            Section(boardString("通知与排查")) {
+                Text(boardString("后台消息提醒使用 Bark。先在 Bark 开启系统通知，再到「设置 → Bark 通知」粘贴地址。白板离线时，先检查接收端是否运行及学校连接是否正常。"))
             }
         }
-        .boardForm().boardBar().navigationTitle("使用帮助")
+        .boardForm().boardBar().navigationTitle(boardString("使用帮助"))
     }
 }
 
@@ -4453,20 +4491,20 @@ private struct BoardAbout: View {
     var body: some View {
         Form {
             Section {
-                Label("课堂白板", systemImage: "display").font(.title2.weight(.semibold))
-                Text("查看白板、发送课堂素材、安排定时任务和回复班级消息。")
+                Label(boardString("课堂白板"), systemImage: "display").font(.title2.weight(.semibold))
+                Text(boardString("查看白板、发送课堂素材、安排定时任务和回复班级消息。"))
                     .foregroundStyle(.secondary)
-                LabeledContent("版本", value: version)
-                LabeledContent("构建号", value: build)
+                LabeledContent(boardString("版本"), value: version)
+                LabeledContent(boardString("构建号"), value: build)
             }
             Section {
                 if let project = URL(string: "https://github.com/morpheusyeh/ClassBoard") {
-                    Link(destination: project) { Label("项目主页", systemImage: "arrow.up.right.square") }
+                    Link(destination: project) { Label(boardString("项目主页"), systemImage: "arrow.up.right.square") }
                         .buttonStyle(BoardPressStyle(.row)).listRowInsets(EdgeInsets())
                 }
             }
         }
-        .boardForm().boardBar().navigationTitle("关于课堂白板")
+        .boardForm().boardBar().navigationTitle(boardString("关于课堂白板"))
     }
 }
 
@@ -4475,6 +4513,7 @@ private struct BoardAbout: View {
     @StateObject private var shortcuts = ShortcutNavigation.shared
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var textSize
+    @AppStorage(BoardLanguage.storageKey) private var language = BoardLanguage.system
     @AppStorage("appearance.theme") private var appearance = "system"
     @State private var showSettings = false
     @State private var managing = false
@@ -4498,21 +4537,21 @@ private struct BoardAbout: View {
                 }
             }
             guard !query.isEmpty, matches.count == 1, let room = matches.first else {
-                board.status = matches.count > 1 ? "有多个班级匹配，请使用完整的班级名称或编号。" :
-                    "找不到这个班级，请先连接教室，并核对班级名称或编号。"
+                board.status = matches.count > 1 ? boardString("有多个班级匹配，请使用完整的班级名称或编号。") :
+                    boardString("找不到这个班级，请先连接教室，并核对班级名称或编号。")
                 return
             }
-            guard !board.busy else { board.status = "请等当前操作完成后再切换班级。"; return }
+            guard !board.busy else { board.status = boardString("请等当前操作完成后再切换班级。"); return }
             if board.connection?.base != room.base { board.choose(room) }
-            board.status = "当前班级：\(room.label)"
+            board.status = boardString("当前班级：%@", room.label)
         case .sendText(let text):
             shortcuts.destination = nil
             guard !confirmShortcutSend else { return }
-            guard let room = board.connection else { board.status = "请先连接要接收文字的教室。"; return }
+            guard let room = board.connection else { board.status = boardString("请先连接要接收文字的教室。"); return }
             let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty, value.utf16.count <= 600,
                   value.components(separatedBy: "\n").count <= 16 else {
-                board.status = "请输入 1 至 600 个字符，最多 16 行。"
+                board.status = boardString("请输入 1 至 600 个字符，最多 16 行。")
                 return
             }
             shortcutMessage = ShortcutMessage(room: room, text: value)
@@ -4532,41 +4571,42 @@ private struct BoardAbout: View {
                         VStack(alignment: .leading, spacing: 9) {
                             Image(systemName: "display")
                                 .font(.system(size: 31)).foregroundStyle(.tint)
-                            Text("连接教室").font(.title.bold())
-                            Text("使用学校账号登录，或在局域网内配对白板。").font(.subheadline).foregroundStyle(.secondary)
+                            Text(boardString("连接教室")).font(.title.bold())
+                            Text(boardString("使用学校账号登录，或在局域网内配对白板。")).font(.subheadline).foregroundStyle(.secondary)
                         }.padding(.vertical, 8)
                     }
-                    Section("连接方式") {
-                        TextField("HTTPS 服务器地址或局域网白板地址", text: $board.address)
+                    Section(boardString("连接方式")) {
+                        TextField(boardString("HTTPS 服务器地址或局域网白板地址"), text: $board.address)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         if board.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("https://") {
-                            TextField("手机账号", text: $board.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            SecureField("账号密码", text: $board.password)
+                            TextField(boardString("手机账号"), text: $board.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            SecureField(boardString("账号密码"), text: $board.password)
                         } else {
-                            TextField("教室名称（可选）", text: $board.nickname)
-                            SecureField("8 位配对码", text: $board.pin).keyboardType(.numberPad)
+                            TextField(boardString("教室名称（可选）"), text: $board.nickname)
+                            SecureField(boardString("8 位配对码"), text: $board.pin).keyboardType(.numberPad)
                         }
-                        BoardRowButton("连接") { board.pair() }.disabled(board.busy)
+                        BoardRowButton(boardString("连接")) { board.pair() }.disabled(board.busy)
                         if let origin = (try? Connection.parse(board.address, pin: ""))?.serverOrigin {
                             serverPages(origin)
                         }
                     }
-                        if board.busy { ProgressView("正在连接") }
+                        if board.busy { ProgressView(boardString("正在连接")) }
                         if !board.status.isEmpty { Text(board.status) }
                         if shortcuts.destination != nil {
-                            Text("连接教室后继续执行 Siri 指令。").foregroundStyle(.secondary)
+                            Text(boardString("连接教室后继续执行 Siri 指令。")).foregroundStyle(.secondary)
                         }
                     }
                     .boardForm()
                 }
             }
+            .id(language)
             .boardBar()
-            .navigationTitle(board.connection == nil ? "连接教室" : "课堂白板")
+            .navigationTitle(board.connection == nil ? boardString("连接教室") : boardString("课堂白板"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) { roomMenu }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { scanner = true } label: { Label("扫码连接",systemImage:"qrcode.viewfinder") }
+                    Button { scanner = true } label: { Label(boardString("扫码连接"),systemImage:"qrcode.viewfinder") }
                         .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                         .disabled(board.busy)
                 }
@@ -4575,7 +4615,7 @@ private struct BoardAbout: View {
             .sheet(isPresented: $managing) {
                 NavigationStack {
                     List {
-                        if board.rooms.isEmpty { Text("本机没有已连接的班级。") }
+                        if board.rooms.isEmpty { Text(boardString("本机没有已连接的班级。")) }
                         ForEach(board.rooms, id: \.base) { room in
                             NavigationLink { RoomEditor(board: board, room: room) } label: {
                                 VStack(alignment: .leading) {
@@ -4587,32 +4627,32 @@ private struct BoardAbout: View {
                     }
                     .boardForm()
                     .boardBar()
-                    .navigationTitle("管理班级")
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { managing = false } } }
+                    .navigationTitle(boardString("管理班级"))
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button(boardString("完成")) { managing = false } } }
                 }
             }
             .sheet(isPresented: $scanner) {
                 NavigationStack {
                     CameraScanner { result in scanner = false; board.scanned(result) }
                         .boardBar()
-                        .navigationTitle("对准白板二维码").navigationBarTitleDisplayMode(.inline)
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { scanner = false } } }
+                        .navigationTitle(boardString("对准白板二维码")).navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(boardString("取消")) { scanner = false } } }
                 }
             }
 
         }
         .task(id: shortcuts.destination) { handleShortcut(shortcuts.destination) }
-        .alert("确认发送文字消息", isPresented: $confirmShortcutSend, presenting: shortcutMessage) { notice in
-            Button("发送并朗读") {
+        .alert(boardString("确认发送文字消息"), isPresented: $confirmShortcutSend, presenting: shortcutMessage) { notice in
+            Button(boardString("发送并朗读")) {
                 shortcutMessage = nil
                 board.sendShortcutText(notice.text, to: notice.room, read: true)
             }
             .keyboardShortcut(.defaultAction)
-            Button("仅发送文字") {
+            Button(boardString("仅发送文字")) {
                 shortcutMessage = nil
                 board.sendShortcutText(notice.text, to: notice.room, read: false)
             }
-            Button("取消", role: .cancel) { shortcutMessage = nil }
+            Button(boardString("取消"), role: .cancel) { shortcutMessage = nil }
         } message: { notice in
             Text("\(notice.room.label)\n\n\(notice.text)")
         }
@@ -4668,7 +4708,7 @@ private struct BoardAbout: View {
               presenter.viewIfLoaded?.window != nil else { return false }
         guard let first = messages.first else { return false }
         let sameRoom = messages.allSatisfy { $0.source.base == first.source.base }
-        let title = sameRoom ? "\(first.roomLabel) · 新白板消息" : "多个班级有新白板消息"
+        let title = sameRoom ? boardString("%@ · 新白板消息", first.roomLabel) : boardString("多个班级有新白板消息")
         guard !(presenter is UIHostingController<InboxNotice>) else { return false }
         let popup = UIHostingController(rootView: InboxNotice(board: board, title: title, messages: messages) { [weak presenter] in
             presenter?.dismiss(animated: !UIAccessibility.isReduceMotionEnabled)
@@ -4684,13 +4724,13 @@ private struct BoardAbout: View {
     private func serverPages(_ origin: URL) -> some View {
         Menu {
             Link(destination: origin.appendingPathComponent("teacher")) {
-                Label("教师工作台", systemImage: "person.crop.rectangle")
+                Label(boardString("教师工作台"), systemImage: "person.crop.rectangle")
             }
             Link(destination: origin.appendingPathComponent("admin")) {
-                Label("管理后台", systemImage: "gearshape")
+                Label(boardString("管理后台"), systemImage: "gearshape")
             }
         } label: {
-            Label("服务端网页", systemImage: "globe")
+            Label(boardString("服务端网页"), systemImage: "globe")
         }
     }
 
@@ -4708,15 +4748,15 @@ private struct BoardAbout: View {
             if let origin = board.connection?.serverOrigin {
                 serverPages(origin)
             }
-            Button("添加教室") { board.choose(nil) }
-            Button("管理班级") { managing = true }
-            Button { showSettings = true } label: { Label("设置", systemImage: "gearshape") }
+            Button(boardString("添加教室")) { board.choose(nil) }
+            Button(boardString("管理班级")) { managing = true }
+            Button { showSettings = true } label: { Label(boardString("设置"), systemImage: "gearshape") }
         } label: {
             if textSize >= .xxLarge {
                 Image(systemName: "arrow.left.arrow.right").frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel("切换班级")
+                    .accessibilityLabel(boardString("切换班级"))
             } else {
-                Label("切换班级", systemImage: "arrow.left.arrow.right")
+                Label(boardString("切换班级"), systemImage: "arrow.left.arrow.right")
                     .labelStyle(.titleAndIcon).frame(minHeight: 44)
             }
         }
@@ -4744,7 +4784,7 @@ private struct BoardAbout: View {
     @AppStorage("teacher.desk.firstChoice") private var firstChoice = "已收到"
     @AppStorage("teacher.desk.secondChoice") private var secondChoice = "需要讲解"
     @AppStorage("teacher.desk.count") private var count = 0
-    @State private var feedback = "正在读取回应…"
+    @State private var feedback = boardString("正在读取回应…")
     @State private var viewport = false
     @State private var group = false
     @State private var photo: Data?
@@ -4770,7 +4810,7 @@ private struct BoardAbout: View {
     private func sendBoardRemote(_ data: Data) {
         guard remoteControl else { return }
         guard remoteQueue.count < 4 else {
-            remoteStatus = "操作较多，请稍候。"
+            remoteStatus = boardString("操作较多，请稍候。")
             return
         }
         remoteQueue.append((data, ProcessInfo.processInfo.systemUptime))
@@ -4788,7 +4828,8 @@ private struct BoardAbout: View {
                     guard generation == remoteGeneration, remoteControl else { continue }
                     remoteQueue.removeAll()
                     remoteStatus = error.localizedDescription
-                    if remoteStatus.contains("已停止远程桌面操控") || remoteStatus.contains("授权") {
+                    if remoteStatus == boardString("白板端已停止远程桌面操控。")
+                        || remoteStatus == boardString("登录失效或教室授权已撤销，请重新登录。") {
                         remoteControl = false
                     }
                 }
@@ -4830,14 +4871,14 @@ private struct BoardAbout: View {
     }
 
     private func previewButton(fullWidth: Bool = false) -> some View {
-        quickAction("看白板", icon: "display", primary: true, fullWidth: fullWidth,
+        quickAction(boardString("看白板"), icon: "display", primary: true, fullWidth: fullWidth,
                     disabled: board.busy, action: preview)
     }
 
     @ViewBuilder private func roomTools(fullWidth: Bool = false) -> some View {
         if room.roomId != nil {
-            quickAction("白板消息", icon: "tray", fullWidth: fullWidth, action: openInbox)
-            quickAction("实时通话", icon: "video", fullWidth: fullWidth, disabled: board.busy, action: openCall)
+            quickAction(boardString("白板消息"), icon: "tray", fullWidth: fullWidth, action: openInbox)
+            quickAction(boardString("实时通话"), icon: "video", fullWidth: fullWidth, disabled: board.busy, action: openCall)
         }
     }
 
@@ -4888,14 +4929,14 @@ private struct BoardAbout: View {
                     Text(room.label).font(.headline).lineLimit(2).accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
                     Button(action: preview) {
-                        Label("看白板", systemImage: "display").labelStyle(.iconOnly)
+                        Label(boardString("看白板"), systemImage: "display").labelStyle(.iconOnly)
                     }.buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action).disabled(board.busy)
                     if room.roomId != nil {
                         Button(action: openInbox) {
-                            Label("白板消息", systemImage: "tray").labelStyle(.iconOnly)
+                            Label(boardString("白板消息"), systemImage: "tray").labelStyle(.iconOnly)
                         }.buttonStyle(BoardPressStyle(.bordered))
                         Button(action: openCall) {
-                            Label("实时通话", systemImage: "video").labelStyle(.iconOnly)
+                            Label(boardString("实时通话"), systemImage: "video").labelStyle(.iconOnly)
                         }.buttonStyle(BoardPressStyle(.bordered)).disabled(board.busy)
                     }
                 }
@@ -4919,24 +4960,24 @@ private struct BoardAbout: View {
             if board.busy || !board.status.isEmpty {
                 HStack(spacing:8) {
                     if board.busy { ProgressView().controlSize(.small) }
-                    Text(board.busy ? "正在联系白板…" : board.status)
+                    Text(board.busy ? boardString("正在联系白板…") : board.status)
                         .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }.padding(.horizontal,16).padding(.vertical,6).frame(maxWidth:.infinity,alignment:.leading)
                     .background(Color(uiColor:.systemGroupedBackground))
             }
             TabView(selection:$tab) {
                 notice.modifier(ClassroomTabEntrance(isSelected: tab == 0))
-                    .tabItem { Label("文字",systemImage:"text.bubble.fill") }.tag(0)
+                    .tabItem { Label(boardString("文字"),systemImage:"text.bubble.fill") }.tag(0)
                 boardScreen.modifier(ClassroomTabEntrance(isSelected: tab == 1))
-                    .tabItem { Label("白板画面",systemImage:"display") }.tag(1)
+                    .tabItem { Label(boardString("白板画面"),systemImage:"display") }.tag(1)
                 MediaPanel(board:board,room:room,photo:$photo,sound:$sound,recordings:$recordings,
                            selectedRecording:$selectedRecording)
                     .modifier(ClassroomTabEntrance(isSelected: tab == 2))
-                    .tabItem { Label("图片与语音",systemImage:"photo.on.rectangle") }.tag(2)
+                    .tabItem { Label(boardString("媒体"),systemImage:"photo.on.rectangle") }.tag(2)
                 Form { NativePlanner(board:board,room:room,photo:photo,sound:sound,pane:$pane,message:$taskDraft) }
                     .boardForm()
                     .modifier(ClassroomTabEntrance(isSelected: tab == 3))
-                    .tabItem { Label("课堂",systemImage:"slider.horizontal.3") }.tag(3)
+                    .tabItem { Label(boardString("课堂"),systemImage:"slider.horizontal.3") }.tag(3)
             }
         }
         .background { BoardBackdrop() }
@@ -4948,11 +4989,11 @@ private struct BoardAbout: View {
             switch destination {
             case .inbox:
                 guard room.roomId != nil else {
-                    board.status = "打开白板消息需要连接学校教室。"
+                    board.status = boardString("打开白板消息需要连接学校教室。")
                     return
                 }
                 if !viewport && !showCallSheet && !group { showInbox = true }
-                else { board.status = "请先关闭当前窗口，再打开白板消息。" }
+                else { board.status = boardString("请先关闭当前窗口，再打开白板消息。") }
             case .boardPreview:
                 tab = 1
             default: break
@@ -4983,13 +5024,13 @@ private struct BoardAbout: View {
         .fullScreenCover(isPresented:$showCallSheet) { NativeCallSheet(room:room) }
         .sheet(isPresented:$group) { GroupPanel(board:board) }
         .sheet(isPresented:$showInbox) { NativeInbox(board: board, room: room) }
-        .alert("发送到白板输入框", isPresented: $showRemoteText) {
-            TextField("输入文字", text: $remoteTextDraft)
-            Button("发送") {
+        .alert(boardString("发送到白板输入框"), isPresented: $showRemoteText) {
+            TextField(boardString("输入文字"), text: $remoteTextDraft)
+            Button(boardString("发送")) {
                 if let pkt = RemotePacket.text(remoteTextDraft) { sendBoardRemote(pkt) }
                 remoteTextDraft = ""
             }
-            Button("取消", role: .cancel) { remoteTextDraft = "" }
+            Button(boardString("取消"), role: .cancel) { remoteTextDraft = "" }
         }
     }
 
@@ -5024,28 +5065,28 @@ private struct BoardAbout: View {
                             remoteStatus = ""
                             if remoteControl { inlineTools = true }
                         } label: {
-                            Label(remoteControl ? "切回浏览" : "操控白板", systemImage: "cursorarrow")
+                            Label(remoteControl ? boardString("切回浏览") : boardString("操控白板"), systemImage: "cursorarrow")
                         }
                         .buttonStyle(BoardPressStyle(.bordered))
                         .tint(remoteControl ? boardFamily.tint(colorScheme) : .secondary)
-                        .accessibilityValue(remoteControl ? "开" : "关")
+                        .accessibilityValue(remoteControl ? boardString("开") : boardString("关"))
                     }
                     if remoteControl {
                         Button { inlineTools.toggle() } label: {
-                            Label(inlineTools ? "隐藏工具栏" : "显示工具栏", systemImage: "slider.horizontal.3")
+                            Label(inlineTools ? boardString("隐藏工具栏") : boardString("显示工具栏"), systemImage: "slider.horizontal.3")
                                 .labelStyle(.iconOnly)
                         }
                         .buttonStyle(BoardPressStyle(.bordered))
                     }
                     Spacer(minLength: 0)
                     Button(action: preview) {
-                        Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+                        Label(boardString("全屏"), systemImage: "arrow.up.left.and.arrow.down.right")
                     }
                     .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
                     Menu {
-                        Button("退出展示", role: .destructive) { board.stop() }
+                        Button(boardString("退出展示"), role: .destructive) { board.stop() }
                     } label: {
-                        Label("更多", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                        Label(boardString("更多"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                             .frame(minWidth: 32, minHeight: 32)
                     }
                 }
@@ -5078,44 +5119,44 @@ private struct BoardAbout: View {
                             active: tab == 0 && !viewport && !showCallSheet && !showInbox && !group)
             }
             Section {
-                TextField("输入课堂通知，可换行",text:$board.text,axis:.vertical)
-                    .lineLimit(3...8).focused($noticeFocus, equals: .message).accessibilityLabel("通知正文")
+                TextField(boardString("输入课堂通知，可换行"),text:$board.text,axis:.vertical)
+                    .lineLimit(3...8).focused($noticeFocus, equals: .message).accessibilityLabel(boardString("通知正文"))
                 BoardRowButton {
                     noticeFocus = nil
                     noticeDictation.toggle { board.text = TeacherDictation.appended($0, to: board.text, limit: 600) }
                 } label: {
-                    Label(noticeDictation.listening ? "结束听写" : "语音转文字", systemImage: "mic")
+                    Label(noticeDictation.listening ? boardString("结束听写") : boardString("语音转文字"), systemImage: "mic")
                 }.disabled(board.busy)
                 if !noticeDictation.status.isEmpty { Text(noticeDictation.status).font(.footnote) }
                 HStack {
-                    Text(board.text.components(separatedBy:"\n").count > 16 ? "最多 16 行" : "通知内容")
+                    Text(board.text.components(separatedBy:"\n").count > 16 ? boardString("最多 16 行") : boardString("通知内容"))
                     Spacer()
                     Text("\(board.text.utf16.count) / 600").monospacedDigit()
                     Button(role: .destructive) { board.text = "" } label: {
-                        Label("清空文字", systemImage: "trash")
+                        Label(boardString("清空文字"), systemImage: "trash")
                     }
                     .buttonStyle(BoardPressStyle(.plain))
                     .disabled(board.text.isEmpty || board.busy)
                 }.font(.caption).foregroundStyle(.secondary)
             }
-            Section("展示与朗读") {
-                Picker("展示时长",selection:$hold) {
+            Section(boardString("展示与朗读")) {
+                Picker(boardString("展示时长"),selection:$hold) {
                     ForEach(0..<5,id:\.self) { index in
-                        Text(["手动结束","10 秒","30 秒","1 分钟","3 分钟"][index]).tag(index)
+                        Text([boardString("手动结束"),boardString("10 秒"),boardString("30 秒"),boardString("1 分钟"),boardString("3 分钟")][index]).tag(index)
                     }
                 }
-                Toggle("同时朗读",isOn:$speak)
+                Toggle(boardString("同时朗读"),isOn:$speak)
                 if speak && plain { ReadCountPicker(count:$count) }
-                Toggle("请学生回应",isOn:$ask)
+                Toggle(boardString("请学生回应"),isOn:$ask)
                 if ask {
-                    TextField("选项一",text:$firstChoice)
+                    TextField(boardString("选项一"),text:$firstChoice)
                         .focused($noticeFocus, equals: .firstChoice)
-                    TextField("选项二",text:$secondChoice)
+                    TextField(boardString("选项二"),text:$secondChoice)
                         .focused($noticeFocus, equals: .secondChoice)
                 }
                 if plain && room.base.scheme == "https" { ExpiryPicker(value:$board.expiry) }
             }
-            Section("课堂反馈") {
+            Section(boardString("课堂反馈")) {
                 Text(feedback).font(.callout)
             }.disabled(board.busy)
             textTools
@@ -5138,10 +5179,10 @@ private struct BoardAbout: View {
                             .frame(minWidth: 44, minHeight: 36)
                     }
                     .buttonStyle(BoardPressStyle(.bordered))
-                    .accessibilityLabel("收起键盘")
+                    .accessibilityLabel(boardString("收起键盘"))
                 }
                 Button(action: sendNotice) {
-                    Label(plain && room.base.scheme == "https" && board.expiry > 0 ? "加入投递队列" : "发送到当前班级", systemImage: "paperplane.fill")
+                    Label(plain && room.base.scheme == "https" && board.expiry > 0 ? boardString("加入投递队列") : boardString("发送到当前班级"), systemImage: "paperplane.fill")
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
@@ -5169,14 +5210,14 @@ private struct BoardAbout: View {
         listening.stop()
     }
     private var textTools: some View {
-        Section("文字工具") {
-            LocalShelf(kind:"文字",current:{ Data(board.text.utf8) },choose:{ board.text=String(decoding:$0,as:UTF8.self) })
-            BoardRowButton("字体、音量与音色") { pane = 0;tab = 3 }
-            BoardRowButton("用这段文字安排任务") { taskDraft = board.text;pane = 1;tab = 3 }
-            if board.rooms.count > 1 { BoardRowButton("多班级发送") { noticeFocus=nil;group=true } }
-            DisclosureGroup("更多播报方式") {
-                BoardRowButton("保留当前画面并朗读") { noticeFocus=nil;board.send(read:true,scene:"T0") }
-                BoardRowButton("插播朗读，结束后恢复") { noticeFocus=nil;board.send(read:true,scene:"I") }
+        Section(boardString("文字工具")) {
+            LocalShelf(kind:boardString("文字"),current:{ Data(board.text.utf8) },choose:{ board.text=String(decoding:$0,as:UTF8.self) })
+            BoardRowButton(boardString("字体、音量与音色")) { pane = 0;tab = 3 }
+            BoardRowButton(boardString("用这段文字安排任务")) { taskDraft = board.text;pane = 1;tab = 3 }
+            if board.rooms.count > 1 { BoardRowButton(boardString("多班级发送")) { noticeFocus=nil;group=true } }
+            DisclosureGroup(boardString("更多播报方式")) {
+                BoardRowButton(boardString("保留当前画面并朗读")) { noticeFocus=nil;board.send(read:true,scene:"T0") }
+                BoardRowButton(boardString("插播朗读，结束后恢复")) { noticeFocus=nil;board.send(read:true,scene:"I") }
             }
         }.disabled(board.busy)
     }
@@ -5198,27 +5239,27 @@ private struct BoardAbout: View {
 
     var body: some View {
         Form {
-            Section("本机班级名称") {
-                TextField("班级名称", text: $name)
+            Section(boardString("本机班级名称")) {
+                TextField(boardString("班级名称"), text: $name)
                 Text(room.base.absoluteString).font(.caption).foregroundStyle(.secondary)
-                BoardRowButton("保存名称") {
+                BoardRowButton(boardString("保存名称")) {
                     do { try board.rename(room.base, to: name); dismiss() }
                     catch { self.error = error.localizedDescription }
                 }
             }
-            BoardRowButton("从本机移除", role: .destructive) { confirming = true }
+            BoardRowButton(boardString("从本机移除"), role: .destructive) { confirming = true }
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
         }
         .boardForm()
         .boardBar()
-        .navigationTitle("编辑班级")
-        .alert("从本机移除“" + room.label + "”？", isPresented: $confirming) {
-            Button("取消", role: .cancel) {}
-            Button("移除", role: .destructive) {
+        .navigationTitle(boardString("编辑班级"))
+        .alert(boardString("从本机移除“%@”？", room.label), isPresented: $confirming) {
+            Button(boardString("取消"), role: .cancel) {}
+            Button(boardString("移除"), role: .destructive) {
                 do { try board.forget(room.base); dismiss() }
                 catch { self.error = error.localizedDescription }
             }
-        } message: { Text("移除后，可扫描该班级二维码或输入完整班级地址重新添加。") }
+        } message: { Text(boardString("移除后，可扫描该班级二维码或输入完整班级地址重新添加。")) }
     }
 }
 

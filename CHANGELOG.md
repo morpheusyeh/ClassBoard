@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- iOS「设置 → 界面语言」可选择跟随系统、简体中文或 English。英文资源覆盖界面、帮助、操作提示和权限说明。
+
 - 修正 iOS 班级消息加载失败分支中与 Swift 捕获错误同名的状态引用。
 
 - 个人 iOS IPA 的 GitHub Actions 构建可手动选择 macOS 15 或 macOS 26 runner。
