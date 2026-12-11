@@ -293,7 +293,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
 | `/downloads/asr` | `asr` | `ClassBoard-ASR-Model.zip` | 320 MB | 离线 SenseVoice 语音转文字模型，白板主窗口可一键下载安装 |
 | `/downloads/server` | `server` | `ClassBoard-Linux-Server.zip` | 128 MB | 服务器 `classboard-auto-update.timer` **每 5 分钟**自动校验并热更新（失败自动回滚）；立即执行可运行 `sudo systemctl start classboard-auto-update.service` |
 
-[最新版 v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 已替换 Linux、Windows 两端和 iOS 附件。部署到学校服务器需另行更新，见[升级指引](docs/deployment.md#v3611-附件更新)。
+[最新版 v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 最新附件更新替换了 Windows 白板完整版，Release 提供四个完整程序包和校验清单。部署到学校服务器需另行更新，见[升级指引](docs/deployment.md#v3611-附件更新)。
 
 新版后台所有发布入口都只需选择文件。服务端从 Linux 和 Windows ZIP、iOS IPA、Android APK、Scriptable 及带版本文件的语音模型 ZIP 中读取版本。缺少可选版本时，下载中心显示「版本未知」。
 

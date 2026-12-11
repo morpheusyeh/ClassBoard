@@ -1,13 +1,13 @@
 # 当前开发进度
 
-本页记录源码、构建、发布和学校部署状态。[v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 的最新附件包括七个程序文件及 SHA-256 清单。四端打包、IPA 元数据和包内版本校验通过。Linux 构建产物通过七个槽位的版本识别、窗口状态及回复分流 HTTPS 回归测试。iOS 构建号为 25。[Actions 打包](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726028550) · [附件替换记录](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726702441)
+本页记录源码、构建、发布和学校部署状态。[v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 提供四个完整版和 SHA-256 清单。Windows 白板端已更新至含每日自动更新和托盘入口的构建，其余附件沿用上一轮。新版 iOS 3.6.11（25）已编译、验包，以 Actions 产物提供。[白板端附件替换记录](https://github.com/morpheusyeh/ClassBoard/actions/runs/48763613073) · [iOS 构建](https://github.com/morpheusyeh/ClassBoard/actions/runs/48762891004)
 
 Android 原生端暂停维护，iOS Scriptable 停止维护，历史文件保留在 v3.6.10。
 
 | 范围 | 已完成 | 待完成或待验证 |
 | --- | --- | --- |
-| 文件投递、收件和媒体交互（未发布） | 三端教师端添加文件投递。iOS 加入收件预览、相册、删除、底部发送栏，Windows 视频默认铺满内框。Linux 与 Windows 两端本地编译及完整 ZIP 校验通过，Linux 包内二进制通过文件投递与收件删除的 HTTPS 回归。网页内框逻辑与 iOS 语法检查通过。 | 待真机验证权限、上传、视频布局和大字号。 |
-| 白板自动更新与发行范围（未发布） | 白板每日检查学校后台更新，空闲时安装，并提供托盘入口。后续 GitHub Release 仅含完整程序包和 SHA-256 清单。附件替换与失败回退模拟测试通过。 | 待 Windows 实机验证静默重启和课堂期间延后。 |
+| 文件投递、收件和媒体交互（未发布） | 三端教师端添加文件投递。iOS 加入收件预览、相册、删除、底部发送栏，Windows 视频默认铺满内框。Linux 与 Windows 两端本地编译及完整 ZIP 校验通过，Linux 包内二进制通过文件投递与收件删除的 HTTPS 回归。网页内框逻辑通过。iOS IPA 已通过 Xcode 构建及包内名称、相册权限校验。 | 待真机验证权限、上传、视频布局和大字号。 |
+| 白板自动更新与发行范围（v3.6.11 白板端） | 白板每日检查学校后台更新，空闲时安装，并提供托盘入口。后续 GitHub Release 仅含完整程序包和 SHA-256 清单。附件替换与失败回退模拟测试通过。 | 待 Windows 实机验证静默重启和课堂期间延后。 |
 | Windows 白板离线预览（v3.6.11 最新附件） | 大窗打开前异步检查在线状态。离线时显示提示，内嵌预览可取消并在恢复连接后继续。 | 待 Windows 实机验证。 |
 | 白板窗口状态与可选全屏回复（v3.6.11 最新附件） | iOS、Windows 和网页教师端打开回复后刷新窗口状态，默认回复进入窗口，可显式选择原有全屏文字。Linux、Windows 两端已本地编译，双教室 HTTPS、网页逻辑测试和 iOS Xcode 构建通过。 | 待实体白板联调。 |
 | 上传包版本自动识别（v3.6.11 最新附件） | 所有上传入口只需选择文件。服务端识别 iOS IPA、Android APK、Scriptable 和 ZIP 版本元数据。七个发布槽位通过本地 HTTPS 测试，包含正式 IPA 与历史 APK。 | 待学校服务器部署。 |
