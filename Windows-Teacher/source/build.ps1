@@ -4,6 +4,8 @@ $csc = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirect
 # Use Roslyn for C# 7 (throw expressions, async event handlers).
 $roslyn = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio\2022\*\MSBuild\Current\Bin\Roslyn\csc.exe" | Select-Object -First 1
 if ($roslyn) { $csc = $roslyn.FullName } else { throw 'Install Visual Studio 2022 Build Tools with .NET desktop build tools.' }
+$speechRef = Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8\System.Speech.dll'
+if (-not (Test-Path -LiteralPath $speechRef)) { throw 'Install the .NET Framework 4.8 Developer Pack for System.Speech.' }
 $wv2Ver = '1.0.2903.40'
 $wv2Dir = Join-Path ([IO.Path]::GetTempPath()) "ClassBoard-WebView2-$wv2Ver"
 $wv2Core = Join-Path $wv2Dir 'Microsoft.Web.WebView2.Core.dll'
@@ -63,7 +65,7 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion("$ver")]
 "@
 try {
-    & $csc /nologo /target:winexe /platform:anycpu /optimize+ /win32icon:ClassBoard.ico /out:ClassBoardTeacher.exe /reference:System.Net.Http.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Security.dll /reference:System.Speech.dll /reference:System.IO.Compression.dll @extra @inputs $asmInfo
+    & $csc /nologo /target:winexe /platform:anycpu /optimize+ /win32icon:ClassBoard.ico /out:ClassBoardTeacher.exe /reference:System.Net.Http.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Security.dll "/reference:$speechRef" /reference:System.IO.Compression.dll @extra @inputs $asmInfo
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } finally {
     Remove-Item -Force -ErrorAction SilentlyContinue $asmInfo

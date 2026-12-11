@@ -47,7 +47,7 @@ python3 Windows-Receiver/source/build.py --output ClassBoard.exe
 
 ### Windows 教师端
 
-`MessageReplies.cs` 复用收件序号、教室连接和 WinForms 外观显示回复。听写依赖 .NET Framework 自带的 `System.Speech.dll` 和 Windows 安装的听写语言。iOS Speech 框架需要麦克风与语音识别权限，支持设备端中文识别时优先使用。网页通过 Web Speech API 听写，在不支持的浏览器中使用系统键盘听写。
+`MessageReplies.cs` 复用收件序号、教室连接和 WinForms 外观显示回复。听写依赖 .NET Framework 自带的 `System.Speech.dll` 和 Windows 安装的听写语言。构建端需安装 .NET Framework 4.8 Developer Pack，脚本从其引用程序集目录读取 System.Speech。iOS Speech 框架需要麦克风与语音识别权限，支持设备端中文识别时优先使用。网页通过 Web Speech API 听写，在不支持的浏览器中使用系统键盘听写。
 
 使用 Windows、Visual Studio 2022 的 .NET 桌面构建工具与 .NET Framework 4.8。
 
