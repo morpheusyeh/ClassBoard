@@ -3643,7 +3643,7 @@ private extension BoardControl {
         } catch {
             if !Task.isCancelled {
                 classrooms = []
-                error = "无法读取消息，请检查学校服务器和教室权限。"
+                self.error = "无法读取消息，请检查学校服务器和教室权限。"
             }
         }
     }
