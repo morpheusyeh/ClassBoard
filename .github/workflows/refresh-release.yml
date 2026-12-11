@@ -1,0 +1,60 @@
+name: Replace Verified Release Assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Tag of the existing latest release to update
+        type: string
+        required: true
+      build_run_id:
+        description: Successful Package ClassBoard Clients run ID
+        type: string
+        required: true
+      manifest_sha256:
+        description: SHA-256 of the independently verified SHA256SUMS.txt
+        type: string
+        required: true
+      notes:
+        description: Release attachment update notes
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: refresh-latest-release
+  cancel-in-progress: false
+
+jobs:
+  replace:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download verified build candidates
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
+          path: refresh-release-work/action
+      - name: Assemble and replace the existing release attachments
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          EXPECTED_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+          REFRESH_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          (
+            cd refresh-release-work
+            mkdir release
+            cp action/ClassBoard-Linux-Server/ClassBoard-Linux-Server.zip release/
+            cp action/ClassBoard-Windows-Receiver/{ClassBoard-Windows-Receiver.zip,ClassBoard-Windows-Receiver-Light.zip,ClassBoard.exe} release/
+            cp action/ClassBoard-Windows-Teacher/{ClassBoard-Windows-Teacher.zip,ClassBoardTeacher.exe} release/
+            cp action/ClassBoard-iOS/ClassBoardTeacher.ipa release/ClassBoardTeacher-ios.ipa
+            (cd release && sha256sum * > SHA256SUMS.txt)
+          )
+          python3 .github/scripts/refresh_release.py

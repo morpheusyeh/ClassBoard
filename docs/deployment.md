@@ -22,6 +22,8 @@
 
 GitHub Actions 在用户明确要求时执行。只需要编译时，按组件运行 `package-all.yml`（`publish_release=false`）或对应单端工作流。iOS 个人包也可运行 `personal.yml`。产物验收通过后，按用户要求决定是否打标签、发 GitHub Release 或上传学校服务器。Tag `v*` 会触发全端发布工作流。发布前核对根目录 `VERSION`、客户端版本、文件名与 `SHA256SUMS.txt`。
 
+如用户明确要求原地替换最新版附件，使用 `refresh-release.yml`，填写现有标签、已成功的打包 run ID、独立验包后的 SHA256SUMS.txt 摘要及更新说明。工作流校验摘要后替换，原标签保留，发布记录注明附件的源码提交。
+
 ## 更新与 Bark 首次安装
 
 - 新版后台上传 Linux 服务端、Windows 教师端和 Windows 白板端只需选择各自的 ZIP。下载中心读取 `Linux/VERSION` 或 `ClassBoard.VERSION`。旧包仍可上传，缺少版本记录时卡片显示版本未知。学校后台升级到包含此改动的服务端后，Windows 上传页才会去掉版本输入。
