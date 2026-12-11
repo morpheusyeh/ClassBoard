@@ -123,6 +123,7 @@ static void load_outbox(void){
     }
 }
 static int speech_rate(void){return ((int)plan.rateIndex-2)*2;}
+static void clear_slides(void);
 #include "scene.h"
 #include "gesture.h"
 static void release_stream(H st){if(st){Dispatch *obj=(Dispatch *)st;obj->vt->release(obj);}}
@@ -554,7 +555,18 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         }
         return 0;
     }
-    if(msg==0x113&&hwnd==home&&wp==PLAN_TIMER){if(updateExit&&!handlingCommand&&WaitForSingleObject(updateExit,0)==0){DestroyWindow(home);return 0;}if(!handlingCommand&&timedRev==revision&&expiresAt&&GetTickCount64()>=expiresAt){expiresAt=0;hide_message();}if(!handlingCommand)task_tick();if(showing!=A_HIDE&&lastCallTop!=call_strip_top())pop();return 0;}
+    if(msg==0x113&&hwnd==home&&wp==PLAN_TIMER){
+        if(updateExit&&!handlingCommand&&WaitForSingleObject(updateExit,0)==0){
+            if(!automaticUpdate||update_idle()){DestroyWindow(home);return 0;}
+            ResetEvent(updateExit);lastUpdateCheck=0;
+            if(planReady)write_atomic("update-check.dat",&lastUpdateCheck,sizeof lastUpdateCheck);
+        }
+        if(!handlingCommand&&timedRev==revision&&expiresAt&&GetTickCount64()>=expiresAt){expiresAt=0;hide_message();}
+        if(!handlingCommand)task_tick();
+        if(showing!=A_HIDE&&lastCallTop!=call_strip_top())pop();
+        check_daily_update();
+        return 0;
+    }
     if(msg==CLOUD_COMPOSER_VISIBLE)
         return (U)wp==cloudGeneration&&messageWindow&&IsWindowVisible(messageWindow);
     if(msg==CLOUD_TEACHER_REPLIES){
@@ -729,6 +741,7 @@ void entry(void){
         if(planReady&&read_file("message-policy.dat",&messageBlocked,sizeof messageBlocked)!=1)messageBlocked=0;
         messageBlocked=messageBlocked==1;
     }
+    if(planReady)read_file("update-check.dat",&lastUpdateCheck,sizeof lastUpdateCheck);
     if(!SetTimer(home,PLAN_TIMER,250,0))planReady=0;
     displayFont=font(dp(17),500);
     passwordButton=CreateWindowExW(0,L"BUTTON",L"设置教师管理密码",0x50010000,dp(25),dp(330),dp(210),dp(45),home,(H)(UP)101,instance,0);

@@ -79,6 +79,8 @@ int allowed_large(Request *r){
     if(parts(r->path,room,channel,action)&&
        ((!strcmp(action,"media")&&r->length<=376002)||(!strcmp(action,"audio")&&r->length<=32002)||(!strcmp(action,"video")&&r->length<=360000)||(!strcmp(action,"signal")&&r->length<=32768))&&
        call_auth(r,room,channel))return 1;
+    if(parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&!strcmp(action,"filechunk"))
+        return r->length<=FILE_CHUNK+32&&!strcmp(r->client,"1")&&permitted(r->token,room,0,NULL);
     if(parts(r->path,room,channel,action)&&!strcmp(channel,"later")&&!strcmp(r->client,"1")&&permitted(r->token,room,0,NULL))return 1;
     return parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&
         (!strcmp(action,"scene")||!strcmp(action,"photo")||!strcmp(action,"audio")||!strcmp(action,"addtask"))&&!strcmp(r->client,"1")&&permitted(r->token,room,0,NULL);
@@ -218,13 +220,18 @@ Reply dispatch(Request *r){
         char key[65];if(!room_key(room,key)||!constant_equal(key,r->device))return message(403,"denied");
         return r->length?message(400,"replies"):board_replies(room);
     }
-    if(parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&(!strcmp(action,"reply")||!strcmp(action,"inbox")||!strcmp(action,"inboximage")||!strcmp(action,"messagepolicy"))){
-        if(strcmp(r->client,"1")||!permitted(r->token,room,0,NULL))return message(403,"denied");
+    if(parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&(!strcmp(action,"reply")||!strcmp(action,"inbox")||!strcmp(action,"inboxdelete")||!strcmp(action,"inboximage")||!strcmp(action,"messagepolicy"))){
+        char user[32];
+        if(strcmp(r->client,"1")||!permitted(r->token,room,0,user))return message(403,"denied");
+        if(!strcmp(action,"inboxdelete"))return delete_inbox_entry(r,room,user);
         if(!strcmp(action,"reply"))return save_teacher_reply(r,room);
         if(!strcmp(action,"inboximage"))return inbox_image(r,room);
         if(!strcmp(action,"messagepolicy"))return message_policy(r,room);
-        return room_inbox(room,r->length==6&&!memcmp(r->body,"images",6));
+        return room_inbox(room,user,r->length==6&&!memcmp(r->body,"images",6));
     }
+    if(parts(r->path,room,channel,action)&&!strncmp(action,"file",4)&&
+       (!strcmp(channel,"api")||!strcmp(channel,"board")))
+        return classroom_file(r,room,!strcmp(channel,"board"),action);
     if(parts(r->path,room,channel,action)&&(!strcmp(channel,"station")||!strcmp(channel,"call")))return call_request(r,room,channel,action);
     if(parts(r->path,room,channel,action))return room_request(r,room,channel,action);
     return message(404,"route");

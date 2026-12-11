@@ -226,7 +226,10 @@ static int run(void){
     signal(SIGPIPE,SIG_IGN);signal(SIGHUP,hup);
     pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setdetachstate(&attr,PTHREAD_CREATE_DETACHED);
     pthread_attr_setstacksize(&attr,512*1024);
+    double file_cleanup=0;
     for(;;){
+        double time=now();
+        if(time>=file_cleanup){expire_classroom_files(time);file_cleanup=time+15;}
         if(reload_cert){reload_cert=0;SSL_CTX *next=certificate();if(next){SSL_CTX_free(tls);tls=next;}else ERR_print_errors_fp(stderr);}
         pthread_mutex_lock(&settings_lock);struct pollfd waiting={listener,POLLIN,0};pthread_mutex_unlock(&settings_lock);
         if(poll(&waiting,1,250)<=0)continue;

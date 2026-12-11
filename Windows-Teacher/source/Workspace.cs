@@ -232,6 +232,7 @@ sealed partial class Teacher {
             Tuple.Create("实时通话","call",false),
             Tuple.Create("文字通知","text",false),
             Tuple.Create("图片展示","pic",false),
+            Tuple.Create("发送文件","pic",false),
             Tuple.Create("语音播报","voice",false),
             Tuple.Create("教学管理","",true),
             Tuple.Create("多班群发","multi",false),

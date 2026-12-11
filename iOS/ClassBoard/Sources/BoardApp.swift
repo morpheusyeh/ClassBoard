@@ -3,6 +3,7 @@ import AppIntents
 import Combine
 import Security
 import PhotosUI
+import Photos
 import ImageIO
 import UniformTypeIdentifiers
 import UIKit
@@ -273,7 +274,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
                           payload: Data? = nil, channel: String = "api", observing: Bool,
                           preview: Bool = false) async throws -> Data {
         let url = board.base.appendingPathComponent(channel).appendingPathComponent(action)
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: action == "inboximage" ? 60 : observing ? (action == "scene" ? 10 : 4) : 20)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: action == "inboximage" ? 60 : action.hasPrefix("file") ? 30 : observing ? (action == "scene" ? 10 : 4) : 20)
         req.httpMethod = "POST"
         req.httpBody = payload ?? Data(text.utf8)
         req.setValue("1", forHTTPHeaderField: "X-Board-Client")
@@ -291,6 +292,10 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
         let reply = String(decoding: data, as: UTF8.self)
         switch code {
+        case 400 where reply == "file-name": throw BoardError("文件名不适用于 Windows，请重命名后再发送。")
+        case 409 where reply == "file-busy": throw BoardError("这个教室还有文件等待保存，请稍后重试。")
+        case 404 where action == "filebegin": throw BoardError("学校服务器需要更新后才能发送文件。")
+        case 404 where action == "filestatus": throw BoardError("服务器已没有这条送达记录，请到白板下载文件夹核对。")
         case 403 where reply == "remote-stopped":
             throw BoardError("白板端已停止远程桌面操控。")
         case 403:
@@ -571,6 +576,7 @@ private struct VoiceClip: Identifiable {
     @State private var audioOwner = UUID()
     @State private var recorder: AVAudioRecorder?
     @State private var clip: URL?
+    @State private var hasRecorded = false
     @State private var prompt = ""
     @State private var requesting = false
     @State private var recording = false
@@ -605,7 +611,7 @@ private struct VoiceClip: Identifiable {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 if recording { finish() } else { beforeRecord(); start() }
             } label: {
-                Label(recording ? String(format: "结束录音 %02d:%02d", elapsed / 60, elapsed % 60) : (clip == nil ? "开始录音" : "重新录音"),
+                Label(recording ? String(format: "结束录音 %02d:%02d", elapsed / 60, elapsed % 60) : (hasRecorded ? "重新录音" : "开始录音"),
                       systemImage: recording ? "stop.circle.fill" : "mic.fill")
                     .frame(maxWidth: .infinity)
             }
@@ -646,8 +652,12 @@ private struct VoiceClip: Identifiable {
         recording = false
         deactivate()
         prompt = "录音已结束，可试听或发送。"
-        if let clip {
-            do { onClip(VoiceClip(data: try packet(clip), recordedAt: startedAt)) } catch { prompt = "录音未能读取，请重录。" }
+        if let url = clip {
+            defer { try? FileManager.default.removeItem(at: url); clip = nil }
+            do {
+                onClip(VoiceClip(data: try packet(url), recordedAt: startedAt))
+                hasRecorded = true
+            } catch { prompt = "录音未能读取，请重录。" }
         }
     }
     private func start() {
@@ -857,6 +867,94 @@ private struct WaveDocument: FileDocument {
     init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
+@MainActor private struct ClassroomFileDelivery: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    @State private var importing = false
+    @State private var upload: Task<Void, Never>?
+    @State private var receipt: String?
+    @State private var checking = false
+    @State private var note = ""
+
+    private func send(_ url: URL) {
+        guard upload == nil else { return }
+        receipt = nil
+        note = "正在准备 \(url.lastPathComponent)…"
+        upload = Task {
+            defer { upload = nil }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            var id: String?
+            do {
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                let chunkSize = 1_048_576
+                guard size > 0, size <= 256 * chunkSize else {
+                    throw BoardError("请选择 1 字节至 256 MB 的文件。")
+                }
+                let file = try FileHandle(forReadingFrom: url)
+                defer { try? file.close() }
+                let token = try await board.call(room, "filebegin", "\(size)\n\(url.lastPathComponent)", observing: true)
+                guard token.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else {
+                    throw BoardError("学校服务器未返回有效的文件编号。")
+                }
+                id = token
+                var offset = 0
+                while offset < size {
+                    try Task.checkCancellation()
+                    guard let data = try file.read(upToCount: min(chunkSize, size - offset)), !data.isEmpty else {
+                        throw BoardError("文件已更改，请重新选择。")
+                    }
+                    var packet = Data(token.utf8)
+                    packet.append(data)
+                    _ = try await board.call(room, "filechunk", revision: offset, payload: packet, observing: true)
+                    offset += data.count
+                    note = "正在上传 \(offset * 100 / size)%"
+                }
+                _ = try await board.call(room, "filefinish", token, observing: true)
+                receipt = token
+                note = "文件已上传，等待白板保存。"
+            } catch {
+                note = Task.isCancelled ? "发送已停止。" : error.localizedDescription
+                if let id {
+                    let cancel = Task { try? await board.call(room, "filecancel", id, observing: true) }
+                    _ = await cancel.value
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        Section("发送文件到白板") {
+            Text("视频、课件和其他文件会保存到当前教室白板的 Windows 下载文件夹。每个文件最多 256 MB。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button { importing = true } label: { Label("选择并发送文件", systemImage: "doc.badge.plus") }
+                .disabled(upload != nil || checking)
+            if upload != nil {
+                Button("停止上传", role: .cancel) { upload?.cancel() }
+            }
+            if let receipt {
+                Button("查看保存状态") {
+                    checking = true
+                    Task {
+                        defer { checking = false }
+                        do {
+                            let reply = try await board.call(room, "filestatus", receipt, observing: true)
+                            note = reply == "saved" ? "文件已保存到白板的下载文件夹。" :
+                                reply == "failed" ? "白板无法保存文件，请检查磁盘空间和文件夹权限。" :
+                                "文件已上传，等待白板保存。"
+                        } catch { note = error.localizedDescription }
+                    }
+                }.disabled(checking || upload != nil)
+            }
+            if !note.isEmpty { Text(note).font(.footnote) }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+            do { send(try result.get()) } catch { note = error.localizedDescription }
+        }
+        .onDisappear { upload?.cancel() }
+    }
+}
+
 @MainActor private struct MediaPanel: View {
     @ObservedObject var board: BoardControl
     let room: Connection
@@ -880,18 +978,32 @@ private struct WaveDocument: FileDocument {
     @State private var busy = false
     @State private var note = ""
     @State private var page = 0
+    @State private var confirmClearWhiteboard = false
     var body: some View {
         Form {
             Picker("素材类型",selection:$page) {
                 Text("图片").tag(0)
                 Text("语音").tag(1)
+                if room.base.scheme == "https" { Text("文件").tag(2) }
             }.pickerStyle(.segmented)
             if !note.isEmpty { Text(note).font(.callout) }
-            if room.base.scheme == "https" {InlineBoard(board:board,room:room,drag:page==0).id(page)}
-            if page == 0 { pictureControls } else { audioControls }
-            if room.base.scheme == "https" { Section("投递") { ExpiryPicker(value:$board.expiry) } }
+            if page == 2 {
+                ClassroomFileDelivery(board: board, room: room).id(room.base)
+            } else {
+                if room.base.scheme == "https" { InlineBoard(board: board, room: room, drag: page == 0).id(page) }
+                if page == 0 { pictureControls } else { audioControls }
+                if room.base.scheme == "https" { Section("投递") { ExpiryPicker(value: $board.expiry) } }
+            }
         }
         .boardForm()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if page == 0 || page == 1 {
+                mediaSendBar
+            }
+        }
+        .confirmationDialog("清空白板上已收到的图片？", isPresented: $confirmClearWhiteboard) {
+            Button("清空白板图片", role: .destructive) { scene("J") }
+        } message: { Text("将退出当前图片展示，并删除白板本次会话接收的图片。") }
         .onChange(of: page) { _ in stopPreview(); note = "" }
         .onDisappear { stopPreview() }
         .onChange(of: phase) { if $0 != .active { stopPreview() } }
@@ -943,9 +1055,11 @@ private struct WaveDocument: FileDocument {
                     guard pictures.count<9 else { note="每组最多 9 张";return }
                     selected.insert(pictures.count);pictures.append(photo)
                 }
-                Button { send("photo", photo) } label: {
-                    Label("发送这张图片",systemImage:"paperplane.fill").frame(maxWidth:.infinity,minHeight:32)
-                }.buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
+                Button(role: .destructive) {
+                    self.photo = nil
+                    picked = nil
+                    note = ""
+                } label: { Label("删除当前本机图片", systemImage: "trash") }
             }
             if !pictures.isEmpty {
                 ForEach(pictures.indices,id:\.self) { i in
@@ -955,6 +1069,12 @@ private struct WaveDocument: FileDocument {
                         if let im=UIImage(data:pictures[i]) { Image(uiImage:im).resizable().scaledToFit().frame(width:56,height:40) }
                         Text("图片 "+String(i+1))
                     }}
+                }
+                .onDelete { offsets in
+                    let kept = pictures.indices.filter { !offsets.contains($0) }
+                    let checked = Set(kept.enumerated().filter { selected.contains($0.element) }.map { $0.offset })
+                    pictures = kept.map { pictures[$0] }
+                    selected = checked
                 }
                 Button("展示勾选图片") {
                     let items=selected.sorted().map { pictures[$0] }
@@ -984,6 +1104,7 @@ private struct WaveDocument: FileDocument {
                 Button("缩小") { scene("-") }; Spacer(); Button("适应屏幕") { scene("=") }; Spacer(); Button("放大") { scene("+") }
             }.buttonStyle(BoardPressStyle(.plain))
             Button("退出图片，保留声音") { scene("D") }
+            Button("清空白板图片", role: .destructive) { confirmClearWhiteboard = true }
         }.disabled(busy)
     }
     @ViewBuilder var audioControls: some View {
@@ -1012,6 +1133,12 @@ private struct WaveDocument: FileDocument {
                         }
                     }
                     .accessibilityAddTraits(selectedRecording == clip.id ? [.isSelected] : [])
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button(role: .destructive) { deleteRecording(clip.id) } label: { Label("删除录音", systemImage: "trash") }
+                    }
+                    .contextMenu {
+                        Button("删除录音", role: .destructive) { deleteRecording(clip.id) }
+                    }
                 }
             }.disabled(busy)
         }
@@ -1035,9 +1162,9 @@ private struct WaveDocument: FileDocument {
                     ProgressView(value: playbackProgress).accessibilityLabel("试听进度")
                 }
                 Button("保存 WAV 到文件") { exporting = true }
-                Button { send("audio", sound) } label: {
-                    Label("发送语音",systemImage:"paperplane.fill").frame(maxWidth:.infinity,minHeight:32)
-                }.buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
+                if selectedRecording == nil {
+                    Button("移除当前本地音频", role: .destructive) { stopPreview(); self.sound = nil }
+                }
                 Toggle("讲解结束时退出图片", isOn: $finishDisplay)
                 Button("在当前图片上播放讲解") { send("scene", Data((finishDisplay ? "V1" : "V0").utf8) + sound) }
             }
@@ -1049,6 +1176,34 @@ private struct WaveDocument: FileDocument {
         LiveSpeechPanel(board: board, room: room)
 
     }
+    private var mediaSendBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                let media = page == 0 ? photo : sound
+                if let media { send(page == 0 ? "photo" : "audio", media) }
+            } label: {
+                Label(page == 0 ? "发送图片" : "发送语音", systemImage: "paperplane.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
+            .disabled(busy || board.busy || (page == 0 ? photo : sound) == nil)
+            StopDisplayButton { send("hide", Data()) }
+                .disabled(busy || board.busy)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .background { BoardActionBar() }
+    }
+
+    private func deleteRecording(_ id: UUID) {
+        if selectedRecording == id {
+            stopPreview()
+            selectedRecording = nil
+            sound = nil
+        }
+        recordings.removeAll { $0.id == id }
+    }
+
     private func stopPreview() {
         player?.stop()
         player = nil
@@ -2923,18 +3078,68 @@ private struct InboxEntry: Identifiable {
     var roomLabel: String { source.label }
 }
 
-private struct InboxImageDocument: FileDocument {
-    static var readableContentTypes: [UTType] { [.jpeg, .png] }
-    let data: Data
-    var contentType: UTType { data.first == 137 ? .png : .jpeg }
+@MainActor private struct InboxImagePreview: View {
+    @ObservedObject var board: BoardControl
+    let entry: InboxEntry
+    @Environment(\.dismiss) private var dismiss
+    @State private var data: Data?
+    @State private var image: UIImage?
+    @State private var status = ""
+    @State private var saving = false
 
-    init(data: Data) { self.data = data }
-    init(configuration: ReadConfiguration) throws {
-        guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
-        self.data = data
+    private func saveImage() async {
+        guard let data, !saving else { return }
+        saving = true
+        defer { saving = false }
+        let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard access == .authorized || access == .limited else {
+            status = "请在 iPhone 设置中允许课堂白板添加照片。"
+            return
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+            }
+            status = "原图已保存到相册。"
+        } catch { status = "保存原图失败，请重试。" }
     }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .padding(12).accessibilityLabel("白板来图")
+                } else if status.isEmpty { ProgressView("正在读取原图…") }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { BoardBackdrop() }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 8) {
+                    if !status.isEmpty { Text(status).font(.footnote) }
+                    if image != nil {
+                        Button { Task { await saveImage() } } label: {
+                            Label(saving ? "正在保存…" : "保存到相册", systemImage: "arrow.down.to.line")
+                        }
+                        .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
+                        .disabled(saving)
+                    }
+                }.frame(maxWidth: .infinity).padding(12).background { BoardActionBar() }
+            }
+            .navigationTitle("白板图片")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
+            .task {
+                do {
+                    let bytes = try await board.inboxImage(entry)
+                    guard let preview = UIImage(data: bytes) else { throw BoardError("图片格式无效。") }
+                    data = bytes
+                    image = preview
+                } catch {
+                    if !Task.isCancelled { status = "无法加载图片，请重新打开消息再试。" }
+                }
+            }
+        }
     }
 }
 
@@ -2986,27 +3191,18 @@ private extension BoardControl {
         }
     }
 
-    @State private var imageDocument: InboxImageDocument?
-    @State private var imageName = "课堂白板原图"
-    @State private var exportingImage = false
-    @State private var loadingImage = false
-    @State private var imageError = ""
-    @State private var showingImageError = false
+    @State private var imageEntry: InboxEntry?
+    @State private var deletingEntry: InboxEntry?
+    @State private var hiddenEntries = Set<Int64>()
+    @State private var barkExpanded = false
 
-    private func downloadImage(_ entry: InboxEntry) {
-        guard !loadingImage else { return }
-        loadingImage = true
-        Task {
-            defer { loadingImage = false }
-            do {
-                imageDocument = InboxImageDocument(data: try await board.inboxImage(entry))
-                imageName = "课堂白板原图-\(entry.id)"
-                exportingImage = true
-            } catch {
-                imageError = "无法下载原图，请检查连接或刷新消息。"
-                showingImageError = true
-            }
-        }
+    private func delete(_ entry: InboxEntry) async {
+        do {
+            let ack = try await board.call(entry.source, "inboxdelete", String(entry.id), observing: true)
+            guard ack == "deleted" else { throw BoardError("无法删除消息。") }
+            hiddenEntries.insert(entry.id)
+            entries.removeAll { $0.id == entry.id }
+        } catch { self.error = "无法删除消息，请检查连接或更新学校服务器。" }
     }
 
     var body: some View {
@@ -3023,26 +3219,6 @@ private extension BoardControl {
                     else { Button("读取发件设置") { Task { await loadMessagePolicy() } } }
                     if !policyError.isEmpty { Text(policyError).font(.footnote).foregroundStyle(.secondary) }
                 }
-                Section {
-                    if let barkEnabled {
-                        Label(barkEnabled ? "Bark 已配置" : "Bark 未配置", systemImage: barkEnabled ? "bell.badge" : "bell.slash")
-                    }
-                    SecureField("粘贴 Bark 推送地址", text: $barkAddress)
-                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button(barkEnabled == true ? "更新推送地址" : "启用 Bark") {
-                        Task { await saveBark() }
-                    }.disabled(barkBusy || barkAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if barkEnabled == true {
-                        Button("关闭 Bark", role: .destructive) { Task { await updateBark("disable") } }
-                            .disabled(barkBusy)
-                    }
-                    if barkBusy { ProgressView() }
-                    if !barkStatus.isEmpty { Text(barkStatus).font(.footnote).foregroundStyle(.secondary) }
-                } header: {
-                    Text("Bark 通知")
-                } footer: {
-                    Text("在 Bark App 复制 api.day.app 的推送地址。启用后，各授权教室的班级名称和消息正文会发送到 Bark。")
-                }
                 Section("所有教室的消息与定时反馈") {
                     if loading { ProgressView("正在读取") }
                     if !error.isEmpty { Label(error, systemImage: "exclamationmark.circle") }
@@ -3052,13 +3228,41 @@ private extension BoardControl {
                             Text(entry.roomLabel).font(.headline)
                             Text(entry.text)
                             if entry.hasImage {
-                                Button { downloadImage(entry) } label: {
-                                    Label("保存原图", systemImage: "arrow.down.to.line")
-                                }.disabled(loadingImage)
+                                Button { imageEntry = entry } label: {
+                                    Label("查看图片", systemImage: "photo")
+                                }.buttonStyle(.borderless)
                             }
                             Button("回复") { replyEntry = entry }.buttonStyle(.borderless)
                             Text(entry.date.formatted()).font(.caption).foregroundStyle(.secondary)
                         }.padding(.vertical, 4)
+                        .swipeActions(allowsFullSwipe: false) {
+                            Button(role: .destructive) { deletingEntry = entry } label: {
+                                Label("删除", systemImage: "trash")
+                            }
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) { deletingEntry = entry } label: { Label("删除消息", systemImage: "trash") }
+                        }
+                    }
+                }
+                Section {
+                    DisclosureGroup("Bark 通知设置", isExpanded: $barkExpanded) {
+                        if let barkEnabled {
+                            Label(barkEnabled ? "Bark 已配置" : "Bark 未配置", systemImage: barkEnabled ? "bell.badge" : "bell.slash")
+                        }
+                        SecureField("粘贴 Bark 推送地址", text: $barkAddress)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button(barkEnabled == true ? "更新推送地址" : "启用 Bark") {
+                            Task { await saveBark() }
+                        }.disabled(barkBusy || barkAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if barkEnabled == true {
+                            Button("关闭 Bark", role: .destructive) { Task { await updateBark("disable") } }
+                                .disabled(barkBusy)
+                        }
+                        if barkBusy { ProgressView() }
+                        if !barkStatus.isEmpty { Text(barkStatus).font(.footnote).foregroundStyle(.secondary) }
+                        Text("在 Bark App 复制 api.day.app 的推送地址。启用后，各授权教室的班级名称和消息正文会发送到 Bark。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -3073,16 +3277,14 @@ private extension BoardControl {
             .task { await loadMessagePolicy() }
             .task { await refresh() }
             .refreshable { await refresh() }
-            .fileExporter(isPresented: $exportingImage, document: imageDocument,
-                          contentType: imageDocument?.contentType ?? .jpeg, defaultFilename: imageName) { result in
-                if case .failure = result {
-                    imageError = "保存原图失败，请重试。"
-                    showingImageError = true
-                }
-            }
-            .alert("原图", isPresented: $showingImageError) {
-                Button("确定", role: .cancel) {}
-            } message: { Text(imageError) }
+            .sheet(item: $imageEntry) { entry in InboxImagePreview(board: board, entry: entry) }
+            .alert("删除这条消息？", isPresented: Binding(
+                get: { deletingEntry != nil },
+                set: { if !$0 { deletingEntry = nil } }
+            ), presenting: deletingEntry) { entry in
+                Button("删除", role: .destructive) { Task { await delete(entry) } }
+                Button("取消", role: .cancel) {}
+            } message: { _ in Text("消息将从当前学校账号的收件箱移除。") }
         }
     }
 
@@ -3122,11 +3324,51 @@ private extension BoardControl {
                 catch { failed.append(source.label) }
                 try Task.checkCancellation()
             }
-            entries = merged.sorted { $0.id > $1.id }
+            entries = merged.filter { !hiddenEntries.contains($0.id) }.sorted { $0.id > $1.id }
             error = failed.isEmpty ? "" : "未能读取：" + failed.joined(separator: "、")
         } catch {
             if !Task.isCancelled { self.error = "无法读取消息，请检查学校服务器和教室权限。" }
         }
+    }
+}
+
+private struct StopDisplayButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            action()
+        } label: {
+            Label("退出展示", systemImage: "stop.fill").font(.subheadline.weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .frame(minWidth: 82, minHeight: 44)
+        }
+        .buttonStyle(StopDisplayPressStyle())
+        .accessibilityHint("关闭白板当前的全屏展示")
+    }
+}
+
+private struct StopDisplayPressStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12)
+        let pressed = configuration.isPressed
+        configuration.label
+            .foregroundStyle(Color.white)
+            .padding(.horizontal, 8)
+            .background(pressed ? Color(red: 0.45, green: 0.08, blue: 0.13) :
+                            Color(red: 0.67, green: 0.12, blue: 0.21), in: shape)
+            .overlay { shape.strokeBorder(Color.white.opacity(pressed ? 0.34 : 0.20)) }
+            .shadow(color: Color(red: 0.36, green: 0.06, blue: 0.11).opacity(pressed ? 0.1 : 0.25),
+                    radius: pressed ? 1 : 3, y: pressed ? 0 : 2)
+            .scaleEffect(pressed && !reduceMotion ? 0.95 : 1)
+            .offset(y: pressed && !reduceMotion ? 1 : 0)
+            .opacity(enabled ? 1 : 0.55)
+            .contentShape(shape)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: pressed)
     }
 }
 
@@ -3429,6 +3671,7 @@ private extension View {
     @FocusState private var editing: Bool
     @StateObject private var dictation = TeacherDictation()
     @State private var selected: InboxEntry?
+    @State private var previewEntry: InboxEntry?
     @State private var draft = ""
     @State private var retryBody = ""
     @State private var nonce = ""
@@ -3508,6 +3751,7 @@ private extension View {
                     if let entry = selected {
                         Text("回复 \(entry.roomLabel)").font(.headline)
                         Text(entry.text).foregroundStyle(.secondary)
+                        if entry.hasImage { Button("查看图片") { previewEntry = entry } }
                         Text(replyWindowStatus).font(.footnote).foregroundStyle(.secondary)
                         Toggle("在白板全屏展示回复（全班可见）", isOn: $fullScreenReply)
                             .font(.subheadline).disabled(sending)
@@ -3535,6 +3779,7 @@ private extension View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(entry.roomLabel).font(.headline)
                                 Text(entry.text)
+                                if entry.hasImage { Button("查看图片") { previewEntry = entry } }
                                 Button("回复") { selected = entry; status = "" }.buttonStyle(BoardPressStyle(.bordered))
                             }.frame(maxWidth: .infinity, alignment: .leading)
                             Divider()
@@ -3548,6 +3793,7 @@ private extension View {
         .padding(24)
         .background { BoardBackdrop() }
         .modifier(BoardAppearance())
+        .sheet(item: $previewEntry) { entry in InboxImagePreview(board: board, entry: entry) }
         .task(id: selected?.id) { await refreshReplyWindow() }
         .onDisappear { dictation.cancel() }
         .onChange(of: phase) { if $0 == .background { dictation.cancel() } }
@@ -4265,18 +4511,10 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                 }
                 .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
                 .disabled(!valid || board.busy || noticeDictation.listening)
-                Button {
+                StopDisplayButton {
                     noticeFocus = nil
                     board.stop()
-                } label: {
-                    Image(systemName: "stop.rectangle")
-                        .font(.title3)
-                        .frame(minWidth: 28, minHeight: 36)
-                }
-                .buttonStyle(BoardPressStyle(.bordered))
-                .tint(.red)
-                .accessibilityLabel("退出展示")
-                .disabled(board.busy)
+                }.disabled(board.busy)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 6)

@@ -5,6 +5,24 @@ extern H OpenProcess(U,int,U);
 extern int QueryFullProcessImageNameW(H,U,W *,U *);
 extern H OpenEventW(U,int,const W *);
 extern int SetEvent(H);
+extern int ResetEvent(H);
+extern int IsWindowVisible(H);
+typedef struct {
+    U size,mask;H owner;
+    const W *verb,*file,*parameters,*directory;
+    int show;
+    H instance,idList;
+    const W *fileClass;
+    H classKey;
+    U hotKey;
+    H icon,process;
+} UpdateShell;
+extern int ShellExecuteExW(UpdateShell *);
+_Static_assert(sizeof(UpdateShell)==112,"SHELLEXECUTEINFOW x64");
+static H updateProcess;
+static int automaticUpdate;
+static U lastUpdateCheck;
+static uint64_t nextUpdateAttempt;
 extern int RemoveDirectoryW(const W *);
 extern int PeekMessageW(Msg *,H,U,U,U);
 extern int CryptHashCertificate2(const W *,U,void *,const unsigned char *,U,unsigned char *,U *);
@@ -119,15 +137,18 @@ static const W *unpack(const unsigned char *zip,U size){
     }
     return pos==size-22&&partsList[PARTS-1].seen?0:bad;
 }
-static const W *fetch_package(CloudClient *c,unsigned char **package,U *size){
+static const W *fetch_package(CloudClient *c,unsigned char **package,U *size,char hash[65],int automatic){
     unsigned char *meta=0;int n=0,code=cloud_call(c,"release","",99,&meta,&n);
     if(code==404)return L"服务器尚未发布白板更新包。";
     if(code==403)return L"服务器拒绝了本教室设备凭据。";
     if(code!=200)return L"无法读取更新信息，请检查服务器地址、网络和 HTTPS 证书。";
     int len=0;
     if(n<66||meta[64]!='|'||!decimal((char*)meta+65,&len)||len<22||len>134217728){free(meta);return L"服务器返回的更新信息无效。";}
-    meta[64]=0;char hash[65];memcpy(hash,meta,65);free(meta);
+    meta[64]=0;memcpy(hash,meta,65);free(meta);
     if(!ishexstr(hash,64))return L"服务器返回的版本标识无效。";
+    W installedHash[1024];
+    _snwprintf(installedHash,1024,L"%lsClassBoard-update.sha256",installDir);
+    if(automatic&&same_file(installedHash,(const unsigned char *)hash,64))return 0;
     *package=malloc(len);if(!*package)return L"内存不足。";*size=(U)len;
     for(int at=0;at<len;){
         _snwprintf(stepText,200,L"正在下载白板更新　%d%%",(int)(100ull*at/len));update_status(stepText);
@@ -141,18 +162,18 @@ static const W *fetch_package(CloudClient *c,unsigned char **package,U *size){
     return 0;
 }
 static int restart_main(void){return (IP)ShellExecuteW(0,L"open",mainExe,L"--autostart",installDir,1)>32;}
-static const W *apply_update(H parent,H event){
+static const W *apply_update(H parent,H event,int *applied){
     int count=0;for(U i=0;i<PARTS;i++)count+=partsList[i].changed;
-    if(!count)return L"当前白板程序和资源已是服务器发布的版本。";
+    if(!count){*applied=1;return L"当前白板程序和资源已是服务器发布的版本。";}
     update_status(L"正在安装，请稍候…");
-    if(!SetEvent(event)||WaitForSingleObject(parent,15000)!=0)return L"白板程序尚未退出，未替换任何文件。";
+    if(!SetEvent(event)||WaitForSingleObject(parent,15000)!=0){ResetEvent(event);return L"白板程序尚未退出，未替换任何文件。";}
     for(U i=0;i<PARTS;i++){
         UpdatePart *p=partsList+i;if(!p->changed)continue;
         if(p->exists&&!CopyFileW(p->dest,p->old,1))goto rollback;
         if(!MoveFileExW(p->fresh,p->dest,1|8))goto rollback;
         p->installed=1;
     }
-    if(restart_main())return L"更新完成，白板程序已重新启动。";
+    if(restart_main()){*applied=1;return L"更新完成，白板程序已重新启动。";}
 rollback:
     for(int i=PARTS-1;i>=0;i--){UpdatePart *p=partsList+i;if(!p->installed)continue;
         if(!(p->exists?MoveFileExW(p->old,p->dest,1|8):DeleteFileW(p->dest)))keepBackup=1;
@@ -161,7 +182,7 @@ rollback:
     if(!restart_main())return L"已还原文件。请从安装目录重新打开 ClassBoard.exe。";
     return L"安装失败，已恢复先前文件并重新启动。请检查目录权限或被占用的文件。";
 }
-static const W *run_native_update(U pid){
+static const W *run_native_update(U pid,int automatic){
     if(!base_dir())return L"无法定位白板安装目录。";
     H parent=OpenProcess(0x101000,0,pid);
     W path[1024],name[100];U n=1024;
@@ -172,9 +193,10 @@ static const W *run_native_update(U pid){
     cfg.session=WinHttpOpen(L"ClassBoard Update",4,0,0,0);
     if(cfg.session){WinHttpSetTimeouts(cfg.session,6000,6000,12000,30000);cfg.connection=WinHttpConnect(cfg.session,cfg.whost,cfg.port,0);}
     if(!cfg.connection)return L"无法连接更新服务。";
-    unsigned char *package=0;U size=0;const W *result=fetch_package(&cfg,&package,&size);
+    unsigned char *package=0;U size=0;char hash[65];int applied=0;
+    const W *result=fetch_package(&cfg,&package,&size,hash,automatic);
     WinHttpCloseHandle(cfg.connection);WinHttpCloseHandle(cfg.session);
-    if(!result){
+    if(!result&&package){
         unsigned char nonce[8];if(BCryptGenRandom(0,nonce,8,2)<0)result=L"无法创建临时目录。";
         else{
             _snwprintf(workDir,930,L"%lsClassBoard-stage-%08x%08x",installDir,le32(nonce),le32(nonce+4));
@@ -185,7 +207,7 @@ static const W *run_native_update(U pid){
                 if(!safe_directory(voices)||!safe_directory(licenses))result=L"语音资源目录不可写或含重定向路径。";
                 else result=unpack(package,size);
                 free(package);package=0;
-                if(!result)result=apply_update(parent,event);
+                if(!result)result=apply_update(parent,event,&applied);
                 if(!keepBackup){
                     for(U i=0;i<PARTS;i++){if(partsList[i].fresh[0])DeleteFileW(partsList[i].fresh);if(partsList[i].old[0])DeleteFileW(partsList[i].old);}
                     RemoveDirectoryW(workDir);
@@ -193,14 +215,23 @@ static const W *run_native_update(U pid){
             }
         }
     }
+    if(applied){
+        W stamp[1024],fresh[1024];
+        _snwprintf(stamp,1024,L"%lsClassBoard-update.sha256",installDir);
+        _snwprintf(fresh,1024,L"%lsClassBoard-update-%u.tmp",installDir,GetCurrentProcessId());
+        if(write_new(fresh,(const unsigned char *)hash,64))MoveFileExW(fresh,stamp,1|8);
+        DeleteFileW(fresh);
+    }
     free(package);CloseHandle(parent);CloseHandle(event);return result;
 }
 static void update_mode(void){
     int argc=0;W **args=CommandLineToArgvW(GetCommandLineW(),&argc);
-    if(args&&argc==3&&!wcscmp(args[1],L"--receiver-update")){
+    int automatic=args&&argc==3&&!wcscmp(args[1],L"--receiver-auto-update");
+    if(args&&argc==3&&(automatic||!wcscmp(args[1],L"--receiver-update"))){
         U pid=0;for(W *s=args[2];*s;s++){if(*s<'0'||*s>'9'||pid>429496728)ExitProcess(1);pid=pid*10+*s-'0';}
         H mutex=CreateMutexW(0,0,L"Local\\ClassBoardNativeUpdater");
         if(!mutex||GetLastError()==183)ExitProcess(0);
+        if(automatic){run_native_update(pid,1);ExitProcess(0);}
         SetProcessDPIAware();
         H dc=GetDC(0);
         if(dc){int dpi=GetDeviceCaps(dc,88);if(dpi>=72&&dpi<=384)scaleDpi=dpi;ReleaseDC(0,dc);}
@@ -213,23 +244,76 @@ static void update_mode(void){
                 (GetSystemMetrics(0)-width)/2,(GetSystemMetrics(1)-height)/2,width,height,0,0,cls.instance,0);
             if(progressWindow)UpdateWindow(progressWindow);
         }
-        const W *message=run_native_update(pid);
+        const W *message=run_native_update(pid,0);
         MessageBoxW(progressWindow,message,L"白板更新",0x40);ExitProcess(0);
     }
     if(args)LocalFree(args);
 }
-static void check_release(void){
-    if(!base_dir()){MessageBoxW(home,L"无法定位程序目录。",L"白板更新",0x30);return;}
-    W helper[1024],temp[1024],name[100],args[100];
-    _snwprintf(helper,1024,L"%lsClassBoardUpdater.exe",installDir);
-    _snwprintf(temp,1024,L"%lsClassBoardUpdater-%u.tmp",installDir,GetCurrentProcessId());
-    _snwprintf(name,100,L"Local\\ClassBoardUpdateExit-%u",GetCurrentProcessId());
-    if(!updateExit)updateExit=CreateEventW(0,0,0,name);
-    if(!updateExit||!SetTimer(home,PLAN_TIMER,250,0)||!CopyFileW(mainExe,temp,1)){MessageBoxW(home,L"无法准备更新组件，请检查安装目录是否可写。",L"白板更新",0x30);return;}
-    if(!MoveFileExW(temp,helper,1|8)){DeleteFileW(temp);MessageBoxW(home,L"更新组件已打开或安装目录不可写。",L"白板更新",0x40);return;}
-    _snwprintf(args,100,L"--receiver-update %u",GetCurrentProcessId());
-    if((IP)ShellExecuteW(home,L"open",helper,args,installDir,1)<=32)MessageBoxW(home,L"无法打开白板更新窗口。",L"白板更新",0x30);
+static int launch_update(int automatic){
+    if(updateProcess){
+        if(WaitForSingleObject(updateProcess,0)!=0)return 0;
+        CloseHandle(updateProcess);updateProcess=0;
+    }
+    const W *error=L"无法定位程序目录。";
+    if(base_dir()){
+        W helper[1024],temp[1024],name[100],args[100];
+        U pid=GetCurrentProcessId();
+        _snwprintf(helper,1024,L"%lsClassBoardUpdater.exe",installDir);
+        _snwprintf(temp,1024,L"%lsClassBoardUpdater-%u.tmp",installDir,pid);
+        _snwprintf(name,100,L"Local\\ClassBoardUpdateExit-%u",pid);
+        if(!updateExit)updateExit=CreateEventW(0,0,0,name);
+        error=L"无法准备更新组件，请检查安装目录是否可写。";
+        if(updateExit&&SetTimer(home,PLAN_TIMER,250,0)){
+            ResetEvent(updateExit);DeleteFileW(temp);
+            if(CopyFileW(mainExe,temp,1)){
+                if(MoveFileExW(temp,helper,1|8)){
+                    _snwprintf(args,100,automatic?L"--receiver-auto-update %u":L"--receiver-update %u",pid);
+                    UpdateShell launch={.size=sizeof launch,.mask=0x40|0x400,.owner=home,.verb=L"open",
+                        .file=helper,.parameters=args,.directory=installDir,.show=automatic?0:1};
+                    if(ShellExecuteExW(&launch)&&launch.process){
+                        updateProcess=launch.process;automaticUpdate=automatic;return 1;
+                    }
+                    error=L"无法启动白板更新组件。";
+                }else DeleteFileW(temp);
+            }
+        }
+    }
+    if(!automatic)MessageBoxW(home,error,L"白板更新",0x30);
+    return 0;
 }
+
+static void check_release(void){
+    if(updateProcess&&WaitForSingleObject(updateProcess,0)!=0){
+        MessageBoxW(home,L"白板正在检查或安装更新。",L"白板更新",0x40);
+        return;
+    }
+    launch_update(0);
+}
+
+static int update_idle(void){
+    return !handlingCommand&&showing==A_HIDE&&!liveDevice&&!noticeDevice&&!sound&&
+        !__atomic_load_n(&savingDownloads,__ATOMIC_ACQUIRE)&&
+        (!messageWindow||!IsWindowVisible(messageWindow))&&call_strip_top()==-2147483647;
+}
+
+/* A deferred automatic install can try again the same day once class ends. */
+static void check_daily_update(void){
+    if(updateProcess){
+        if(WaitForSingleObject(updateProcess,0)!=0)return;
+        CloseHandle(updateProcess);updateProcess=0;automaticUpdate=0;
+    }
+    uint64_t tick=GetTickCount64();
+    if(tick<nextUpdateAttempt||cloudStatus!=1||!planReady)return;
+    nextUpdateAttempt=tick+60000;
+    U current=plan_time();
+    if(!current||(lastUpdateCheck&&current>=lastUpdateCheck&&current-lastUpdateCheck<86400)||!update_idle())return;
+    nextUpdateAttempt=tick+300000;
+    if(launch_update(1)){
+        lastUpdateCheck=current;
+        write_atomic("update-check.dat",&lastUpdateCheck,sizeof lastUpdateCheck);
+    }
+}
+
 static volatile L asrDownloading;
 static const W *unpack_asr_zip(const unsigned char *zip,U size,const W *asrDir){
     const W *bad=L"语音模型压缩包格式无效。";

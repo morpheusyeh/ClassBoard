@@ -60,7 +60,8 @@ static int scene_command(Command *c){
     }
     if(c->revision!=revision)return 409;
     if(n==1){
-        if(*p=='D'){
+        if(*p=='J'){clear_slides();if(showing!=A_PHOTO)return 200;}
+        if(*p=='D'||*p=='J'){
             if(picture){release_photo_cache();GdipDisposeImage(picture);picture=0;}
             if(stream){Dispatch *st=(Dispatch*)stream;st->vt->release(st);stream=0;}
             showing=A_HIDE;exitAfter=0;activeTask[0]=0;zoom=ZOOM_FIT;panX=panY=dragging=0;revision++;

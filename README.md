@@ -244,7 +244,7 @@ curl -fsS "$base_url/downloads/list"
 
 教师端发送文字默认勾选「同时朗读」，需要安静展示时可取消。
 
-iOS 和 Windows 教师端的语音页显示本次会话最近八条录音的时间和时长，可再次选择、试听或保存 WAV。Windows 视频通话默认在程序内全屏，退出全屏后可继续通话。
+iOS 和 Windows 教师端的语音页显示本次会话最近八条录音的时间和时长，可再次选择、试听或保存 WAV。新版 Windows 视频通话默认展开视频内框，保留应用导航，退出全屏后可继续通话。
 
 白板端可在「发给教师」选择一张 JPEG 或 PNG 原图，可附文字，每张最多 8 MB。图片需联网发送，失败后当前窗口保留草稿，可重试。教师从「白板消息」保存原文件。
 
@@ -279,6 +279,8 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
 
 ## 📦 下载中心与在线升级
 
+教师在 iOS「图片与语音 → 文件」、Windows「发送文件」或网页教师工作台选择视频或其他文件，白板接收后保存到 Windows「下载」，单文件最多 256 MB。收取文件需要学校服务器连接。
+
 服务端提供 **可视化下载中心（`/downloads`）** 与 **7 个独立发布槽位**（管理后台分块上传 + SHA-256 校验 + 包内版本识别，64 KB 零内存膨胀流式下载）：
 
 | 下载路径 | 后台槽位 | 文件名 | 容量上限 | 说明与自动更新机制 |
@@ -309,7 +311,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
 
 - **日常分支推送（`push`）**：**不会**自动触发构建。
 - **手动定向编译**：在 Actions → `Package ClassBoard Clients` → `Run workflow`，可在 `target` 中指定单个端（`linux` / `receiver` / `teacher` / `ios`）或 `all`（`publish_release` 默认 `false`，仅产出 Artifacts 不发 Release）。
-- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（如 `git tag -a v3.6.11 -m "ClassBoard v3.6.11" && git push origin v3.6.11`），或在 `Run workflow` 勾选 `publish_release: true`，即可构建受维护的组件并发布含 `SHA256SUMS.txt` 的完整 GitHub Release。
+- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（如 `git tag -a v3.6.11 -m "ClassBoard v3.6.11" && git push origin v3.6.11`），或在 `Run workflow` 勾选 `publish_release: true`，即可构建受维护的组件。后续 Release 提供完整的 Linux 服务端与 Windows 两端 ZIP、iOS IPA 和 `SHA256SUMS.txt`。
 
 ---
 

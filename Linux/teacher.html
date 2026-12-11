@@ -309,6 +309,16 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
     <ul id="rooms"></ul>
     <p id="empty" hidden style="color:var(--muted)">账号尚未分配教室，请联系管理员。</p>
     <div class="toolbar"><button id="refresh" class="tint">刷新教室状态</button></div>
+    <details class="fold" id="fileDelivery">
+      <summary>发送文件到白板</summary>
+      <form id="fileDeliveryForm">
+        <label>目标教室<select id="fileRoom" required></select></label>
+        <label>视频、课件或其他文件（最大 256 MB）<input type="file" id="classroomFile" required></label>
+        <button class="primary" id="fileDeliverySend" type="submit">发送到白板下载文件夹</button>
+        <button type="button" id="fileDeliveryStatus" disabled>查看保存状态</button>
+      </form>
+      <p id="fileDeliveryNote" role="status"></p>
+    </details>
     <details class="fold">
       <summary>批量设置所选教室的播报音色</summary>
       <div class="toolbar" style="margin-top:10px">
@@ -410,10 +420,10 @@ if(android){
  el('install').onclick=async()=>{if(!prompt)return;const p=prompt;prompt=null;el('install').hidden=true;await p.prompt()};
 }
 function signed(yes){el('desk').hidden=el('out').hidden=!yes;el('login').hidden=yes}
-function logout(){stopDictation();if(el("allInboxDialog").open)el("allInboxDialog").close();closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
-async function post(path,body='',rev=null,raw=false){
+function logout(){fileReceipt=null;fileNote.textContent='';fileCheck.disabled=true;el('classroomFile').value='';stopDictation();if(el("allInboxDialog").open)el("allInboxDialog").close();closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
+async function post(path,body='',rev=null,raw=false,signal=null){
  const headers={'X-Board-Client':'1'};if(token)headers['X-Board-Key']=token;if(rev!==null)headers['X-Board-Revision']=rev;
- const r=await fetch(path,{method:'POST',headers,body,redirect:'error',cache:'no-store'});
+ const r=await fetch(path,{method:'POST',headers,body,signal,redirect:'error',cache:'no-store'});
  if(raw&&r.ok)return new Uint8Array(await r.arrayBuffer());
  const s=await r.text();
  if(!r.ok){const e=Error(s==='remote-stopped'?'白板端已停止远程桌面操控。':r.status===403?'账号、密码或教室权限无效。':s==='offline'?'白板离线':s==='quiet'?'正处于免打扰时段，可选择有效期或插播。':r.status===409?'白板状态已改变，请重试。':s==='unconfirmed'?'未收到白板确认。':'请求失败，请检查服务器或白板。');e.code=r.status;e.raw=s;throw e}return s;
@@ -590,6 +600,74 @@ async function pollInbox(){
 }
 setInterval(pollInbox,5000);
 const endpoint=(id,action)=>'/b/'+id+'/api/'+action;
+const fileLimit=256*1048576;
+let fileReceipt=null,fileUploading=false,fileStatusBusy=false;
+const fileNote=el('fileDeliveryNote'),fileCheck=el('fileDeliveryStatus'),fileRoom=el('fileRoom');
+function updateFileButtons(){
+ el('fileDeliverySend').disabled=busy||fileUploading||!rooms.length;
+ fileCheck.disabled=busy||fileUploading||fileStatusBusy||!fileReceipt;
+ fileRoom.disabled=fileUploading;
+ el('classroomFile').disabled=fileUploading;
+}
+function updateFileRooms(){
+ const direct=location.hash.match(/^#files(?:\/([a-z0-9-]+))?$/);
+ const current=direct?.[1]||fileRoom.value;
+ fileRoom.replaceChildren(...rooms.map(room=>new Option(room.name,room.id)));
+ if(rooms.some(room=>room.id===current))fileRoom.value=current;
+ if(direct)el('fileDelivery').open=true;
+ updateFileButtons();
+}
+async function fileRequest(room,op,body='',offset=null){
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),30000);
+ try{return await post(endpoint(room,op),body,offset,false,abort.signal)}
+ finally{clearTimeout(timer)}
+}
+el('fileDeliveryForm').onsubmit=async event=>{
+ event.preventDefault();
+ const file=el('classroomFile').files[0],room=rooms.find(item=>item.id===fileRoom.value),session=token;
+ if(!room||!session||!file||file.size<1||file.size>fileLimit){
+  fileNote.textContent='请选择一个教室和 1 字节至 256 MB 的文件。';return;
+ }
+ if(fileUploading||busy||fileStatusBusy)return;
+ fileUploading=true;fileReceipt=null;updateFileButtons();
+ let id='';
+ fileNote.textContent='正在准备文件…';
+ try{
+  id=await fileRequest(room.id,'filebegin',file.size+'\n'+file.name);
+  if(!/^[0-9a-f]{32}$/.test(id))throw Error('学校服务器未返回有效的文件编号。');
+  for(let offset=0;offset<file.size;offset+=1048576){
+   if(token!==session)return;
+   const end=Math.min(offset+1048576,file.size);
+   await fileRequest(room.id,'filechunk',new Blob([id,file.slice(offset,end)],{type:'application/octet-stream'}),offset);
+   fileNote.textContent='正在上传 '+Math.floor(end*100/file.size)+'%';
+  }
+  if(token!==session)return;
+  await fileRequest(room.id,'filefinish',id);
+  if(token!==session)return;
+  fileReceipt={room,id,session};
+  fileNote.textContent='文件已上传，等待 '+room.name+' 白板保存。';
+ }catch(error){
+  if(token!==session)return;
+  if(/^[0-9a-f]{32}$/.test(id))try{await fileRequest(room.id,'filecancel',id)}catch{}
+  if(token!==session)return;
+  fileNote.textContent=error.raw==='file-busy'?'这个教室还有文件等待保存，请稍后重试。':
+   error.raw==='file-name'?'文件名不适用于 Windows，请重命名后再发送。':
+   error.code===404?'学校服务器需要更新后才能发送文件。':error.message;
+ }finally{fileUploading=false;updateFileButtons()}
+};
+fileCheck.onclick=async()=>{
+ const receipt=fileReceipt;
+ if(!receipt||token!==receipt.session||fileStatusBusy||busy)return;
+ fileStatusBusy=true;updateFileButtons();
+ try{
+  const result=await fileRequest(receipt.room.id,'filestatus',receipt.id);
+  if(fileReceipt!==receipt||token!==receipt.session)return;
+  fileNote.textContent=result==='saved'?'文件已保存到 '+receipt.room.name+' 白板的「下载」文件夹。':
+   result==='failed'?'白板未能保存文件，请检查白板磁盘与下载文件夹权限。':'文件已上传，等待白板保存。';
+ }catch(error){
+  if(fileReceipt===receipt&&token===receipt.session)fileNote.textContent=error.code===404?'服务器已没有这条送达记录，请到白板下载文件夹核对。':error.message;
+ }finally{fileStatusBusy=false;updateFileButtons()}
+};
 async function state(room){
  const [kind,rev]=(await post(endpoint(room.id,'status'))).split('|');if(!/^\d+$/.test(rev))throw Error('白板状态无效。');
  room.status.textContent=({offline:'离线',idle:'在线 · 待机',read:'在线 · 朗读中',audio:'在线 · 语音中',photo:'在线 · 图片展示',text:'在线 · 文字展示'})[kind]||'未知';
@@ -909,10 +987,10 @@ async function load(){
   topRow.append(label,status);actions.append(view,call,open,messaging);li.append(topRow,actions);list.append(li);rooms.push(roomObj);
  }
  el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;signed(true);if(location.hash==='#inbox'){history.replaceState(null,'',location.pathname);openAllInbox()}
- syncSelection();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
+ updateFileRooms();syncSelection();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
 }
 async function run(fn){if(busy)return;busy=true;el('msg').textContent='';for(const b of document.querySelectorAll('main button'))b.disabled=true;
- try{await fn()}catch(e){el('msg').textContent=e.message}finally{busy=false;for(const b of document.querySelectorAll('main button'))b.disabled=false}}
+ try{await fn()}catch(e){el('msg').textContent=e.message}finally{busy=false;for(const b of document.querySelectorAll('main button'))b.disabled=false;updateFileButtons()}}
 async function group(stop){
  const selected=rooms.filter(r=>r.check.checked),text=el('words').value.trim(),result=[];
  if(!selected.length)throw Error('请先勾选教室。');if(!stop&&(!text||text.split(/\r\n|\n|\r/).length>16))throw Error('请输入朗读文字，最多 16 行。');

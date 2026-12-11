@@ -30,19 +30,10 @@ sealed partial class Teacher {
     Control poppedStageView;
     Action resetCallUi=()=>{};
     void SetCallFocus(bool full){
-        if(callFocused==full||workspaceLayout==null||workspaceLayout.IsDisposed)return;
         callFocused=full;
-        workspaceLayout.SuspendLayout();
-        try{
-            workspaceLayout.ColumnStyles[0].Width=full?0:216;
-            workspaceSidebar.Visible=!full;
-            top.Visible=!full;
-            stopPanel.Visible=!full;
-            status.Visible=!full;
-            callPage.Padding=full?Padding.Empty:new Padding(16,12,16,12);
-            callStageHost.Padding=full?Padding.Empty:new Padding(0,10,0,4);
-            callFocusButton.Text=full?"退出全屏":"程序内全屏";
-        }finally{workspaceLayout.ResumeLayout(true);}
+        if(callStageHost==null||callStageHost.IsDisposed)return;
+        callStageHost.Padding=full?Padding.Empty:new Padding(0,10,0,4);
+        callFocusButton.Text=full?"退出全屏":"全屏画面";
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys keyData){
         if(callFocused&&keyData==Keys.Escape){SetCallFocus(false);return true;}
@@ -74,10 +65,10 @@ sealed partial class Teacher {
         var camBtn=new PressButton{Text="HTTPS 视频 + 语音",AutoSize=true};StyleTint(camBtn);bar.Controls.Add(camBtn);
         var voiceBtn=new PressButton{Text="双向语音通话",AutoSize=true};StyleGreen(voiceBtn);bar.Controls.Add(voiceBtn);
         var speakBtn=new PressButton{Text="单向实时讲话",AutoSize=true};StyleNeutral(speakBtn);bar.Controls.Add(speakBtn);
-        var popBtn=new PressButton{Text="大窗 / 全屏画面",AutoSize=true};StyleTint(popBtn);popBtn.Click+=(s,e)=>ToggleCallPopout();bar.Controls.Add(popBtn);
-        callFocusButton=new PressButton{Text="程序内全屏",AutoSize=true};StyleNeutral(callFocusButton);
+        var popBtn=new PressButton{Text="独立大窗",AutoSize=true};StyleTint(popBtn);popBtn.Click+=(s,e)=>ToggleCallPopout();bar.Controls.Add(popBtn);
+        callFocusButton=new PressButton{Text="全屏画面",AutoSize=true};StyleNeutral(callFocusButton);
         callFocusButton.Click+=(s,e)=>SetCallFocus(!callFocused);
-        bar.Controls.Add(callFocusButton);
+
         Action resetCallBtns=()=>{
             rtcBtn.Text="WebRTC 视频通话";StylePrimary(rtcBtn);rtcBtn.Enabled=true;
             camBtn.Text="HTTPS 视频 + 语音";StyleTint(camBtn);camBtn.Enabled=true;
@@ -109,7 +100,6 @@ sealed partial class Teacher {
                 var room=Selected(rooms);
                 StopPreview();
                 rtcActive=true;
-                SetCallFocus(true);
                 rtcBtn.Text="■ 结束 WebRTC 通话";StyleSolidDanger(rtcBtn);
                 foreach(var other in new[]{camBtn,voiceBtn,speakBtn})other.Enabled=false;
                 rooms.Enabled=false;
@@ -136,8 +126,7 @@ sealed partial class Teacher {
                             try{
                                 var r2=Selected(rooms);
                                 rtcActive=true;
-                                SetCallFocus(true);
-                                rtcBtn.Text="■ 结束 WebRTC 通话";StyleSolidDanger(rtcBtn);rtcBtn.Enabled=true;
+                                                rtcBtn.Text="■ 结束 WebRTC 通话";StyleSolidDanger(rtcBtn);rtcBtn.Enabled=true;
                                 SetCallTx("通道：内置 WebRTC（P2P / TURN / HTTPS 保底）",2);
                                 connectionNote.Text="正在窗口内启动 "+r2.Name+" 的 WebRTC 实时音视频…";
                                 await StartEmbeddedWebRtcAsync(r2,true);
@@ -163,6 +152,11 @@ sealed partial class Teacher {
         bar.Controls.Add(callTxBadge);
         callStageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
         callStageHost.Controls.Add(classroom);
+        callFocusButton.Anchor=AnchorStyles.Top|AnchorStyles.Right;
+        callFocusButton.Visible=false;
+        callStageHost.Controls.Add(callFocusButton);
+        callStageHost.Resize+=(s,e)=>callFocusButton.Location=new Point(Math.Max(0,callStageHost.ClientSize.Width-callFocusButton.Width-12),12);
+        callFocusButton.SizeChanged+=(s,e)=>callFocusButton.Location=new Point(Math.Max(0,callStageHost.ClientSize.Width-callFocusButton.Width-12),12);
         connectionNote.BackColor=IosBg;
         connectionNote.Text="「WebRTC 视频通话」直接在窗口内播放（自动选择 P2P / TURN / HTTPS 保底）；也可使用「HTTPS 视频 + 语音」。";
         tab.Controls.Add(callStageHost);tab.Controls.Add(bar);tab.Controls.Add(connectionNote);
@@ -218,7 +212,7 @@ sealed partial class Teacher {
         EnsureRoom();if(type!=0&&localRoom)throw new Exception("双向通话需要登录学校服务器。");
         if(type==0&&!callMic.Checked)throw new Exception("单向实时讲话需要勾选“开启教师端麦克风”。");
         var room=Selected(rooms);StopPreview();var stop=new CancellationTokenSource();streamStop=stop;streaming=true;
-        if(type==2)SetCallFocus(true);
+        if(type==2){SetCallFocus(true);callFocusButton.Visible=true;callFocusButton.BringToFront();}
         var lockAudio=new object();var pcm=new MemoryStream();string id=null;WaveInEvent input=null;WaveOutEvent output=null;
         var audioFormat=new WaveFormat(16000,16,1);
         var buffer=new BufferedWaveProvider(audioFormat){BufferDuration=TimeSpan.FromMilliseconds(1200),DiscardOnBufferOverflow=true};
@@ -314,6 +308,7 @@ sealed partial class Teacher {
             callMic.CheckedChanged-=onMicToggle;
             stop.Cancel();stopMic();if(output!=null){output.Stop();output.Dispose();}
             SetCallFocus(false);
+            callFocusButton.Visible=false;
             SetCallTx("通道：未连接",0);
             ClearFrame();connectionNote.Text="通话已结束。";
             try{if(opened){if(type==0)await Api("scene",Utf("E"+id),room:room);else await Call(room,"end",id,new byte[0],CancellationToken.None);}}catch{connectionNote.Text+=" 白板结束确认未收到。";}

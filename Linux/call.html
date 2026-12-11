@@ -213,13 +213,14 @@ if(!initLabel&&token){
 }
 fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v)el('callVer').textContent='v'+v.trim()}).catch(()=>{});
 const STUN_URLS=['stun:stun.miwifi.com:3478','stun:stun.chat.bilibili.com:3478','stun:stun.l.google.com:19302'];
-let current=null,fullStage=false;
+let current=null,fullStage=embedFlag==='embed';
 function layoutStage(){
-  const st=el('stage'),rot=fullStage&&innerHeight>innerWidth;
+  const st=el('stage'),rot=fullStage&&!embedded&&innerHeight>innerWidth;
   st.classList.toggle('full',fullStage);
   st.classList.toggle('rotated',rot);
   el('expandBtn').textContent=fullStage?'退出全屏':'全屏画面';
 }
+layoutStage();
 el('expandBtn').onclick=()=>{fullStage=!fullStage;layoutStage()};
 window.addEventListener('resize',()=>{if(fullStage)layoutStage()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&fullStage){fullStage=false;layoutStage()}});

@@ -28,6 +28,7 @@ node tests/web-preview.cjs
 
 - `Linux/native/classboard` 是本地编译产物。发布时把根目录 `VERSION` 写入 ZIP 的 `Linux/VERSION`，使用 ZIP Stored 保存。发布工作流另外构建 x86_64 静态二进制，并在 ZIP 中放到 `Linux/bin/classboard-x86_64`。
 - 网页从运行目录加载。单独启动测试服务时，使用临时运行目录和测试 SQLite、TLS 文件。首次启动前创建 `state/db`，执行 `classboard init PUBLIC_IPV4 BIND_IPV4 PORT`，准备相应的 `tls/server.pem` 后运行 `classboard serve`。
+- `Linux/native/files.c` 管理课堂文件暂存、传输限额和送达状态。接收端 `cloud_files.h` 使用独立 WinHTTP 连接写入系统下载文件夹。
 - 发布包版本解析见 `Linux/native/package_version.py`。Makefile 生成 `package_version_command.h`，将解析逻辑编入服务端二进制。服务端运行时使用部署环境已有的系统 Python 3，后台更新 ZIP 时解析器随二进制一起更新。
 - Linux 网页与白板局域网页是两份源文件。修改共享的任务表单、编码或交互时，两边都要核对。
 

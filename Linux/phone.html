@@ -165,7 +165,7 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 <div class="tabs" aria-label="内容类型"><button data-mode="text" aria-pressed="true">文字</button><button data-mode="photo" aria-pressed="false">图片</button><button data-mode="audio" aria-pressed="false">语音</button></div>
 <div class="card"><section id="textbox"><div class="cardhead"><label for="message"><b>文字内容</b></label><span class="meta" id="count">0 / 600</span></div>
 <label id="messageCountRow">本条朗读次数<select id="messageCount"><option value="0">沿用教室默认</option><option value="1">1 遍</option><option value="2">2 遍</option><option value="3">3 遍</option><option value="4">4 遍</option><option value="5">5 遍</option><option value="6">6 遍</option><option value="7">7 遍</option><option value="8">8 遍</option><option value="9">9 遍</option><option value="10">10 遍</option></select></label><textarea id="message" maxlength="600" placeholder="例如：请翻到课本第 42 页，两人一组朗读对话。"></textarea><button type="button" class="neutral" id="messageDictate">语音转文字</button><p id="messageSpeechStatus" role="status"></p><button type="button" class="neutral" id="readOver">保留画面，仅朗读文字</button> <button class="neutral" id="interrupt">插播并恢复</button></section>
-<section id="photobox" hidden><div class="cardhead"><h2>选择图片</h2></div><label class="filebtn">从相册选择<input id="picture" type="file" accept="image/*"></label><label class="filebtn">拍照<input id="cameraPic" type="file" accept="image/*" capture="environment"></label><label class="filebtn">从文件选图片<input id="diskPic" type="file" accept=".jpg,.jpeg,.png,.bmp,.gif,.webp,.heic,.heif"></label><img id="preview" alt="待发送的图片预览" hidden><p class="help">图片在白板上按比例完整显示。</p><div class="row"><button id="zoomOut" class="neutral">缩小白板图片</button><button id="zoomFit" class="neutral">适应屏幕</button><button id="zoomIn" class="neutral">放大白板图片</button></div></section>
+<section id="photobox" hidden><div class="cardhead"><h2>选择图片</h2></div><label class="filebtn">从相册选择<input id="picture" type="file" accept="image/*"></label><label class="filebtn">拍照<input id="cameraPic" type="file" accept="image/*" capture="environment"></label><label class="filebtn">从文件选图片<input id="diskPic" type="file" accept=".jpg,.jpeg,.png,.bmp,.gif,.webp,.heic,.heif"></label><img id="preview" alt="待发送的图片预览" hidden><p class="help">图片在白板上按比例完整显示。</p><div class="row"><button id="zoomOut" class="neutral">缩小白板图片</button><button id="zoomFit" class="neutral">适应屏幕</button><button id="zoomIn" class="neutral">放大白板图片</button><button id="clearRemotePictures" type="button" class="neutral">清空白板图片</button></div></section>
 <section id="audiobox" hidden><div class="cardhead"><h2>课堂语音</h2></div><div class="row"><label class="filebtn">选择本地音频文件<input id="audiofile" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.amr,.ogg,.webm,.3gp"></label><button id="record" class="neutral" type="button" hidden>● 开始录音</button></div>
 <div id="recBanner" class="rec-banner" hidden role="status" aria-live="polite"><div class="rec-left"><span class="rec-dot"></span><span>正在录音</span><span class="rec-bars" id="recBars"><i></i><i></i><i></i><i></i><i></i></span></div><span class="rec-time" id="recTime">00:00 / 01:55</span></div>
 <p class="help" id="audiohelp">点“开始录音”，结束后可先在手机试听，再点发送。</p>
@@ -184,7 +184,7 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 <fieldset id="taskForm" disabled><legend>添加定时任务</legend>
 <label>开始方式<select id="timeGroup"><option value="">指定日期和时间</option></select></label>
 <label>循环方式<select id="repeatWeeks"><option value="">仅此次</option><option value="all">每周</option><option value="odd">单周（起始周为第 1 周）</option><option value="even">双周（起始周为第 1 周）</option></select></label><div id="seriesOptions" hidden><div id="weekdays" class="row"><label><input type="checkbox" value="1" >周一</label><label><input type="checkbox" value="2" >周二</label><label><input type="checkbox" value="3" >周三</label><label><input type="checkbox" value="4" >周四</label><label><input type="checkbox" value="5" >周五</label><label><input type="checkbox" value="6" >周六</label><label><input type="checkbox" value="0" >周日</label></div><label>截止日期<input id="repeatEnd" type="date"></label><label>跳过日期<input id="skipDays" placeholder="例如 2027-01-01 2027-01-02"></label></div><label id="whenRow">开始时间（手机本地时间）<input type="datetime-local" step="1" id="taskWhen"></label>
-<button type="button" id="boardInbox">查看白板消息与任务反馈</button><pre id="boardInboxItems" hidden style="white-space:pre-wrap"></pre>
+<button type="button" id="boardInbox">查看白板消息与任务反馈</button> <button type="button" id="sendFilesWorkspace" hidden>发送文件到白板</button><pre id="boardInboxItems" hidden style="white-space:pre-wrap"></pre>
 <div class="planGrid"><label>任务内容<select id="taskKind"><option value="read">显示并朗读文字</option><option value="text">只显示文字</option><option value="readfeedback">朗读并请学生反馈</option><option value="feedback">展示并请学生反馈</option><option value="photo">全屏显示图片</option><option value="audio">播放录音</option><option value="photofeedback">展示图片并请学生反馈</option><option value="audiofeedback">播放录音并请学生反馈</option></select></label>
 <label>最少显示秒数<input id="taskHold" type="number" min="1" max="3600" value="10" inputmode="numeric"></label></div>
 <label id="taskTextRow">文字<textarea id="taskText" maxlength="600" rows="3" placeholder="例如：请开始第一轮听写。"></textarea></label>
@@ -598,6 +598,7 @@ async function sceneButton(body){
  try{await sceneControl(body);note('白板已确认。')}catch(e){note(e.message,true)}
 }
 for(const [id,cmd] of [['pictureOff','D'],['zoomIn','+'],['zoomOut','-'],['zoomFit','=']])$(id).onclick=()=>sceneButton(cmd);
+$('clearRemotePictures').onclick=()=>{if(confirm('清空白板本次收到的图片？'))sceneButton('J')};
 $('readOver').onclick=async()=>{
  const text=$('message').value.trim();if(!text||text.length>600){note('请输入 1 至 600 字。',true);return}
  if(micSession){note('请先结束实时讲话。',true);return}
@@ -793,6 +794,12 @@ $('boardInbox').onclick=async()=>{
      return new Date(Number(stamp)*1000).toLocaleString()+'  '+body;
    }).join('\n'):'暂无白板消息或任务反馈。';
  }catch(_){items.textContent='无法读取白板消息，请检查服务器版本和教室权限。'}
+};
+$('sendFilesWorkspace').hidden=!cloudMode;
+$('sendFilesWorkspace').onclick=()=>{
+ if(!cloudMode||!key)return;
+ sessionStorage.setItem(android?'classboard.android.session':'classboard.teacher.session',key);
+ location.href=deskURL+'#files/'+roomPath.split('/').filter(Boolean).pop();
 };
 $('planner').ontoggle=()=>{if($('planner').open&&key){refreshPlan();readReceipts()}};
 $('addTask').onclick=()=>planWork(async()=>{

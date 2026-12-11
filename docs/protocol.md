@@ -78,3 +78,11 @@
 | 语音模型 ZIP | 根目录的 `VERSION` 或 `ClassBoard.VERSION`，可选 |
 
 iOS 主应用的版本字段无效时返回 HTTP 400 `ipa-version`。Android、Scriptable 和语音模型的元数据解析失败时返回 `package-metadata`。桌面端或服务端 ZIP 的版本文件格式无效时返回 `invalid-package`。发布失败后，先前发布的文件仍可下载。旧包没有可读取的可选版本时，`/downloads/list` 的 `version` 为空，下载中心显示「版本未知」。通过 `/downloads/{id}` 获取包文件。参见[部署与发布](deployment.md)。
+
+## 文件投递与清空图片
+
+教师使用 `POST /b/{room}/api/filebegin`（正文 `字节数<LF>UTF-8 文件名`）或 `filechunk`（正文为 32 位十六进制传输 ID 接最多 1 MiB 原始数据，`X-Board-Revision` 为偏移），再用 `filefinish` 提交。`filestatus` 读取 `uploading|ready|saved|failed`，`filecancel` 取消尚未提交的上传。这些操作需该教室的教师授权，传输 ID 隶属发件账号。
+
+白板通过设备密钥和有效的 `X-Device-Session` 调用 `board/fileoffer`，以 `board/fileget` 分块领取，再用 `board/fileack` 回传状态。单文件 256 MiB，每教室同时暂存一个文件。已上传文件最多等待两小时，服务重启会清空暂存。白板只保存数据，原文件保留，重名自动加序号。
+
+`POST /b/{room}/api/inboxdelete` 正文为消息序号。删除仅影响当前教师账号的收件列表，其他账号继续可见。`scene` 正文 `J` 清空白板当次图片记录，并退出正在展示的图片。

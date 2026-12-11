@@ -59,6 +59,7 @@ int storage_open(void){
         "CREATE INDEX IF NOT EXISTS inbox_room ON inbox(room,seq DESC);"
         "CREATE TABLE IF NOT EXISTS teacher_replies(seq INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,source INTEGER NOT NULL,nonce TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(room,nonce));"
         "CREATE INDEX IF NOT EXISTS teacher_replies_room ON teacher_replies(room,seq DESC);"
+        "CREATE TABLE IF NOT EXISTS inbox_hidden(uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,seq INTEGER NOT NULL REFERENCES inbox(seq) ON DELETE CASCADE,PRIMARY KEY(uid,seq));"
         "CREATE TABLE IF NOT EXISTS inbox_images(seq INTEGER PRIMARY KEY REFERENCES inbox(seq) ON DELETE CASCADE,type INTEGER NOT NULL,data BLOB NOT NULL);"
         "DROP TRIGGER IF EXISTS inbox_push;"
         "CREATE TABLE IF NOT EXISTS bark_subscriptions(uid TEXT PRIMARY KEY REFERENCES users(id),device_key TEXT NOT NULL);"
@@ -383,15 +384,29 @@ Reply inbox_image(Request *r,const char *room){
     return result;
 }
 
-Reply room_inbox(const char *room,int images){
+Reply delete_inbox_entry(Request *r,const char *room,const char *user){
+    if(!r->length||r->length>19||r->body[0]<'1'||r->body[0]>'9')return message(400,"sequence");
+    for(size_t i=0;i<r->length;i++)if(r->body[i]<'0'||r->body[i]>'9')return message(400,"sequence");
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("INSERT OR IGNORE INTO inbox_hidden(uid,seq) SELECT ?,seq FROM inbox WHERE room=? AND seq=?");
+    int ok=0;
+    if(s){
+        bindstr(s,1,user);bindstr(s,2,room);bindstr(s,3,(const char *)r->body);
+        ok=done(s);
+    }
+    pthread_mutex_unlock(&lock);
+    return message(ok?200:503,ok?"deleted":"storage");
+}
+
+Reply room_inbox(const char *room,const char *user,int images){
     char *text=NULL;size_t n=0;
     FILE *out=open_memstream(&text,&n);
     if(!out)return message(503,"storage");
     pthread_mutex_lock(&lock);
-    sqlite3_stmt *s=statement("SELECT i.seq,i.created,i.body,a.seq IS NOT NULL FROM inbox i LEFT JOIN inbox_images a ON i.seq=a.seq WHERE i.room=? ORDER BY i.seq DESC LIMIT 30");
+    sqlite3_stmt *s=statement("SELECT i.seq,i.created,i.body,a.seq IS NOT NULL FROM inbox i LEFT JOIN inbox_images a ON i.seq=a.seq WHERE i.room=? AND NOT EXISTS(SELECT 1 FROM inbox_hidden h WHERE h.uid=? AND h.seq=i.seq) ORDER BY i.seq DESC LIMIT 30");
     int rc=SQLITE_ERROR;
     if(s){
-        bindstr(s,1,room);
+        bindstr(s,1,room);bindstr(s,2,user);
         while((rc=sqlite3_step(s))==SQLITE_ROW)
             fprintf(out,"%s\t%s\t%s%s\n",value(s,0),value(s,1),value(s,2),images&&sqlite3_column_int(s,3)?"\timage":"");
         sqlite3_finalize(s);

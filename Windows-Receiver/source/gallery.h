@@ -2,6 +2,11 @@
 static struct {unsigned char *bytes;U size;} slides[9];
 static int slideCount,currentSlide=-1;
 static Rect slideAreas[9];
+static void clear_slides(void){
+    for(int i=0;i<slideCount;i++)free(slides[i].bytes);
+    memset(slides,0,sizeof slides);memset(slideAreas,0,sizeof slideAreas);
+    slideCount=0;currentSlide=-1;
+}
 static void remember_image(const unsigned char *data,U n){
     currentSlide=-1;
     unsigned char *copy=malloc(n);if(!copy)return;

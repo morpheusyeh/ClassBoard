@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <time.h>
 #define INBOX_IMAGE_LIMIT (8u * 1024u * 1024u)
+#define FILE_CHUNK 1048576u
 #define MEDIA_LIMIT (64u * 1024u * 1024u)
 typedef struct {
     char method[8], path[160], device[65], epoch[33], token[33], client[4], rev[16];
@@ -47,10 +48,14 @@ int room_message_blocked(const char *room);
 Reply board_image_event(Request *r,const char *room);
 Reply save_teacher_reply(Request *r,const char *room);
 Reply board_replies(const char *room);
-Reply room_inbox(const char *room,int images);
+Reply room_inbox(const char *room,const char *user,int images);
+Reply delete_inbox_entry(Request *r,const char *room,const char *user);
 Reply inbox_image(Request *r,const char *room);
 Reply bark_settings(Request *r);
 Reply dispatch(Request *r);
+void expire_classroom_files(double time);
+int active_board_session(const char *room,const char *epoch);
+Reply classroom_file(Request *r,const char *room,int board,const char *action);
 Reply room_request(Request *r,const char *room,const char *channel,const char *action);
 int call_auth(Request *,const char *,const char *);
 Reply call_request(Request *,const char *,const char *,const char *);

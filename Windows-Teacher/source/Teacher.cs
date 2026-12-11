@@ -86,6 +86,7 @@ sealed partial class Teacher : Form {
 
         AddBoardHomePage();
         AddInboxPage();
+        AddFilePage();
         AddCalls();
 
         var text=Page("文字通知","向白板发送全屏文字通知、语音朗读或互动回应");
@@ -131,6 +132,7 @@ sealed partial class Teacher : Form {
         var zoomRow=Row();picCard.Controls.Add(zoomRow);
         ActionButton(zoomRow,"放大",()=>Scene("+"));ActionButton(zoomRow,"缩小",()=>Scene("-"));ActionButton(zoomRow,"适应屏幕",()=>Scene("="));
         ActionButton(zoomRow,"退出图片保留声音",()=>Scene("D"));
+        StyleDanger(ActionButton(zoomRow,"清空白板图片",()=>Scene("J")));
         AddDesktop(pic,true);
         LessonPictures(Card(pic,"多图展示组（最多 9 张）"));
 

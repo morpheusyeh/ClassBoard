@@ -53,8 +53,8 @@ jobs:
             cd refresh-release-work
             mkdir release
             cp action/ClassBoard-Linux-Server/ClassBoard-Linux-Server.zip release/
-            cp action/ClassBoard-Windows-Receiver/{ClassBoard-Windows-Receiver.zip,ClassBoard-Windows-Receiver-Light.zip,ClassBoard.exe} release/
-            cp action/ClassBoard-Windows-Teacher/{ClassBoard-Windows-Teacher.zip,ClassBoardTeacher.exe} release/
+            cp action/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver.zip release/
+            cp action/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release/
             cp action/ClassBoard-iOS/ClassBoardTeacher.ipa release/ClassBoardTeacher-ios.ipa
             (cd release && sha256sum * > SHA256SUMS.txt)
           )

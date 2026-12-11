@@ -47,6 +47,14 @@ static int known_error(const char *s){
 }
 static int live(Classroom *c){return c->epoch[0]&&c->kind[0]&&now()-c->seen<8;}
 static void state(Classroom *c,char out[64]){snprintf(out,64,"%s|%d",live(c)?c->kind:"offline",c->revision);}
+int active_board_session(const char *room,const char *epoch){
+    Classroom *c=lookup(room);
+    if(!c||!is_hex(epoch,32))return 0;
+    pthread_mutex_lock(&c->lock);
+    int active=constant_equal(epoch,c->epoch)&&now()-c->seen<8;
+    pthread_mutex_unlock(&c->lock);
+    return active;
+}
 static void bump(Classroom *c){c->revision=c->revision>=999999999?1:c->revision+1;}
 static void complete(Job *j,int code,const char *result){j->code=code;snprintf(j->result,sizeof j->result,"%s",result);}
 static void clear(Classroom *c){

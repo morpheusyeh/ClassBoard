@@ -296,10 +296,7 @@ jobs:
           mkdir -p release-assets
           cp raw-artifacts/ClassBoard-Linux-Server/ClassBoard-Linux-Server.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver.zip release-assets/
-          cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard.exe release-assets/
-          cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver-Light.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release-assets/
-          cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoardTeacher.exe release-assets/
           cp raw-artifacts/ClassBoard-iOS/ClassBoardTeacher.ipa release-assets/ClassBoardTeacher-ios.ipa
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           ls -lh release-assets/
@@ -314,9 +311,8 @@ jobs:
           version = Path("VERSION").read_text().strip()
           packages = (
               ("ClassBoard-Linux-Server.zip", "Linux/VERSION", "Linux/bin/classboard-x86_64", ""),
-              ("ClassBoard-Windows-Receiver.zip", "ClassBoard.VERSION", "ClassBoard.exe", "ClassBoard.exe"),
-              ("ClassBoard-Windows-Receiver-Light.zip", "ClassBoard.VERSION", "ClassBoard.exe", "ClassBoard.exe"),
-              ("ClassBoard-Windows-Teacher.zip", "ClassBoard.VERSION", "ClassBoardTeacher.exe", "ClassBoardTeacher.exe"),
+              ("ClassBoard-Windows-Receiver.zip", "ClassBoard.VERSION", "ClassBoard.exe", "ClassBoard-Windows-Receiver/ClassBoard.exe"),
+              ("ClassBoard-Windows-Teacher.zip", "ClassBoard.VERSION", "ClassBoardTeacher.exe", "ClassBoard-Windows-Teacher/ClassBoardTeacher.exe"),
           )
           for name, version_member, executable, standalone in packages:
               with zipfile.ZipFile(assets / name) as archive:
@@ -325,7 +321,7 @@ jobs:
                   assert archive.read(version_member).decode().strip() == version, name
                   payload = archive.read(executable)
                   if standalone:
-                      assert payload.startswith(b"MZ") and payload == (assets / standalone).read_bytes(), name
+                      assert payload.startswith(b"MZ") and payload == (Path("raw-artifacts") / standalone).read_bytes(), name
                   else:
                       assert payload.startswith(b"\x7fELF") and "Linux/deploy.sh" in archive.namelist(), name
           root = "Payload/ClassBoard.app/"
@@ -363,8 +359,7 @@ jobs:
             printf 'ClassBoard %s\n\n' "$TAG"
             awk -v heading="## v$VER" '$0 == heading { found=1; next } found && /^## / { exit } found { print }' CHANGELOG.md
             printf '\n### 下载与安装\n\n'
-            printf '%s\n' '- Linux 服务端、Windows 白板与教师端提供完整 ZIP。Windows 同时提供单独 EXE。'
-            printf '%s\n' '- 已安装白板可选 ClassBoard-Windows-Receiver-Light.zip，复用现有语音资源。'
+            printf '%s\n' '- Linux 服务端、Windows 白板与教师端提供完整 ZIP。'
             printf '%s\n' '- iOS IPA 适用于 SideStore 或 AltStore 签名侧载。'
             printf '%s\n' '- Android 原生端暂停维护，原有 APK 可在 v3.6.10 获取。'
             printf '%s\n' '- SHA256SUMS.txt 提供发行文件校验值。'

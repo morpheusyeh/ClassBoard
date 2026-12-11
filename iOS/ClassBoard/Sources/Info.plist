@@ -35,6 +35,8 @@
 	<string>录制发送给白板的语音、实时讲话，或将您的听写转换为文字草稿。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>把听写转换为课堂文字通知或白板消息的回复草稿。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>将您选择保存的白板原图添加到手机相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>选择要在白板上展示的图片。</string>
 	<key>UIApplicationSceneManifest</key>

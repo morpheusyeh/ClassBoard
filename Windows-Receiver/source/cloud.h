@@ -66,7 +66,7 @@ static int cloud_call_n(CloudClient *c,const char *action,const void *body,int b
     sprintf(path,"/b/%s/board/%s",c->room,action);wide(path,wp,92);
     const char *ctype=(!strcmp(action,"ack")||!strcmp(action,"eventimage"))?"application/octet-stream":"text/plain";
     sprintf(headers,"X-Board-Features: plan1\r\nX-Device-Key: %s\r\nX-Device-Session: %s\r\nContent-Type: %s\r\n",c->key,c->epoch,ctype);
-    if(!strcmp(action,"download")||!strcmp(action,"asrdownload"))
+    if(!strcmp(action,"download")||!strcmp(action,"asrdownload")||!strcmp(action,"fileget"))
         sprintf(headers+strlen(headers),"X-Board-Revision: %d\r\n",c->updateOffset);
     if(!strcmp(action,"poll")){
         int visible=SendMessageW(home,CLOUD_COMPOSER_VISIBLE,c->generation,0)!=0;
@@ -111,6 +111,8 @@ static int cloud_call_n(CloudClient *c,const char *action,const void *body,int b
 static int cloud_call(CloudClient *c,const char *action,const char *body,int limit,unsigned char **out,int *size){
     return cloud_call_n(c,action,body,(int)strlen(body),limit,out,size);
 }
+#include "cloud_files.h"
+
 static int cloud_apply(CloudClient *c,unsigned char *buf,int size,uint64_t began,char *ack){
     int line=0;while(line<size&&line<80&&buf[line]!='\n')line++;
     if(line>=size||line>=80)return 0;
@@ -155,6 +157,7 @@ static U cloud_thread(void *arg){
         char registration[48];sprintf(registration,"%s|%s",c->boot,pairPin);
         int code=c->connection?cloud_call(c,"connect",registration,100,&data,&len):0;
         if(code==200&&data&&ishexstr((char *)data,32)){memcpy(c->epoch,data,33);connected=1;}free(data);
+        if(connected)start_file_receiver(c);
         uint64_t repliesAt=0;
         while(connected&&c->generation==__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)){
             BoardEvent event={0};

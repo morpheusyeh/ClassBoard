@@ -47,17 +47,27 @@ assert workflow['path'] == '.github/workflows/package-all.yml'
 assert workflow['head_branch'] == 'main' and workflow['conclusion'] == 'success'
 commit = workflow['head_sha']
 local = {path.name:path for path in (root/'release').iterdir()}
-assert len(local) == 8 and 'SHA256SUMS.txt' in local
+assert set(local) == {
+    'ClassBoard-Linux-Server.zip', 'ClassBoard-Windows-Receiver.zip',
+    'ClassBoard-Windows-Teacher.zip', 'ClassBoardTeacher-ios.ipa', 'SHA256SUMS.txt',
+}
 digests = {name:hashlib.sha256(path.read_bytes()).hexdigest() for name,path in local.items()}
 sizes = {name:path.stat().st_size for name,path in local.items()}
 assert digests['SHA256SUMS.txt'] == os.environ['EXPECTED_MANIFEST_SHA256'], 'Build contents differ from the verified manifest'
 entries = dict(line.split('  ', 1)[::-1] for line in local['SHA256SUMS.txt'].read_text().splitlines())
 assert entries == {name:digest for name,digest in digests.items() if name != 'SHA256SUMS.txt'}
 original = list_assets()
-assert set(original) == set(local)
-assert all(original[name]['digest'] != 'sha256:'+digests[name] for name in local)
+legacy = set(original) - set(local)
+assert set(local) <= set(original)
+assert legacy <= {'ClassBoard.exe', 'ClassBoardTeacher.exe', 'ClassBoard-Windows-Receiver-Light.zip'}
+changed = {name for name in local if original[name]['digest'] != 'sha256:'+digests[name]}
+assert changed or legacy
 (root/'before.json').write_text(json.dumps(release,ensure_ascii=False,indent=2))
-before = release['body']
+before = release['body'] or ''
+if legacy:
+    before = before.replace('。Windows 同时提供单独 EXE。', '。')
+    before = '\n'.join(line for line in before.splitlines()
+                       if not line.startswith('- 已安装白板可选 ClassBoard-Windows-Receiver-Light.zip'))
 heading = f"### {tag} 附件更新（构建 {run}）"
 assert heading not in before
 insert = (f"{heading}\n\n{os.environ['REFRESH_NOTES'].strip()}\n\n"
@@ -69,22 +79,27 @@ release_notes.write_text(before.replace(marker,insert+marker,1) if marker in bef
 ready = False
 try:
     staged_paths = []
-    for name,path in local.items():
+    for name in sorted(changed):
+        path = local[name]
         staged_path = stage/(stage_prefix+name)
         if not staged_path.exists():
             staged_path.hardlink_to(path)
         else:
             assert hashlib.sha256(staged_path.read_bytes()).hexdigest() == digests[name]
         staged_paths.append(staged_path)
-    print(gh('release','upload',tag,*staged_paths,'--repo',repo),flush=True)
+    if staged_paths:
+        print(gh('release','upload',tag,*staged_paths,'--repo',repo),flush=True)
     uploaded = list_assets()
     for name in local:
         assert uploaded[name]['id']==original[name]['id']
-        verify(uploaded[stage_prefix+name],name)
+        if name in changed:
+            verify(uploaded[stage_prefix+name],name)
     # Once all uploads are verified, switch the canonical names. Move the checksum last.
-    for name in sorted(local,key=lambda n:(n=='SHA256SUMS.txt',n)):
+    for name in sorted(changed,key=lambda n:(n=='SHA256SUMS.txt',n)):
         rename(uploaded[name],backup_prefix+name)
         rename(uploaded[stage_prefix+name],name)
+    for name in sorted(legacy):
+        rename(uploaded[name],backup_prefix+name)
     switched = list_assets()
     for name in local:
         verify(switched[name],name)
@@ -93,7 +108,7 @@ try:
 except Exception:
     current = list_assets()
     by_id = {item['id']:item for item in current.values()}
-    for name in local:
+    for name in original:
         old = by_id[original[name]['id']]
         if old['name'] != name:
             if name in current:
