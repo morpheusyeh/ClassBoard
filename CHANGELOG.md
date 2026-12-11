@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- iOS「设置 → 界面语言」可选择跟随系统、简体中文或 English。英文资源覆盖界面、帮助、操作提示和权限说明。
+- iOS「设置 → 界面语言」可选择跟随系统、简体中文或 English。英文资源覆盖界面、帮助、操作提示和权限说明。3.6.11（25）通过 Xcode 构建及 IPA 验包。[构建记录](https://github.com/morpheusyeh/ClassBoard/actions/runs/48830752086)
 
 - 修正 iOS 班级消息加载失败分支中与 Swift 捕获错误同名的状态引用。
 
