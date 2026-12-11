@@ -1,14 +1,14 @@
 # 当前开发进度
 
-本页记录当前工作区的实现和验证状态。[v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 已发布，共七个程序文件及一份 SHA-256 清单。同一 Release 的七个程序附件已替换，四个编译任务通过 [Actions](https://github.com/morpheusyeh/ClassBoard/actions/runs/48721400850)，压缩包和校验清单已复核。iOS 本次构建号为 25。Android 原生端暂停维护，APK 保留在 v3.6.10。iOS Scriptable 的最终发行版本为 v3.6.10。
+本页记录源码、构建、发布和学校部署状态。[v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 的最新附件包括七个程序文件及 SHA-256 清单。四端打包、IPA 元数据和包内版本校验通过。Linux 构建产物通过七个槽位的版本识别、窗口状态及回复分流 HTTPS 回归测试。iOS 构建号为 25。[Actions 打包](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726028550) · [附件替换记录](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726702441)
 
-[Actions 48726028550](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726028550) 已完成当前待发布改动的四端打包。七个文件通过验包，Linux 构建产物通过上传版本识别、白板窗口状态及回复分流的本地 HTTPS 回归测试。
+Android 原生端暂停维护，iOS Scriptable 停止维护，历史文件保留在 v3.6.10。
 
 | 范围 | 已完成 | 待完成或待验证 |
 | --- | --- | --- |
-| Windows 白板离线预览（未发布） | 大窗打开前异步检查在线状态。离线时显示提示，内嵌预览可取消并在恢复连接后继续。 | 待 Windows 实机验证。 |
-| 白板窗口状态与可选全屏回复（未发布） | iOS、Windows 和网页教师端打开回复后刷新窗口状态，默认回复进入窗口，可显式选择原有全屏文字。Linux、Windows 两端已本地编译，双教室 HTTPS、网页逻辑测试和 iOS Xcode 构建通过。 | 待实体白板联调。 |
-| 上传包版本自动识别（未发布） | 所有上传入口只需选择文件。服务端识别 iOS IPA、Android APK、Scriptable 和 ZIP 版本元数据。七个发布槽位通过本地 HTTPS 测试，包含正式 IPA 与历史 APK。 | 待学校服务器部署。 |
+| Windows 白板离线预览（v3.6.11 最新附件） | 大窗打开前异步检查在线状态。离线时显示提示，内嵌预览可取消并在恢复连接后继续。 | 待 Windows 实机验证。 |
+| 白板窗口状态与可选全屏回复（v3.6.11 最新附件） | iOS、Windows 和网页教师端打开回复后刷新窗口状态，默认回复进入窗口，可显式选择原有全屏文字。Linux、Windows 两端已本地编译，双教室 HTTPS、网页逻辑测试和 iOS Xcode 构建通过。 | 待实体白板联调。 |
+| 上传包版本自动识别（v3.6.11 最新附件） | 所有上传入口只需选择文件。服务端识别 iOS IPA、Android APK、Scriptable 和 ZIP 版本元数据。七个发布槽位通过本地 HTTPS 测试，包含正式 IPA 与历史 APK。 | 待学校服务器部署。 |
 | 白板消息回复与教师听写（v3.6.11 附件更新） | iOS、Windows、网页教师端可在弹窗和消息历史回复原教室，白板发件窗口轮询回复。iOS 听写成功后直接填入输入框。服务端和 Windows 两端本地编译通过。HTTPS 测试覆盖教室隔离、重试去重、禁止发件时回复、重启回读和最近 12 条。网页脚本检查及 iOS Xcode 构建通过。 | 待 iPhone 真机验证，待 Windows 和浏览器实测麦克风、识别权限及弹窗交互。 |
 | 白板待发图片编辑（v3.6.11 附件更新） | 原生编辑窗口支持裁剪、画笔、文字、重置与取消。原图直接发送不重新编码，编辑结果保留裁剪区域像素。Windows x64 交叉编译及裁剪坐标测试通过。 | 待 Windows 实机检查图片方向、拖动、中文输入和上传上限。 |
 | iOS 文字快捷操作（v3.6.11 附件更新） | 发送栏加入退出展示，编辑器可一键清空草稿。Swift 语法检查通过。 | 待 iPhone 检查键盘打开、横屏和大字号布局。 |

@@ -28,6 +28,7 @@ node tests/web-preview.cjs
 
 - `Linux/native/classboard` 是本地编译产物。发布时把根目录 `VERSION` 写入 ZIP 的 `Linux/VERSION`，使用 ZIP Stored 保存。发布工作流另外构建 x86_64 静态二进制，并在 ZIP 中放到 `Linux/bin/classboard-x86_64`。
 - 网页从运行目录加载。单独启动测试服务时，使用临时运行目录和测试 SQLite、TLS 文件。首次启动前创建 `state/db`，执行 `classboard init PUBLIC_IPV4 BIND_IPV4 PORT`，准备相应的 `tls/server.pem` 后运行 `classboard serve`。
+- 发布包版本解析见 `Linux/native/package_version.py`。Makefile 生成 `package_version_command.h`，将解析逻辑编入服务端二进制。服务端运行时使用部署环境已有的系统 Python 3，后台更新 ZIP 时解析器随二进制一起更新。
 - Linux 网页与白板局域网页是两份源文件。修改共享的任务表单、编码或交互时，两边都要核对。
 
 ### Windows 白板接收端
@@ -90,8 +91,6 @@ xcodebuild -project ClassBoard/ClassBoard.xcodeproj -scheme ClassBoard \
 ### Scriptable（历史版本）
 
 v3.6.10 为最终发行版。后续 iPhone 开发、编译和验收使用上方原生 iOS 工程。
-
-Linux 的发布包版本解析见 `Linux/native/package_version.py`。Makefile 将脚本嵌入服务端二进制，现有自动更新可以随二进制替换解析器。运行使用部署环境已有的系统 Python 3。
 
 ## 修改、提交与发布
 

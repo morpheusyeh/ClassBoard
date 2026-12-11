@@ -2,11 +2,9 @@
 
 当前开发入口见 [开发与构建](docs/development.md)，本次补丁版为 `v3.6.11`。发布 Linux 服务端、Windows 教师端与白板端，以及 iOS 原生 IPA。Android 原生端暂停维护，历史 APK 保留在 v3.6.10。以下保留历史基线和当前实现摘要。历史版本与生产状态需以对应发布记录和实际部署为准。
 
-[v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 已替换程序附件并通过文件校验。本次附件包含 iOS 文字快捷操作、白板发件开关、原图编辑、弹窗回复及教师听写。iOS 构建号为 25。白板发件开关与回复需要服务端、白板及对应控制端一起升级。[Actions 构建](https://github.com/morpheusyeh/ClassBoard/actions/runs/48721400850)
+[v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 最新附件来自[源码提交](https://github.com/morpheusyeh/ClassBoard/commit/2f0a2b485b3f198fe6f0c5a3c9624d1a28e47590)，包含后台自动识别上传版本、教师回复的白板窗口状态和全屏选项、Windows 教师端离线预览修复。iOS 版本 3.6.11，构建号 25。[Actions 打包](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726028550) · [附件替换记录](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726702441)
 
-开发版后台所有上传入口均从包内读取版本。 Windows 教师端打开白板画面大窗前先异步检查在线状态，取消或切换后释放内嵌预览请求。学校服务器需升级后再发布程序包。
-
-新消息弹窗和历史收件箱支持回复。开发版回复界面可读取白板窗口状态和选择原有全屏文字展示，默认回复仍存到白板发件窗口。回复需要新版学校服务端、接收端及对应教师端。听写依赖设备麦克风与平台语音组件，网页支持情况因浏览器而异。
+学校后台随 Linux 服务端更新。更新后上传程序只需选文件。回复功能的完整状态显示需同时更新 Linux 服务端、Windows 白板及对应教师端。实体白板和教师端界面仍需联调，见[测试与验收](docs/verification.md)。
 
 iOS 和 Windows 教师端可重新选择本次会话的近期录音。Windows 视频默认在主窗口内展开，退出全屏后通话仍继续。
 

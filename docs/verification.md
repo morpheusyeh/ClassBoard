@@ -2,6 +2,12 @@
 
 每次验证注明源码提交、产物 SHA-256、平台和版本。报告要区分编译成功、模拟测试、验包和实体设备联调。
 
+## v3.6.11 最新附件的验证记录
+
+- [Actions 打包](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726028550) 通过 Linux x86_64、Windows 教师端与白板端、iOS Xcode 构建。校验了四个 ZIP、两个 EXE 和 IPA，确认 IPA 的默认英文名称、简体中文显示名称和 Bundle Identifier，构建号为 25。
+- 使用该 Linux 产物通过本地 HTTPS 核对七个上传槽位。双教室测试覆盖窗口开关状态、旧白板、离线、租约拒绝、存入发件窗口及全屏展示回执。
+- Windows 教师端的离线跳过画面请求、超时、取消与重连已通过模拟测试。实体 Windows、iPhone 与学校环境仍需验收。
+
 ## 基础检查
 
 ```bash

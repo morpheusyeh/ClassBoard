@@ -93,3 +93,5 @@
 完整开发指引见 docs/development.md，部署、发布槽位和回退见 docs/deployment.md。
 
 新版网页后台的所有上传入口均从包内识别版本。Linux 与 Windows 读取 ZIP 版本文件，iOS 和 Android 读取应用包元数据，Scriptable 读取 APP_VERSION。语音模型可提供 VERSION 或 ClassBoard.VERSION。缺少可选版本时，下载中心显示「版本未知」。
+
+v3.6.11 附件更新后，版本号仍显示 3.6.11。确认学校后台已完成升级时，可查看自动更新日志，再重新打开「移动端与脚本」，检查上传表单是否已自动识别版本。

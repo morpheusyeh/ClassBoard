@@ -24,16 +24,27 @@ GitHub Actions 在用户明确要求时执行。只需要编译时，按组件�
 
 如用户明确要求原地替换最新版附件，使用 `refresh-release.yml`，填写现有标签、已成功的打包 run ID、独立验包后的 SHA256SUMS.txt 摘要及更新说明。工作流校验摘要后替换，原标签保留，发布记录注明附件的源码提交。
 
+## v3.6.11 附件更新
+
+1. 从 [GitHub Release](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 下载新版 Linux、Windows 和 iOS 产物。使用 `sha256sum -c SHA256SUMS.txt --ignore-missing` 核对已下载的文件。
+2. 在学校后台的「服务端更新」上传 `ClassBoard-Linux-Server.zip`。已有自动更新定时器时，等待检查或执行 `sudo systemctl start classboard-auto-update.service`。检查服务日志，并重新打开后台，确认「移动端与脚本」不再显示版本输入框。该批附件仍显示版本 3.6.11。
+3. 发布 Windows 两端 ZIP，分别从白板和教师端检查并安装更新。已装白板可用轻量 ZIP，保留原教室配置与语音资源。iOS 从更新后的 IPA 重新侧载，IPA 内版本仍为 3.6.11、构建号 25。
+4. 在测试教室关闭、打开白板「发给教师」窗口，核对教师端状态。分别发送默认回复与全屏回复，再断开白板测试 Windows 教师端的离线提示。
+
+GitHub 上的附件替换与学校服务器的上传、安装是独立操作。已上传的移动端历史包保留原发布记录，重新上传可按包内元数据刷新卡片。
+
+## 自动识别上传版本
+
+所有上传入口只需要选择文件。缺少可选版本信息的旧包仍可上传，下载中心显示「版本未知」。详细字段和异常处理见[接口与兼容性](protocol.md#发布接口与版本识别)。
+
 ## 更新与 Bark 首次安装
 
-- 新版后台上传 Linux 服务端、Windows 教师端和 Windows 白板端只需选择各自的 ZIP。下载中心读取 `Linux/VERSION` 或 `ClassBoard.VERSION`。旧包仍可上传，缺少版本记录时卡片显示版本未知。学校后台升级到包含此改动的服务端后，Windows 上传页才会去掉版本输入。
-- iOS 原生教师端上传 IPA 时，服务端通过系统 Python 3 读取主 App 的 `CFBundleShortVersionString`，下载中心显示该应用版本。学校服务升级后，重新上传此前已填写版本的 IPA 可刷新记录。后台所有上传入口只选择文件。Android APK 从 manifest 读取 versionName，Scriptable 从脚本内的 APP_VERSION 读取版本。语音模型 ZIP 可提供 VERSION 或 ClassBoard.VERSION。缺少可选版本时，下载中心显示「版本未知」。
 - 网页后台上传服务端包后，`classboard-auto-update.timer` 大约每五分钟检查。更新程序会替换中转二进制、网页和受支持的脚本，重启服务并做 HTTPS 健康检查。失败时回退更新过的文件。
 - 新增或修改 systemd 服务时，运行新版包内 `Linux/deploy.sh`。首次接入 Bark 或更新 classboard-bark 脚本时均需执行此步骤。部署脚本会停用旧 Apple 推送定时服务并启用 `classboard-bark.timer`。
 - Bark 工作节点从续用的 SQLite 收件箱读取待发事件，需要服务器可出站访问 `https://api.day.app`。安装新版 iOS App 后在「白板消息 → Bark 通知」保存地址，再从白板发送一条新消息验证。地址视同密码，不要放入截图、日志或版本控制。
 - 白板发件和定时任务反馈需要带相关功能的 Windows 接收端。升级接收端后要确认 INI 保留、白板重新上线以及本地定时任务仍在。
 - 白板发件开关需要新版服务端和接收端。先升级白板，再启用禁止发件，使定时任务反馈可以走独立入口。旧白板无法显示禁止提示，其旧发件接口仍会在禁用时被服务端拦截。
-- 弹窗回复需要新版 Linux 服务端和 Windows 白板接收端。更新对应 iOS 或 Windows 教师端。网页随服务端更新。应在试验教室核对回复只进入原班级，白板重连后可再次查看。回复表随现有 SQLite 自动初始化。发消息窗口状态需要服务器、白板与教师端一同升级。网页随服务端更新。
+- 弹窗回复需要新版 Linux 服务端和 Windows 白板接收端。更新对应 iOS 或 Windows 教师端。网页随服务端更新。应在试验教室核对回复只进入原班级，白板重连后可再次查看。回复表随现有 SQLite 自动初始化。
 - 已安装白板可使用轻量更新 ZIP。它只替换接收端程序和随包脚本，使用原来的教室配置和语音资源。若上传到「发布白板完整版」，下载中心也会分发这个轻量包。新机器仍使用带语音资源的完整版。
 
 ## 运行状态与故障定位

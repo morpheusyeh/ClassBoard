@@ -19,7 +19,7 @@
 
 | 模块 | 能力说明 |
 | --- | --- |
-| **白板消息与教师回复** | iOS 原生、Windows 和网页教师端可在前台消息弹窗回复原教室，白板「发给教师」窗口显示回复。开发版回复界面显示白板发消息窗口开关状态，并提供全班可见的全屏展示选项。文字通知和回复均可用听写生成草稿。 |
+| **白板消息与教师回复** | iOS 原生、Windows 和网页教师端可在前台消息弹窗回复原教室，白板「发给教师」窗口显示回复。回复界面显示白板发消息窗口开关状态，并提供全班可见的全屏展示选项。文字通知和回复均可用听写生成草稿。 |
 | **文字通知、语音播报与离线字幕** | 全屏展示文字并支持离线中文语音朗读（自定义字号、字体、颜色、语速、音量与播报次数），支持插播恢复、定时播报队列、每日免打扰与学生双选项回应；内置 **Sherpa-ONNX SenseVoice 离线语音转文字**，播放课堂语音时自动识别并同屏显示字幕，支持白板端一键从服务端下载模型 |
 | **高清图片与课堂语音** | 支持高分辨率图片展示、多图组切换（白板保留最近 9 张）、拼图展示及远程缩放/拖动；支持本地音频、录音发送、配图讲解与单向实时讲话；全端配备醒目的 **正在录音动效**（红色脉冲按钮、红色横幅、实时音量条与计时），网页/脚本端采用 Web Audio 直接采集 **24 kHz 单声道 PCM WAV**，稳定兼容 iOS WKWebView / Scriptable |
 | **高清白板预览、远程操控与双路监听** | 经学校 HTTPS 服务实时回传主屏幕（支持原分辨率协商，旧版高清长边最高 `1920px`，支持二进制 JPEG 和重复帧去重），支持横屏预览、远程左键/双击/右键/拖拽/滚轮/快捷键与文字输入；白板端原生调用 **Windows WASAPI Loopback + Capture**，看画面时可独立开关 **「电脑声音」** 与 **「麦克风」**（支持双路实时混音，Windows 和 iOS 原生教师端的普通预览与全屏预览均支持）；全程无弹窗、无文字提示，完全由控制端操作与停止 |
@@ -291,6 +291,8 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
 | `/downloads/asr` | `asr` | `ClassBoard-ASR-Model.zip` | 320 MB | 离线 SenseVoice 语音转文字模型，白板主窗口可一键下载安装 |
 | `/downloads/server` | `server` | `ClassBoard-Linux-Server.zip` | 128 MB | 服务器 `classboard-auto-update.timer` **每 5 分钟**自动校验并热更新（失败自动回滚）；立即执行可运行 `sudo systemctl start classboard-auto-update.service` |
 
+[最新版 v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 已替换 Linux、Windows 两端和 iOS 附件。部署到学校服务器需另行更新，见[升级指引](docs/deployment.md#v3611-附件更新)。
+
 新版后台所有发布入口都只需选择文件。服务端从 Linux 和 Windows ZIP、iOS IPA、Android APK、Scriptable 及带版本文件的语音模型 ZIP 中读取版本。缺少可选版本时，下载中心显示「版本未知」。
 
 > **版本号查看**：
@@ -306,7 +308,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
 工作流 [`.github/workflows/package-all.yml`](.github/workflows/package-all.yml) 采用**按需构建**。仅在用户明确要求时运行 GitHub Actions。日常代码提交沿用当前版本号。
 
 - **日常分支推送（`push`）**：**不会**自动触发构建。
-- **手动定向编译**：在 Actions → `Package ClassBoard Clients` → `Run workflow`，可在 `target` 中指定单个端（`linux` / `receiver` / `teacher` / `android` / `ios`）或 `all`（`publish_release` 默认 `false`，仅产出 Artifacts 不发 Release）。
+- **手动定向编译**：在 Actions → `Package ClassBoard Clients` → `Run workflow`，可在 `target` 中指定单个端（`linux` / `receiver` / `teacher` / `ios`）或 `all`（`publish_release` 默认 `false`，仅产出 Artifacts 不发 Release）。
 - **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（如 `git tag -a v3.6.11 -m "ClassBoard v3.6.11" && git push origin v3.6.11`），或在 `Run workflow` 勾选 `publish_release: true`，即可构建受维护的组件并发布含 `SHA256SUMS.txt` 的完整 GitHub Release。
 
 ---
@@ -396,6 +398,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
   sudo systemctl status classboard-auto-update.timer
   sudo journalctl -u classboard-auto-update.service -n 30 --no-pager
   ```
+- 上传完成只代表服务端 ZIP 已进入下载中心。即使 `/version` 仍显示 3.6.11，也可以通过自动更新日志和后台是否已移除移动端手填版本框，确认新附件已生效。
 - 可运行 `sudo systemctl start classboard-auto-update.service` 立即检查。若旧部署缺少该定时器，解压新版服务端包后，用原公网 IP 重新运行包内 `Linux/deploy.sh`，以更新定时器与部署脚本。
 
 </details>

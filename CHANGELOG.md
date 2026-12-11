@@ -2,6 +2,14 @@
 
 ## 未发布
 
+- Android 增加服务端网页入口和四个桌面快捷操作。语音选班与口述消息调用系统语音输入，发送前确认。白板声音监听改为缓冲实际 PCM，手机音量键控制媒体音量。 新增功能保留在源码，原生 Android 暂停发包。
+
+## v3.6.11
+
+### 附件更新 · 上传版本识别与白板预览
+
+- 替换 Linux 服务端、Windows 教师端和白板端、iOS IPA 及 SHA-256 清单。iOS 保留版本 3.6.11、构建号 25。[附件源码](https://github.com/morpheusyeh/ClassBoard/commit/2f0a2b485b3f198fe6f0c5a3c9624d1a28e47590) · [Actions 打包](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726028550) · [附件替换记录](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726702441)
+
 - 修复 Windows 教师端在白板离线时打开预览后停留在黑屏窗口的问题。打开大窗前检查在线状态，关闭预览或切换教室会取消请求。
 
 - iOS、Windows 和网页教师端在回复时显示白板发消息窗口状态，默认回复进入发消息窗口。可主动选择全屏展示，复用白板文字通知。
@@ -9,10 +17,6 @@
 - 管理后台所有上传入口省去手填版本。服务端读取 iOS IPA、Android APK、Scriptable 和 ZIP 包内元数据，缺少可选版本的旧包显示「版本未知」。
 
 - 受维护的 GitHub Actions 工作流将源码检出、上传及下载构建产物组件迁移到 Node.js 24。
-
-- Android 增加服务端网页入口和四个桌面快捷操作。语音选班与口述消息调用系统语音输入，发送前确认。白板声音监听改为缓冲实际 PCM，手机音量键控制媒体音量。 新增功能保留在源码，原生 Android 暂停发包。
-
-## v3.6.11
 
 ### 附件更新 · iOS 构建 25
 

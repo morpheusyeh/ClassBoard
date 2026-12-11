@@ -51,6 +51,7 @@
 - 收件箱请求体为 `images` 时，可下载的图片消息行追加 `<TAB>image`。下载使用 `POST /b/{room}/api/inboximage`，正文为消息序号，响应为原文件字节。服务端同时核对教室授权和该消息的教室归属。每班保留最近 12 张原图。
 - `POST /b/{room}/api/reply` 需要教师会话与教室授权。正文为 `原消息序号<LF>32 位小写十六进制重试 ID<LF>UTF-8 回复`，回复以单行为限，最多 1200 字节。服务器确认原消息属于请求教室，成功返回 `reply-saved`。同一教室内对相同 ID、原消息及正文的重试幂等。ID 已绑定其他内容返回 409 和 `reply-conflict`，原消息不存在返回 404 和 `source-missing`。
 - `POST /b/{room}/board/replies` 使用该教室设备密钥，正文为空。每行包含 `原消息序号<TAB>UTC 日期时间<TAB>回复正文`，最近 12 条从旧到新排列。回复在 SQLite 每班最多保留 200 条，接收端发件窗口可见时定期读取。此接口继续向禁止发件的教室提供回复。
+- 新版白板在 `POST /b/{room}/board/poll` 中传 `X-Board-Composer: open|closed`。服务端只接收有效设备租约的轮询状态。获授权的教师通过空正文 `POST /b/{room}/api/replywindow` 读取 `open`、`closed`、`unknown`（白板在线但未上报）或 `offline`。默认回复沿用 `/api/reply`。全屏展示选项从同一教室读取 `/api/status` 版本，再发送 `/api/text` 并等待原有白板回执。全屏文字沿用原有展示限制和免打扰规则。
 - `POST /account/bark` 接受 `status`、`disable` 或 `set\n<设备键>`。每个学校账号保存一个 Bark 设备键。服务器仅向 `https://api.day.app/push` 发送带班级名称和事件正文的提醒，消息也保存在 ClassBoard 收件箱。Bark 服务为后台提醒，iOS 前台消息通过收件箱轮询显示。
 
 ## 错误处理与发布接口
@@ -63,10 +64,17 @@
 | `503 offline` | 检查接收端与服务器的连接 |
 | `503 unconfirmed` | 查当前状态或回执，再决定是否重试 |
 
-管理后台对发布包使用 `begin → chunk → publish`，按字节偏移上传并在提交时检查 SHA-256。下载通过 `/downloads/list` 查看元数据、通过 `/downloads/{id}` 获取文件。更新流程与验证见 [部署与发布](deployment.md)。
+## 发布接口与版本识别
 
-`POST /admin/ios-publish` 在核对分块上传的 SHA-256 后，从 IPA 的 `Payload/<App>.app/Info.plist` 读取 `CFBundleShortVersionString`。客户端无需传 `X-Package-Version`，旧客户端传入的值不覆盖包内版本。主 App 的 plist 缺失、无效或版本字段不合法时返回 HTTP 400 `ipa-version`，此前发布的 IPA 继续可下载。
+管理后台对发布包使用 `begin → chunk → publish`。分块按字节偏移上传，提交时检查完整文件的 SHA-256。版本来自包内元数据。旧客户端传入的 `X-Package-Version` 会被忽略。
 
-其他槽位读取 APK 的 AndroidManifest.xml 中的 android:versionName、Scriptable 文档中脚本声明的 APP_VERSION、语音模型 ZIP 根目录可选的 VERSION 或 ClassBoard.VERSION。无可用版本时返回空版本。所有新发布请求均使用包内元数据。
+| 文件 | 版本元数据 |
+| --- | --- |
+| Linux 服务端 ZIP | `Linux/VERSION`，以 ZIP Stored 保存 |
+| Windows 教师端及白板 ZIP | `ClassBoard.VERSION`，以 ZIP Stored 保存 |
+| iOS IPA | 主应用 `Payload/<App>.app/Info.plist` 的 `CFBundleShortVersionString`，支持 XML 与二进制 plist |
+| Android APK | `AndroidManifest.xml` 中的 `android:versionName`，支持 XML 与二进制 manifest |
+| Scriptable 文件 | JSON 的 `script` 字段中声明的 `APP_VERSION` |
+| 语音模型 ZIP | 根目录的 `VERSION` 或 `ClassBoard.VERSION`，可选 |
 
-新版白板在 `POST /b/{room}/board/poll` 中传 `X-Board-Composer: open|closed`。服务端只接收有效设备租约的轮询状态。获授权的教师通过空正文 `POST /b/{room}/api/replywindow` 读取 `open`、`closed`、`unknown`（白板在线但未上报）或 `offline`。默认回复沿用 `/api/reply`。全屏展示选项从同一教室读取 `/api/status` 版本，再发送 `/api/text` 并等待原有白板回执。全屏文字沿用原有展示限制和免打扰规则。
+iOS 主应用的版本字段无效时返回 HTTP 400 `ipa-version`。Android、Scriptable 和语音模型的元数据解析失败时返回 `package-metadata`。桌面端或服务端 ZIP 的版本文件格式无效时返回 `invalid-package`。发布失败后，先前发布的文件仍可下载。旧包没有可读取的可选版本时，`/downloads/list` 的 `version` 为空，下载中心显示「版本未知」。通过 `/downloads/{id}` 获取包文件。参见[部署与发布](deployment.md)。
