@@ -1,6 +1,7 @@
 /* Serialized publishing; the live ZIP and its digest are one atomically replaced file. */
 #include <openssl/evp.h>
 #include <unistd.h>
+#include "package_version_command.h"
 #define UPDATE_CHUNK (1024u*1024u)
 #define UPDATE_LIMIT (128u*UPDATE_CHUNK)
 #define ASR_LIMIT (320u*UPDATE_CHUNK)
@@ -30,17 +31,6 @@ static const ReleaseSlot release_slots[]={
 static ReleaseUpload slot_uploads[RELEASE_SLOT_COUNT];
 static unsigned short zip16(const unsigned char *p){return p[0]|p[1]<<8;}
 static unsigned zip32(const unsigned char *p){return zip16(p)|((unsigned)zip16(p+2)<<16);}
-static int valid_scriptable(FILE *f,long size){
-    if(size<32||size>(long)SCRIPT_LIMIT||fseek(f,64,SEEK_SET))return 0;
-    char *buf=malloc((size_t)size+1);if(!buf)return 0;
-    int ok=fread(buf,1,(size_t)size,f)==(size_t)size;
-    buf[size]=0;
-    if(ok){
-        const char *p=buf;while(*p==' '||*p=='\t'||*p=='\r'||*p=='\n')p++;
-        ok=(*p=='{')&&strstr(buf,"\"script\"")!=NULL;
-    }
-    free(buf);return ok;
-}
 /* Inspect version metadata without expanding the archive. */
 static int zip_package_version(FILE *f,const unsigned char *entry,unsigned directory,const char *member,char version[32]){
     size_t member_len=strlen(member);
@@ -60,8 +50,21 @@ static int zip_package_version(FILE *f,const unsigned char *entry,unsigned direc
     return size>0&&version[0]>='0'&&version[0]<='9'&&
         strspn(version,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")==size;
 }
+/* Embed the parser so an existing server auto-updater needs only the new binary. */
+static int read_mobile_or_model_version(int slot,char version[32]){
+    static const char *const commands[]={
+        PACKAGE_VERSION_COMMAND " asr", PACKAGE_VERSION_COMMAND " android",
+        PACKAGE_VERSION_COMMAND " ios", PACKAGE_VERSION_COMMAND " scriptable"
+    };
+    FILE *reader=popen(commands[slot-3],"r");
+    if(!reader)return 0;
+    size_t n=fread(version,1,32,reader);
+    int ok=pclose(reader)==0&&n<32;
+    version[ok?n:0]=0;
+    return ok;
+}
 static int full_zip(FILE *f,long size,int slot,char version[32]){
-    if(slot==6)return valid_scriptable(f,size);
+    if(slot==6)return size>0&&size<=(long)SCRIPT_LIMIT;
     const char *version_member=release_slots[slot].version_member;
     /* The first 64 bytes of our storage file hold its SHA-256. */
     unsigned char end[22],head[46];char name[512];
@@ -135,19 +138,12 @@ static Reply upload_release(Request *r,const char *op,int slot){
     ok=ok&&!ferror(f)&&EVP_DigestFinal_ex(ctx,md,NULL);EVP_MD_CTX_free(ctx);
     if(ok){for(int i=0;i<32;i++)sprintf(hex+2*i,"%02x",md[i]);ok=!strcmp(hex,(char*)r->body);}
     if(!ok){fclose(f);return message(400,"invalid-package");}
+    if(slot>=3&&!read_mobile_or_model_version(slot,ver)){
+        fclose(f);return message(400,slot==5?"ipa-version":"package-metadata");
+    }
     rewind(f);ok=fwrite(hex,1,64,f)==64&&!fflush(f)&&!fsync(fileno(f));if(fclose(f)||!ok||rename(s->part_path,s->live_path))return message(500,"storage");
     if(slot==1){upload->id[0]=0;return message(200,hex);}
     char vpath[64];
-    size_t vn=strlen(r->pkg_ver);
-    if(!ver[0]&&vn>0&&vn<sizeof ver&&strspn(r->pkg_ver,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")==vn)
-        strcpy(ver,r->pkg_ver);
-    if(!ver[0]&&!s->version_member){
-#ifdef CB_VERSION
-        snprintf(ver,sizeof ver,"%s",slot==3?"2024-07-17":CB_VERSION);
-#else
-        snprintf(ver,sizeof ver,"%s",slot==3?"2024-07-17":"3.6.11");
-#endif
-    }
     snprintf(vpath,sizeof vpath,"state/db/%s.ver",s->id);
     FILE *vf=fopen(vpath,"wb");if(vf){fwrite(ver,1,strlen(ver),vf);fclose(vf);}
     upload->id[0]=0;return message(200,hex);
@@ -185,13 +181,6 @@ static Reply downloads_list_json(void){
                 while(vn&&(ver[vn-1]=='\n'||ver[vn-1]=='\r'||ver[vn-1]==' '))vn--;
                 ver[vn]=0;
                 if(strspn(ver,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=vn)ver[0]=0;
-            }
-            if(!ver[0]&&!s->version_member){
-#ifdef CB_VERSION
-                snprintf(ver,sizeof ver,"%s",i==3?"2024-07-17":CB_VERSION);
-#else
-                snprintf(ver,sizeof ver,"%s",i==3?"2024-07-17":"3.6.11");
-#endif
             }
         }
         pos+=snprintf(out+pos,sizeof out-pos,"%s{\"id\":\"%s\",\"filename\":\"%s\",\"ready\":%s,\"size\":%ld,\"sha256\":\"%s\",\"version\":\"%s\"}",

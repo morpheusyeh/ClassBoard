@@ -58,7 +58,7 @@ python Windows-Teacher/launcher/build_launcher.py --app Windows-Teacher/source/C
 
 - 第一条产出 WinForms 程序。第二条为在线更新场景创建外层启动器和完整 ZIP，所需的工具链以当前 `package-all.yml` 为准。
 - Windows 教师端和白板端的完整 ZIP 使用 Stored 格式保存根目录 `ClassBoard.VERSION`。后台读取该文件作为下载中心版本。
-- `Appearance.cs` 应用主窗口和独立应用窗口的主题与字号。卡片、媒体操作栏和按钮使用 `Teacher.cs` 中的共用样式。
+- `Appearance.cs` 应用主窗口和独立应用窗口的主题与字号。 预览入口先通过状态接口检查连通性，内嵌预览和独立窗口的请求使用可取消的超时。卡片、媒体操作栏和按钮使用 `Teacher.cs` 中的共用样式。
 - 首次构建需要访问 NuGet 以获取 WebView2 SDK。机器缺少 WebView2 Runtime 时，应用可以启动内嵌的微软引导安装器，通话仍可使用 HTTPS。
 
 ### Android 教师端（暂停维护）
@@ -90,6 +90,8 @@ xcodebuild -project ClassBoard/ClassBoard.xcodeproj -scheme ClassBoard \
 ### Scriptable（历史版本）
 
 v3.6.10 为最终发行版。后续 iPhone 开发、编译和验收使用上方原生 iOS 工程。
+
+Linux 的发布包版本解析见 `Linux/native/package_version.py`。Makefile 将脚本嵌入服务端二进制，现有自动更新可以随二进制替换解析器。运行使用部署环境已有的系统 Python 3。
 
 ## 修改、提交与发布
 

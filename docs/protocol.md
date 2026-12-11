@@ -64,3 +64,9 @@
 | `503 unconfirmed` | 查当前状态或回执，再决定是否重试 |
 
 管理后台对发布包使用 `begin → chunk → publish`，按字节偏移上传并在提交时检查 SHA-256。下载通过 `/downloads/list` 查看元数据、通过 `/downloads/{id}` 获取文件。更新流程与验证见 [部署与发布](deployment.md)。
+
+`POST /admin/ios-publish` 在核对分块上传的 SHA-256 后，从 IPA 的 `Payload/<App>.app/Info.plist` 读取 `CFBundleShortVersionString`。客户端无需传 `X-Package-Version`，旧客户端传入的值不覆盖包内版本。主 App 的 plist 缺失、无效或版本字段不合法时返回 HTTP 400 `ipa-version`，此前发布的 IPA 继续可下载。
+
+其他槽位读取 APK 的 AndroidManifest.xml 中的 android:versionName、Scriptable 文档中脚本声明的 APP_VERSION、语音模型 ZIP 根目录可选的 VERSION 或 ClassBoard.VERSION。无可用版本时返回空版本。所有新发布请求均使用包内元数据。
+
+新版白板在 `POST /b/{room}/board/poll` 中传 `X-Board-Composer: open|closed`。服务端只接收有效设备租约的轮询状态。获授权的教师通过空正文 `POST /b/{room}/api/replywindow` 读取 `open`、`closed`、`unknown`（白板在线但未上报）或 `offline`。默认回复沿用 `/api/reply`。全屏展示选项从同一教室读取 `/api/status` 版本，再发送 `/api/text` 并等待原有白板回执。全屏文字沿用原有展示限制和免打扰规则。

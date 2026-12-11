@@ -78,7 +78,7 @@ sealed partial class Teacher : Form {
         try { if(File.Exists(saved))host.Text=File.ReadAllText(saved); }catch(IOException){}
         top.BackColor=Color.White;top.WrapContents=false;top.Height=56;top.Padding=new Padding(16,10,16,8);top.Dock=DockStyle.Top;
         rooms.Width=220;Add(top,"当前教室",rooms);
-        var topBoard=ActionButton(top,"全屏看白板",LessonView);StylePrimary(topBoard);
+        var topBoard=PreviewButton(top,"全屏看白板");StylePrimary(topBoard);
         var topCall=new PressButton{Text="实时通话",AutoSize=true};StyleGreen(topCall);topCall.Click+=(s,e)=>SelectPage("实时通话");top.Controls.Add(topCall);
         var topState=ActionButton(top,"刷新状态",async()=>{status.Text=State(await Api("status"));});StyleTint(topState);
         var topOut=ActionButton(top,"退出账号",()=>{ForgetSession();localRoom=false;online.Text="";checkedIds.Clear();StopPreview();recordingFiles.Items.Clear();recordingFiles.Enabled=false;key="";rooms.Items.Clear();message.Clear();audio=photo=null;audioName=null;ResetImage();fileLabel.Text="尚未选择音频"; targets.Items.Clear();groups.Items.Clear();templates.Items.Clear();ShowLogin(true);return Task.CompletedTask;});StyleDanger(topOut);
@@ -118,7 +118,7 @@ sealed partial class Teacher : Form {
         fbCard.Controls.Add(feedbackLine);
         var views=Row();fbCard.Controls.Add(views);
         ActionButton(views,"刷新回应",async()=>{EnsureRoom();await ReadFeedback(Selected(rooms));});
-        var textBoard=ActionButton(views,"全屏看白板",LessonView);StyleTint(textBoard);
+        var textBoard=PreviewButton(views,"全屏看白板");StyleTint(textBoard);
         AddDesktop(text,false);
 
         var pic=Page("图片展示","发送高清图片、拍照展示或制作多图拼图");
@@ -317,10 +317,10 @@ sealed partial class Teacher : Form {
         }
         return dst;
     }
-    async Task<byte[]> PostBytes(string path,HttpContent data,string rev=null){
+    async Task<byte[]> PostBytes(string path,HttpContent data,string rev=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
         using(var req=new HttpRequestMessage(HttpMethod.Post,new Uri(origin,path))){req.Content=data;req.Headers.Add("X-Board-Client","1");
             if(key.Length>0)req.Headers.Add("X-Board-Key",key);if(rev!=null)req.Headers.Add("X-Board-Revision",rev);
-            using(var r=await http.SendAsync(req)){
+            using(var r=await http.SendAsync(req,cancellation)){
                 if(r.StatusCode!=HttpStatusCode.OK){
                     var body=await r.Content.ReadAsStringAsync();
                     throw new ApiException((int)r.StatusCode,body,body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");
@@ -329,8 +329,8 @@ sealed partial class Teacher : Form {
             }
         }
     }
-    async Task<string> Post(string path,HttpContent data,string rev=null){
-        return Encoding.UTF8.GetString(await PostBytes(path,data,rev));
+    async Task<string> Post(string path,HttpContent data,string rev=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
+        return Encoding.UTF8.GetString(await PostBytes(path,data,rev,cancellation));
     }
     async Task Login(){
         string address=host.Text.Trim();if(!address.Contains("://"))address="https://"+address;
@@ -352,10 +352,18 @@ sealed partial class Teacher : Form {
         rooms.SelectedItem=rooms.Items.Cast<Item>().FirstOrDefault(x=>x.Id==requestedRoom)??rooms.Items.Cast<Item>().FirstOrDefault(x=>before!=null&&x.Id==before.Id)??rooms.Items[0];requestedRoom="";
         try{File.WriteAllText(saved,origin.AbsoluteUri);}catch(IOException){}
     }
-    Task<byte[]> ApiBytes(string action,byte[] body=null,string rev=null,Item room=null){EnsureRoom();if(localRoom)return PostBytes("/api/"+action,new ByteArrayContent(body??new byte[0]),rev);return PostBytes("/b/"+(room??Selected(rooms)).Id+"/api/"+action,new ByteArrayContent(body??new byte[0]),rev);}
-    Task<string> Api(string action,byte[] body=null,string rev=null,Item room=null){EnsureRoom();if(localRoom)return Post("/api/"+action,new ByteArrayContent(body??new byte[0]),rev);return Post("/b/"+(room??Selected(rooms)).Id+"/api/"+action,new ByteArrayContent(body??new byte[0]),rev);}
-    async Task Send(string action,byte[] body,Item room=null){EnsureRoom();
-        if(!localRoom && ttl.SelectedIndex>0 && new[]{"read","readn","text","photo","audio"}.Contains(action)){
+    Task<byte[]> ApiBytes(string action,byte[] body=null,string rev=null,Item room=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
+        EnsureRoom();
+        string path=localRoom?"/api/":"/b/"+(room??Selected(rooms)).Id+"/api/";
+        return PostBytes(path+action,new ByteArrayContent(body??new byte[0]),rev,cancellation);
+    }
+    Task<string> Api(string action,byte[] body=null,string rev=null,Item room=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
+        EnsureRoom();
+        string path=localRoom?"/api/":"/b/"+(room??Selected(rooms)).Id+"/api/";
+        return Post(path+action,new ByteArrayContent(body??new byte[0]),rev,cancellation);
+    }
+    async Task Send(string action,byte[] body,Item room=null,bool allowDeferred=true){EnsureRoom();
+        if(allowDeferred && !localRoom && ttl.SelectedIndex>0 && new[]{"read","readn","text","photo","audio"}.Contains(action)){
             await Post("/b/"+(room??Selected(rooms)).Id+"/later/"+action,new ByteArrayContent(body),expirySeconds[ttl.SelectedIndex].ToString());status.Text="已加入有效期队列。";return;
         }
         var fields=(await Api("status",room:room)).Split('|');if(fields.Length!=2||fields[0]=="offline")throw new Exception("白板离线或状态无效。");
@@ -461,10 +469,10 @@ sealed partial class Teacher : Form {
         micBtn.Click+=(s,e)=>toggle(false);
         return stopAud;
     }
-    Task LessonView(){
-        EnsureRoom();var room=Selected(rooms);
+    void ShowLessonWindow(Item room){
         var area=Screen.FromControl(this).WorkingArea;
         int w=Math.Min(1360,Math.Max(960,area.Width-80)),h=Math.Min(820,Math.Max(580,area.Height-80));
+        using(var preview=new System.Threading.CancellationTokenSource())
         using(var form=new Form{Text=room.Name+" · 白板实时画面",ClientSize=new Size(w,h),StartPosition=FormStartPosition.CenterParent,BackColor=Color.Black})
         using(var frame=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black})
         using(var bar=new Panel{Dock=DockStyle.Bottom,Height=44,BackColor=MediaToolbar,Padding=new Padding(14,6,14,6)})
@@ -505,31 +513,37 @@ sealed partial class Teacher : Form {
                     }
                 }
             };
-            form.FormClosed+=(s,e)=>{open=false;stopAud(true);poke();};
+            form.FormClosed+=(s,e)=>{open=false;preview.Cancel();stopAud(true);poke();};
             bar.Controls.Add(label);bar.Controls.Add(sysBtn);bar.Controls.Add(micBtn);bar.Controls.Add(ctrlBtn);bar.Controls.Add(fs);bar.Controls.Add(closeBtn);
             form.Controls.Add(frame);form.Controls.Add(deck);form.Controls.Add(bar);
             BindDrag(frame,()=>remoteCtrl);
             BindRemoteControl(frame,()=>room,()=>remoteCtrl,getMode,poke,onErr);
             form.Shown+=async(s,e)=>{
-                var frames=new DesktopFrames();
+                var frames=new DesktopFrames{CheckPresence=false};
+                bool receivedFrame=false;
                 while(open){
                     int delay=remoteCtrl?280:650;
                     try{
                         Bitmap bmp;
                         if(localRoom){
-                            var lesson=await Api("plan",Utf("display"),room:room);
+                            var lesson=await ReadLesson(room,frames,preview.Token);
                             if(!open)return;
                             if(lesson=="F1|idle"){var last=frame.Image;frame.Image=null;if(last!=null)last.Dispose();label.Text="当前没有课堂展示";await Task.Delay(800);continue;}
                             if(!lesson.StartsWith("F1|/9j/"))throw new IOException("未收到课堂展示图像。");
                             using(var mem=new MemoryStream(Convert.FromBase64String(lesson.Substring(3))))using(var src=Image.FromStream(mem))bmp=new Bitmap(src);
-                        }else bmp=await ReadDesktop(room,frames);
+                        }else bmp=await ReadDesktop(room,frames,preview.Token);
                         if(!open){if(bmp!=null)bmp.Dispose();return;}
-                        if(bmp!=null){var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();}
+                        if(bmp!=null){receivedFrame=true;var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();}
                         label.Text=localRoom?"当前课堂展示（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板 · Esc 关闭窗口":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片 · Esc 退出";
                     }catch(Exception ex){
                         if(!open)return;
                         if(ex.Message=="白板端已结束预览。"){form.Close();return;}
-                        frames.Hash=DesktopFrames.EmptyHash;
+                        if(!receivedFrame){
+                            status.Text=DesktopError(ex);
+                            form.Close();
+                            return;
+                        }
+                        frames.ResetAfterDisconnect();
                         var old=frame.Image;frame.Image=null;if(old!=null)old.Dispose();
                         setCtrl(false);
                         bool retry=RetryDesktop(ex);
@@ -547,7 +561,6 @@ sealed partial class Teacher : Form {
             StyleOwnedWindow(form);
             form.ShowDialog(this);if(frame.Image!=null)frame.Image.Dispose();
         }
-        return Task.CompletedTask;
     }
     Task ChoosePhoto(){using(var dlg=new OpenFileDialog{Filter="图片|*.jpg;*.jpeg;*.png;*.bmp;*.gif"})if(dlg.ShowDialog(this)==DialogResult.OK){
         using(var img=Image.FromFile(dlg.FileName)){double ratio=Math.Min(1,3840.0/Math.Max(img.Width,img.Height));using(var bmp=new Bitmap(Math.Max(1,(int)(img.Width*ratio)),Math.Max(1,(int)(img.Height*ratio))))

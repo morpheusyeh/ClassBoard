@@ -280,6 +280,8 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
 <dialog id="allInboxDialog"><h2>所有教室 · 白板消息</h2><div id="allInboxText"></div>
   <section id="inboxReply" hidden>
     <h3 id="inboxReplyHeading">回复</h3>
+    <p id="inboxReplyWindow" class="muted" role="status"></p>
+    <label><input type="checkbox" id="inboxReplyFullscreen"> 在白板全屏展示回复（全班可见）</label>
     <label>回复内容<textarea id="inboxReplyDraft" maxlength="300" rows="3"></textarea></label>
     <button type="button" id="inboxReplyDictate">语音转文字</button>
     <button type="button" id="inboxReplySend" class="primary">发送回复</button>
@@ -494,9 +496,23 @@ function renderInbox(container,rows,failed=[]){
 let inboxView=0,checkingInbox=false;
 const inboxDialog=el('allInboxDialog'),inboxTitle=inboxDialog.querySelector('h2');
 const replyPanel=el('inboxReply'),replyDraft=el('inboxReplyDraft'),replyStatus=el('inboxReplyStatus');
-let replyTarget=null,replySession='',replyBody='',replyNonce='';
+const replyWindow=el('inboxReplyWindow'),replyFullscreen=el('inboxReplyFullscreen'),replySend=el('inboxReplySend');
+let replyTarget=null,replySession='',replyBody='',replyNonce='',checkingReplyWindow=null;
+const windowLabels={open:'白板发消息窗口已打开',closed:'白板发消息窗口已关闭',offline:'白板离线'};
+async function refreshReplyWindow(){
+ const row=replyTarget,session=replySession;
+ if(!row||token!==session||checkingReplyWindow===row)return;
+ checkingReplyWindow=row;
+ let result='';
+ try{result=await post(endpoint(row.room,'replywindow'))}catch{}
+ if(replyTarget===row&&replySession===session&&token===session)replyWindow.textContent=windowLabels[result]||'白板发消息窗口状态未知';
+ if(checkingReplyWindow===row)checkingReplyWindow=null;
+}
+replyFullscreen.onchange=()=>{replySend.textContent=replyFullscreen.checked?'发送全屏回复':'发送回复'};
+setInterval(refreshReplyWindow,2500);
 function closeInboxReply(status=''){
  stopDictation();replyTarget=null;replyBody='';replyDraft.value='';replyPanel.hidden=true;replyStatus.textContent=status;
+ replyFullscreen.checked=false;replySend.textContent='发送回复';replyWindow.textContent='';
 }
 function openInboxReply(row){
  if(replyTarget===row)return;
@@ -504,10 +520,10 @@ function openInboxReply(row){
  if(el('inboxReplySend').disabled)return;
  closeInboxReply();replyTarget=row;replySession=token;
  el('inboxReplyHeading').textContent='回复 '+row.roomName+' · #'+row.seq;
- replyPanel.hidden=false;replyDraft.focus();
+ replyPanel.hidden=false;replyWindow.textContent='正在读取白板窗口状态…';refreshReplyWindow();replyDraft.focus();
 }
 el('inboxReplyCancel').onclick=()=>closeInboxReply();
-el('inboxReplySend').onclick=async()=>{
+replySend.onclick=async()=>{
  const row=replyTarget;
  if(!row||token!==replySession)return;
  if(activeDictation){replyStatus.textContent='请先结束听写。';return}
@@ -516,14 +532,23 @@ el('inboxReplySend').onclick=async()=>{
  if(body!==replyBody){
   replyBody=body;replyNonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
  }
- const controls=[replyDraft,el('inboxReplySend'),el('inboxReplyCancel'),el('inboxReplyDictate')];
+ const display=replyFullscreen.checked,session=replySession;
+ const controls=[replyDraft,replySend,el('inboxReplyCancel'),el('inboxReplyDictate'),replyFullscreen];
  controls.forEach(control=>control.disabled=true);replyStatus.textContent='正在发送…';
  try{
-  const ack=await post(endpoint(row.room,'reply'),row.seq+'\n'+replyNonce+'\n'+body);
-  if(ack!=='reply-saved')throw Error();
-  if(replyTarget===row)closeInboxReply('回复已保存，白板联网后可在发件窗口查看。');
+  if(display){
+   const [kind,revision]=(await post(endpoint(row.room,'status'))).split('|');
+   if(replyTarget!==row||token!==session)return;
+   if(kind==='offline')throw Error('白板离线，无法全屏展示。');
+   if(!/^\d+$/.test(revision))throw Error('无法获取白板的展示状态。');
+   await post(endpoint(row.room,'text'),body,revision);
+  }else{
+   const ack=await post(endpoint(row.room,'reply'),row.seq+'\n'+replyNonce+'\n'+body);
+   if(ack!=='reply-saved')throw Error();
+  }
+  if(replyTarget===row)closeInboxReply(display?'白板已确认全屏展示。':'回复已保存，白板联网后可在发件窗口查看。');
  }catch(error){
-  if(replyTarget===row)replyStatus.textContent=error.raw==='source-missing'?'原消息已过期，无法回复。':'回复未获确认，请检查连接、教室权限或服务端版本后重试。';
+  if(replyTarget===row)replyStatus.textContent=display?(error.message||'白板未确认全屏展示。'):error.raw==='source-missing'?'原消息已过期，无法回复。':'回复未获确认，请检查连接、教室权限或服务端版本后重试。';
  }finally{controls.forEach(control=>control.disabled=false)}
 };
 inboxDialog.addEventListener('close',()=>{inboxView++;closeInboxReply()});

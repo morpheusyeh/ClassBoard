@@ -555,7 +555,7 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         return 0;
     }
     if(msg==0x113&&hwnd==home&&wp==PLAN_TIMER){if(updateExit&&!handlingCommand&&WaitForSingleObject(updateExit,0)==0){DestroyWindow(home);return 0;}if(!handlingCommand&&timedRev==revision&&expiresAt&&GetTickCount64()>=expiresAt){expiresAt=0;hide_message();}if(!handlingCommand)task_tick();if(showing!=A_HIDE&&lastCallTop!=call_strip_top())pop();return 0;}
-    if(msg==CLOUD_WANTS_REPLIES)
+    if(msg==CLOUD_COMPOSER_VISIBLE)
         return (U)wp==cloudGeneration&&messageWindow&&IsWindowVisible(messageWindow);
     if(msg==CLOUD_TEACHER_REPLIES){
         if((U)wp==cloudGeneration)composer_show_replies((const char *)lp);

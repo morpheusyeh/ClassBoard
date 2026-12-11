@@ -3434,6 +3434,8 @@ private extension View {
     @State private var nonce = ""
     @State private var sending = false
     @State private var status = ""
+    @State private var fullScreenReply = false
+    @State private var replyWindowStatus = "正在读取白板窗口状态…"
 
     init(board: BoardControl, title: String, messages: [InboxEntry], initialReply: InboxEntry? = nil, close: @escaping () -> Void) {
         self.board = board
@@ -3441,6 +3443,22 @@ private extension View {
         self.messages = messages
         self.close = close
         _selected = State(initialValue: initialReply)
+    }
+
+    private func refreshReplyWindow() async {
+        guard let entry = selected else { return }
+        replyWindowStatus = "正在读取白板窗口状态…"
+        while !Task.isCancelled {
+            let state = try? await board.call(entry.source, "replywindow", observing: true)
+            guard !Task.isCancelled, selected?.id == entry.id else { return }
+            switch state {
+            case "open": replyWindowStatus = "白板发消息窗口已打开"
+            case "closed": replyWindowStatus = "白板发消息窗口已关闭"
+            case "offline": replyWindowStatus = "白板离线"
+            default: replyWindowStatus = "白板发消息窗口状态未知"
+            }
+            do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
+        }
     }
 
     private func send(_ entry: InboxEntry) {
@@ -3455,18 +3473,26 @@ private extension View {
             retryBody = body
             nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         }
+        let display = fullScreenReply
         sending = true
         editing = false
         Task {
             defer { sending = false }
             do {
-                let ack = try await board.call(entry.source, "reply", "\(entry.id)\n\(nonce)\n\(body)", observing: true)
-                guard ack == "reply-saved" else { throw BoardError("未获回复确认") }
+                if display {
+                    try await board.deliver(entry.source, "text", Data(body.utf8))
+                } else {
+                    let ack = try await board.call(entry.source, "reply", "\(entry.id)\n\(nonce)\n\(body)", observing: true)
+                    guard ack == "reply-saved" else { throw BoardError("未获回复确认") }
+                }
                 selected = nil
                 draft = ""
                 retryBody = ""
-                status = "回复已保存，白板联网后可在发件窗口查看。"
-            } catch { status = "回复未获确认，请检查连接、教室权限或服务端版本后重试。" }
+                fullScreenReply = false
+                status = display ? "白板已确认全屏展示。" : "回复已保存，白板联网后可在发件窗口查看。"
+            } catch {
+                status = display ? error.localizedDescription : "回复未获确认，请检查连接、教室权限或服务端版本后重试。"
+            }
         }
     }
 
@@ -3482,6 +3508,9 @@ private extension View {
                     if let entry = selected {
                         Text("回复 \(entry.roomLabel)").font(.headline)
                         Text(entry.text).foregroundStyle(.secondary)
+                        Text(replyWindowStatus).font(.footnote).foregroundStyle(.secondary)
+                        Toggle("在白板全屏展示回复（全班可见）", isOn: $fullScreenReply)
+                            .font(.subheadline).disabled(sending)
                         TextField("输入回复", text: $draft, axis: .vertical)
                             .lineLimit(3...6).textFieldStyle(.roundedBorder).focused($editing).disabled(sending)
                         Button {
@@ -3493,10 +3522,10 @@ private extension View {
                         if !dictation.status.isEmpty { Text(dictation.status).font(.footnote) }
                         HStack {
                             Button("取消回复") {
-                                dictation.cancel(); selected = nil; draft = ""; retryBody = ""; status = ""
+                                dictation.cancel(); selected = nil; draft = ""; retryBody = ""; status = ""; fullScreenReply = false
                             }.disabled(sending)
                             Spacer()
-                            Button("发送回复") { send(entry) }
+                            Button(fullScreenReply ? "发送全屏回复" : "发送回复") { send(entry) }
                                 .buttonStyle(BoardPressStyle(.prominent)).tint(BoardPalette.action)
                                 .disabled(sending || dictation.listening || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.utf16.count > 300)
                         }
@@ -3519,6 +3548,7 @@ private extension View {
         .padding(24)
         .background { BoardBackdrop() }
         .modifier(BoardAppearance())
+        .task(id: selected?.id) { await refreshReplyWindow() }
         .onDisappear { dictation.cancel() }
         .onChange(of: phase) { if $0 == .background { dictation.cancel() } }
     }

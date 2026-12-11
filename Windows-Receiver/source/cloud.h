@@ -18,7 +18,7 @@ extern void *realloc(void *,size_t);
 #define CLOUD_UPDATE 0x8042
 #define CLOUD_MESSAGE_POLICY 0x8047
 #define CLOUD_TEACHER_REPLIES 0x8048
-#define CLOUD_WANTS_REPLIES 0x8049
+#define CLOUD_COMPOSER_VISIBLE 0x8049
 typedef struct {
     U generation;
     int updateOffset,messageBlocked;
@@ -62,10 +62,17 @@ static int config(CloudClient *c){
 }
 static int cloud_call_n(CloudClient *c,const char *action,const void *body,int bodyLen,int limit,unsigned char **out,int *size){
     *out=0;*size=0;
-    char path[92],headers[240];W wh[240],wp[92];
+    char path[92],headers[280];W wh[280],wp[92];
     sprintf(path,"/b/%s/board/%s",c->room,action);wide(path,wp,92);
     const char *ctype=(!strcmp(action,"ack")||!strcmp(action,"eventimage"))?"application/octet-stream":"text/plain";
-    sprintf(headers,"X-Board-Features: plan1\r\nX-Device-Key: %s\r\nX-Device-Session: %s\r\nContent-Type: %s\r\n",c->key,c->epoch,ctype);if(!strcmp(action,"download")||!strcmp(action,"asrdownload"))sprintf(headers+strlen(headers),"X-Board-Revision: %d\r\n",c->updateOffset);wide(headers,wh,240);
+    sprintf(headers,"X-Board-Features: plan1\r\nX-Device-Key: %s\r\nX-Device-Session: %s\r\nContent-Type: %s\r\n",c->key,c->epoch,ctype);
+    if(!strcmp(action,"download")||!strcmp(action,"asrdownload"))
+        sprintf(headers+strlen(headers),"X-Board-Revision: %d\r\n",c->updateOffset);
+    if(!strcmp(action,"poll")){
+        int visible=SendMessageW(home,CLOUD_COMPOSER_VISIBLE,c->generation,0)!=0;
+        sprintf(headers+strlen(headers),"X-Board-Composer: %s\r\n",visible?"open":"closed");
+    }
+    wide(headers,wh,280);
     H request=WinHttpOpenRequest(c->connection,L"POST",wp,0,0,0,0x00800000);
     if(!request)return 0;
     U never=0,code=0,sz=4,n=(U)bodyLen;
@@ -171,7 +178,7 @@ static U cloud_thread(void *arg){
                 event.wire[1]=(char)c->messageBlocked;
             }
             uint64_t tick=GetTickCount64();
-            if(tick>=repliesAt&&SendMessageW(home,CLOUD_WANTS_REPLIES,c->generation,0)){
+            if(tick>=repliesAt&&SendMessageW(home,CLOUD_COMPOSER_VISIBLE,c->generation,0)){
                 repliesAt=tick+2400;
                 code=cloud_call(c,"replies","",16384,&data,&len);
                 if(code==200)SendMessageW(home,CLOUD_TEACHER_REPLIES,c->generation,(IP)data);

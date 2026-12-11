@@ -10,6 +10,8 @@ using System.IO.Compression;
 using System.Diagnostics;
 using System.Text;
 using System.Threading.Tasks;
+using CancellationToken=System.Threading.CancellationToken;
+using CancellationTokenSource=System.Threading.CancellationTokenSource;
 using System.Windows.Forms;
 using System.Text.RegularExpressions;
 
@@ -154,6 +156,38 @@ sealed partial class Teacher {
         typeBox=box;getClickMode=()=>currentMode;
         return deck;
     }
+    bool openingDesktopPreview;
+    Button PreviewButton(Control parent,string text,Action beforeOpen=null){
+        var button=new PressButton{Text=text,AutoSize=true};
+        StyleNeutral(button);parent.Controls.Add(button);
+        button.Click+=async(s,e)=>{
+            if(openingDesktopPreview)return;
+            if(busy||mic!=null||streaming||rtcActive){status.Text="请先结束录音或等待当前操作完成。";return;}
+            openingDesktopPreview=true;
+            button.Enabled=false;
+            var room=rooms.SelectedItem as Item;
+            var session=key;
+            var server=origin;
+            try{
+                EnsureRoom();
+                status.Text="正在检查白板是否在线…";
+                await CheckDesktopPresence(room,CancellationToken.None);
+                if(IsDisposed)return;
+                if(session!=key||server!=origin||rooms.SelectedItem!=room||busy||mic!=null||streaming||rtcActive){
+                    if(status.Text=="正在检查白板是否在线…")status.Text="";
+                    return;
+                }
+                beforeOpen?.Invoke();
+                status.Text="";
+                ShowLessonWindow(room);
+            }catch(Exception ex){
+                if(!IsDisposed&&session==key&&server==origin&&rooms.SelectedItem==room)
+                    status.Text=DesktopError(ex);
+            }
+            finally{openingDesktopPreview=false;if(!button.IsDisposed)button.Enabled=true;}
+        };
+        return button;
+    }
     void AddBoardHomePage(){
         var tab=new TabPage("白板画面"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
         tabs.TabPages.Add(tab);
@@ -164,7 +198,7 @@ sealed partial class Teacher {
         var ctrlBtn=new PressButton{Text="桌面操控：关",AutoSize=true};StyleNeutral(ctrlBtn);bar.Controls.Add(ctrlBtn);
         var sysBtn=new PressButton{Text="电脑声音：关",AutoSize=true};StyleNeutral(sysBtn);bar.Controls.Add(sysBtn);
         var micBtn=new PressButton{Text="麦克风：关",AutoSize=true};StyleNeutral(micBtn);bar.Controls.Add(micBtn);
-        var pop=ActionButton(bar,"独立大窗 / 全屏",()=>{stopHomeAud(true);return LessonView();});StyleTint(pop);
+        var pop=PreviewButton(bar,"独立大窗 / 全屏",()=>stopHomeAud(true));StyleTint(pop);
         ActionButton(bar,"适应画面",()=>Scene("="));
         var hideBtn=ActionButton(bar,"退出白板展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});StyleDanger(hideBtn);
         var hint=new Label{Dock=DockStyle.Bottom,Height=30,ForeColor=IosMuted,BackColor=IosBg,TextAlign=ContentAlignment.MiddleLeft,Text="点击「开始查看实时画面」预览白板主屏幕；开启「桌面操控」可直接点击与操作白板；「电脑声音 / 麦克风」可收听白板现场声音。"};
@@ -180,7 +214,7 @@ sealed partial class Teacher {
         stopHomeAud=BindAudioMonitor(sysBtn,micBtn,()=>rooms.SelectedItem as Item,()=>!IsDisposed&&!sysBtn.IsDisposed,err=>{hint.Text=err;status.Text=err;});
         var stageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
         stageHost.Controls.Add(image);
-        var timer=new Timer{Interval=650};bool fetching=false;int generation=0;bool active=false,remoteCtrl=false,waitingForFrame=false;
+        var timer=new Timer{Interval=650};CancellationTokenSource preview=null;bool fetching=false;int generation=0;bool active=false,remoteCtrl=false,waitingForFrame=false;
         var frames=new DesktopFrames();
         FlowLayoutPanel deck=null;TextBox typeBox=null;Func<byte> getMode=null;
         Action<bool> setCtrl=on=>{
@@ -194,17 +228,17 @@ sealed partial class Teacher {
         Action close=null;
         Func<Task> fetchFrame=async()=>{
             if(fetching||!active||rooms.SelectedItem==null)return;
-            fetching=true;int seq=generation;
+            fetching=true;int seq=generation;var cancellation=preview.Token;
             try{
                 Bitmap bitmap;
                 if(localRoom){
-                    var lesson=await Api("plan",Utf("display"),room:Selected(rooms));
+                    var lesson=await ReadLesson(Selected(rooms),frames,cancellation);
                     if(seq!=generation||!active)return;
                     if(lesson=="F1|idle"){var old0=image.Image;image.Image=null;if(old0!=null)old0.Dispose();hint.Text="当前白板待机，无全屏展示内容";return;}
                     if(!lesson.StartsWith("F1|/9j/"))throw new IOException("未收到课堂展示图像。");
                     using(var m=new MemoryStream(Convert.FromBase64String(lesson.Substring(3))))using(var i=Image.FromStream(m))bitmap=new Bitmap(i);
                 }else{
-                    bitmap=await ReadDesktop(Selected(rooms),frames);
+                    bitmap=await ReadDesktop(Selected(rooms),frames,cancellation);
                 }
                 if(seq!=generation||!active){if(bitmap!=null)bitmap.Dispose();return;}
                 if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();}
@@ -216,7 +250,7 @@ sealed partial class Teacher {
                     if(RetryDesktop(ex)){
                         waitingForFrame=true;
                         setCtrl(false);
-                        frames.Hash=DesktopFrames.EmptyHash;
+                        frames.ResetAfterDisconnect();
                         timer.Interval=2500;
                         hint.Text=DesktopError(ex)+(image.Image==null?"":" · 保留上一帧")+" · 正在重连";
                     }else{
@@ -224,7 +258,7 @@ sealed partial class Teacher {
                         hint.Text=DesktopError(ex);status.Text=hint.Text;
                     }
                 }
-            }finally{fetching=false;}
+            }finally{if(seq==generation)fetching=false;}
         };
         Action<string> onCtrlErr=err=>{
             hint.Text=err;status.Text=err;
@@ -233,10 +267,13 @@ sealed partial class Teacher {
         deck=BuildRemoteDeck(()=>rooms.SelectedItem as Item,()=>{var _=fetchFrame();},onCtrlErr,out typeBox,out getMode,false);
         deck.Dock=DockStyle.Top;deck.Visible=false;
         tab.Controls.Add(stageHost);tab.Controls.Add(deck);tab.Controls.Add(bar);tab.Controls.Add(hint);
-        close=()=>{generation++;active=false;waitingForFrame=false;frames=new DesktopFrames();setCtrl(false);timer.Stop();var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="开始查看实时画面";StylePrimary(live);hint.Text=idlePreview;};
+        close=()=>{
+            generation++;active=false;fetching=false;
+            if(preview!=null){preview.Cancel();preview.Dispose();preview=null;}
+            waitingForFrame=false;frames=new DesktopFrames();setCtrl(false);timer.Stop();var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="开始查看实时画面";StylePrimary(live);hint.Text=idlePreview;};
         Action open=()=>{
             if(rooms.SelectedItem==null||key.Length==0){status.Text="请先登录并选择教室。";return;}
-            frames=new DesktopFrames();active=true;live.Text="停止实时预览";StyleDanger(live);hint.Text="正在连接白板画面…";timer.Start();var _=fetchFrame();
+            preview=new CancellationTokenSource();frames=new DesktopFrames();active=true;live.Text="停止实时预览";StyleDanger(live);hint.Text="正在连接白板画面…";timer.Start();var _=fetchFrame();
         };
         live.Click+=(s,e)=>{if(active)close();else open();};
         ctrlBtn.Click+=(s,e)=>{
@@ -256,25 +293,28 @@ sealed partial class Teacher {
         var card=Card(page,"白板实时画面");
         var topRow=Row();card.Controls.Add(topRow);
         var live=new PressButton{Text="展开实时预览",AutoSize=true};StyleTint(live);topRow.Controls.Add(live);
-        var pop=ActionButton(topRow,"独立大窗 / 全屏",LessonView);
+        var pop=PreviewButton(topRow,"独立大窗 / 全屏");
         var image=new PictureBox{Width=820,Height=460,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black,Visible=false,Margin=new Padding(0,8,0,0)};
         card.Controls.Add(image);
-        var timer=new Timer{Interval=700};bool fetching=false;int generation=0;var frames=new DesktopFrames();
-        Action close=()=>{generation++;frames=new DesktopFrames();timer.Stop();image.Visible=false;var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="展开实时预览";};
-        live.Click+=(s,e)=>{if(image.Visible){close();return;}if(localRoom){status.Text="请用学校服务器账号查看主屏幕。";return;}frames=new DesktopFrames();timer.Interval=700;image.Visible=true;live.Text="收起实时预览";timer.Start();};
+        var timer=new Timer{Interval=700};CancellationTokenSource preview=null;bool fetching=false;int generation=0;var frames=new DesktopFrames();
+        Action close=()=>{
+            generation++;fetching=false;
+            if(preview!=null){preview.Cancel();preview.Dispose();preview=null;}
+            frames=new DesktopFrames();timer.Stop();image.Visible=false;var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="展开实时预览";};
+        live.Click+=(s,e)=>{if(image.Visible){close();return;}if(localRoom){status.Text="请用学校服务器账号查看主屏幕。";return;}preview=new CancellationTokenSource();frames=new DesktopFrames();timer.Interval=700;image.Visible=true;live.Text="收起实时预览";timer.Start();};
         image.VisibleChanged+=(s,e)=>{if(!image.Visible&&timer.Enabled)close();};rooms.SelectedIndexChanged+=(s,e)=>close();
         timer.Tick+=async(s,e)=>{if(fetching||!image.Visible||rooms.SelectedItem==null)return;fetching=true;int seq=generation;
-            try{var bitmap=await ReadDesktop(Selected(rooms),frames);if(seq!=generation||!image.Visible){if(bitmap!=null)bitmap.Dispose();return;}if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();}if(timer.Interval!=700){timer.Interval=700;status.Text="白板画面已恢复。";}}
+            try{var bitmap=await ReadDesktop(Selected(rooms),frames,preview.Token);if(seq!=generation||!image.Visible){if(bitmap!=null)bitmap.Dispose();return;}if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();}if(timer.Interval!=700){timer.Interval=700;status.Text="白板画面已恢复。";}}
             catch(Exception ex){
                 if(seq==generation){
                     if(RetryDesktop(ex)){
-                        frames.Hash=DesktopFrames.EmptyHash;
+                        frames.ResetAfterDisconnect();
                         timer.Interval=2500;
                         var last=image.Image;image.Image=null;if(last!=null)last.Dispose();
                         status.Text=DesktopError(ex)+" · 正在重连";
                     }else{close();status.Text=DesktopError(ex);}
                 }
-            }finally{fetching=false;}
+            }finally{if(seq==generation)fetching=false;}
         };
         if(drag)BindDrag(image);
         FormClosed+=(s,e)=>{close();timer.Dispose();};
@@ -284,6 +324,28 @@ sealed partial class Teacher {
         public string Hash=EmptyHash;
         // 0 probes the server, 3 and 2 request binary frames, 1 reads legacy JPEG.
         public int Protocol;
+        public bool CheckPresence=true;
+        public void ResetAfterDisconnect(){Hash=EmptyHash;CheckPresence=true;}
+    }
+    async Task CheckDesktopPresence(Item room,CancellationToken cancellation){
+        using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancellation)){
+            timeout.CancelAfter(3000);
+            var state=(await Api("status",room:room,cancellation:timeout.Token)).Split('|');
+            if(state.Length!=2||!int.TryParse(state[1],out _))throw new IOException("白板状态无效。");
+            if(state[0]=="offline")throw new ApiException(503,"offline","白板离线。");
+        }
+    }
+    async Task CheckPreviewPresence(Item room,DesktopFrames frames,CancellationToken cancellation){
+        if(!frames.CheckPresence)return;
+        await CheckDesktopPresence(room,cancellation);
+        frames.CheckPresence=false;
+    }
+    async Task<string> ReadLesson(Item room,DesktopFrames frames,CancellationToken cancellation){
+        await CheckPreviewPresence(room,frames,cancellation);
+        using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancellation)){
+            timeout.CancelAfter(10000);
+            return await Api("plan",Utf("display"),room:room,cancellation:timeout.Token);
+        }
     }
     static bool UnsupportedDesktop(ApiException error){return error.Code==400||error.Code==404;}
     static bool RetryDesktop(Exception error){
@@ -301,16 +363,23 @@ sealed partial class Teacher {
         if(error is HttpRequestException||error is TaskCanceledException)return "与服务器连接中断";
         return error.GetBaseException().Message;
     }
-    async Task<Bitmap> ReadDesktop(Item room,DesktopFrames frames){
+    async Task<Bitmap> ReadDesktop(Item room,DesktopFrames frames,CancellationToken cancellation){
+        await CheckPreviewPresence(room,frames,cancellation);
+        using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancellation)){
+            timeout.CancelAfter(10000);
+            return await ReadDesktopFrame(room,frames,timeout.Token);
+        }
+    }
+    async Task<Bitmap> ReadDesktopFrame(Item room,DesktopFrames frames,CancellationToken cancellation){
         if(frames.Protocol==0){
             bool original=false;
-            try{original=await Api("previewquality",room:room)=="original1";}
+            try{original=await Api("previewquality",room:room,cancellation:cancellation)=="original1";}
             catch(ApiException ex) when(UnsupportedDesktop(ex)){}
             frames.Protocol=original?3:2;
         }
         while(frames.Protocol>=2){
             try{
-                byte[] raw=await ApiBytes("plan",Utf("hdframe"+frames.Protocol+"|"+frames.Hash),room:room);
+                byte[] raw=await ApiBytes("plan",Utf("hdframe"+frames.Protocol+"|"+frames.Hash),room:room,cancellation:cancellation);
                 if(raw.Length>=7&&raw[0]=='F'&&raw[1]=='3'&&raw[2]=='|'){
                     if(raw.Length==7&&Encoding.ASCII.GetString(raw)=="F3|same")return null;
                     if(raw.Length==10&&Encoding.ASCII.GetString(raw)=="F3|stopped")throw new IOException("白板端已结束预览。");
@@ -331,7 +400,7 @@ sealed partial class Teacher {
             frames.Protocol--;
             frames.Hash=DesktopFrames.EmptyHash;
         }
-        string r=await Api("plan",Utf("hdframe"),room:room);
+        string r=await Api("plan",Utf("hdframe"),room:room,cancellation:cancellation);
         if(r=="F2|stopped")throw new IOException("白板端已结束预览。");
         if(!r.StartsWith("F2|/9j/")||r.Length>2097155)throw new IOException("请更新白板端和服务端后查看高清主屏幕。");
         using(var m=new MemoryStream(Convert.FromBase64String(r.Substring(3))))using(var i=Image.FromStream(m))return new Bitmap(i);

@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Linq;
 using System.Speech.Recognition;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 sealed partial class Teacher {
@@ -89,43 +90,74 @@ sealed partial class Teacher {
             var draft=new TextBox{Dock=DockStyle.Bottom,Multiline=true,Height=82,MaxLength=300,
                 Visible=false,AccessibleName="回复内容",ScrollBars=ScrollBars.Vertical};
             var line=new Label{Dock=DockStyle.Bottom,Height=44,ForeColor=IosMuted,AutoEllipsis=true};
+            var destination=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,Visible=false};
+            var windowState=new Label{Text="正在读取白板窗口状态…",AutoSize=true,ForeColor=IosMuted,Margin=new Padding(0,6,12,6)};
+            var fullScreen=new CheckBox{Text="全屏展示回复（全班可见）",AutoSize=true,Margin=new Padding(0,6,0,6)};
+            destination.Controls.AddRange(new Control[]{windowState,fullScreen});
             var buttons=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true};
             var reply=new PressButton{Text="回复",AutoSize=true};StylePrimary(reply);
+            fullScreen.CheckedChanged+=(s,e)=>{if(draft.Visible)reply.Text=fullScreen.Checked?"发送全屏回复":"发送回复";};
             var close=new PressButton{Text="关闭",AutoSize=true,DialogResult=DialogResult.Cancel};StyleNeutral(close);
             var dictate=DictationButton(draft,line,300,dlg);dictate.Visible=false;
             buttons.Controls.AddRange(new Control[]{reply,dictate,close});
-            dlg.Controls.Add(original);dlg.Controls.Add(picker);dlg.Controls.Add(draft);dlg.Controls.Add(line);dlg.Controls.Add(buttons);
+            dlg.Controls.Add(original);dlg.Controls.Add(picker);dlg.Controls.Add(draft);dlg.Controls.Add(destination);dlg.Controls.Add(line);dlg.Controls.Add(buttons);
             dlg.CancelButton=close;
             picker.SelectedIndexChanged+=(s,e)=>{original.Text=((InboxMessage)picker.SelectedItem).Body;};
             picker.SelectedIndex=0;
             var retryText="";var nonce="";
-            reply.Click+=async(s,e)=>{
-                if(!draft.Visible){
-                    draft.Visible=dictate.Visible=true;reply.Text="发送回复";picker.Enabled=false;draft.Focus();
-                    line.Text="回复会显示在该教室的白板发件窗口。";
-                    return;
-                }
-                if(dictating!=null&&dictate.Text=="结束听写"){line.Text="请先结束听写。";return;}
-                var text=new string(draft.Text.Select(ch=>char.IsControl(ch)?' ':ch).ToArray()).Trim();
-                if(text.Length==0){line.Text="请输入回复。";return;}
-                if(key!=session||localRoom){line.Text="连接已更改，请重新打开消息。";return;}
-                var entry=(InboxMessage)picker.SelectedItem;
-                if(retryText!=text){retryText=text;nonce=Guid.NewGuid().ToString("N");}
-                draft.Enabled=reply.Enabled=dictate.Enabled=false;
-                line.Text="正在发送…";
-                try{
-                    var result=await Api("reply",Utf(entry.Seq.ToString(CultureInfo.InvariantCulture)+"\n"+nonce+"\n"+text),room:entry.Room);
-                    if(result!="reply-saved")throw new Exception();
-                    if(dlg.IsDisposed)return;
-                    draft.Clear();draft.Visible=dictate.Visible=false;
-                    retryText="";reply.Text="回复";picker.Enabled=true;
-                    line.Text="回复已保存，白板联网后可在发件窗口查看。";
-                }catch(Exception){
-                    if(!dlg.IsDisposed)line.Text="回复未获确认，请检查连接、教室权限或服务端版本后重试。";
-                }finally{if(!dlg.IsDisposed)draft.Enabled=reply.Enabled=dictate.Enabled=true;}
-            };
-            StyleOwnedWindow(dlg);
-            dlg.ShowDialog(this);
+            bool checkingWindow=false;
+            using(var windowPoll=new Timer{Interval=2500}){
+                Func<Task> refreshWindow=async()=>{
+                    if(checkingWindow||!destination.Visible||key!=session)return;
+                    var entry=(InboxMessage)picker.SelectedItem;
+                    checkingWindow=true;
+                    try{
+                        var result=await Api("replywindow",room:entry.Room);
+                        if(dlg.IsDisposed||!destination.Visible||key!=session||picker.SelectedItem!=entry)return;
+                        windowState.Text=result=="open"?"白板发消息窗口已打开":result=="closed"?"白板发消息窗口已关闭":
+                            result=="offline"?"白板离线":"白板发消息窗口状态未知";
+                    }catch(Exception){
+                        if(!dlg.IsDisposed&&destination.Visible&&picker.SelectedItem==entry)windowState.Text="白板发消息窗口状态未知";
+                    }finally{checkingWindow=false;}
+                };
+                windowPoll.Tick+=async(s,e)=>await refreshWindow();
+                reply.Click+=async(s,e)=>{
+                    if(!draft.Visible){
+                        draft.Visible=dictate.Visible=destination.Visible=true;reply.Text="发送回复";picker.Enabled=false;draft.Focus();
+                        fullScreen.Checked=false;
+                        line.Text="默认回复到白板发消息窗口。";
+                        windowState.Text="正在读取白板窗口状态…";
+                        windowPoll.Start();
+                        await refreshWindow();
+                        return;
+                    }
+                    if(dictating!=null&&dictate.Text=="结束听写"){line.Text="请先结束听写。";return;}
+                    var text=new string(draft.Text.Select(ch=>char.IsControl(ch)?' ':ch).ToArray()).Trim();
+                    if(text.Length==0){line.Text="请输入回复。";return;}
+                    if(key!=session||localRoom){line.Text="连接已更改，请重新打开消息。";return;}
+                    var entry=(InboxMessage)picker.SelectedItem;
+                    if(retryText!=text){retryText=text;nonce=Guid.NewGuid().ToString("N");}
+                    bool display=fullScreen.Checked;
+                    draft.Enabled=reply.Enabled=dictate.Enabled=fullScreen.Enabled=false;
+                    line.Text="正在发送…";
+                    try{
+                        if(display)await Send("text",Utf(text),entry.Room,allowDeferred:false);
+                        else{
+                            var result=await Api("reply",Utf(entry.Seq.ToString(CultureInfo.InvariantCulture)+"\n"+nonce+"\n"+text),room:entry.Room);
+                            if(result!="reply-saved")throw new Exception();
+                        }
+                        if(dlg.IsDisposed)return;
+                        windowPoll.Stop();
+                        draft.Clear();draft.Visible=dictate.Visible=destination.Visible=false;
+                        retryText="";reply.Text="回复";picker.Enabled=true;
+                        line.Text=display?"白板已确认全屏展示。":"回复已保存，白板联网后可在发件窗口查看。";
+                    }catch(Exception ex){
+                        if(!dlg.IsDisposed)line.Text=display?ex.Message:"回复未获确认，请检查连接、教室权限或服务端版本后重试。";
+                    }finally{if(!dlg.IsDisposed)draft.Enabled=reply.Enabled=dictate.Enabled=fullScreen.Enabled=true;}
+                };
+                StyleOwnedWindow(dlg);
+                dlg.ShowDialog(this);
+            }
         }
     }
 }
