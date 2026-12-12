@@ -1,15 +1,20 @@
 # 当前开发进度
 
+即时图片和语音的续传协议及控制端接入已完成。白板上传状态机、Linux 中转、Chromium 丢中间和最终回执、Windows 双端交叉编译及 Swift 语法检查通过。iOS 与实体白板的 Wi-Fi／蜂窝切换待实测。
+
+
+学校账号局域网选路已接入 iOS 和 Windows 教师端。iOS、Windows 和网页教师端的异地拖图均支持到学校服务端的 WebSocket。Linux 协议联调、Chromium 同源 WebSocket 握手、Windows 两端交叉编译及 Swift 语法检查通过。iOS 真机、实体白板和学校反向代理待联调。
+
 本页记录源码、构建、发布和学校部署状态。[v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 提供四个完整版和 SHA-256 清单。Windows 白板端已更新至含每日自动更新和托盘入口的构建，其余附件沿用上一轮。新版 iOS 3.6.11（25）已编译、验包，以 Actions 产物提供。[白板端附件替换记录](https://github.com/morpheusyeh/ClassBoard/actions/runs/48763613073) · [iOS 构建](https://github.com/morpheusyeh/ClassBoard/actions/runs/48762891004)
 
 Android 原生端暂停维护，iOS Scriptable 停止维护，历史文件保留在 v3.6.10。
 
 | 范围 | 已完成 | 待完成或待验证 |
 | --- | --- | --- |
+| 班级历史对话（未发布） | 三端消息中心以班级为入口，按时间合并白板消息、定时反馈和教师回复。Chromium 双班 HTTPS 测试覆盖左右位置、班内排序、原图、回复目标、草稿保护和窄屏。Windows 交叉编译及 ZIP 校验通过，iOS 通过 Swift 语法检查。 | 待原生端实机验证。 |
 | iOS 界面语言（未发布） | 设置新增跟随系统、简体中文和 English，并保存选择。主要页面、操作提示、帮助和英文系统权限说明已接入本地化资源。iOS 3.6.11（25）通过 [Xcode 构建](https://github.com/morpheusyeh/ClassBoard/actions/runs/48830752086) 和 IPA 验包，核对英文资源、中文显示名、Bundle ID、arm64 和 WebRTC。 | 待 iPhone 实机切换语言及覆盖安装。 |
 | iOS 设置与图片调整（未发布） | 设置集中在班级菜单，支持分别调整界面色系与正文颜色。首页大字号布局、整行按压和白板图片调整已实现。Swift 语法及浅色、夜间配色对比度检查通过，HTTPS 验证连续拖图、缩放与版本冲突。 | 已随语言版通过 Xcode 构建。待 iPhone 验证首页窄屏、最大辅助字号、触感和拖图手感。 |
 | 最近播放记录（未发布） | 白板持久化最近 20 条展示与播放记录，三端展示详情，兼容旧摘要。Linux 和 Windows 两端本地构建通过。接收端测试覆盖旧库迁移、插播与原播放独立结算、写盘失败和重启后状态。HTTPS 测过超过 100 KB 的列表，Chromium 验证学校与局域网页及旧版回退。iOS 通过 Swift 语法检查。 | 待 iPhone 和 Windows 真机验证。通过学校访问完整记录需升级 Linux 服务端与白板接收端。 |
-| 班级分组（未发布） | 三端白板消息按班级展示收件与回复记录，可筛选单班。 Chromium 双班 HTTPS 回归核对了班内排序、筛选、分班图片、回复目标和草稿保护。Windows 已交叉编译，iOS 通过 Swift 语法检查。 | 待原生端实机验证。 |
 | 教师回复记录（未发布） | 三端消息中心可查看授权教室的回复记录。普通回复沿用已有数据，新全屏回复在白板确认后写入服务端。 Linux 本地构建与 HTTPS 回归通过，覆盖旧库迁移、跨班隔离、重复提交、白板确认、离线失败和重启回读。Chromium 双班顺序及发送后刷新通过。Windows 教师端交叉编译和 ZIP 校验通过，iOS 通过 Swift 语法检查。 | 待原生端实机验证，待发布新版学校服务端和教师端。 |
 | 收件图片缩放（未发布） | iOS、Windows 和网页接入原图预览缩放与平移。Chromium 模拟双教室验证消息归属和顺序、滚轮、按钮、拖动及触屏捏合，下载与输入原图的字节一致。Windows 通过交叉编译和 ZIP 校验，iOS 通过 Swift 语法检查。 | 待 iPhone 和 Windows 实机验证原生手势、滚轮与保存。 |
 | 教师端续用设置（未发布） | iOS、Windows、学校网页和局域网网页实现本机偏好保存。Chromium 模拟两账号复测了重新登录、教室权限撤销和学校及局域网页恢复，未触发发送或通话。Windows 教师端与嵌入局域网页的白板端交叉编译通过，iOS 通过 Swift 语法检查。 | 待 Windows 和 iPhone 实机退出后重开，核对教室、栏目和设置复原。 |

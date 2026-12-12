@@ -6,6 +6,8 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <openssl/err.h>
+#include <openssl/evp.h>
+#include <openssl/sha.h>
 #include <openssl/ssl.h>
 #include <poll.h>
 #include <signal.h>
@@ -23,7 +25,7 @@ static SSL_CTX *tls;
 static const char *pem="tls/server.pem";
 static volatile sig_atomic_t reload_cert;
 static pthread_mutex_t budget_lock=PTHREAD_MUTEX_INITIALIZER;
-static size_t reserved_bytes,workers;
+static size_t reserved_bytes,workers,photo_sockets;
 typedef struct {int fd;SSL *ssl;char peer[48];} Client;
 
 double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec/1e9;}
@@ -133,8 +135,9 @@ static int respond(Client *c,Reply *res,int keep_alive){
 static int capture(char *to,size_t capacity,const char *v){
     size_t n=strlen(v);if(*to||!n||n>=capacity)return 0;memcpy(to,v,n+1);return 1;
 }
+typedef struct {char upgrade[24], key[40], version[8], protocol[100];int connection;} WebSocketHeaders;
 #define HEADER(name,member) if(!strcasecmp(key,name)){if(!capture(r->member,sizeof r->member,v))return 400;continue;}
-static int headers(Request *r,char *buf){
+static int headers(Request *r,WebSocketHeaders *ws,char *buf){
     char *line=strstr(buf,"\r\n");if(!line)return 400;*line=0;
     char version[12],extra;
     if(sscanf(buf,"%7s %159s %11s%c",r->method,r->path,version,&extra)!=3||strcmp(version,"HTTP/1.1")||
@@ -147,11 +150,24 @@ static int headers(Request *r,char *buf){
         while(*v==' '||*v=='\t')v++;
         char *end=v+strlen(v);while(end>v&&(end[-1]==' '||end[-1]=='\t'))*--end=0;
         if(!strcasecmp(key,"Transfer-Encoding"))return 400;
-        if(!strcasecmp(key,"Connection")){if(strcasestr(v,"close"))r->close_conn=1;continue;}
+        if(!strcasecmp(key,"Connection")){char *save=NULL;
+            for(char *tag=strtok_r(v,",",&save);tag;tag=strtok_r(NULL,",",&save)){
+                while(*tag==' '||*tag=='\t')tag++;
+                char *last=tag+strlen(tag);while(last>tag&&(last[-1]==' '||last[-1]=='\t'))*--last=0;
+                if(!strcasecmp(tag,"close"))r->close_conn=1;
+                if(!strcasecmp(tag,"Upgrade"))ws->connection=1;
+            }
+            continue;}
         if(!strcasecmp(key,"Content-Length")){
             if(has_length++||!*v||strlen(v)>9||strspn(v,"0123456789")!=strlen(v))return 400;
             r->length=strtoul(v,NULL,10);if(r->length>MEDIA_LIMIT)return 413;continue;
         }
+        #define WS_HEADER(name,member) if(!strcasecmp(key,name)){if(!capture(ws->member,sizeof ws->member,v))return 400;continue;}
+        WS_HEADER("Upgrade",upgrade)
+        WS_HEADER("Sec-WebSocket-Key",key)
+        WS_HEADER("Sec-WebSocket-Version",version)
+        WS_HEADER("Sec-WebSocket-Protocol",protocol)
+#undef WS_HEADER
         HEADER("Host",host) HEADER("Origin",origin) HEADER("Cookie",cookie)
         HEADER("X-Board-Client",client) HEADER("X-Board-Key",token) HEADER("X-Board-Revision",rev)
         HEADER("X-Board-Features",features) HEADER("X-Board-Composer",composer) HEADER("X-Device-Key",device) HEADER("X-ClassBoard-Admin",admin_header)
@@ -167,6 +183,98 @@ static int valid_ip(const char *s){
     struct in_addr a4;struct in6_addr a6;
     return inet_pton(AF_INET,s,&a4)==1||inet_pton(AF_INET6,s,&a6)==1;
 }
+static int ws_read(Client *c,void *out,size_t count,double deadline){
+    unsigned char *p=out;
+    while(count){
+        int n=receive(c,p,(int)count,deadline);
+        if(n<=0)return 0;
+        p+=n;count-=(size_t)n;
+    }
+    return 1;
+}
+static int ws_send(Client *c,unsigned char opcode,const void *body,size_t count){
+    unsigned char head[]={0x80|opcode,(unsigned char)count};
+    double deadline=now()+3;
+    return count<=125&&send_data(c,head,sizeof head,deadline)&&send_data(c,body,count,deadline);
+}
+static void photo_socket(Client *c,Request *r,const char *room,const char *key,int browser){
+    char source[64],accept[32],head[200];
+    unsigned char digest[SHA_DIGEST_LENGTH];
+    int n=snprintf(source,sizeof source,"%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11",key);
+    SHA1((unsigned char*)source,(size_t)n,digest);
+    EVP_EncodeBlock((unsigned char*)accept,digest,sizeof digest);
+    n=snprintf(head,sizeof head,"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n%s\r\n",accept,
+        browser?"Sec-WebSocket-Protocol: cb-photo-v1\r\n":"");
+    if(!send_data(c,head,(size_t)n,now()+3)||!ws_send(c,1,"photo1",6))return;
+    strcpy(r->client,"1");
+    double expires=now()+300;
+    while(now()<expires){
+        unsigned char frame[2],mask[4],body[126];
+        double idle=now()+25;if(idle>expires)idle=expires;
+        if(!ws_read(c,frame,2,idle))break;
+        double deadline=now()+3;
+        unsigned opcode=frame[0]&15,count=frame[1]&127;
+        if((frame[0]&0xf0)!=0x80||!(frame[1]&128)||count>125||
+           (opcode!=8&&opcode!=9&&opcode!=10&&(opcode!=2||count!=9))||
+           !ws_read(c,mask,4,deadline)||!ws_read(c,body,count,deadline))break;
+        for(unsigned i=0;i<count;i++)body[i]^=mask[i&3];
+        if(opcode==8){ws_send(c,8,body,count);return;}
+        if(opcode==9){if(!ws_send(c,10,body,count))return;continue;}
+        if(opcode==10)continue;
+        uint32_t revision=(uint32_t)body[0]<<24|(uint32_t)body[1]<<16|(uint32_t)body[2]<<8|body[3];
+        if(revision==0||revision>999999999||body[4]!='P')break;
+        snprintf(r->rev,sizeof r->rev,"%u",revision);
+        r->body=body+4;r->length=5;
+        Reply result=room_request(r,room,"api","scene");
+        char status[8];n=snprintf(status,sizeof status,"%d|",result.code);
+        char response[125];
+        size_t size=(size_t)n+(result.length<=sizeof response-(size_t)n?result.length:0);
+        memcpy(response,status,(size_t)n);
+        if(size>(size_t)n)memcpy(response+n,result.data,size-(size_t)n);
+        free(result.data);
+        if(!ws_send(c,1,response,size)||result.code==403)return;
+    }
+    const unsigned char close_normal[]={3,232};
+    ws_send(c,8,close_normal,sizeof close_normal);
+}
+static int upgrade_photo(Client *c,Request *r,WebSocketHeaders *ws,size_t extra,Reply *out){
+    if(strncmp(r->path,"/b/",3))return 0;
+    const char *slash=strchr(r->path+3,'/');
+    if(!slash||strcmp(slash,"/api/photo-ws"))return 0;
+    size_t length=(size_t)(slash-r->path-3);
+    char room[32];
+    if(!length||length>=sizeof room){*out=message(404,"route");return 1;}
+    memcpy(room,r->path+3,length);room[length]=0;
+    unsigned char raw[24],encoded[28];
+    if(strcmp(r->method,"GET")||r->length||extra||!room_id(room)||!ws->connection||
+       strcasecmp(ws->upgrade,"websocket")||strcmp(ws->version,"13")||strlen(ws->key)!=24||
+       EVP_DecodeBlock(raw,(unsigned char*)ws->key,24)!=18||EVP_EncodeBlock(encoded,raw,16)!=24||
+       strcmp((char*)encoded,ws->key)){
+        *out=message(400,"websocket");return 1;
+    }
+    if(r->origin[0]){
+        char expected[140];snprintf(expected,sizeof expected,"https://%s",r->host);
+        if(strcasecmp(expected,r->origin)){*out=message(403,"origin");return 1;}
+    }
+    if(ws->protocol[0]){
+        const char prefix[]="cb-photo-v1,";
+        const char *credential=ws->protocol+sizeof prefix-1;
+        if(!r->origin[0]||strncmp(ws->protocol,prefix,sizeof prefix-1)||r->token[0]){
+            *out=message(403,"protocol");return 1;
+        }
+        while(*credential==' '||*credential=='\t')credential++;
+        if(!is_hex(credential,32)){*out=message(403,"account");return 1;}
+        memcpy(r->token,credential,33);
+    }
+    if(!permitted(r->token,room,0,NULL)){*out=message(403,"account");return 1;}
+    pthread_mutex_lock(&budget_lock);
+    int full=photo_sockets>=64;if(!full)photo_sockets++;
+    pthread_mutex_unlock(&budget_lock);
+    if(full){*out=message(503,"busy");return 1;}
+    photo_socket(c,r,room,ws->key,ws->protocol[0]!=0);
+    pthread_mutex_lock(&budget_lock);photo_sockets--;pthread_mutex_unlock(&budget_lock);
+    return -1;
+}
 static int handle(Client *c,int reuse,Reply *out,int *keep_alive){
     *keep_alive=0;
     char head[16385];size_t used=0;char *end=NULL;double deadline=now()+(reuse?10:12);
@@ -181,8 +289,10 @@ static int handle(Client *c,int reuse,Reply *out,int *keep_alive){
     if(!end||memchr(head,0,(size_t)(end-head))){*out=message(400,"header");return 1;}
     size_t offset=(size_t)(end-head)+4;end[2]=0;
     Request r={0};snprintf(r.peer,sizeof r.peer,"%s",c->peer);
-    int status=headers(&r,head);if(status!=200){*out=message(status,"header");return 1;}
+    WebSocketHeaders ws={0};int status=headers(&r,&ws,head);if(status!=200){*out=message(status,"header");return 1;}
     if(!strcmp(c->peer,"127.0.0.1")&&r.real_ip[0]&&valid_ip(r.real_ip))snprintf(r.peer,sizeof r.peer,"%s",r.real_ip);
+    int upgraded=upgrade_photo(c,&r,&ws,used-offset,out);
+    if(upgraded)return upgraded>0;
     if(r.length>8192&&!allowed_large(&r)){*out=message(403,"denied");return 1;}
     size_t got=used-offset;if(got>r.length){*out=message(400,"length");return 1;}
     pthread_mutex_lock(&budget_lock);

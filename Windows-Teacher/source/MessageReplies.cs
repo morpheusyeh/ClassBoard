@@ -80,7 +80,7 @@ sealed partial class Teacher {
         return button;
     }
 
-    void ReplyPanel(string title,IReadOnlyList<InboxMessage> entries,Func<Task> refreshHistory=null){
+    void ReplyPanel(string title,IReadOnlyList<InboxMessage> entries,Func<Task> refreshHistory=null,bool composeImmediately=false){
         var session=key;
         using(var dlg=new Form{Text=title,Size=new Size(570,480),MinimumSize=new Size(420,400),
             StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,BackColor=IosBg,Padding=new Padding(14)}){
@@ -146,7 +146,7 @@ sealed partial class Teacher {
                         var payload=Utf(entry.Seq.ToString(CultureInfo.InvariantCulture)+"\n"+nonce+"\n"+text);
                         string revision=null;
                         if(display){
-                            var state=(await Api("status",room:entry.Room)).Split('|');
+                            var state=(await Post("/b/"+entry.Room.Id+"/api/status",new System.Net.Http.ByteArrayContent(EmptyRequest))).Split('|');
                             if(state.Length!=2||state[0]=="offline")throw new Exception("白板离线或状态无效。");
                             revision=state[1];
                         }
@@ -162,6 +162,7 @@ sealed partial class Teacher {
                         if(!dlg.IsDisposed)line.Text=display?ex.Message:"回复未获确认，请检查连接、教室权限或服务端版本后重试。";
                     }finally{if(!dlg.IsDisposed)draft.Enabled=reply.Enabled=dictate.Enabled=fullScreen.Enabled=true;}
                 };
+                if(composeImmediately)dlg.Shown+=(s,e)=>reply.PerformClick();
                 StyleOwnedWindow(dlg);
                 dlg.ShowDialog(this);
             }

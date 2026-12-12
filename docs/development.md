@@ -107,3 +107,10 @@ v3.6.10 为最终发行版。后续 iPhone 开发、编译和验收使用上方�
 4. 日常提交沿用当前版本号。发版需单独核对标签、包版本、校验清单和升级方式。生产操作见 [部署与发布](deployment.md)。
 
 受维护的 GitHub Actions 工作流使用 Node.js 24 版的 GitHub 官方组件（checkout v5、upload-artifact v6、download-artifact v7）。它们运行在 GitHub 托管构建机上，无需在本机为此安装 Node.js。
+
+## 验证自动直连与拖图协议
+
+运行 `cc -std=c11 -Wall -Wextra tests/media-upload-core.c -o /tmp/cb-upload-test && /tmp/cb-upload-test` 测试白板状态机。`python3 tests/classroom-transport.py` 还会核对新媒体指令的中转及班级隔离。
+
+
+构建 Linux 服务端后运行 `python3 tests/classroom-transport.py`。测试用临时学校服务、测试账号及模拟白板验证跨教室授权和 WebSocket 位移。白板和 Windows 教师端需要编译新源码，iOS 还需用 Xcode 真机确认本地网络权限与切网行为。

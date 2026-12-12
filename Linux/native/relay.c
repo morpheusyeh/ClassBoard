@@ -41,7 +41,7 @@ static Classroom *lookup(const char *id){
 }
 static int plan_action(const char *action){return !strcmp(action,"plan")||!strcmp(action,"addtask");}
 static int known_error(const char *s){
-    const char *errors[]={"sound","voice","expired","plan-changed","volume-playback","storage","queue-full","past","remote-stopped","input-blocked"};
+    const char *errors[]={"sound","voice","expired","plan-changed","volume-playback","storage","queue-full","past","remote-stopped","input-blocked","upload-expired","upload-changed"};
     for(size_t i=0;i<sizeof errors/sizeof errors[0];i++)if(!strcmp(s,errors[i]))return 1;
     return 0;
 }
@@ -111,7 +111,7 @@ static Job *next_device_job(Classroom *c){
         if(j->code||j->taken||j->expires<=current)continue;
         if(!first)first=j;
         if(!preview_job(j)){
-            if(!strcmp(j->action,"scene")&&j->length&&j->body[0]=='M')return j;
+            if(!strcmp(j->action,"scene")&&j->length&&(j->body[0]=='M'||j->body[0]=='P'))return j;
             break;
         }
     }
@@ -230,12 +230,27 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
                     complete(j,j->frame?200:503,j->frame?"ok":"busy");
                     c->seen=now();pthread_cond_broadcast(&c->changed);break;
                 }
+                int lan=!strcmp(j->action,"plan")&&j->length==4&&!memcmp(j->body,"lan1",4);
+                if(lan&&(!permitted(j->token,c->id,0,NULL)||quiet_period(c->id))){
+                    complete(j,403,"denied");pthread_cond_broadcast(&c->changed);break;
+                }
                 int history=!strcmp(j->action,"plan")&&j->length==8&&!memcmp(j->body,"receipts",8);
                 int diag=!strcmp(j->action,"plan")&&j->length==4&&!memcmp(j->body,"diag",4);
-                if(strncmp(second,diag?"D1|":history?"H1|":"B1|",3)||payload_len>=sizeof j->result)return message(400,"plan");
+                if(strncmp(second,lan?"L1|":diag?"D1|":history?"H1|":"B1|",3)||payload_len>=sizeof j->result)return message(400,"plan");
                 c->seen=now();complete(j,200,second);pthread_cond_broadcast(&c->changed);break;
             }
             if(memchr(second,0,payload_len))return message(400,"ack");
+            if(code==200&&!strcmp(j->action,"scene")&&j->length&&j->body[0]=='U'){
+                if(payload_len<4||(strncmp(second,"U1|",3)&&strncmp(second,"U2|",3)))return message(400,"upload");
+                size_t digits=strspn(second+3,"0123456789");
+                if(!digits||digits>8)return message(400,"upload");
+                char *suffix=second+3+digits;
+                if(*suffix){
+                    if(second[1]!='2'||*suffix!='|'||!set_state(c,suffix+1))return message(400,"upload");
+                    *suffix=0;
+                }
+                c->seen=now();complete(j,200,second);pthread_cond_broadcast(&c->changed);break;
+            }
             if(code==200){if(!set_state(c,second))return message(400,"state");state(c,result);}
             else{
                 if(code!=400&&code!=403&&code!=409&&code!=413&&code!=415&&code!=503)return message(400,"ack");
@@ -258,13 +273,14 @@ static Reply phone(Request *r,Classroom *c,const char *action){
     if(!strcmp(action,"previewquality"))return message(200,"original1");
     int hide=!strcmp(action,"hide"),text=!strcmp(action,"text")||!strcmp(action,"readn")||!strcmp(action,"read");
     int planning=plan_action(action);
-    int scene=!strcmp(action,"scene"),packet=scene&&r->length&&(*r->body=='C'||*r->body=='E'||*r->body=='M');
+    int scene=!strcmp(action,"scene"),packet=scene&&r->length&&(*r->body=='C'||*r->body=='E'||*r->body=='M'||*r->body=='U');
     if(!planning&&!scene&&!hide&&!text&&strcmp(action,"photo")&&strcmp(action,"audio"))return message(404,"route");
     if(!live(c))return message(503,"offline");
     if(planning&&!c->planning)return message(503,"upgrade-board");
     if(!strcmp(action,"plan")&&r->length>100)return message(413,"size");
     if(!strcmp(action,"plan")&&r->length>=5&&!memcmp(r->body,"call|",5))return message(400,"plan");
     if(scene&&r->length&&*r->body=='M'&&r->length>1024)return message(413,"size");
+    if(scene&&r->length&&*r->body=='U'&&r->length>256u*1024+27)return message(413,"size");
     if(hide?r->length>0:(!r->length||r->length>(text?4000u:MEDIA_LIMIT)))return message(413,"size");
     if(text&&memchr(r->body,0,r->length))return message(400,"text");
     char expected[16];snprintf(expected,sizeof expected,"%d",c->revision);
@@ -272,7 +288,7 @@ static Reply phone(Request *r,Classroom *c,const char *action){
     Job **tail=&c->jobs;
     for(;*tail;tail=&(*tail)->next){
         Job *prev=*tail;
-        int prev_pkt=!strcmp(prev->action,"scene")&&prev->length&&(*prev->body=='C'||*prev->body=='E'||*prev->body=='M');
+        int prev_pkt=!strcmp(prev->action,"scene")&&prev->length&&(*prev->body=='C'||*prev->body=='E'||*prev->body=='M'||*prev->body=='U');
         if(prev->code||planning||plan_action(prev->action)||(packet&&prev_pkt))continue;
         if(!hide)return message(409,"changed");
         if(!prev->taken)complete(prev,409,"cancelled");
@@ -293,6 +309,11 @@ Reply room_request(Request *r,const char *id,const char *channel,const char *act
     if(!board&&!later&&strcmp(channel,"api"))return message(404,"route");
     if(!board&&(strcmp(r->client,"1")||!permitted(r->token,id,0,NULL)))return message(403,"account");
     Request details;
+    if(!strcmp(channel,"api")&&!strcmp(action,"uploadfeatures")){
+        if(r->length)return message(400,"upload");
+        details=*r;details.body=(unsigned char *)"upload1";details.length=7;
+        r=&details;action="plan";
+    }
     if(!strcmp(channel,"api")&&!strcmp(action,"receiptdetails")){
         if(r->length)return message(400,"history");
         details=*r;details.body=(unsigned char *)"receipts2";details.length=9;
@@ -305,7 +326,8 @@ Reply room_request(Request *r,const char *id,const char *channel,const char *act
         return defer_message(r,id,action,atoi(r->rev));
     }
     if(!board&&!strcmp(action,"quiet"))return quiet_setting(r,id);
-    if(!board&&((!strcmp(action,"scene")&&r->length&&r->body[0]=='Q')||!strcmp(action,"text")||!strcmp(action,"readn")||!strcmp(action,"read")||!strcmp(action,"photo")||!strcmp(action,"audio"))&&quiet_period(id))return message(409,"quiet");
+    if(!board&&((!strcmp(action,"scene")&&r->length&&(r->body[0]=='Q'||r->body[0]=='U'))||!strcmp(action,"text")||!strcmp(action,"readn")||!strcmp(action,"read")||!strcmp(action,"photo")||!strcmp(action,"audio"))&&quiet_period(id))return message(409,"quiet");
+    if(!board&&!strcmp(action,"plan")&&r->length==4&&!memcmp(r->body,"lan1",4)&&quiet_period(id))return message(409,"quiet");
     char secret[65];if(!room_key(id,secret))return message(404,"room");
     if(board&&!constant_equal(secret,r->device))return message(403,"denied");
     Classroom *c=lookup(id);if(!c)return message(503,"busy");

@@ -131,12 +131,22 @@ static int cloud_apply(CloudClient *c,unsigned char *buf,int size,uint64_t began
     if(cmd.action==A_TEXT||cmd.action==A_READ)ok=ok&&cmd.size<=4000&&(int)strlen((char*)cmd.data)==cmd.size;
     if(cmd.action==A_PHOTO)ok=ok&&jpeg_size(cmd.data,cmd.size,&w,&h);
     if(cmd.action==A_AUDIO)ok=ok&&valid_audio(cmd.data,cmd.size);
+    if(cmd.action==A_PLAN&&cmd.size==4&&bytes_eq(cmd.data,"lan1",4)){
+        char offer[300]="";
+        int code=c->generation==__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)&&GetTickCount64()<cmd.deadline?
+            lan_issue(offer,c->generation):503;
+        return sprintf(ack,"%s|%d|%s",fields[0],code,offer);
+    }
     int status=ok?dispatch(&cmd):415;
     int hlen=sprintf(ack,"%s|%d|",fields[0],status);
     if(cmd.details&&cmd.detailsLen>0){
         if(hlen+cmd.detailsLen>2097216){free(cmd.details);return 0;}
         memcpy(ack+hlen,cmd.details,(size_t)cmd.detailsLen);
         int total=hlen+cmd.detailsLen;free(cmd.details);return total;
+    }
+    if(status==200&&cmd.action==A_SCENE&&cmd.size&&cmd.data[0]=='U'&&!strncmp(cmd.result,"U2|",3)){
+        Command state={.action=A_STATUS};
+        if(dispatch(&state)==200)return hlen+sprintf(ack+hlen,"%s|%s",cmd.result,state.result);
     }
     const char *res=cmd.details?cmd.details:cmd.result;
     int rlen=(int)strlen(res);
@@ -202,6 +212,7 @@ static U cloud_thread(void *arg){
                 code=cloud_call_n(c,"ack",ack,ackLen,48,&data,&len);free(ack);free(data);if(code!=200)break;
             }
         }
+        lan_reset(c->generation);
         if(c->epoch[0]&&c->generation!=__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)){
             cloud_call(c,"bye","",64,&data,&len);free(data);
         }

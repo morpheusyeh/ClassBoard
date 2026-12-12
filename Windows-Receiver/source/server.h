@@ -5,6 +5,7 @@ enum Action {A_PAIR,A_STATUS,A_TEXT,A_READ,A_PHOTO,A_AUDIO,A_HIDE,A_PLAN,A_ADDTA
 typedef struct {enum Action action;unsigned char *data;int size,revision;char result[160];uint64_t remoteLease,deadline;U cloudLease;char *details;int detailsLen;} Command;
 static char sessionKey[33], pairPin[9];
 static int dispatch(Command *c);
+#include "lan_route.h"
 static const unsigned char phonePage[]={
 #include "phone.inc"
 };
@@ -105,11 +106,14 @@ static unsigned char *decode_audio_wav(const unsigned char *p,int n,int *outLen)
 static void send_all(Socket s,const char *p,int n){
     while(n>0){int k=net_send(s,p,n);if(k<=0)return;p+=k;n-=k;}
 }
-static void reply(Socket s,int code,const char *type,const char *body,int len){
-    char h[560];
+static void reply_extra(Socket s,int code,const char *type,const char *body,int len,const char *extra){
+    char h[720];
     const char *reason=code==200?"OK":code==400?"Bad Request":code==403?"Forbidden":code==404?"Not Found":code==409?"Conflict":code==413?"Payload Too Large":code==429?"Too Many Requests":code==415?"Unsupported Media Type":"Service Unavailable";
-    int k=sprintf(h,"HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\n\r\n",code,reason,type,len);
+    int k=sprintf(h,"HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\n%s\r\n",code,reason,type,len,extra);
     send_all(s,h,k);send_all(s,body,len);
+}
+static void reply(Socket s,int code,const char *type,const char *body,int len){
+    reply_extra(s,code,type,body,len,"");
 }
 static void error_reply(Socket s,int code,const char *why){reply(s,code,"text/plain; charset=utf-8",why,(int)strlen(why));}
 static void serve(Socket s){
@@ -130,14 +134,16 @@ static void serve(Socket s){
     if(strncmp(h,"POST /api/",10)){error_reply(s,404,"path");return;}
     char *route=h+10,*sp=strchr(route,' ');if(!sp||strncmp(sp," HTTP/1.",8)){error_reply(s,400,"request");return;}*sp=0;
     Command cmd={0};cmd.remoteLease=lease;
-    if(!strcmp(route,"pair"))cmd.action=A_PAIR;else if(!strcmp(route,"status"))cmd.action=A_STATUS;
+    int uploadFeatures=!strcmp(route,"uploadfeatures");
+    if(uploadFeatures)cmd.action=A_PLAN;
+    else if(!strcmp(route,"pair"))cmd.action=A_PAIR;else if(!strcmp(route,"status"))cmd.action=A_STATUS;
     else if(!strcmp(route,"text"))cmd.action=A_TEXT;else if(!strcmp(route,"read"))cmd.action=A_READ;
     else if(!strcmp(route,"photo"))cmd.action=A_PHOTO;else if(!strcmp(route,"audio"))cmd.action=A_AUDIO;
     else if(!strcmp(route,"plan"))cmd.action=A_PLAN;else if(!strcmp(route,"addtask"))cmd.action=A_ADDTASK;
     else if(!strcmp(route,"readn"))cmd.action=A_READN;
     else if(!strcmp(route,"scene"))cmd.action=A_SCENE;
     else if(!strcmp(route,"hide"))cmd.action=A_HIDE;else{error_reply(s,404,"route");return;}
-    int len=-1,rev=-1,client=0;char *key=0;
+    int len=-1,rev=-1,client=0,sequence=0;char *key=0,*lan=0,*mac=0;
     char *p=fields;
     while(*p){
         char *next=strstr(p,"\r\n");if(!next){error_reply(s,400,"headers");return;}
@@ -147,12 +153,23 @@ static void serve(Socket s){
         else if(match_ci(p,"Transfer-Encoding")){error_reply(s,400,"encoding");return;}
         else if(match_ci(p,"X-Board-Client"))client=!strcmp(sep,"1");
         else if(match_ci(p,"X-Board-Key"))key=sep;
+        else if(match_ci(p,"X-Lan-Grant")){
+            if(lan||strlen(sep)!=32){error_reply(s,400,"grant");return;}
+            lan=sep;
+        }
+        else if(match_ci(p,"X-Lan-Mac")){
+            if(mac||strlen(sep)!=64){error_reply(s,400,"grant");return;}
+            mac=sep;
+        }
+        else if(match_ci(p,"X-Lan-Sequence")){
+            if(sequence||!decimal(sep,&sequence)||!sequence){error_reply(s,400,"sequence");return;}
+        }
         else if(match_ci(p,"X-Board-Revision")&&!decimal(sep,&rev)){error_reply(s,400,"revision");return;}
         p=next+2;
     }
-    if(!client||(cmd.action!=A_PAIR&&(!key||strcmp(key,sessionKey)))){error_reply(s,403,"pair");return;}
+    if(!client||(cmd.action!=A_PAIR&&(!lan&&(!key||strcmp(key,sessionKey))))){error_reply(s,403,"pair");return;}
     if(len<0)len=0;
-    int max=cmd.action==A_SCENE?LIMIT_DATA:cmd.action==A_PLAN?100:cmd.action==A_ADDTASK?LIMIT_DATA:cmd.action==A_AUDIO||cmd.action==A_PHOTO?LIMIT_DATA:cmd.action==A_READN||cmd.action==A_READ||cmd.action==A_TEXT?4000:cmd.action==A_PAIR?8:0;
+    int max=uploadFeatures?0:cmd.action==A_SCENE?LIMIT_DATA:cmd.action==A_PLAN?100:cmd.action==A_ADDTASK?LIMIT_DATA:cmd.action==A_AUDIO||cmd.action==A_PHOTO?LIMIT_DATA:cmd.action==A_READN||cmd.action==A_READ||cmd.action==A_TEXT?4000:cmd.action==A_PAIR?8:0;
     if(len>max){error_reply(s,413,"limit");return;}
     if((cmd.action==A_PAIR&&len!=8)||(cmd.action>=A_TEXT&&cmd.action<=A_AUDIO&&(rev<0||len==0))){error_reply(s,400,"input");return;}
     int initial=got-headerSize;
@@ -161,12 +178,34 @@ static void serve(Socket s){
     memcpy(body,h+headerSize,(size_t)initial);
     for(int at=initial;at<len;){int k=net_recv(s,(char *)body+at,len-at);if(k<=0){free(body);return;}at+=k;}
     body[len]=0;cmd.data=body;cmd.size=len;cmd.revision=rev;
+    unsigned char responseKey[32];
+    if(lan){
+        U generation=__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE);
+        if(!(generation&1)||lease||key||!mac||cmd.action==A_PAIR||
+           !lan_signature(lan,sequence,route,rev,body,len,mac,generation,responseKey)){
+            free(body);error_reply(s,403,"grant");return;
+        }
+        cmd.cloudLease=generation;
+        cmd.deadline=GetTickCount64()+5000;
+        if(cmd.action==A_PLAN&&len>=5&&bytes_eq(body,"call|",5)){
+            free(body);error_reply(s,403,"route");return;
+        }
+    }
     int width=0,height=0;
     int ok=(cmd.action!=A_PHOTO||jpeg_size(body,len,&width,&height))&&(cmd.action!=A_AUDIO||valid_audio(body,len));
     if((cmd.action==A_TEXT||cmd.action==A_READ)&&(int)strlen((char *)body)!=len)ok=0;
+    if(uploadFeatures){cmd.data=(unsigned char*)"upload1";cmd.size=7;}
     int code=ok?dispatch(&cmd):415;
     const char *result=cmd.details?cmd.details:cmd.result;
     int rlen=cmd.detailsLen>0?cmd.detailsLen:(int)strlen(result);
-    reply(s,code,cmd.detailsLen>0?"application/octet-stream":"text/plain; charset=utf-8",result,rlen);free(cmd.details);
+    char extra[88]="";
+    if(lan){
+        char prefix[96],signature[65];
+        sprintf(prefix,"response|%s|%d|%d|",lan,sequence,code);
+        if(lan_sign(responseKey,(unsigned char*)result,(U)rlen,prefix,signature))
+            sprintf(extra,"X-Lan-Mac: %s\r\n",signature);
+    }
+    reply_extra(s,code,cmd.detailsLen>0?"application/octet-stream":"text/plain; charset=utf-8",result,rlen,extra);
+    free(cmd.details);
     free(body);
 }

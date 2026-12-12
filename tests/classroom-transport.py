@@ -1,0 +1,189 @@
+"""Integration check for the photo WebSocket and account-scoped LAN offers.
+
+Build Linux/native/classboard first, then run this script with Python 3.
+The simulated device uses the normal HTTPS registration, poll and ack endpoints.
+"""
+import base64
+import hashlib
+import http.client
+import os
+import re
+import socket
+import ssl
+import struct
+import subprocess
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import urlencode
+
+
+def frame(writer, opcode, payload):
+    mask = os.urandom(4)
+    data = bytes(value ^ mask[index % 4] for index, value in enumerate(payload))
+    writer.sendall(bytes((128 | opcode, 128 | len(payload))) + mask + data)
+
+
+def receive(reader):
+    header = reader.read(2)
+    assert len(header) == 2 and header[1] < 126
+    return header[0] & 15, reader.read(header[1])
+
+
+def test(root, directory):
+    exe = root / "Linux/native/classboard"
+    (directory / "state/db").mkdir(parents=True)
+    (directory / "tls").mkdir()
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    address = f"127.0.0.1:{port}"
+    init = subprocess.check_output([exe, "init", "127.0.0.1", "127.0.0.1", str(port)], cwd=directory)
+    password = re.search(rb"[0-9a-f]{32}", init).group().decode()
+    subprocess.run(["openssl", "req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes",
+                    "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-keyout", "key", "-out", "cert"], cwd=directory, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    (directory / "tls/server.pem").write_bytes((directory / "key").read_bytes() + (directory / "cert").read_bytes())
+    context = ssl.create_default_context(cafile=str(directory / "cert"))
+
+    def post(path, body=b"", **headers):
+        connection = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=10)
+        try:
+            connection.request("POST", path, body, headers)
+            reply = connection.getresponse()
+            return reply.status, reply.read(), reply.getheader("Set-Cookie")
+        finally:
+            connection.close()
+
+    admin = {"X-ClassBoard-Admin": "1", "Content-Type": "application/x-www-form-urlencoded"}
+
+    def form(path, **fields):
+        return post(path, urlencode(fields).encode(), **admin)
+
+    def board(action, body=b""):
+        return post("/b/c1/board/" + action, body, **device)[:2]
+
+    def upgrade(token, browser=False):
+        raw = socket.create_connection(("127.0.0.1", port), timeout=5)
+        secure = context.wrap_socket(raw, server_hostname="127.0.0.1")
+        reader = secure.makefile("rb")
+        key = base64.b64encode(os.urandom(16)).decode()
+        authorization = (f"Origin: https://{address}\r\nSec-WebSocket-Protocol: cb-photo-v1, {token}"
+                         if browser else f"X-Board-Key: {token}")
+        secure.sendall((f"GET /b/c1/api/photo-ws HTTP/1.1\r\nHost: {address}\r\n"
+                        f"Connection: keep-alive, Upgrade\r\nUpgrade: websocket\r\n"
+                        f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n"
+                        f"{authorization}\r\n\r\n").encode())
+        status = int(reader.readline().split()[1])
+        headers = {}
+        for line in iter(reader.readline, b"\r\n"):
+            name, value = line.strip().split(b":", 1)
+            headers[name.lower()] = value.strip()
+        if status == 101:
+            digest = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+            assert headers[b"sec-websocket-accept"] == base64.b64encode(digest)
+            assert headers.get(b"sec-websocket-protocol") == (b"cb-photo-v1" if browser else None)
+            assert receive(reader) == (1, b"photo1")
+        return status, secure, reader
+
+    with subprocess.Popen([exe, "serve"], cwd=directory, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL) as server:
+        try:
+            for _ in range(50):
+                try:
+                    status, _, cookie = form("/admin/login", user="admin", password=password)
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            else:
+                raise AssertionError("test server did not start")
+            assert status == 200
+            admin["Cookie"] = cookie.split(";", 1)[0]
+            for room in ("c1", "other"):
+                assert form("/admin/create-room", id=room, label=room)[0] == 200
+            for name, room in (("teacher", "c1"), ("otherteacher", "other")):
+                assert form("/admin/create-user", user=name, password="teacher-fixture",
+                            rooms=room, enabled="1")[0] == 200
+
+            def login(name):
+                status, value, _ = post("/account/login", urlencode({"user": name, "password": "teacher-fixture"}).encode(),
+                                        **{"X-Board-Client": "1", "Content-Type": "application/x-www-form-urlencoded"})
+                assert status == 200
+                return value.decode()
+
+            token, unrelated = login("teacher"), login("otherteacher")
+            board_key = re.search(rb"BoardKey=([0-9a-f]{64})", form("/admin/ini", id="c1")[1]).group(1).decode()
+            device = {"X-Device-Key": board_key, "X-Board-Features": "plan1"}
+            status, lease = board("connect", b"0" * 32 + b"|12345678")
+            assert status == 200
+            device["X-Device-Session"] = lease.decode()
+            assert board("poll", b"photo|42")[0] == 204
+            account = {"X-Board-Client": "1", "X-Board-Key": token}
+            assert post("/b/c1/api/plan", b"lan1", **dict(account, **{"X-Board-Key": unrelated}))[0] == 403
+            with ThreadPoolExecutor() as pool:
+                offer = pool.submit(post, "/b/c1/api/plan", b"lan1", **account)
+                code, job = board("poll", b"photo|42")
+                header, data = job.split(b"\n", 1)
+                assert code == 200 and data == b"lan1" and header.split(b"|")[1] == b"plan"
+                signed_offer = b"L1|" + b"1" * 32 + b"|" + b"2" * 64 + b"|192.168.1.20"
+                assert board("ack", header.split(b"|")[0] + b"|200|" + signed_offer)[0] == 200
+                assert offer.result()[:2] == (200, signed_offer)
+
+            def reply_to_upload(path, packet, result, code=200, kind=b"plan"):
+                with ThreadPoolExecutor() as pool:
+                    pending = pool.submit(post, "/b/c1/api/" + path, packet, **account)
+                    status, job = board("poll", b"photo|42")
+                    header, data = job.split(b"\n", 1)
+                    assert status == 200 and header.split(b"|")[1] == kind
+                    assert data == (b"upload1" if path == "uploadfeatures" else packet)
+                    ack = header.split(b"|")[0] + f"|{code}|".encode() + result
+                    assert board("ack", ack)[0] == 200
+                    assert pending.result()[:2] == (code, result)
+
+            reply_to_upload("uploadfeatures", b"", b"B1|upload1")
+            session_id = os.urandom(16)
+            begin = b"UBP" + session_id + struct.pack("<II", 6, 0)
+            chunk = b"UDP" + session_id + struct.pack("<II", 6, 0) + b"abc"
+            final = b"UDP" + session_id + struct.pack("<II", 6, 3) + b"def"
+            assert post("/b/c1/api/scene", chunk, **dict(account, **{"X-Board-Key": unrelated}))[0] == 403
+            reply_to_upload("scene", begin, b"U1|0", kind=b"scene")
+            reply_to_upload("scene", chunk, b"U1|3", kind=b"scene")
+            reply_to_upload("scene", chunk, b"U1|3", kind=b"scene")
+            reply_to_upload("scene", final, b"U2|6", kind=b"scene")
+            reply_to_upload("scene", final, b"U2|6", kind=b"scene")
+            reply_to_upload("scene", final, b"upload-expired", code=409, kind=b"scene")
+
+            for credential, browser in ((unrelated, False), (unrelated, True), (token, False), (token, True)):
+                status, secure, reader = upgrade(credential, browser)
+                with secure, reader:
+                    if credential == unrelated:
+                        assert status == 403
+                        continue
+                    assert status == 101
+                    frame(secure, 9, b"ping")
+                    assert receive(reader) == (10, b"ping")
+                    revision = int(post("/b/c1/api/status", **account)[1].split(b"|")[1])
+                    movement = struct.pack("<Bhh", ord("P"), 121, -212)
+                    frame(secure, 2, struct.pack(">I", revision) + movement)
+                    code, job = board("poll", b"photo|42")
+                    header, data = job.split(b"\n", 1)
+                    assert code == 200 and data == movement
+                    assert header.split(b"|")[1:3] == [b"scene", b"42"]
+                    assert board("ack", header.split(b"|")[0] + b"|200|photo|42")[0] == 200
+                    opcode, reply = receive(reader)
+                    assert opcode == 1 and reply.startswith(b"200|photo|")
+                    frame(secure, 2, struct.pack(">I", revision) + movement)
+                    assert receive(reader) == (1, b"409|changed")
+                    frame(secure, 2, struct.pack(">I", revision) + b"M" + movement[1:])
+                    assert receive(reader)[0] == 8
+                    assert board("poll", b"photo|42")[0] == 204
+        finally:
+            server.terminate()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as scratch:
+        test(Path(__file__).resolve().parents[1], Path(scratch))
+    print("PASS: LAN grant room scope, resumable upload relay, native/browser WSS and photo movement")

@@ -179,6 +179,19 @@ ${listen_block}
     gzip_comp_level 5;
     gzip_types text/plain text/css application/javascript application/json application/manifest+json;
 
+    location ~ ^/b/[a-z0-9-]+/api/photo-ws\$ {
+        proxy_pass https://classboard_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host \$http_host;
+        proxy_ssl_server_name on;
+        proxy_ssl_name ${public_ip};
+        proxy_ssl_verify off;
+        proxy_read_timeout 35s;
+        proxy_buffering off;
+    }
+
     location / {
         proxy_pass https://classboard_backend;
         proxy_http_version 1.1;

@@ -410,14 +410,15 @@ sealed partial class Teacher {
         box.MouseDown+=(s,e)=>{if((skip!=null&&skip())||e.Button!=MouseButtons.Left||box.Image==null)return;room=rooms.SelectedItem as Item;
             double scale=Math.Min((double)box.Width/box.Image.Width,(double)box.Height/box.Image.Height);
             w=box.Image.Width*scale;h=box.Image.Height*scale;last=e.Location;dx=dy=0;moving=true;box.Capture=true;};
+        var photoSocket=new PhotoSocket();
         var tick=new Timer{Interval=110};tick.Tick+=async(s,e)=>{if(posting||(dx==0&&dy==0))return;
             if(!box.Visible||room==null||rooms.SelectedItem!=room){dx=dy=0;return;}
             short x=(short)Math.Max(-10000,Math.Min(10000,dx*10000.0/w)),y=(short)Math.Max(-10000,Math.Min(10000,dy*10000.0/h));dx=dy=0;posting=true;
-            try{await Send("scene",new byte[]{80,(byte)x,(byte)(x>>8),(byte)y,(byte)(y>>8)},room);}catch(Exception ex){status.Text=ex.Message;}finally{posting=false;}
+            try{await MoveBoardPhoto(photoSocket,new byte[]{80,(byte)x,(byte)(x>>8),(byte)y,(byte)(y>>8)},room);}catch(Exception ex){status.Text=ex.Message;}finally{posting=false;}
         };
         box.MouseMove+=(s,e)=>{if(moving){dx+=e.X-last.X;dy+=e.Y-last.Y;last=e.Location;tick.Start();}};
         box.MouseUp+=(s,e)=>{moving=false;box.Capture=false;};
-        box.MouseCaptureChanged+=(s,e)=>{if(!box.Capture)moving=false;};box.Disposed+=(s,e)=>tick.Dispose();
+        box.MouseCaptureChanged+=(s,e)=>{if(!box.Capture)moving=false;};box.Disposed+=(s,e)=>{tick.Dispose();photoSocket.Dispose();};
     }
     async Task UpdateTeacher(){
         if(localRoom||origin==null||origin.Scheme!="https"||key.Length==0)throw new IOException("请先登录学校服务器。");

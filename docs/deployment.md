@@ -70,3 +70,12 @@ sudo journalctl -u classboard-bark.service -n 30 --no-pager
 备份 `/opt/classboard-relay/state/db`（含登录、权限、收件箱、Bark 配置和发布暂存数据）、`state/boards`、`tls`，以及环境启用的 `state/turn.conf` 与 Nginx 配置。停止服务后备份 SQLite 目录，或使用 SQLite 在线备份。文件和签名材料都应限定读取权限。接收端本地任务、音频素材及白板发件队列需另在对应 Windows 用户下备份。
 
 在线更新回退只复原被替换文件。做跨版本回退时还要确认旧程序兼容升级后的数据库和白板任务格式。优先在测试环境恢复一次备份，再对生产环境执行已确认的回退。
+
+## 升级直连与媒体续传
+
+1. 学校模式先更新 Linux 中转服务，保留现有教室配置、SQLite 数据和证书，再更新 Windows 白板接收端。
+2. 更新 iOS 和 Windows 教师端。学校网页随 Linux 服务端更新。使用白板内嵌网页时，页面随接收端更新。
+3. 前置 Nginx 时，应用新版 `Linux/setup-nginx.sh` 生成的 `/b/<room>/api/photo-ws` 转发规则，保留 WebSocket Upgrade 请求头。Linux 自带 HTTPS 监听直接提供该入口。
+4. 用测试班级核对同网与异网拖图、Wi-Fi 和蜂窝网络切换，以及升级前后旧客户端的发送。旧版链路由教师端探测后沿用原发送入口。[验收步骤](verification.md#自动直连与异地拖图验收)
+
+三端 GitHub Actions 构建只生成 iOS、Windows 教师端和 Windows 白板端产物。部署学校模式时需另准备 Linux 服务端 ZIP。构建产物与 GitHub Release、学校服务器下载中心分别管理。

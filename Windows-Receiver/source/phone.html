@@ -192,10 +192,10 @@ function saveKey(s){
 }
 $('remember').onchange=()=>saveKey(key);
 function showState(raw){const [kind,rev]=raw.split('|');const r=Number(rev);if(!(kind in labels)||!Number.isInteger(r))throw Error('白板返回了无法识别的状态。');if(r>=revision){revision=r;boardOffline=kind==='offline';$('screen').textContent=labels[kind];$('exit').textContent=kind==='read'?'停止朗读并退出':'退出全屏'}online(true)}
-async function api(path,body='',rev=null,signal=null){
+async function api(path,body='',rev=null,signal=null,timeout=null){
  const ctrl=new AbortController(), stop=()=>ctrl.abort();
  if(signal){if(signal.aborted)throw new DOMException('aborted','AbortError');signal.addEventListener('abort',stop,{once:true})}
- const timer=setTimeout(stop,(path==='audio'||path==='scene'||path==='addtask')?120000:30000);
+ const timer=setTimeout(stop,timeout ?? ((path==='audio'||path==='scene'||path==='addtask')?120000:30000));
  try{
   const headers={'X-Board-Client':'1'};if(key)headers['X-Board-Key']=key;if(rev!==null)headers['X-Board-Revision']=String(rev);
   const payload=body instanceof Blob?new Uint8Array(await readBlobBytes(body)):body;
@@ -206,7 +206,7 @@ async function api(path,body='',rev=null,signal=null){
    const e=Error((res.status===400&&path==='plan'&&body==='list3'?'请更新 Windows 白板接收端后重试。':'')||reasons[data]||(res.status===404?'请更新服务器与白板程序。':'白板未完成操作，请刷新队列并核对内容。'));e.status=res.status;e.oldVoice=res.status===400&&body==='voices';e.oldPrefs=res.status===400&&body==='list4';e.planConflict=data==='plan-changed';throw e;
   }
   if(!res.ok&&data==='quiet'){const e=Error('当前处于免打扰时段。可选有效期等待补送，或使用插播。');e.status=res.status;throw e}
-  if(!res.ok){const e=Error(({409:'白板状态已改变，如仍要展示，请再点一次发送。',413:'内容太大，请缩短录音或选择较小的图片。',415:'白板未能读取这个文件。',429:'尝试次数太多，请稍后再配对。',503:data==='offline'?'白板未连接服务器，消息未发送。':data==='unconfirmed'?'尚未收到白板确认，请查看状态后再操作。':data==='expired'?'消息已过期，请重新发送。':data==='voice'?'请在白板电脑上检查 Windows 朗读语音，再点“让白板朗读”。':data==='sound'?'电脑无法播放声音，请检查音频输出。':'白板暂时无法接收，请重试。'})[res.status]||'白板未能接收，请重试。');e.status=res.status;throw e}
+  if(!res.ok){const e=Error(({409:'白板状态已改变，如仍要展示，请再点一次发送。',413:'内容太大，请缩短录音或选择较小的图片。',415:'白板未能读取这个文件。',429:'尝试次数太多，请稍后再配对。',503:data==='offline'?'白板未连接服务器，消息未发送。':data==='unconfirmed'?'尚未收到白板确认，请查看状态后再操作。':data==='expired'?'消息已过期，请重新发送。':data==='voice'?'请在白板电脑上检查 Windows 朗读语音，再点“让白板朗读”。':data==='sound'?'电脑无法播放声音，请检查音频输出。':'白板暂时无法接收，请重试。'})[res.status]||'白板未能接收，请重试。');e.status=res.status;e.raw=data;throw e}
   return data;
  }catch(e){if(e instanceof TypeError||(!signal?.aborted&&e.name==='AbortError')){online(false);throw Error(cloudMode?'无法连接本教室的服务器，请检查地址和网络。':remoteMode?'未能联系白板。请检查手机的 Tailscale 连接，并确认电脑已开启异地连接。':'未能联系白板，请检查 Wi-Fi 和电脑接收端，再重试。')}throw e}
  finally{clearTimeout(timer);if(signal)signal.removeEventListener('abort',stop)}
@@ -406,6 +406,37 @@ async function encodeCbad(wavBlob){
  }
  return new Blob([out],{type:'application/octet-stream'});
 }
+async function resumeMedia(type,data,signal=null){
+ if(!['P','A','V'].includes(type)||!data.size)return false;
+ const account=key;
+ try{
+  if(await api('uploadfeatures','',null,signal,10000)!=='B1|upload1')return false;
+ }catch(e){if(e.status===400||e.status===404||e.status===415)return false;throw e}
+ const id=crypto.getRandomValues(new Uint8Array(16));
+ async function chunk(phase,offset,part){
+  const header=new Uint8Array(27),view=new DataView(header.buffer);
+  header.set([85,phase,type.charCodeAt(0)]);header.set(id,3);
+  view.setUint32(19,data.size,true);view.setUint32(23,offset,true);
+  const packet=new Blob([header,part]),until=performance.now()+45000;
+  for(let delay=500;;delay=Math.min(delay*2,3000)){
+   if(signal?.aborted||!account||account!==key)throw new DOMException('aborted','AbortError');
+   try{return /^(U[12])\|(\d+)$/.exec(await api('scene',packet,null,signal,12000));}
+   catch(e){
+    if(signal?.aborted||performance.now()>=until||
+       e.status&&e.status!==503&&e.status!==408&&!(e.status===409&&e.raw==='changed'))throw e;
+    note('网络中断，正在续传…');await new Promise(resolve=>setTimeout(resolve,delay));
+   }
+  }
+ }
+ let reply=await chunk(66,0,data.slice(0,0)),offset=-1;
+ while(reply){
+  const next=Number(reply[2]);
+  if(reply[1]==='U2'&&next===data.size)return true;
+  if(reply[1]!=='U1'||next<=offset||next>=data.size)break;
+  offset=next;reply=await chunk(68,offset,data.slice(offset,offset+256*1024));
+ }
+ throw Error('白板返回的续传进度无效。');
+}
 async function sendContent(kind){
  if(micSession){note('请先结束实时讲话。',true);return}if(pending||recording||$('exit').disabled)return;const v=++version,controller=new AbortController();pending=controller;
  const text=$('message').value.trim(),pic=chosenPicture||$('picture').files[0],audio=audioBlob;
@@ -413,17 +444,23 @@ async function sendContent(kind){
  try{
   if(mode==='text'&&!text)throw Error('请先输入要显示的文字。');
   if(mode==='text'&&text.split(/\r\n|\r|\n/).length>16)throw Error('每条文字最多 16 行，请分成两条发送。');
-  if(kind==='audio')$('listen').pause();note('正在准备内容…');const state=await api('status','',null,controller.signal);showState(state);const rev=Number(state.split('|')[1]);
+  if(kind==='audio')$('listen').pause();note('正在准备内容…');
   const count=kind==='read'?Number($('messageCount').value):0,action=count?'readn':kind;
   const data=kind==='photo'?await photo(pic):kind==='audio'?await wav(audio):count?String(count-1)+text:text;
   if(v!==version)return;
   if(cloudMode&&Number($('singleTTL').value)){await api('../later/'+action,data,Number($('singleTTL').value),controller.signal);if(count){$('messageCount').value='0';saveRoomOptions()}note('已加入有效期队列，过期后不会补播。');return}
   note('正在发送…');
+  const deliver=async bytes=>{
+   if((kind==='photo'||kind==='audio')&&await resumeMedia(kind==='photo'?'P':'A',bytes,controller.signal))
+    return await api('status','',null,controller.signal);
+   const state=await api('status','',null,controller.signal);
+   return api(action,bytes,Number(state.split('|')[1]),controller.signal);
+  };
   let sent;
   if(kind==='audio'&&cbadOk&&data.size>=65536){
-   try{sent=await api(action,await encodeCbad(data),rev,controller.signal)}
-   catch(e){if(e.status===415){cbadOk=false;const s2=await api('status','',null,controller.signal);showState(s2);sent=await api(action,data,Number(s2.split('|')[1]),controller.signal)}else throw e}
-  }else sent=await api(action,data,rev,controller.signal);
+   try{sent=await deliver(await encodeCbad(data))}
+   catch(e){if(e.status===415){cbadOk=false;sent=await deliver(data)}else throw e}
+  }else sent=await deliver(data);
   showState(sent);if(count){$('messageCount').value='0';saveRoomOptions()}if(v===version)note(count?'白板已接收，将朗读 '+count+' 遍。':kind==='read'?'朗读文字已发送到白板。':'白板已接收。');
  }catch(e){if(v===version)note(e.message,true)}
  finally{if(v===version){pending=null;$('sendBtn').disabled=false}}
@@ -458,10 +495,14 @@ $('voiceOver').onclick=async()=>{
   const file=audioBlob;if(!file)throw Error('请先选择语音文件或结束录音。');
   $('voiceOver').disabled=true;$('listen').pause();
   const data=await wav(file);
+  const deliver=async bytes=>{
+   const packet=new Blob(['V'+afterVoice(),bytes]);
+   if(!await resumeMedia('V',packet))await sceneControl(packet);
+  };
   if(cbadOk&&data.size>=65536){
-   try{await sceneControl(new Blob(['V'+afterVoice(),await encodeCbad(data)]))}
-   catch(e){if(e.status===415){cbadOk=false;await sceneControl(new Blob(['V'+afterVoice(),data]))}else throw e}
-  }else await sceneControl(new Blob(['V'+afterVoice(),data]));
+   try{await deliver(await encodeCbad(data))}
+   catch(e){if(e.status===415){cbadOk=false;await deliver(data)}else throw e}
+  }else await deliver(data);
   note('白板已开始播放讲解。');
  }catch(e){note(e.message,true)}finally{$('voiceOver').disabled=false}
 };
@@ -769,6 +810,7 @@ lessonTool(photoGroup,'展示勾选图片',async()=>{
    }finally{URL.revokeObjectURL(url)}
  }
  const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.87));if(!blob)throw Error('无法生成图片组');
+ if(await resumeMedia('P',blob)){showState(await api('status'));return}
  const rev=(await api('status')).split('|')[1];showState(await api('photo',blob,rev));
 });
 lessonTool(photoGroup,'清空本机图片组',()=>{gallery.length=0;checks.replaceChildren()});

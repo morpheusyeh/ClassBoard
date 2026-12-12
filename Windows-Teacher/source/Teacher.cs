@@ -327,7 +327,7 @@ sealed partial class Teacher : Form {
             using(var r=await http.SendAsync(req,cancellation)){
                 if(r.StatusCode!=HttpStatusCode.OK){
                     var body=await r.Content.ReadAsStringAsync();
-                    throw new ApiException((int)r.StatusCode,body,body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":body=="source-missing"?"原消息已过期，无法回复。":body=="reply-in-progress"?"正在等待白板确认，请稍后查看回复记录。":body=="reply-record"?"白板已展示，回复记录暂未保存。":body=="route"&&path.EndsWith("/replydisplay",StringComparison.Ordinal)?"请先更新学校服务器，以记录全屏回复。":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");
+                    throw new ApiException((int)r.StatusCode,body,body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":body=="source-missing"?"原消息已过期，无法回复。":body=="reply-in-progress"?"正在等待白板确认，请稍后查看回复记录。":body=="reply-record"?"白板已展示，回复记录暂未保存。":body=="upload-expired"?"续传已过期，请重新发送。":body=="upload-changed"?"白板展示已改变，请重新发送。":body=="route"&&path.EndsWith("/replydisplay",StringComparison.Ordinal)?"请先更新学校服务器，以记录全屏回复。":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");
                 }
                 return await r.Content.ReadAsByteArrayAsync();
             }
@@ -365,18 +365,70 @@ sealed partial class Teacher : Form {
     Task<byte[]> ApiBytes(string action,byte[] body=null,string rev=null,Item room=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
         EnsureRoom();
         string path=localRoom?"/api/":"/b/"+(room??Selected(rooms)).Id+"/api/";
-        return PostBytes(path+action,new ByteArrayContent(body??new byte[0]),rev,cancellation);
+        return RoomTransport(path,action,body??EmptyRequest,rev,cancellation);
     }
-    Task<string> Api(string action,byte[] body=null,string rev=null,Item room=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
-        EnsureRoom();
-        string path=localRoom?"/api/":"/b/"+(room??Selected(rooms)).Id+"/api/";
-        return Post(path+action,new ByteArrayContent(body??new byte[0]),rev,cancellation);
+    async Task<string> Api(string action,byte[] body=null,string rev=null,Item room=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
+        return Encoding.UTF8.GetString(await ApiBytes(action,body,rev,room,cancellation));
+    }
+    async Task<bool> SendResumableMedia(string action,byte[] body,Item room){
+        if(body==null||body.Length==0||body.Length>64*1024*1024)return false;
+        byte type=action=="photo"?(byte)'P':action=="audio"?(byte)'A':
+            action=="scene"&&body[0]=='V'?body[0]:(byte)0;
+        if(type==0)return false;
+        try{
+            string path=localRoom?"/api/uploadfeatures":"/b/"+room.Id+"/api/uploadfeatures";
+            using(var timeout=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(10))){
+                if(await Post(path,new ByteArrayContent(EmptyRequest),cancellation:timeout.Token)!="B1|upload1")return false;
+            }
+        }
+        catch(ApiException ex) when(ex.Code==400||ex.Code==404||ex.Code==415){return false;}
+        var id=Guid.NewGuid().ToByteArray();
+        byte[] Packet(byte phase,int offset,int count){
+            var packet=new byte[count+27];
+            packet[0]=(byte)'U';packet[1]=phase;packet[2]=type;
+            Buffer.BlockCopy(id,0,packet,3,id.Length);
+            Buffer.BlockCopy(BitConverter.GetBytes(body.Length),0,packet,19,4);
+            Buffer.BlockCopy(BitConverter.GetBytes(offset),0,packet,23,4);
+            if(count!=0)Buffer.BlockCopy(body,offset,packet,27,count);
+            return packet;
+        }
+        string account=key;
+        async Task<string[]> Transmit(byte[] packet){
+            var elapsed=System.Diagnostics.Stopwatch.StartNew();
+            int delay=500;
+            while(true){
+                if(key!=account)throw new OperationCanceledException();
+                try{
+                    using(var timeout=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(12)))
+                        return (await Api("scene",packet,room:room,cancellation:timeout.Token)).Split('|');
+                }
+                catch(Exception ex) when(ex is HttpRequestException||ex is IOException||ex is TaskCanceledException||
+                    ex is ApiException api&&(api.Code==503||api.Code==408||api.Code==409&&api.Reason=="changed")){
+                    if(elapsed.Elapsed.TotalSeconds>=45)throw;
+                    status.Text="网络中断，正在续传…";
+                    await Task.Delay(delay);
+                    delay=Math.Min(delay*2,3000);
+                }
+            }
+        }
+        var reply=await Transmit(Packet((byte)'B',0,0));
+        int offset=0;
+        while(true){
+            int next;
+            if(reply.Length!=2||!Int32.TryParse(reply[1],out next)||next<offset||next>body.Length)
+                throw new IOException("白板返回的续传进度无效。");
+            if(reply[0]=="U2"&&next==body.Length)return true;
+            if(reply[0]!="U1"||next>=body.Length)throw new IOException("白板返回的续传进度无效。");
+            offset=next;
+            reply=await Transmit(Packet((byte)'D',offset,Math.Min(256*1024,body.Length-offset)));
+            if(reply.Length==2&&reply[1]==offset.ToString())throw new IOException("白板未确认上传分块。");
+        }
     }
     async Task Send(string action,byte[] body,Item room=null,bool allowDeferred=true){EnsureRoom();
         if(allowDeferred && !localRoom && ttl.SelectedIndex>0 && new[]{"read","readn","text","photo","audio"}.Contains(action)){
             await Post("/b/"+(room??Selected(rooms)).Id+"/later/"+action,new ByteArrayContent(body),expirySeconds[ttl.SelectedIndex].ToString());status.Text="已加入有效期队列。";return;
         }
-        var fields=(await Api("status",room:room)).Split('|');if(fields.Length!=2||fields[0]=="offline")throw new Exception("白板离线或状态无效。");
+        room=room??Selected(rooms);
         byte[] payload=body;
         if(cbadOk&&body!=null&&body.Length>=65536){
             if(action=="audio"){var c=EncodeCbad(body);if(c!=null)payload=c;}
@@ -385,12 +437,17 @@ sealed partial class Teacher : Form {
                 if(c!=null){payload=new byte[2+c.Length];payload[0]=body[0];payload[1]=body[1];Buffer.BlockCopy(c,0,payload,2,c.Length);}
             }
         }
-        try{await Api(action,payload,fields[1],room);}
+        async Task SendMediaOrCommand(byte[] bytes){
+            if(await SendResumableMedia(action,bytes,room))return;
+            var state=(await Api("status",room:room)).Split('|');
+            if(state.Length!=2||state[0]=="offline")throw new IOException("白板离线或状态无效。");
+            await Api(action,bytes,state[1],room);
+        }
+        try{await SendMediaOrCommand(payload);}
         catch(ApiException ex){
             if(ex.Code==415&&payload!=body){
                 cbadOk=false;
-                var f2=(await Api("status",room:room)).Split('|');if(f2.Length!=2||f2[0]=="offline")throw new Exception("白板离线或状态无效。");
-                await Api(action,body,f2[1],room);
+                await SendMediaOrCommand(body);
             }else throw;
         }
         status.Text="白板已确认接收。";}
@@ -456,19 +513,29 @@ sealed partial class Teacher : Form {
             if(audRoom==room)return; // 轮询已在运行，下次请求会带上新的 mask
             audRoom=room;int seq=++audSeq;
             Func<Task> loop=async()=>{
+                System.Diagnostics.Stopwatch reconnect=null;
                 while(alive()&&seq==audSeq&&(audSys||audMic)){
                     int m=(audSys?1:0)|(audMic?2:0);
                     try{
-                        var r=await Api("plan",Utf("audmon|"+m),room:room);
+                        string r;
+                        using(var timeout=new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                            r=await Api("plan",Utf("audmon|"+m),room:room,cancellation:timeout.Token);
                         if(!alive()||seq!=audSeq)break;
+                        reconnect=null;
                         if(!r.StartsWith("A1|"))throw new IOException("请先将白板端和服务端升级至 3.6.4 及以上版本");
-                        if(r.Length>3&&r!="A1|stopped"&&audBuf!=null){
+                        if(r=="A1|stopped")throw new InvalidOperationException("白板声音监听已停止。");
+                        if(r.Length>3&&audBuf!=null){
                             var pcm=Convert.FromBase64String(r.Substring(3));
                             if(pcm.Length>0){var ms=audBuf.BufferedDuration.TotalMilliseconds;if(ms<30)audBuf.AddSamples(new byte[8000],0,8000);if(ms<1200)audBuf.AddSamples(pcm,0,pcm.Length);}
                         }
                     }catch(Exception ex){
-                        if(alive()&&seq==audSeq){onErr(ex.GetBaseException().Message);stopAud(false);}
-                        break;
+                        if(!alive()||seq!=audSeq)break;
+                        if(ex is HttpRequestException||ex is TaskCanceledException||ex is IOException&&ex.InnerException!=null||
+                           ex is ApiException api&&(api.Code==503||api.Code==408)){
+                            if(reconnect==null){reconnect=System.Diagnostics.Stopwatch.StartNew();audBuf?.ClearBuffer();}
+                            if(reconnect.Elapsed.TotalSeconds<45){await Task.Delay(1000);continue;}
+                        }
+                        onErr(ex.GetBaseException().Message);stopAud(false);break;
                     }
                     await Task.Delay(120);
                 }
@@ -736,177 +803,6 @@ sealed partial class Teacher : Form {
         string result=await Api("messagepolicy",Utf(block?"block":"allow"),room:room);
         if(result!=(block?"blocked":"allowed"))throw new IOException("服务器未确认白板发件设置。");
         status.Text=room.Name+" · 已"+action+"。";
-    }
-    sealed class ClassroomInbox {
-        public Item Room;
-        public readonly List<InboxPhoto> Photos=new List<InboxPhoto>();
-        public readonly List<InboxMessage> Messages=new List<InboxMessage>();
-        public readonly SortedDictionary<long,string> Received=new SortedDictionary<long,string>();
-        public readonly SortedDictionary<long,string> Replies=new SortedDictionary<long,string>();
-        public bool InboxFailed,HistoryFailed;
-
-        public string ReplyText(){
-            if(HistoryFailed)return "未能读取该班回复记录";
-            return Replies.Count==0?"暂无回复":string.Join(Environment.NewLine+Environment.NewLine,Replies.Values.Reverse());
-        }
-        public string MessageText(){
-            if(InboxFailed)return "未能读取该班消息";
-            return Received.Count==0?"暂无消息或定时反馈":string.Join(Environment.NewLine+Environment.NewLine,Received.Values.Reverse());
-        }
-    }
-
-    void AddInboxPage(){
-        var inbox=new TabPage("白板消息"){BackColor=IosBg,Padding=new Padding(16,12,16,12)};
-        var toolbar=new FlowLayoutPanel{Dock=DockStyle.Top,AutoSize=true,BackColor=IosCard,Padding=new Padding(12,8,12,8)};
-        toolbar.Paint+=PaintSurface;
-        var refresh=new PressButton{Text="刷新消息",AutoSize=true};StylePrimary(refresh);
-        var summary=new Label{Text="白板消息与定时反馈",AutoSize=true,ForeColor=IosMuted,Margin=new Padding(8,10,8,6)};
-        var classFilter=Choice();classFilter.Width=210;classFilter.Enabled=false;classFilter.AccessibleName="筛选白板消息班级";
-        var allClasses=new Item{Id="",Name="所有班级"};
-        var groups=new List<ClassroomInbox>();
-        var body=new TextBox{Dock=DockStyle.Fill,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,
-            BackColor=IosCard,ForeColor=IosInk,AccessibleName="各教室的白板消息与定时反馈"};
-        var stage=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,0),BackColor=IosBg};
-        var photos=new FlowLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,Visible=false,Padding=new Padding(4,6,4,0)};
-        var choice=Choice();choice.Width=320;choice.AccessibleName="收到的白板图片";
-        var viewPhoto=new PressButton{Text="查看图片",AutoSize=true};StylePrimary(viewPhoto);
-        var savePhoto=new PressButton{Text="保存原图",AutoSize=true};StyleTint(savePhoto);
-        photos.Controls.Add(choice);photos.Controls.Add(viewPhoto);photos.Controls.Add(savePhoto);
-        stage.Controls.Add(body);stage.Controls.Add(photos);
-        Func<bool,Task> openPhoto=async preview=>{
-            var selected=choice.SelectedItem as InboxPhoto;if(selected==null)return;
-            var session=key;
-            viewPhoto.Enabled=savePhoto.Enabled=false;
-            try{
-                var bytes=await ReadInboxPhoto(selected);
-                if(IsDisposed||key!=session||tabs.SelectedTab!=inbox)return;
-                if(classFilter.SelectedItem is Item current&&current.Id!=""&&current.Id!=selected.Room)return;
-                if(preview)ShowInboxPhoto(selected,bytes);
-                else SaveInboxPhoto(this,selected,bytes);
-            }catch(Exception ex){
-                if(!IsDisposed&&key==session)summary.Text=(preview?"无法查看图片：":"原图未能保存：")+ex.GetBaseException().Message;
-            }finally{if(!savePhoto.IsDisposed)viewPhoto.Enabled=savePhoto.Enabled=true;}
-        };
-        viewPhoto.Click+=async(s,e)=>await openPhoto(true);
-        savePhoto.Click+=async(s,e)=>await openPhoto(false);
-        Add(toolbar,"班级",classFilter);
-        toolbar.Controls.Add(refresh);
-        ActionButton(toolbar,"当前控制教室发件设置",ChangeBoardMessaging);
-        var recent=new List<InboxMessage>();
-        var replyHistory="";
-        var showHistory=new PressButton{Text="回复记录",AutoSize=true,Enabled=false};
-        StyleTint(showHistory);toolbar.Controls.Add(showHistory);
-        showHistory.Click+=(s,e)=>MessagePanel("回复记录",replyHistory,740,520);
-        var reply=new PressButton{Text="回复白板消息",AutoSize=true,Enabled=false};
-        StyleTint(reply);toolbar.Controls.Add(reply);
-        toolbar.Controls.Add(summary);
-        inbox.Controls.Add(stage);inbox.Controls.Add(toolbar);
-        tabs.TabPages.Add(inbox);
-
-        var gap=Environment.NewLine+Environment.NewLine;
-        Action render=()=>{
-            var filter=classFilter.SelectedItem as Item;
-            var shown=groups.Where(group=>filter==null||filter.Id==""||group.Room.Id==filter.Id).ToArray();
-            body.Text=shown.Length==0?"暂无授权班级":string.Join(gap+Environment.NewLine,
-                shown.Select(group=>group.Room.Name+gap+group.MessageText()+gap+"回复记录"+Environment.NewLine+group.ReplyText()));
-            replyHistory=string.Join(gap+Environment.NewLine,shown.Select(group=>group.Room.Name+gap+group.ReplyText()));
-            showHistory.Enabled=shown.Length>0;
-            recent.Clear();
-            recent.AddRange(shown.SelectMany(group=>group.Messages.OrderByDescending(entry=>entry.Seq)));
-            reply.Enabled=recent.Count>0;
-            var oldPhoto=choice.SelectedItem as InboxPhoto;
-            choice.Items.Clear();
-            choice.Items.AddRange(shown.SelectMany(group=>group.Photos.OrderByDescending(photo=>photo.Seq)).ToArray());
-            photos.Visible=choice.Items.Count>0;
-            if(photos.Visible){
-                var match=choice.Items.Cast<InboxPhoto>().FirstOrDefault(photo=>oldPhoto!=null&&photo.Room==oldPhoto.Room&&photo.Seq==oldPhoto.Seq);
-                choice.SelectedItem=match??choice.Items[0];
-            }
-        };
-        bool refilling=false;
-        classFilter.SelectedIndexChanged+=(s,e)=>{if(!refilling)render();};
-        Action clear=()=>{
-            groups.Clear();
-            classFilter.Items.Clear();classFilter.Enabled=false;
-            body.Clear();choice.Items.Clear();photos.Visible=false;recent.Clear();
-            reply.Enabled=showHistory.Enabled=false;replyHistory="";
-        };
-
-        Func<Task> load=async()=>{
-            if(localRoom||key.Length==0){
-                clear();
-                summary.Text="请先在「账号连接」登录学校服务器。";
-                return;
-            }
-            if(!refresh.Enabled)return;
-            var session=key;
-            refresh.Enabled=false;
-            summary.Text="正在读取各班消息…";
-            try{
-                var content=await ReadInbox(session);
-                if(IsDisposed||key!=session)return;
-                var previous=classFilter.SelectedItem as Item;
-                groups=content;
-                refilling=true;
-                try{
-                    classFilter.Items.Clear();
-                    classFilter.Items.Add(allClasses);
-                    classFilter.Items.AddRange(groups.Select(group=>group.Room).ToArray());
-                    classFilter.SelectedItem=groups.Select(group=>group.Room).FirstOrDefault(item=>item.Id==previous?.Id)??allClasses;
-                    classFilter.Enabled=groups.Count>0;
-                }finally{refilling=false;}
-                render();
-                summary.Text="白板消息与定时反馈";
-            }catch(Exception ex){
-                if(!IsDisposed&&key==session){clear();summary.Text="未能读取消息："+ex.GetBaseException().Message;}
-            }finally{
-                if(!refresh.IsDisposed)refresh.Enabled=true;
-            }
-        };
-        reply.Click+=(s,e)=>{if(recent.Count>0)ReplyPanel("回复白板消息",recent,load);};
-        refresh.Click+=async(s,e)=>await load();
-        tabs.SelectedIndexChanged+=async(s,e)=>{
-            if(key.Length==0)clear();
-            if(tabs.SelectedTab==inbox)await load();
-        };
-    }
-
-    async Task<List<ClassroomInbox>> ReadInbox(string session){
-        string allowed=await Post("/account/rooms",new ByteArrayContent(new byte[0]));
-        var groups=new List<ClassroomInbox>();
-        foreach(string line in allowed.Split('\n')){
-            var fields=line.Split('\t');
-            if(fields.Length!=2||!Regex.IsMatch(fields[0],"^[a-z0-9][a-z0-9-]{0,30}$"))continue;
-            if(key!=session||IsDisposed)break;
-            var classroom=new Item{Id=fields[0],Name=FormatRoomName(fields[0],fields[1])};
-            var group=new ClassroomInbox{Room=classroom};
-            groups.Add(group);
-            try{
-                var raw=await Api("inbox",Utf("images"),room:classroom);
-                foreach(var row in raw.Split('\n')){
-                    var record=row.Split(new[]{'\t'},4);
-                    if(record.Length<3||!long.TryParse(record[0],out var seq)||!long.TryParse(record[1],out var time))continue;
-                    var stamp=DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime;
-                    group.Received[seq]=stamp+Environment.NewLine+record[2];
-                    group.Messages.Add(new InboxMessage{Room=classroom,Seq=seq,Body=record[2]});
-                    if(record.Length==4&&record[3]=="image")
-                        group.Photos.Add(new InboxPhoto{Room=classroom.Id,Seq=seq,Title=classroom.Name+" · "+stamp});
-                }
-            }catch(Exception){group.InboxFailed=true;}
-            if(key!=session||IsDisposed)break;
-            try{
-                var raw=await Api("replyhistory",room:classroom);
-                foreach(var row in raw.Split('\n')){
-                    var record=row.Split(new[]{'\t'},5);
-                    if(record.Length!=5||!long.TryParse(record[0],out var seq)||!long.TryParse(record[2],out var time))continue;
-                    if(record[3]!="window"&&record[3]!="display")continue;
-                    var destination=record[3]=="display"?"全屏展示":"白板发消息窗口";
-                    group.Replies[seq]=DateTimeOffset.FromUnixTimeSeconds(time).LocalDateTime
-                        +" · "+destination+" · 原消息 #"+record[1]+Environment.NewLine+record[4];
-                }
-            }catch(Exception){group.HistoryFailed=true;}
-        }
-        return groups;
     }
     async Task Receipts(){
         var room=Selected(rooms);var session=key;

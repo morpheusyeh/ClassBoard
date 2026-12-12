@@ -634,3 +634,17 @@
 "默认播报 %d 遍" = "Default plays: %d";
 "鼠标模式" = "Mouse mode";
 "媒体" = "Media";
+"班级对话" = "Classroom conversations";
+"打开历史对话" = "Open conversation history";
+"暂无对话" = "No conversation yet";
+"已发送" = "Sent";
+"收到" = "Received";
+"消息操作" = "Message actions";
+
+"无法连接白板。" = "Could not connect to the whiteboard.";
+"局域网连接已失效。请重试。" = "The local connection ended. Try again.";
+
+"白板不支持该媒体格式。" = "The whiteboard does not support this media format.";
+"续传已过期，请重新发送。" = "The upload expired. Send it again.";
+"白板展示已改变，请重新发送。" = "The whiteboard display changed. Send it again.";
+"正在恢复白板声音…" = "Reconnecting whiteboard audio…";

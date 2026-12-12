@@ -2,6 +2,7 @@ import SwiftUI
 import AppIntents
 import Combine
 import Security
+import CryptoKit
 import PhotosUI
 import Photos
 import ImageIO
@@ -40,6 +41,19 @@ private struct BoardError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
     init(_ message: String) { self.message = message }
+}
+
+private struct TransferReplyError: LocalizedError {
+    let code: Int
+    let reply: String
+    var errorDescription: String? {
+        if code == 415 { return boardString("白板不支持该媒体格式。") }
+        if reply == "upload-expired" { return boardString("续传已过期，请重新发送。") }
+        if reply == "upload-changed" { return boardString("白板展示已改变，请重新发送。") }
+        if reply == "quiet" { return boardString("教室处于免打扰时段。") }
+        return boardString("白板未能完成操作，请重试。")
+    }
+    var retryable: Bool { code == 408 || code == 503 || (code == 409 && reply == "changed") }
 }
 
 private enum PreviewFailure: Error {
@@ -167,6 +181,70 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
+@MainActor private final class LocalBoardRoute {
+    static let revisionBase = 1_000_000_000
+    let id: String
+    let key: SymmetricKey
+    let expires: TimeInterval
+    let account: String
+    var address: URL?
+    var sequence = 0
+
+    init(id: String, key: Data, account: String) {
+        self.id = id
+        self.account = account
+        self.key = SymmetricKey(data: key)
+        expires = ProcessInfo.processInfo.systemUptime + 23
+    }
+
+    static func hex(_ data: some Sequence<UInt8>) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
+    }
+
+    func exchange(using session: URLSession, address: URL, action: String, body: Data,
+                  revision: Int?, timeout: TimeInterval) async throws -> (Data, Int) {
+        sequence += 1
+        let serial = sequence
+        let prefix = "request|\(id)|\(serial)|\(action)|\(revision ?? -1)|"
+        let authentication = HMAC<SHA256>.authenticationCode(
+            for: Data((prefix + Self.hex(SHA256.hash(data: body))).utf8), using: key
+        )
+        var request = URLRequest(url: address.appendingPathComponent("api").appendingPathComponent(action),
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.allowsCellularAccess = false
+        request.setValue("1", forHTTPHeaderField: "X-Board-Client")
+        request.setValue(id, forHTTPHeaderField: "X-Lan-Grant")
+        request.setValue(String(serial), forHTTPHeaderField: "X-Lan-Sequence")
+        request.setValue(Self.hex(authentication), forHTTPHeaderField: "X-Lan-Mac")
+        if let revision { request.setValue(String(revision), forHTTPHeaderField: "X-Board-Revision") }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse,
+              let proof = http.value(forHTTPHeaderField: "X-Lan-Mac"),
+              let signature = Self.decodeHex(proof), signature.count == 32 else {
+            throw BoardError(boardString("局域网连接已失效。请重试。"))
+        }
+        let signed = "response|\(id)|\(serial)|\(http.statusCode)|" + Self.hex(SHA256.hash(data: data))
+        guard HMAC<SHA256>.isValidAuthenticationCode(signature, authenticating: Data(signed.utf8), using: key) else {
+            throw BoardError(boardString("局域网连接已失效。请重试。"))
+        }
+        return (data, http.statusCode)
+    }
+
+    static func decodeHex(_ text: String) -> Data? {
+        let characters = Array(text.utf8)
+        guard characters.count.isMultiple(of: 2) else { return nil }
+        var bytes = Data()
+        for index in stride(from: 0, to: characters.count, by: 2) {
+            let pair = String(decoding: characters[index..<index+2], as: UTF8.self)
+            guard let byte = UInt8(pair, radix: 16) else { return nil }
+            bytes.append(byte)
+        }
+        return bytes
+    }
+}
+
 @MainActor private final class BoardControl: ObservableObject {
     @Published var connection: Connection?
     @Published var rooms: [Connection] = []
@@ -212,6 +290,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         aliases = names
         removed = hidden
         rooms = next
+        localRoutes[base] = nil
+        localProbes.removeValue(forKey: base)?.cancel()
         if connection?.base == base { choose(next.first) }
     }
     @Published var address = ""
@@ -226,6 +306,74 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private var operation: Task<Void, Never>?
     private var generation = 0
     private let network = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+
+    private var localRoutes: [URL: LocalBoardRoute] = [:]
+    private var nextLocalProbe: [URL: TimeInterval] = [:]
+    private var localProbes: [URL: Task<LocalBoardRoute?, Never>] = [:]
+    private lazy var localNetwork: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.allowsCellularAccess = false
+        config.timeoutIntervalForResource = 12
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }()
+
+    private func localRoute(for room: Connection) async -> LocalBoardRoute? {
+        guard room.base.scheme == "https", !room.token.isEmpty,
+              rooms.contains(where: { $0.base == room.base && $0.token == room.token }) else { return nil }
+        let tick = ProcessInfo.processInfo.systemUptime
+        if let cached = localRoutes[room.base], cached.account == room.token, cached.expires > tick { return cached }
+        if let running = localProbes[room.base] {
+            let result = await running.value
+            return result?.account == room.token ? result : nil
+        }
+        guard tick >= nextLocalProbe[room.base, default: 0] else { return nil }
+        let probe = Task { @MainActor in await probeLocalRoute(room) }
+        localProbes[room.base] = probe
+        let result = await probe.value
+        localProbes[room.base] = nil
+        guard rooms.contains(where: { $0.base == room.base && $0.token == room.token }) else { return nil }
+        localRoutes[room.base] = result
+        nextLocalProbe[room.base] = ProcessInfo.processInfo.systemUptime + (result == nil ? 12 : 0)
+        return result
+    }
+
+    private func probeLocalRoute(_ room: Connection) async -> LocalBoardRoute? {
+        var request = URLRequest(url: room.base.appendingPathComponent("api").appendingPathComponent("plan"), timeoutInterval: 2)
+        request.httpMethod = "POST"
+        request.httpBody = Data("lan1".utf8)
+        request.setValue("1", forHTTPHeaderField: "X-Board-Client")
+        request.setValue(room.token, forHTTPHeaderField: "X-Board-Key")
+        guard let (data, response) = try? await network.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        let fields = String(decoding: data, as: UTF8.self).split(separator: "|")
+        guard fields.count >= 4, fields[0] == "L1", fields[1].count == 32, fields[2].count == 64,
+              LocalBoardRoute.decodeHex(String(fields[1])) != nil,
+              let key = LocalBoardRoute.decodeHex(String(fields[2])) else { return nil }
+        let grant = LocalBoardRoute(id: String(fields[1]), key: key, account: room.token)
+        for host in fields.dropFirst(3).prefix(4) {
+            guard let candidate = try? Connection.parse(String(host), pin: "00000000"),
+                  candidate.base.scheme == "http", candidate.base.host?.hasPrefix("100.") == false else { continue }
+            let check = try? await grant.exchange(using: localNetwork, address: candidate.base, action: "status",
+                                                   body: Data(), revision: nil, timeout: 0.4)
+            if check?.1 == 200 {
+                grant.address = candidate.base
+                return grant
+            }
+        }
+        return nil
+    }
+
+    private func invalidateLocalRoute(_ room: Connection) {
+        localRoutes[room.base] = nil
+        nextLocalProbe[room.base] = ProcessInfo.processInfo.systemUptime + 4
+    }
+
+    private func advanceLocalRevision(_ data: Data) -> Data {
+        let parts = String(decoding: data, as: UTF8.self).split(separator: "|")
+        guard parts.count == 2, ["idle", "text", "read", "photo", "audio"].contains(String(parts[0])),
+              let revision = Int(parts[1]) else { return data }
+        return Data("\(parts[0])|\(revision + LocalBoardRoute.revisionBase)".utf8)
+    }
 
     func barkSettings(_ room: Connection, command: String) async throws -> Bool {
         guard room.base.scheme == "https", !room.token.isEmpty,
@@ -256,10 +404,24 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         throw BoardError(boardString("无法读取或保存 Bark 设置。"))
     }
 
-    func call(_ board: Connection, _ action: String, _ text: String = "", revision: Int? = nil, payload: Data? = nil, channel: String = "api", observing: Bool = false) async throws -> String {
+    func call(_ board: Connection, _ action: String, _ text: String = "", revision: Int? = nil, payload: Data? = nil, channel: String = "api", observing: Bool = false,
+              allowLocal: Bool = true) async throws -> String {
         let data = try await exchange(board, action, text, revision: revision, payload: payload,
-                                      channel: channel, observing: observing)
+                                      channel: channel, observing: observing, allowLocal: allowLocal)
         return String(decoding: data, as: UTF8.self)
+    }
+
+    func openPhotoSocket(_ room: Connection) -> URLSessionWebSocketTask? {
+        guard room.base.scheme == "https",
+              var components = URLComponents(url: room.base.appendingPathComponent("api").appendingPathComponent("photo-ws"),
+                                             resolvingAgainstBaseURL: false) else { return nil }
+        components.scheme = "wss"
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 4)
+        request.setValue(room.token, forHTTPHeaderField: "X-Board-Key")
+        let socket = network.webSocketTask(with: request)
+        socket.resume()
+        return socket
     }
 
     func previewFrame(for room: Connection, hash: String?, original: Bool) async throws -> PreviewFrame {
@@ -302,7 +464,48 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
     private func exchange(_ board: Connection, _ action: String, _ text: String, revision: Int? = nil,
                           payload: Data? = nil, channel: String = "api", observing: Bool,
-                          preview: Bool = false) async throws -> Data {
+                          preview: Bool = false, allowLocal: Bool = true) async throws -> Data {
+        if allowLocal, channel == "api", board.base.scheme == "https" {
+            let localRevision = revision.map { $0 >= LocalBoardRoute.revisionBase } ?? false
+            let body = payload ?? Data(text.utf8)
+            let isUpload = action == "scene" && body.first == 85
+            let eligible = localRevision || (revision == nil && [
+                "status", "plan", "scene", "addtask", "hide", "receiptdetails"
+            ].contains(action))
+            if eligible {
+                if let grant = await localRoute(for: board), let address = grant.address {
+                    let route = action == "receiptdetails" ? "plan" : action
+                    let localBody = action == "receiptdetails" ? Data("receipts2".utf8) : body
+                    let localRev = revision.map { $0 - LocalBoardRoute.revisionBase }
+                    let result: (Data, Int)?
+                    do {
+                        result = try await grant.exchange(using: localNetwork, address: address, action: route,
+                                                          body: localBody, revision: localRev, timeout: observing ? 3 : 10)
+                    } catch {
+                        try Task.checkCancellation()
+                        invalidateLocalRoute(board)
+                        if action != "status" && !preview && !isUpload {
+                            throw BoardError(boardString("局域网连接已失效。请重试。"))
+                        }
+                        result = nil
+                    }
+                    if let (data, code) = result {
+                        if code == 200 { return action == "status" || action == "scene" ? advanceLocalRevision(data) : data }
+                        if isUpload { throw TransferReplyError(code: code, reply: String(decoding: data, as: UTF8.self)) }
+                        if preview && code == 403 { throw PreviewFailure.denied }
+                        if code == 403 && data == Data("remote-stopped".utf8) {
+                            throw BoardError(boardString("白板端已停止远程桌面操控。"))
+                        }
+                        if action == "receiptdetails" && (code == 400 || code == 404) {
+                            throw DetailedPlaybackHistoryUnavailable()
+                        }
+                        throw BoardError(code == 409 ? boardString("画面刚刚改变，请再点一次。") :
+                                         boardString("白板未能完成操作，请重试。"))
+                    }
+                }
+                if localRevision { throw BoardError(boardString("局域网连接已失效。请重试。")) }
+            }
+        }
         let url = board.base.appendingPathComponent(channel).appendingPathComponent(action)
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: action == "inboximage" ? 60 : action.hasPrefix("file") ? 30 : observing ? (action == "scene" ? 10 : 4) : 20)
         req.httpMethod = "POST"
@@ -321,6 +524,9 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             throw PreviewFailure.unsupported
         }
         let reply = String(decoding: data, as: UTF8.self)
+        if action == "scene", payload?.first == 85, let code {
+            throw TransferReplyError(code: code, reply: reply)
+        }
         if (code == 400 || code == 404) && (action == "receiptdetails" || (action == "plan" && text == "receipts2")) {
             throw DetailedPlaybackHistoryUnavailable()
         }
@@ -458,8 +664,69 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    private func uploadMedia(_ room: Connection, type: UInt8, payload: Data) async throws {
+        guard !payload.isEmpty, payload.count <= 64 * 1024 * 1024 else {
+            throw BoardError(boardString("白板未能完成操作，请重试。"))
+        }
+        var id = UUID().uuid
+        let identifier = withUnsafeBytes(of: &id) { Data($0) }
+        func packet(_ phase: UInt8, _ offset: Int, _ length: Int) -> Data {
+            var data = Data([85, phase, type]) + identifier
+            for count in [payload.count, offset] {
+                var wire = UInt32(count).littleEndian
+                withUnsafeBytes(of: &wire) { data.append(contentsOf: $0) }
+            }
+            if length > 0 { data.append(payload.subdata(in: offset..<offset+length)) }
+            return data
+        }
+        func send(_ data: Data) async throws -> (Int, Bool) {
+            let until = ProcessInfo.processInfo.systemUptime + 45
+            var delay = 500_000_000 as UInt64
+            while true {
+                do {
+                    guard rooms.contains(where: { $0.base == room.base && $0.token == room.token }) else {
+                        throw CancellationError()
+                    }
+                    let reply = try await call(room, "scene", payload: data, observing: true)
+                    let parts = reply.split(separator: "|")
+                    guard parts.count == 2, parts[0] == "U1" || parts[0] == "U2",
+                          let offset = Int(parts[1]), (0...payload.count).contains(offset) else {
+                        throw TransferReplyError(code: 400, reply: "upload")
+                    }
+                    return (offset, parts[0] == "U2")
+                } catch {
+                    try Task.checkCancellation()
+                    if error is CancellationError { throw error }
+                    if let rejection = error as? TransferReplyError, !rejection.retryable { throw error }
+                    guard ProcessInfo.processInfo.systemUptime < until else { throw error }
+                    try await Task.sleep(nanoseconds: delay)
+                    delay = min(delay * 2, 3_000_000_000)
+                }
+            }
+        }
+        var (offset, done) = try await send(packet(66, 0, 0))
+        while !done && offset < payload.count {
+            let slice = min(256 * 1024, payload.count - offset)
+            let (next, finished) = try await send(packet(68, offset, slice))
+            guard next > offset else { throw TransferReplyError(code: 400, reply: "upload") }
+            offset = next
+            done = finished
+        }
+        guard done, offset == payload.count else { throw TransferReplyError(code: 400, reply: "upload") }
+    }
+
     func deliver(_ room: Connection, _ action: String, _ payload: Data) async throws {
-        let state = try await call(room,"status").components(separatedBy:"|")
+        let type: UInt8? = action == "photo" ? 80 : action == "audio" ? 65 :
+            action == "scene" && payload.first == 86 ? payload.first : nil
+        if let type {
+            let capability = try? await call(room, "uploadfeatures", observing: true, allowLocal: false)
+            try Task.checkCancellation()
+            if capability == "B1|upload1" {
+                try await uploadMedia(room, type: type, payload: payload)
+                return
+            }
+        }
+        let state = try await call(room, "status", allowLocal: action != "replydisplay").components(separatedBy: "|")
         guard state.count == 2, let revision = Int(state[1]) else { throw BoardError(boardString("白板状态无效。")) }
         guard state[0] != "offline" else { throw BoardError(boardString("白板当前离线。")) }
         _ = try await call(room,action,revision:revision,payload:payload)
@@ -1832,7 +2099,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
             do {
                 if generation == cycle, mask != 0 {
                     try startPlayback()
-                    var failures = 0
+                    var reconnectAt: TimeInterval?
                     while generation == cycle, mask != 0 {
                         let requested = mask
                         requestedAudio = true
@@ -1840,12 +2107,18 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
                         let reply: String
                         do {
                             reply = try await board.call(room, "plan", "audmon|\(requested)", observing: true)
-                            failures = 0
+                            reconnectAt = nil
+                            status = ""
                         } catch {
                             if generation != cycle { break }
-                            failures += 1
-                            if failures == 3 { throw error }
-                            try await Task.sleep(nanoseconds: 500_000_000)
+                            let tick = ProcessInfo.processInfo.systemUptime
+                            if reconnectAt == nil {
+                                reconnectAt = tick
+                                resetPlayback()
+                            }
+                            guard tick - (reconnectAt ?? tick) < 45 else { throw error }
+                            status = boardString("正在恢复白板声音…")
+                            try await Task.sleep(nanoseconds: 1_000_000_000)
                             continue
                         }
                         guard generation == cycle else { break }
@@ -3042,6 +3315,9 @@ private enum BoardPhotoAdjustment {
     @State private var pending: [BoardPhotoAdjustment] = []
     @State private var worker: Task<Void, Never>?
     @State private var note = ""
+    @State private var photoSocket: URLSessionWebSocketTask?
+    @State private var lastPhotoSocketUse = 0.0
+    @State private var retryPhotoSocketAt = 0.0
 
     var body: some View {
         NavigationStack {
@@ -3073,7 +3349,11 @@ private enum BoardPhotoAdjustment {
             .boardBar().navigationTitle(boardString("调整白板图片"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(boardString("完成")) { dismiss() } } }
-            .onDisappear { worker?.cancel(); pending.removeAll() }
+            .onDisappear {
+                worker?.cancel()
+                pending.removeAll()
+                closePhotoSocket()
+            }
         }
     }
 
@@ -3096,6 +3376,49 @@ private enum BoardPhotoAdjustment {
         .accessibilityLabel(title)
     }
 
+    private func closePhotoSocket() {
+        photoSocket?.cancel(with: .goingAway, reason: nil)
+        photoSocket = nil
+    }
+
+    private func move(_ payload: Data, revision: Int) async throws -> String {
+        if revision >= LocalBoardRoute.revisionBase {
+            closePhotoSocket()
+            return try await board.call(room, "scene", revision: revision, payload: payload, observing: true)
+        }
+        let tick = ProcessInfo.processInfo.systemUptime
+        if tick - lastPhotoSocketUse > 20 { closePhotoSocket() }
+        if photoSocket == nil, tick >= retryPhotoSocketAt, let candidate = board.openPhotoSocket(room) {
+            photoSocket = candidate
+            do {
+                guard case .string("photo1") = try await candidate.receive() else {
+                    throw BoardError(boardString("无法连接白板。"))
+                }
+            } catch {
+                closePhotoSocket()
+                retryPhotoSocketAt = tick + 30
+                try Task.checkCancellation()
+            }
+        }
+        guard let socket = photoSocket else {
+            return try await board.call(room, "scene", revision: revision, payload: payload, observing: true)
+        }
+        var value = UInt32(revision).bigEndian
+        let frame = withUnsafeBytes(of: &value) { Data($0) } + payload
+        do {
+            try await socket.send(.data(frame))
+            guard case .string(let packet) = try await socket.receive(),
+                  packet.hasPrefix("200|") else {
+                throw BoardError(boardString("白板的图片展示已经改变。"))
+            }
+            lastPhotoSocketUse = ProcessInfo.processInfo.systemUptime
+            return String(packet.dropFirst(4))
+        } catch {
+            closePhotoSocket()
+            throw error
+        }
+    }
+
     private func enqueue(_ adjustment: BoardPhotoAdjustment) {
         if case let .move(delta) = adjustment, case let .move(previous)? = pending.last {
             pending[pending.count-1] = .move(CGSize(width: previous.width+delta.width, height: previous.height+delta.height))
@@ -3114,8 +3437,14 @@ private enum BoardPhotoAdjustment {
                 while !pending.isEmpty {
                     try Task.checkCancellation()
                     let command = pending.removeFirst()
-                    let reply = try await board.call(room, "scene", revision: revision,
-                                                     payload: command.payload, observing: true).components(separatedBy: "|")
+                    let raw: String
+                    if case .move = command {
+                        raw = try await move(command.payload, revision: revision)
+                    } else {
+                        raw = try await board.call(room, "scene", revision: revision,
+                                                   payload: command.payload, observing: true)
+                    }
+                    let reply = raw.components(separatedBy: "|")
                     guard reply.count == 2, reply[0] == "photo", let next = Int(reply[1]) else {
                         throw BoardError(boardString("白板的图片展示已经改变。"))
                     }
@@ -3483,7 +3812,7 @@ private extension BoardControl {
         return raw.split(separator: "\n").compactMap { row in
             let fields = row.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false)
             guard fields.count >= 3, let id = Int64(fields[0]), id > 0,
-                  let time = Double(fields[1]) else { return nil }
+                  let time = Double(fields[1]), time.isFinite else { return nil }
             return InboxEntry(id: id, source: room, date: Date(timeIntervalSince1970: time),
                               text: String(fields[2]), hasImage: fields.count == 4 && fields[3] == "image")
         }
@@ -3503,10 +3832,36 @@ private extension BoardControl {
         var entries: [InboxEntry]?
         let replies: [InboxReplyRecord]?
         var id: URL { source.base }
+
+        var conversation: [ConversationMessage] {
+            let incoming = (entries ?? []).map(ConversationMessage.received)
+            let outgoing = (replies ?? []).map(ConversationMessage.sent)
+            return (incoming + outgoing).sorted { a, b in
+                if a.date != b.date { return a.date < b.date }
+                if a.outgoing != b.outgoing { return !a.outgoing }
+                return a.sequence < b.sequence
+            }
+        }
+    }
+
+    private enum ConversationMessage: Identifiable {
+        case received(InboxEntry)
+        case sent(InboxReplyRecord)
+
+        var id: String { "\(outgoing ? "sent" : "received")-\(sequence)" }
+        var outgoing: Bool { if case .sent = self { return true }; return false }
+        var sequence: Int64 {
+            switch self { case .received(let entry): return entry.id; case .sent(let reply): return reply.id }
+        }
+        var date: Date {
+            switch self { case .received(let entry): return entry.date; case .sent(let reply): return reply.date }
+        }
+        var text: String {
+            switch self { case .received(let entry): return entry.text; case .sent(let reply): return reply.text }
+        }
     }
 
     @State private var classrooms: [ClassroomInbox] = []
-    @State private var classroomFilter: URL?
     @State private var replyEntry: InboxEntry?
     @State private var refreshing = false
     @State private var error = ""
@@ -3560,42 +3915,14 @@ private extension BoardControl {
                     else { BoardRowButton(boardString("读取发件设置")) { Task { await loadMessagePolicy() } } }
                     if !policyError.isEmpty { Text(policyError).font(.footnote).foregroundStyle(.secondary) }
                 }
-                Section(boardString("白板消息与定时反馈")) {
-                    Picker(boardString("班级"), selection: $classroomFilter) {
-                        Text(boardString("所有班级")).tag(nil as URL?)
-                        ForEach(classrooms) { group in
-                            Text(group.source.label).tag(Optional(group.id))
-                        }
-                    }
+                Section(boardString("班级对话")) {
                     if loading { ProgressView(boardString("正在读取")) }
                     if !error.isEmpty { Label(error, systemImage: "exclamationmark.circle") }
                     else if !loading && classrooms.isEmpty {
                         Text(boardString("暂无授权班级")).foregroundStyle(.secondary)
                     }
-                }
-                ForEach(classrooms.filter { classroomFilter == nil || $0.id == classroomFilter }) { group in
-                    Section(group.source.label) {
-                        if let entries = group.entries {
-                            if entries.isEmpty { Text(boardString("暂无消息或定时反馈")).foregroundStyle(.secondary) }
-                            ForEach(entries) { entry in messageRow(entry) }
-                        } else {
-                            Text(boardString("未能读取该班消息")).foregroundStyle(.secondary)
-                        }
-                        DisclosureGroup(boardString("回复记录")) {
-                            if let replies = group.replies {
-                                if replies.isEmpty { Text(boardString("暂无回复")).foregroundStyle(.secondary) }
-                                ForEach(replies) { reply in
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text(reply.text)
-                                        Text(boardString("%@ · 原消息 #%@", boardString(reply.fullScreen ? "全屏展示" : "白板发消息窗口"), reply.sourceID))
-                                            .font(.caption).foregroundStyle(.secondary)
-                                        Text(reply.date.formatted()).font(.caption).foregroundStyle(.secondary)
-                                    }.padding(.vertical, 4)
-                                }
-                            } else {
-                                Text(boardString("未能读取该班回复记录")).foregroundStyle(.secondary)
-                            }
-                        }
+                    ForEach(classrooms) { group in
+                        NavigationLink(value: group.id) { classroomRow(group) }
                     }
                 }
                 Section {
@@ -3607,42 +3934,126 @@ private extension BoardControl {
             .boardForm()
             .boardBar()
             .navigationTitle(boardString("白板消息"))
-            .sheet(item: $replyEntry, onDismiss: { Task { await refresh() } }) { entry in
-                InboxNotice(board: board, title: boardString("白板消息"), messages: [entry], initialReply: entry, close: { replyEntry = nil })
+            .navigationDestination(for: URL.self) { id in
+                ConversationView(id: id, classrooms: $classrooms, refresh: refresh,
+                                 openImage: { imageEntry = $0 }, reply: { replyEntry = $0 },
+                                 remove: { deletingEntry = $0 })
             }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(boardString("完成")) { dismiss() } } }
-            .task { await loadMessagePolicy() }
-            .task { await refresh() }
             .refreshable { await refresh() }
-            .sheet(item: $imageEntry) { entry in InboxImagePreview(board: board, entry: entry) }
-            .alert(boardString("删除这条消息？"), isPresented: Binding(
-                get: { deletingEntry != nil },
-                set: { if !$0 { deletingEntry = nil } }
-            ), presenting: deletingEntry) { entry in
-                Button(boardString("删除"), role: .destructive) { Task { await delete(entry) } }
-                Button(boardString("取消"), role: .cancel) {}
-            } message: { _ in Text(boardString("消息将从当前学校账号的收件箱移除。")) }
         }
+        .sheet(item: $replyEntry, onDismiss: { Task { await refresh() } }) { entry in
+            InboxNotice(board: board, title: boardString("白板消息"), messages: [entry], initialReply: entry,
+                        onSent: { replyEntry = nil }, close: { replyEntry = nil })
+        }
+        .task { await loadMessagePolicy() }
+        .task { await refresh() }
+        .sheet(item: $imageEntry) { entry in InboxImagePreview(board: board, entry: entry) }
+        .alert(boardString("删除这条消息？"), isPresented: Binding(
+            get: { deletingEntry != nil },
+            set: { if !$0 { deletingEntry = nil } }
+        ), presenting: deletingEntry) { entry in
+            Button(boardString("删除"), role: .destructive) { Task { await delete(entry) } }
+            Button(boardString("取消"), role: .cancel) {}
+        } message: { _ in Text(boardString("消息将从当前学校账号的收件箱移除。")) }
     }
 
-    private func messageRow(_ entry: InboxEntry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(entry.text)
-            if entry.hasImage {
-                Button { imageEntry = entry } label: {
-                    Label(boardString("查看图片"), systemImage: "photo")
-                }.buttonStyle(BoardPressStyle())
+    private func classroomRow(_ group: ClassroomInbox) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(group.source.label).font(.headline)
+            if let latest = group.conversation.last {
+                Text(latest.text).lineLimit(1).font(.subheadline).foregroundStyle(.secondary)
+                Text(latest.date.formatted()).font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(boardString("打开历史对话")).font(.subheadline).foregroundStyle(.secondary)
             }
-            Button(boardString("回复")) { replyEntry = entry }.buttonStyle(BoardPressStyle())
-            Text(entry.date.formatted()).font(.caption).foregroundStyle(.secondary)
-        }.padding(.vertical, 4)
-        .swipeActions(allowsFullSwipe: false) {
-            Button(role: .destructive) { deletingEntry = entry } label: {
-                Label(boardString("删除"), systemImage: "trash")
+        }.padding(.vertical, 5)
+    }
+
+    @MainActor private struct ConversationView: View {
+        let id: URL
+        @Binding var classrooms: [ClassroomInbox]
+        let refresh: () async -> Void
+        let openImage: (InboxEntry) -> Void
+        let reply: (InboxEntry) -> Void
+        let remove: (InboxEntry) -> Void
+
+        @Environment(\.boardFamily) private var family
+        @Environment(\.colorScheme) private var scheme
+        private var classroom: ClassroomInbox? { classrooms.first { $0.id == id } }
+
+        var body: some View {
+            let items = classroom?.conversation ?? []
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        if let classroom {
+                            if classroom.entries == nil { unavailable("未能读取该班消息") }
+                            if classroom.replies == nil { unavailable("未能读取该班回复记录") }
+                            if items.isEmpty && classroom.entries != nil && classroom.replies != nil {
+                                unavailable("暂无对话")
+                            }
+                            ForEach(items) { message in bubble(message) }
+                        } else {
+                            unavailable("暂无授权班级")
+                        }
+                        Color.clear.frame(height: 1).id("conversation-end").accessibilityHidden(true)
+                    }.padding(16)
+                }
+                .task(id: items.last?.id) {
+                    await Task.yield()
+                    if !Task.isCancelled { proxy.scrollTo("conversation-end", anchor: .bottom) }
+                }
+                .refreshable { await refresh() }
             }
+            .background { BoardBackdrop() }
+            .boardBar()
+            .navigationTitle(classroom?.source.label ?? boardString("班级对话"))
+            .navigationBarTitleDisplayMode(.inline)
         }
-        .contextMenu {
-            Button(role: .destructive) { deletingEntry = entry } label: { Label(boardString("删除消息"), systemImage: "trash") }
+
+        private func unavailable(_ title: String) -> some View {
+            Text(boardString(title)).font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+        }
+
+        private func bubble(_ message: ConversationMessage) -> some View {
+            HStack(alignment: .top, spacing: 0) {
+                if message.outgoing { Color.clear.frame(width: 38).accessibilityHidden(true) }
+                VStack(alignment: message.outgoing ? .trailing : .leading, spacing: 5) {
+                    Text(boardString(message.outgoing ? "已发送" : "收到"))
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(message.text).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        switch message {
+                        case .received(let entry):
+                            if entry.hasImage {
+                                Button { openImage(entry) } label: {
+                                    Label(boardString("查看图片"), systemImage: "photo")
+                                }.buttonStyle(BoardPressStyle(.bordered))
+                            }
+                            HStack(spacing: 8) {
+                                Button(boardString("回复")) { reply(entry) }.buttonStyle(BoardPressStyle(.bordered))
+                                Menu {
+                                    Button(boardString("删除消息"), role: .destructive) { remove(entry) }
+                                } label: {
+                                    Label(boardString("消息操作"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                }
+                            }
+                        case .sent(let reply):
+                            Text(boardString("%@ · 原消息 #%@", boardString(reply.fullScreen ? "全屏展示" : "白板发消息窗口"), reply.sourceID))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(12)
+                    .background(message.outgoing ? family.tint(scheme).opacity(0.18) : BoardPalette.surface,
+                                in: RoundedRectangle(cornerRadius: 15))
+                    Text(message.date.formatted()).font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: message.outgoing ? .trailing : .leading)
+                if !message.outgoing { Color.clear.frame(width: 38).accessibilityHidden(true) }
+            }.id(message.id)
         }
     }
 
@@ -3657,16 +4068,12 @@ private extension BoardControl {
                 try Task.checkCancellation()
                 let replies = try? await board.replyHistory(for: source)
                 try Task.checkCancellation()
-                groups.append(ClassroomInbox(source: source, entries: entries?.sorted { $0.id > $1.id },
-                                             replies: replies?.sorted { $0.id > $1.id }))
+                groups.append(ClassroomInbox(source: source, entries: entries, replies: replies))
             }
             for index in groups.indices {
                 groups[index].entries?.removeAll { hiddenEntries.contains($0.id) }
             }
             classrooms = groups
-            if let classroomFilter, !groups.contains(where: { $0.id == classroomFilter }) {
-                self.classroomFilter = nil
-            }
             error = ""
         } catch {
             if !Task.isCancelled {
@@ -4114,6 +4521,7 @@ private extension View {
     let title: String
     let messages: [InboxEntry]
     let close: () -> Void
+    let onSent: (() -> Void)?
     @Environment(\.scenePhase) private var phase
     @FocusState private var editing: Bool
     @StateObject private var dictation = TeacherDictation()
@@ -4128,11 +4536,13 @@ private extension View {
     @State private var fullScreenReply = false
     @State private var replyWindowStatus = boardString("正在读取白板窗口状态…")
 
-    init(board: BoardControl, title: String, messages: [InboxEntry], initialReply: InboxEntry? = nil, close: @escaping () -> Void) {
+    init(board: BoardControl, title: String, messages: [InboxEntry], initialReply: InboxEntry? = nil,
+         onSent: (() -> Void)? = nil, close: @escaping () -> Void) {
         self.board = board
         self.title = title
         self.messages = messages
         self.close = close
+        self.onSent = onSent
         _selected = State(initialValue: initialReply)
     }
 
@@ -4183,6 +4593,7 @@ private extension View {
                 retryBody = ""
                 fullScreenReply = false
                 status = display ? boardString("白板已确认全屏展示。") : boardString("回复已保存，白板联网后可在发件窗口查看。")
+                onSent?()
             } catch {
                 status = display ? error.localizedDescription : boardString("回复未获确认，请检查连接、教室权限或服务端版本后重试。")
             }

@@ -101,6 +101,7 @@ static int scene_command(Command *c){
     activeTask[0]=0;exitAfter=p[1]=='1';revision++;return 200;
 }
 static void scene_tick(void){
+    expire_uploads(GetTickCount64());
     if(liveDevice&&GetTickCount64()-liveSeen>5000)stop_voice(exitAfter);
     if(exitAfter&&!remaining&&output_finished())stop_voice(1);
 }

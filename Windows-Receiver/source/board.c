@@ -5,6 +5,7 @@ typedef UP Socket;
 static int net_send(Socket s,const char *p,int n){return send(s,p,n,0);}
 static int net_recv(Socket s,char *p,int n){return recv(s,p,n,0);}
 #include "remote.h"
+static volatile U cloudGeneration;
 #include "server.h"
 #include "qr.h"
 
@@ -16,13 +17,13 @@ static int net_recv(Socket s,char *p,int n){return recv(s,p,n,0);}
 #define APP_OPEN_MESSAGE 0x8046
 #define INVALID_SOCKET_VALUE ((UP)-1)
 static H instance,home,overlay,passwordButton,nextButton,remoteButton,asrButton,displayFont;
-static volatile U cloudGeneration;
 static char cloudAddress[92];
 static UP gdiToken;static int comReady,scaleDpi=96;
 static char ips[24][16],address[90];static int ipCount,ipIndex;
 static Socket listener=INVALID_SOCKET_VALUE;static volatile L workers;
 static const Guid emptyGuid={0},dispatchGuid={0x00020400,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
+static void expire_uploads(uint64_t tick);
 static int revision=1,failedPairs;static uint64_t pairWindow;
 static enum Action showing=A_HIDE;static W message[604];
 static H picture,stream;static unsigned char *sound;static U imageWidth,imageHeight;
@@ -164,9 +165,14 @@ static int launch_call(char mode,const char *sid,Command *cmd);
 static int remote_input_command(Command *c);
 static int audmon_command(Command *cmd,int mask);
 static void audmon_stop(void);
+#include "media_upload.h"
 static int handle_request(Command *c){
     if(c->cloudLease&&(c->cloudLease!=cloudGeneration||GetTickCount64()>=c->deadline)){sprintf(c->result,"expired");return 409;}
     if(c->remoteLease&&c->remoteLease!=mesh_state())return 403;
+    if(c->action==A_PLAN&&c->size==7&&bytes_eq(c->data,"upload1",7)){
+        sprintf(c->result,"B1|upload1");return 200;
+    }
+    if(c->action==A_SCENE&&c->size&&c->data[0]=='U')return media_upload(c);
     if(c->action==A_PLAN&&c->size==17&&(bytes_eq(c->data,"hdframe2|",9)||bytes_eq(c->data,"hdframe3|",9))){
         if(!c->cloudLease)return 403;
         for(int i=9;i<17;i++){unsigned char ch=c->data[i];if(!((ch>='0'&&ch<='9')||(ch>='a'&&ch<='f')))return 400;}
