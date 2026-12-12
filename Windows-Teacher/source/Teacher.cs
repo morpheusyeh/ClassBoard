@@ -208,6 +208,17 @@ sealed partial class Teacher : Form {
         var logs=Page("播报记录","查看当前教室的展示、朗读与语音播放记录");
         var logCard=Card(logs);
         var logBtn=ActionButton(logCard,"读取最近播放记录",Receipts);StyleTint(logBtn);
+        ActionButton(logCard,"更早的播放记录",async ()=>{
+            if(logRoom==rooms.SelectedItem&&logSession==key&&olderLog>0)await ReceiptsPage(olderLog);
+            else status.Text="请先读取最新记录，或已没有更早记录。";
+        });
+        ActionButton(logCard,"清空播放记录",async ()=>{
+            var room=Selected(rooms);
+            if(room!=logRoom||key!=logSession||latestLog==0){status.Text="请先读取最近播放记录。";return;}
+            if(MessageBox.Show(this,"清空 "+room.Name+" 白板全部播放记录？此操作影响所有教师。","清空播放记录",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            await Api("plan",Utf("clearlogs|"+latestLog),room:room);
+            await Receipts();
+        });
         logCard.Controls.Add(history);
 
         var account=Page("账号连接","登录学校 HTTPS 服务器或使用局域网配对码直连教室");
@@ -811,11 +822,15 @@ sealed partial class Teacher : Form {
         if(result!=(block?"blocked":"allowed"))throw new IOException("服务器未确认白板发件设置。");
         status.Text=room.Name+" · 已"+action+"。";
     }
-    async Task Receipts(){
+    uint olderLog,latestLog;
+    Item logRoom;
+    string logSession;
+    Task Receipts(){return ReceiptsPage(0);}
+    async Task ReceiptsPage(uint page){
         var room=Selected(rooms);var session=key;
         string raw;
-        try{raw=localRoom?await Api("plan",Utf("receipts2"),room:room):await Api("receiptdetails",room:room);}
-        catch(ApiException ex) when(ex.Code==400||ex.Code==404){raw=await Api("plan",Utf("receipts"),room:room);}
+        try{raw=page>0?await Api("plan",Utf("receipts2|"+page),room:room):localRoom?await Api("plan",Utf("receipts2"),room:room):await Api("receiptdetails",room:room);}
+        catch(ApiException ex) when(page==0&&(ex.Code==400||ex.Code==404)){raw=await Api("plan",Utf("receipts"),room:room);}
         if(key!=session||rooms.SelectedItem!=room||IsDisposed)return;
         var rows=raw.TrimEnd('\r','\n').Split('\n');
         if(rows.Length==0||!new[]{"H1|0","H1|1","H2|0","H2|1"}.Contains(rows[0]))throw new IOException("白板返回的记录无效。");
@@ -823,6 +838,11 @@ sealed partial class Teacher : Form {
         var result=new List<string>{room.Name};
         if(rows[0].EndsWith("|1",StringComparison.Ordinal))result.Add("白板暂时无法将记录写入磁盘。");
         if(!detailed)result.Add("当前白板或服务器提供旧版记录，文字仅保留摘要。");
+        logRoom=room;logSession=session;olderLog=latestLog=0;
+        if(detailed&&rows.Length>1){
+            if(page==0)uint.TryParse(rows[1].Split('|')[0],out latestLog);
+            if(uint.TryParse(rows.Last().Split('|')[0],out var oldest)&&oldest>1)olderLog=oldest-1;
+        }
         var records=rows.Skip(1).Select(row=>FormatPlaybackRecord(row,detailed)).Where(row=>row!=null).ToList();
         if(records.Count!=rows.Length-1)result.Add("部分播放记录无法读取。");
         result.AddRange(records.Count==0?new[]{"暂无播放记录。"}:(IEnumerable<string>)records);

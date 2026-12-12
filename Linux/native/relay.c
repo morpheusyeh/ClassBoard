@@ -148,7 +148,7 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
     }
     if(!constant_equal(r->epoch,c->epoch)||now()-c->seen>=8)return message(410,"reconnect");
     if(!strcmp(action,"chatclear"))return clear_conversation(r,c->id,"");
-    if(!strcmp(action,"conversation"))return r->length?message(400,"conversation"):board_conversation(c->id);
+    if(!strcmp(action,"conversation"))return board_conversation(c->id,r);
     if(replyread)return mark_board_replies_read(r,c->id);
     if(!strcmp(action,"bye")){clear(c);return message(200,"closed");}
     if(!strcmp(action,"poll")){
@@ -243,7 +243,7 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
                     j->frame=strdup(second);complete(j,j->frame?200:503,j->frame?"ok":"busy");
                     c->seen=now();pthread_cond_broadcast(&c->changed);break;
                 }
-                if(!strcmp(j->action,"plan")&&j->length==9&&!memcmp(j->body,"receipts2",9)){
+                if(!strcmp(j->action,"plan")&&(j->length==9||(j->length>10&&j->body[9]=='|'))&&!memcmp(j->body,"receipts2",9)){
                     if(payload_len<5||payload_len>112000u||strncmp(second,"H2|",3))return message(400,"history");
                     j->frame=malloc(payload_len);
                     if(j->frame){memcpy(j->frame,second,payload_len);j->frame_len=payload_len;}

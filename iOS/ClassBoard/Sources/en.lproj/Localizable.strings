@@ -671,3 +671,7 @@
 "结束讲话" = "Stop speaking";
 "选择本地音频（最多 10 分钟）" = "Choose audio (up to 10 minutes)";
 "本地语音不能超过 10 分钟。" = "Local audio cannot exceed 10 minutes.";
+
+"更早的播放记录" = "Earlier playback";
+"清空播放记录" = "Clear playback history";
+"清空此白板的全部播放记录？" = "Clear all playback history on this board for everyone?";

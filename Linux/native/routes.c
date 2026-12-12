@@ -254,13 +254,19 @@ Reply dispatch(Request *r){
         if(!strcmp(action,"chatclear"))return clear_conversation(r,room,user);
         if(!strcmp(action,"inboxdelete"))return delete_inbox_entry(r,room,user);
         if(!strcmp(action,"reply")||!strcmp(action,"replydisplay"))return save_teacher_reply(r,room,!strcmp(action,"replydisplay"));
+        long long before=INT64_MAX;
+        if((!strcmp(action,"replyhistory")||!strcmp(action,"inbox"))&&r->rev[0]){
+            if(strspn(r->rev,"0123456789")!=strlen(r->rev)||(before=strtoll(r->rev,NULL,10))<=0)
+                return message(400,"cursor");
+        }
         if(!strcmp(action,"replyhistory")){
+            if(r->length==5&&!memcmp(r->body,"stamp",5))return reply_stamp(room,user);
             int receipts=r->length==4&&!memcmp(r->body,"read",4);
-            return r->length&&!receipts?message(400,"replyhistory"):teacher_reply_history(room,user,receipts);
+            return r->length&&!receipts?message(400,"replyhistory"):teacher_reply_history(room,user,receipts,before);
         }
         if(!strcmp(action,"inboximage"))return inbox_image(r,room);
         if(!strcmp(action,"messagepolicy"))return message_policy(r,room);
-        return room_inbox(room,user,r->length==6&&!memcmp(r->body,"images",6));
+        return room_inbox(room,user,r->length==6&&!memcmp(r->body,"images",6),before);
     }
     if(parts(r->path,room,channel,action)&&!strncmp(action,"file",4)&&
        (!strcmp(channel,"api")||!strcmp(channel,"board")))

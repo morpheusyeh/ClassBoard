@@ -9,9 +9,9 @@ extern H MonitorFromPoint(Point,U);
 extern int IsDialogMessageW(H,Msg *);
 extern short GetKeyState(int);
 
-enum {MSG_EDIT=201,MSG_SEND=202,MSG_CLOSE=203,MSG_VOICE=204,MSG_IMAGE=205,MSG_IMAGE_EDIT=206,MSG_COPY=207,MSG_PASTE=208,MSG_CLEAR=209};
+enum {MSG_EDIT=201,MSG_SEND=202,MSG_CLOSE=203,MSG_VOICE=204,MSG_IMAGE=205,MSG_IMAGE_EDIT=206,MSG_COPY=207,MSG_PASTE=208,MSG_CLEAR=209,MSG_OLDER=210,MSG_LATEST=211};
 static H composerEdit;
-static char pendingClear[40];
+static char pendingClear[40],chatPage[48]="P",chatNext[48],chatHead[40];
 static U clearGeneration;
 #include "message_history.h"
 static const W *composerFeedback;
@@ -92,7 +92,7 @@ static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
         }
         return 0;
     }
-    if(msg==2){if(imageEditor.window)DestroyWindow(imageEditor.window);composer_finish_voice(0);composer_clear_image();imageButton=imageEditButton=0;imageSending=0;voiceDecoding=0;messageWindow=0;composerEdit=composerReplies=0;replyFeedGeneration=0;voiceButton=0;sendButton=0;return 0;}
+    if(msg==2){strcpy(chatPage,"P");chatNext[0]=chatHead[0]=0;if(imageEditor.window)DestroyWindow(imageEditor.window);composer_finish_voice(0);composer_clear_image();imageButton=imageEditButton=0;imageSending=0;voiceDecoding=0;messageWindow=0;composerEdit=composerReplies=0;replyFeedGeneration=0;voiceButton=0;sendButton=0;return 0;}
     if(msg==0x0006&&composerReplies)InvalidateRect(composerReplies,0,0);
     if(msg==5&&composerReplies){
         Rect r;GetClientRect(hwnd,&r);
@@ -104,7 +104,14 @@ static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
     if(msg==MSG_IMAGE_RESULT){composer_image_result((int)wp);return 0;}
     if(msg==0x111){
         switch(wp&65535){
+        case MSG_LATEST:
+            strcpy(chatPage,"P");chatNext[0]=0;return 0;
+        case MSG_OLDER:
+            if(*chatNext){strcpy(chatPage,chatNext);chatNext[0]=0;}
+            else composer_status(L"没有更早记录，或需要更新服务器。",0);
+            return 0;
         case MSG_CLEAR:{
+            if(chatPage[1]){composer_status(L"请先返回最新记录，再清空对话。",0);return 0;}
             if(cloudStatus!=1||!chatReady||chatLegacy||replyFeedGeneration!=cloudGeneration){
                 composer_status(L"请连接新版学校服务器后再清空。",1);return 0;
             }
@@ -115,7 +122,7 @@ static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
                 const char *id=chatRows[i].id,*prev=highest[side];
                 if(strlen(id)>strlen(prev)||(strlen(id)==strlen(prev)&&strcmp(id,prev)>0))highest[side]=id;
             }
-            char cursor[40];sprintf(cursor,"%s:%s",highest[0],highest[1]);
+            char cursor[40];if(*chatHead)strcpy(cursor,chatHead);else sprintf(cursor,"%s:%s",highest[0],highest[1]);
             U generation=cloudGeneration;
             if(MessageBoxW(hwnd,L"清空本教室白板上的对话？教师账号的记录不受影响。",L"清空对话",0x134)==6&&
                generation==cloudGeneration&&cloudStatus==1){
@@ -212,6 +219,11 @@ static void open_message_window(void){
             messageWindow,(H)(UP)MSG_EDIT,instance,0);
         composerReplies=CreateWindowExW(0x200,chatClass,L"教室对话",0x50210000,dp(22),dp(365),dp(460),dp(220),
             messageWindow,0,instance,0);
+        for(int i=0;i<2;i++){
+            H page=CreateWindowExW(0,L"BUTTON",i?L"最新":L"更早",0x50010000,dp(174+i*96),dp(330),dp(88),dp(32),
+                messageWindow,(H)(UP)(i?MSG_LATEST:MSG_OLDER),instance,0);
+            SendMessageW(page,0x30,(UP)displayFont,1);
+        }
         H clear=CreateWindowExW(0,L"BUTTON",L"清空对话",0x50010000,dp(366),dp(330),dp(116),dp(32),
             messageWindow,(H)(UP)MSG_CLEAR,instance,0);
         SendMessageW(clear,0x30,(UP)displayFont,1);

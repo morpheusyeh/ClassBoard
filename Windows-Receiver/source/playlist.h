@@ -231,7 +231,12 @@ static int plan_command(Command *c){
     char *body=(char*)c->data;if(!body||c->size>100||(int)strlen(body)!=c->size)return 400;
     if(!strcmp(body,"voices"))return remote_voices(c,0);
     if(!strncmp(body,"voice|",6))return remote_voices(c,body+6);
-    if(!strcmp(body,"receipts")||!strcmp(body,"receipts2")){check_receipt();return receipt_list(c,body[8]=='2');}
+    if(!strcmp(body,"receipts")||!strcmp(body,"receipts2")){check_receipt();return receipt_list(c,body[8]=='2',0);}
+    if(!strncmp(body,"receipts2|",10)||!strncmp(body,"clearlogs|",10)){
+        U serial;if(!unsigned_field(body+10,&serial)||!serial)return 400;
+        check_receipt();
+        return body[0]=='c'?receipt_clear(c,serial):receipt_list(c,1,serial);
+    }
     if(!strcmp(body,"list")||!strcmp(body,"list2")||!strcmp(body,"list3")||!strcmp(body,"list4"))return snapshot(c);
     int speed=!strncmp(body,"prefs4|",7);
     int prefs=speed||!strncmp(body,"prefs|",6);

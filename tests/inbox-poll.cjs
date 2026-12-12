@@ -66,3 +66,30 @@ async function check() {
   console.log('PASS: idle, per-room changes, 503, clear/delete, legacy fallback and recovery');
 }
 check().catch(error=>{console.error(error);process.exitCode=1;});
+
+async function checkHistory() {
+  const pages = html.slice(html.indexOf('async function historyPages('),html.indexOf('async function fetchInbox('));
+  let calls = 0,legacy = false;
+  const read = vm.runInNewContext(pages+'\nhistoryPages',{
+    token:'active',endpoint:(_,action)=>action,
+    async post(action,body,before){
+      assert(++calls<20);
+      const top = legacy || before===null ? 235 : before-1;
+      return Array.from({length:Math.min(top,action==='inbox'?30:50)},(_,i)=>(top-i)+'\tdata\n').join('');
+    }
+  });
+  for(const action of ['inbox','replyhistory']){
+    calls=0;
+    const rows=(await read({id:'a'},action,'')).trim().split('\n');
+    assert.equal(rows.length,235);
+    assert.equal(new Set(rows).size,235);
+  }
+  calls=0;
+  await read({id:'a'},'inbox','',190);
+  assert.equal(calls,2);
+  calls=0;legacy=true;
+  assert.equal((await read({id:'a'},'inbox','')).trim().split('\n').length,30);
+  assert.equal(calls,2);
+  console.log('PASS: 235 rows, offline catch-up and legacy cursor fallback');
+}
+checkHistory().catch(error=>{console.error(error);process.exitCode=1;});

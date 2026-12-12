@@ -21,7 +21,8 @@ extern void *realloc(void *,size_t);
 #define CLOUD_COMPOSER_VISIBLE 0x8049
 #define CLOUD_CHAT_READ 0x8059
 #define CLOUD_CHAT_CLEAR 0x805a
-typedef struct {const char *rows;int legacy;} ChatFeed;
+#define CLOUD_CHAT_PAGE 0x805b
+typedef struct {const char *rows;int legacy;const char *page;} ChatFeed;
 typedef struct {char ids[512];unsigned count;} ChatReceipts;
 typedef struct {
     U generation;
@@ -179,7 +180,7 @@ static U cloud_thread(void *arg){
         int code=c->connection?cloud_call(c,"connect",registration,100,&data,&len):0;
         if(code==200&&data&&ishexstr((char *)data,32)){memcpy(c->epoch,data,33);connected=1;}free(data);
         if(connected)start_file_receiver(c);
-        uint64_t repliesAt=0;int legacyChat=0;
+        uint64_t repliesAt=0;int legacyChat=0,pagedChat=1;
         while(connected&&c->generation==__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)){
             BoardEvent event={0};
             event.wire[1]=(char)c->messageBlocked;
@@ -221,14 +222,20 @@ static U cloud_thread(void *arg){
                     }
                 }
                 if(SendMessageW(home,CLOUD_COMPOSER_VISIBLE,c->generation,0)){
-                    code=cloud_call(c,legacyChat?"replies":"conversation","",32768,&data,&len);
+                    char page[48]="";
+                    if(!legacyChat&&pagedChat)SendMessageW(home,CLOUD_CHAT_PAGE,c->generation,(IP)page);
+                    code=cloud_call(c,legacyChat?"replies":"conversation",page,32768,&data,&len);
+                    if(code==400&&page[0]){
+                        pagedChat=0;page[0]=0;free(data);data=0;
+                        code=cloud_call(c,"conversation","",32768,&data,&len);
+                    }
                     if(code==404&&!legacyChat){
                         legacyChat=1;
                         free(data);data=0;
                         code=cloud_call(c,"replies","",16384,&data,&len);
                     }
                     if(code==200){
-                        ChatFeed feed={(const char *)data,legacyChat};
+                        ChatFeed feed={(const char *)data,legacyChat,legacyChat?"":page};
                         SendMessageW(home,CLOUD_TEACHER_REPLIES,c->generation,(IP)&feed);
                     }else if(code==404){
                         SendMessageW(home,CLOUD_TEACHER_REPLIES,c->generation,0);

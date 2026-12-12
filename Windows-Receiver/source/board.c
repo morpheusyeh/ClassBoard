@@ -701,9 +701,33 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     }
     if(msg==CLOUD_COMPOSER_VISIBLE)
         return (U)wp==cloudGeneration&&messageWindow&&IsWindowVisible(messageWindow);
+    if(msg==CLOUD_CHAT_PAGE){
+        if((U)wp==cloudGeneration){
+            if(replyFeedGeneration!=cloudGeneration){strcpy(chatPage,"P");chatNext[0]=chatHead[0]=0;}
+            strcpy((char *)lp,chatPage);
+        }
+        return 0;
+    }
     if(msg==CLOUD_TEACHER_REPLIES){
         ChatFeed *feed=(ChatFeed *)lp;
-        if((U)wp==cloudGeneration)composer_show_replies(feed?feed->rows:0,feed?feed->legacy:0);
+        if((U)wp!=cloudGeneration||!messageWindow)return 0;
+        if(feed&&feed->page[0]){
+            if(strcmp(feed->page,chatPage))return 0;
+            const char *end=strchr(feed->rows,'\n');
+            if(!end||end-feed->rows>=40)return 0;
+            memcpy(chatHead,feed->rows,end-feed->rows);chatHead[end-feed->rows]=0;
+            feed->rows=end+1;chatNext[0]=0;
+            /* The oldest row is first. Use its complete time/direction/id key. */
+            const char *row=feed->rows,*a=strchr(row,'\t'),*b=a?strchr(a+1,'\t'):0,*d=b?strchr(b+1,'\t'):0;
+            if(a==row+1&&b&&d&&b-a<=20&&d-b<=20){
+                char *dst=chatNext;*dst++='P';
+                memcpy(dst,b+1,d-b-1);dst+=d-b-1;
+                *dst++=':';*dst++=*row;*dst++=':';
+                memcpy(dst,a+1,b-a-1);dst[b-a-1]=0;
+            }
+        }else chatNext[0]=chatHead[0]=0;
+        composer_show_replies(feed?feed->rows:0,feed?feed->legacy:0);
+        if(chatCount<24)chatNext[0]=0;
         return 0;
     }
     if(msg==CLOUD_CHAT_CLEAR){

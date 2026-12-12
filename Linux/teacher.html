@@ -520,9 +520,24 @@ function bindDictation(button,editor,status){
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopDictation()});
 bindDictation(el('wordsDictate'),el('words'),el('wordsSpeechStatus'));
 bindDictation(el('inboxReplyDictate'),el('inboxReplyDraft'),el('inboxReplyStatus'));
-async function fetchInbox(room){
+async function historyPages(room,action,body,after=0){
+ const pages=[],session=token,limit=action==='inbox'?30:50;
+ let before=null;
+ for(;;){
+  const raw=await post(endpoint(room.id,action),body,before);
+  if(session!==token)throw Error('登录已变更');
+  const lines=raw.trimEnd().split('\n');
+  if(!raw||before!==null&&Number(lines[0].split('\t')[0])>=before)break;
+  pages.push(raw);
+  const last=Number(lines[lines.length-1].split('\t')[0]);
+  if(lines.length<limit||!Number.isSafeInteger(last)||last<=after+1)break;
+  before=last;
+ }
+ return pages.join('');
+}
+async function fetchInbox(room,after=0){
  const rows=[];
- for(const line of (await post(endpoint(room.id,'inbox'),'images')).trimEnd().split('\n')){
+ for(const line of (await historyPages(room,'inbox','images',after)).trimEnd().split('\n')){
   const [seq,time,body,attachment]=line.split('\t');
   if(!body||!/^\d+$/.test(seq)||!/^\d+$/.test(time))continue;
   rows.push({seq:Number(seq),time:Number(time),room:room.id,roomName:room.name,hasImage:attachment==='image',body});
@@ -531,7 +546,7 @@ async function fetchInbox(room){
 }
 async function fetchReplyHistory(room){
  let raw,receipts=true;
- try{raw=await post(endpoint(room.id,'replyhistory'),'read')}
+ try{raw=await historyPages(room,'replyhistory','read')}
  catch(error){
   if(error.code!==400)throw error;
   receipts=false;raw=await post(endpoint(room.id,'replyhistory'));
@@ -879,8 +894,14 @@ async function pollReplyReceipts(){
  const generation=group.generation;
  checkingReplyReceipts=true;
  try{
+  let stamp;
+  try{stamp=await post(endpoint(group.room.id,'replyhistory'),'stamp')}
+  catch(error){if(error.code!==400)throw error}
+  if(stamp&&stamp===group.replyStamp&&group.replies)return;
+  if(token!==session||view!==inboxView||activeConversation!==group||generation!==group.generation)return;
   const history=await fetchReplyHistory(group.room);
   if(token!==session||view!==inboxView||activeConversation!==group||generation!==group.generation||!inboxDialog.open)return;
+  group.replyStamp=stamp;
   if(group.replies?.length===history.length&&history.every((row,i)=>row.seq===group.replies[i].seq&&row.readAt===group.replies[i].readAt))return;
   group.replies=history;
   const list=el('allInboxText'),follow=list.scrollHeight-list.scrollTop-list.clientHeight<36;
@@ -922,7 +943,7 @@ async function pollInbox(){
      if(head===undefined||String(head)===seen)continue;
      if(seen===null||head<Number(seen)){pending.push([k,head]);continue}
     }
-    const rows=await fetchInbox(room),latest=rows.reduce((v,r)=>Math.max(v,r.seq),0);
+    const rows=await fetchInbox(room,Number(seen)),latest=rows.reduce((v,r)=>Math.max(v,r.seq),0);
     if(seen!==null)updates.push(...rows.filter(r=>r.seq>Number(seen)));
     pending.push([k,latest]);
    }catch{}

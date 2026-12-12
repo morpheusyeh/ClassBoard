@@ -9,7 +9,7 @@
 #define FILE_CHUNK 1048576u
 #define MEDIA_LIMIT (64u * 1024u * 1024u)
 typedef struct {
-    char method[8], path[160], device[65], epoch[33], token[33], client[4], rev[16];
+    char method[8], path[160], device[65], epoch[33], token[33], client[4], rev[20];
     char cookie[1024], admin_header[4], peer[48], real_ip[48], host[128], origin[180],features[40], composer[8];
     unsigned char *body;
     size_t length;
@@ -53,11 +53,12 @@ int room_message_blocked(const char *room);
 Reply board_image_event(Request *r,const char *room);
 Reply save_teacher_reply(Request *r,const char *room,int display);
 Reply clear_conversation(const Request *r,const char *room,const char *user);
-Reply teacher_reply_history(const char *room,const char *user,int receipts);
+Reply reply_stamp(const char *room,const char *user);
+Reply teacher_reply_history(const char *room,const char *user,int receipts,long long before);
 Reply board_replies(const char *room);
-Reply board_conversation(const char *room);
+Reply board_conversation(const char *room,const Request *r);
 Reply mark_board_replies_read(const Request *r,const char *room);
-Reply room_inbox(const char *room,const char *user,int images);
+Reply room_inbox(const char *room,const char *user,int images,long long before);
 Reply delete_inbox_entry(Request *r,const char *room,const char *user);
 Reply inbox_image(Request *r,const char *room);
 Reply bark_settings(Request *r);

@@ -124,7 +124,7 @@ sealed partial class Teacher {
 
     async Task<byte[]> RoomTransport(string path,string action,byte[] body,string revision,CancellationToken cancellation){
         int rev;
-        bool localRevision=Int32.TryParse(revision,out rev)&&rev>=LanRevisionBase;
+        bool localRevision=Int32.TryParse(revision,out rev)&&rev>=LanRevisionBase&&action!="inbox"&&action!="replyhistory";
         bool direct=!localRoom&&(localRevision||(revision==null&&
             (action=="status"||action=="plan"||action=="scene"||action=="addtask"||action=="hide"||action=="receiptdetails")));
         if(direct){

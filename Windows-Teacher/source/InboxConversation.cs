@@ -13,6 +13,7 @@ sealed partial class Teacher {
         public Item Room;
         public readonly List<ConversationEntry> Entries=new List<ConversationEntry>();
         public bool InboxFailed,HistoryFailed;
+        public string ReplyStamp;
         public int Version;
         public InboxMessage LatestMessage=>Entries.Where(entry=>!entry.Outgoing)
             .OrderByDescending(entry=>entry.Sequence).FirstOrDefault()?.Message;
@@ -211,7 +212,14 @@ sealed partial class Teacher {
                 if(panel.IsDisposed||session!=requestedSession||key!=requestedSession||selected()!=group)return;
                 windowState.Text=result;
                 if(active?.Sending==true)return;
+                string stamp=null;
+                try{stamp=await Api("replyhistory",Utf("stamp"),room:room);}
+                catch(ApiException ex) when(ex.Code==400){}
+                catch(Exception){return;}
+                if(panel.IsDisposed||key!=requestedSession||selected()!=group)return;
+                if(stamp!=null&&stamp==group.ReplyStamp&&!group.HistoryFailed)return;
                 bool changed=await RefreshConversationHistory(group,requestedSession);
+                if(!group.HistoryFailed)group.ReplyStamp=stamp;
                 if(changed&&!panel.IsDisposed&&panel.Visible&&key==requestedSession&&selected()==group)render();
             }finally{polling=false;}
         };
@@ -443,7 +451,7 @@ sealed partial class Teacher {
             var group=new ClassroomInbox{Room=classroom};
             groups.Add(group);
             try{
-                var raw=await Api("inbox",Utf("images"),room:classroom);
+                var raw=await HistoryPages(classroom,"inbox",Utf("images"));
                 foreach(var row in raw.Split('\n')){
                     var record=row.Split(new[]{'\t'},4);
                     if(record.Length<3||!long.TryParse(record[0],out var seq)||!long.TryParse(record[1],out var time))continue;
@@ -466,7 +474,7 @@ sealed partial class Teacher {
             string raw;
             int version=group.Version;
             int bodyIndex=5;
-            try{raw=await Api("replyhistory",Utf("read"),room:group.Room);}
+            try{raw=await HistoryPages(group.Room,"replyhistory",Utf("read"));}
             catch(ApiException ex) when(ex.Code==400&&key==session){
                 raw=await Api("replyhistory",room:group.Room);
                 bodyIndex=4;

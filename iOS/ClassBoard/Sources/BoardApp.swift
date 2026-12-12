@@ -1849,6 +1849,8 @@ private struct PlannedItem: Identifiable {
     @AppStorage("teacher.planner.hold") private var hold = 10
     @State private var skip = ""
     @AppStorage("teacher.planner.kind") private var kind = "read"
+    @State private var confirmHistoryClear = false
+    @State private var historyPage: UInt32 = 0
     @State private var receipts: [PlaybackHistoryEntry] = []
     @State private var historyWarning = ""
     @State private var note = ""
@@ -1909,6 +1911,24 @@ private struct PlannedItem: Identifiable {
                 Section(boardString("最近播放记录")) {
                     Text(room.label).font(.subheadline).foregroundStyle(.secondary)
                     BoardRowButton(boardString("刷新播放记录")) { run { try await readHistory() } }
+                    if let last = receipts.last, last.id > 1 {
+                        BoardRowButton(boardString("更早的播放记录")) {
+                            run { try await readHistory(page: last.id - 1) }
+                        }
+                    }
+                    if historyPage == 0, let latest = receipts.first {
+                        Button(role: .destructive) { confirmHistoryClear = true } label: {
+                            Label(boardString("清空播放记录"), systemImage: "trash")
+                        }
+                        .confirmationDialog(boardString("清空此白板的全部播放记录？"), isPresented: $confirmHistoryClear) {
+                            Button(boardString("清空播放记录"), role: .destructive) {
+                                run {
+                                    _ = try await board.call(room, "plan", "clearlogs|\(latest.id)")
+                                    try await readHistory()
+                                }
+                            }
+                        }
+                    }
                     if !historyWarning.isEmpty { Text(historyWarning).font(.footnote).foregroundStyle(.secondary) }
                     ForEach(receipts) { record in
                         VStack(alignment: .leading, spacing: 6) {
@@ -1993,10 +2013,11 @@ private struct PlannedItem: Identifiable {
         let options = rows.dropFirst().filter { $0.count == 2 }
         voiceIDs = options.map { $0[0] }; labels = options.map { $0[1] }; voice = h[2]
     }
-    func readHistory() async throws {
+    func readHistory(page: UInt32 = 0) async throws {
         let raw: String
         do {
-            if room.base.scheme == "https" { raw = try await board.call(room, "receiptdetails") }
+            if page > 0 { raw = try await board.call(room, "plan", "receipts2|\(page)") }
+            else if room.base.scheme == "https" { raw = try await board.call(room, "receiptdetails") }
             else { raw = try await board.call(room, "plan", "receipts2") }
         } catch is DetailedPlaybackHistoryUnavailable {
             raw = try await board.call(room, "plan", "receipts")
@@ -2006,6 +2027,7 @@ private struct PlannedItem: Identifiable {
             throw BoardError(boardString("无法读取播放记录。"))
         }
         let detailed = head.hasPrefix("H2|")
+        historyPage = page
         receipts = rows.dropFirst().compactMap { PlaybackHistoryEntry(line: String($0), detailed: detailed) }
         var notices: [String] = []
         if head.hasSuffix("|1") { notices.append(boardString("白板暂时无法将记录写入磁盘。")) }
@@ -4178,11 +4200,29 @@ private extension BoardControl {
         }
     }
 
+    private func historyPages(_ room: Connection, _ action: String, _ body: String, after: Int64 = 0) async throws -> String {
+        var before: Int?
+        var result = ""
+        while true {
+            try Task.checkCancellation()
+            let page = try await call(room, action, body, revision: before, observing: true, allowLocal: false)
+            let rows = page.split(separator: "\n")
+            guard let first = rows.first, let last = rows.last,
+                  let newest = Int(first.prefix { $0 != "\t" }),
+                  let oldest = Int(last.prefix { $0 != "\t" }),
+                  newest < (before ?? Int.max) else { break }
+            result += page
+            if rows.count < (action == "inbox" ? 30 : 50) || Int64(oldest) <= after + 1 { break }
+            before = oldest
+        }
+        return result
+    }
+
     func replyHistory(for room: Connection) async throws -> [InboxReplyRecord] {
         let raw: String
         let reportsRead: Bool
         do {
-            raw = try await call(room, "replyhistory", "read", observing: true)
+            raw = try await historyPages(room, "replyhistory", "read")
             reportsRead = true
         } catch {
             try Task.checkCancellation()
@@ -4201,8 +4241,8 @@ private extension BoardControl {
         }
     }
 
-    func inboxEntries(for room: Connection) async throws -> [InboxEntry] {
-        let raw = try await call(room, "inbox", "images", observing: true)
+    func inboxEntries(for room: Connection, after: Int64 = 0) async throws -> [InboxEntry] {
+        let raw = try await historyPages(room, "inbox", "images", after: after)
         return raw.split(separator: "\n").compactMap { row in
             let fields = row.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false)
             guard fields.count >= 3, let id = Int64(fields[0]), id > 0,
@@ -4452,15 +4492,19 @@ private extension BoardControl {
         private func pollWindow() async {
             guard let source = classroom?.source, phase == .active else { return }
             windowStatus = boardString("正在读取白板窗口状态…")
+            var lastStamp: String?
             while !Task.isCancelled {
                 let value = await board.inboxReplyWindow(for: source)
                 guard !Task.isCancelled else { return }
                 windowStatus = value
                 let version = historyVersion
-                if !sending, let history = try? await board.replyHistory(for: source), version == historyVersion,
+                let stamp = try? await board.call(source, "replyhistory", "stamp", observing: true)
+                if !sending, stamp == nil || stamp != lastStamp,
+                   let history = try? await board.replyHistory(for: source), version == historyVersion,
                    !Task.isCancelled, !sending,
                    let index = classrooms.firstIndex(where: { $0.id == id && $0.source.token == source.token }) {
                     classrooms[index].replies = history
+                    lastStamp = stamp
                 }
                 do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
             }
@@ -5720,7 +5764,7 @@ private struct BoardAbout: View {
                             continue
                         }
                     }
-                    guard let entries = try? await board.inboxEntries(for: room), !Task.isCancelled else { continue }
+                    guard let entries = try? await board.inboxEntries(for: room, after: previous ?? 0), !Task.isCancelled else { continue }
                     let latest = entries.map(\.id).max() ?? 0
                     guard let previous, latest > previous else {
                         if latest != previous { defaults.set(String(latest), forKey: key) }

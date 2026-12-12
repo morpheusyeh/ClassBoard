@@ -75,6 +75,21 @@ sealed partial class Teacher {
         Atomic(Entry(room,".inbox-latest"),Utf(latest.ToString()));
         inboxCursors[room]=latest;
     }
+    async Task<string> HistoryPages(Item room,string action,byte[] body,long after=0){
+        var result=new System.Text.StringBuilder();
+        long before=long.MaxValue;
+        var session=key;
+        while(true){
+            string raw=await Api(action,body,before==long.MaxValue?null:before.ToString(),room);
+            if(key!=session)throw new OperationCanceledException();
+            var rows=raw.Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries);
+            if(rows.Length==0||long.Parse(rows[0].Split('\t')[0])>=before)break;
+            result.Append(raw);
+            before=long.Parse(rows[rows.Length-1].Split('\t')[0]);
+            if(rows.Length<(action=="inbox"?30:50)||before<=after+1)break;
+        }
+        return result.ToString();
+    }
     async Task PollInbox(){
         if(checkingInbox||ActiveForm!=this||localRoom||key.Length==0||rooms.SelectedItem==null)return;
         checkingInbox=true;
@@ -99,7 +114,7 @@ sealed partial class Teacher {
                         if(!heads.TryGetValue(room.Id,out var head)||head==previous)continue;
                         if(previous<0||head<previous){SaveInboxCursor(room.Id,head);continue;}
                     }
-                    string raw=await Api("inbox",room:room);
+                    string raw=await HistoryPages(room,"inbox",null,previous);
                     if(IsDisposed||ActiveForm!=this||key!=session||!rooms.Items.Contains(room))return;
                     long latest=0;
                     var messages=new System.Collections.Generic.List<InboxMessage>();

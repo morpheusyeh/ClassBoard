@@ -8,6 +8,7 @@ import hashlib
 import http.client
 import os
 import re
+import sqlite3
 import socket
 import ssl
 import struct
@@ -88,6 +89,14 @@ def test(root, directory):
             assert receive(reader) == (1, b"photo1")
         return status, secure, reader
 
+    database = directory / "state/db/classboard.db"
+    # Exercise upgrades from pre-receipt schemas as well as fresh initialization.
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TRIGGER IF EXISTS bump_reads")
+        db.execute("DROP TABLE IF EXISTS reply_reads")
+        db.execute("DROP INDEX IF EXISTS chat_sent_time")
+        db.execute("ALTER TABLE teacher_replies DROP COLUMN mode")
+        db.execute("ALTER TABLE teacher_replies DROP COLUMN read_at")
     with subprocess.Popen([exe, "serve"], cwd=directory, stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL) as server:
         try:
@@ -184,6 +193,8 @@ def test(root, directory):
                     assert pending.result()[:2] == (code, result)
 
             reply_to_upload("uploadfeatures", b"", b"B1|upload1")
+            reply_to_upload("plan", b"receipts2|20", b"H2|0\n20|test\n")
+            reply_to_upload("plan", b"clearlogs|21", b"B1|1")
             session_id = os.urandom(16)
             begin = b"UBP" + session_id + struct.pack("<II", 6, 0)
             chunk = b"UDP" + session_id + struct.pack("<II", 6, 0) + b"abc"
@@ -238,6 +249,67 @@ def test(root, directory):
                     frame(secure, 2, struct.pack(">I", revision) + b"M" + movement[1:])
                     assert receive(reader)[0] == 8
                     assert board("poll", b"photo|42")[0] == 204
+            # Cross all legacy retention limits, including many events in one second.
+            for i in range(211):
+                event = ("%032x" % (i + 1)).encode()
+                assert board("event", event + b"\nmsg")[0] == 200
+            source = api("inbox")[1].split(b"\t")[0]
+            for i in range(211):
+                nonce = ("%032x" % (i + 1)).encode()
+                assert api("reply", source + b"\n" + nonce + b"\nanswer")[0] == 200
+            for i in range(14):
+                image = ("%032x" % (i + 500)).encode() + b"\nphoto\n\x89PNG\r\n\x1a\n"
+                assert board("eventimage", image)[0] == 200
+
+            def pages(action, body):
+                headers = dict(account)
+                rows = []
+                while True:
+                    status, raw, _ = post("/b/c1/api/" + action, body, **headers)
+                    assert status == 200
+                    if not raw:
+                        break
+                    block = [line.split(b"\t") for line in raw.splitlines()]
+                    assert not rows or int(block[0][0]) < int(rows[-1][0])
+                    rows.extend(block)
+                    headers["X-Board-Revision"] = rows[-1][0].decode()
+                return rows
+
+            incoming = pages("inbox", b"images")
+            replies = pages("replyhistory", b"read")
+            assert len(incoming) == 226 and sum(row[-1] == b"image" for row in incoming) == 14
+            assert len(replies) == 211 and all(row[4] == b"0" for row in replies)
+            query, seen = b"P", set()
+            while True:
+                status, feed = board("conversation", query)
+                assert status == 200
+                head, *lines = feed.splitlines()
+                assert head == incoming[0][0] + b":" + replies[0][0]
+                if not lines:
+                    break
+                for line in lines:
+                    side, seq, stamp, _, _ = line.split(b"\t")
+                    assert (side, seq) not in seen
+                    seen.add((side, seq))
+                side, seq, stamp, _, _ = lines[0].split(b"\t")
+                query = b"P" + b":".join([stamp, side, seq])
+            assert len(seen) == len(incoming) + len(replies) + 1, len(seen)
+            stamp = api("replyhistory", b"stamp")[1]
+            assert board("replyread", replies[-1][0])[0] == 200
+            changed = api("replyhistory", b"stamp")[1]
+            assert changed != stamp
+            assert board("replyread", replies[-1][0])[0] == 200
+            assert api("replyhistory", b"stamp")[1] == changed
+            assert board("chatclear", head)[0] == 200
+            assert api("chatclear", head)[0] == 200
+            assert board("conversation")[1] == api("inbox")[1] == b""
+            assert post("/b/c1/api/inbox", **both)[1]
+            assert post("/b/c1/api/chatclear", head, **both)[0] == 200
+            with sqlite3.connect(database) as db:
+                for table in ("inbox", "teacher_replies", "inbox_images"):
+                    assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+            assert board("event", b"f" * 32 + b"\nfresh")[0] == 200
+            assert b"fresh" in api("inbox")[1]
         finally:
             server.terminate()
 
@@ -245,4 +317,4 @@ def test(root, directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as scratch:
         test(Path(__file__).resolve().parents[1], Path(scratch))
-    print("PASS: inbox heads, simultaneous voice and photo, conversation visibility, file limits, LAN grant room scope, resumable upload relay, native/browser WSS and photo movement")
+    print("PASS: retention, pagination, shared cleanup, inbox heads, simultaneous voice and photo, conversation visibility, file limits, LAN grant room scope, resumable upload relay, native/browser WSS and photo movement")

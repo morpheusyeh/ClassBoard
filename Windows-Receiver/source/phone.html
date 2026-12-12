@@ -123,7 +123,7 @@ input,textarea,.inbox-bubble,#allInboxText{-webkit-user-select:text;user-select:
 <button type="button" class="primary" id="addTask">加入这台白板的队列</button></fieldset>
 <div class="cardhead"><h2>待执行任务</h2><button type="button" id="refreshPlan" class="neutral">刷新</button></div>
 <ol id="taskList"></ol><p class="help" id="taskState"></p><p role="status" aria-live="polite" id="planNote"></p>
-<div class="cardhead"><h2>最近播放记录</h2><button type="button" class="neutral" id="refreshReceipts">刷新记录</button></div><ol id="receiptList"></ol><p class="help" id="receiptNote" role="status"></p>
+<div class="cardhead"><h2>最近播放记录</h2><button type="button" class="neutral" id="refreshReceipts">最新记录</button><button type="button" class="neutral" id="olderLogs" disabled>更早记录</button><button type="button" id="clearLogs" disabled>清空播放记录</button></div><ol id="receiptList"></ol><p class="help" id="receiptNote" role="status"></p>
 </details><details class="card planner"><summary>课堂工具与声音自检</summary>
 <h3>倒计时</h3><div class="row"><select id="minutes"><option value="180">3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select><label><input id="bell" type="checkbox">结束时响铃</label><button id="timerStart">开始</button><button id="timerPause">暂停 / 继续</button><button id="timerAdd">加 1 分钟</button></div>
 <h3>播报自检</h3><div class="row"><button id="diagnose">检查声音设备</button><button id="testVoice">试播一句中文</button></div><p id="report" role="status"></p>
@@ -717,21 +717,27 @@ function playbackRecord(row,detailed){
 }
 
 let readingReceipts=false,lastReceiptData=null;
-async function readReceipts(){
+let logPage=0,logLatest=0,logOlder=0,logSession='';
+async function readReceipts(page=0){
  if(readingReceipts||!key||!$('planner').open)return;
  const session=key;
  readingReceipts=true;
  try{
   let data;
-  try{data=await (cloudMode?api('receiptdetails'):api('plan','receipts2'))}
+  try{data=await (page?api('plan','receipts2|'+page):cloudMode?api('receiptdetails'):api('plan','receipts2'))}
   catch(error){
-   if(error.status!==400&&error.status!==404)throw error;
+   if(page||error.status!==400&&error.status!==404)throw error;
    data=await api('plan','receipts');
   }
   if(session!==key)return;
   const rows=data.trimEnd().split('\n'),head=rows.shift();
   if(!['H1|0','H1|1','H2|0','H2|1'].includes(head))throw Error('白板返回的记录无效。');
   const detailed=head.startsWith('H2|'),records=rows.map(row=>playbackRecord(row,detailed)).filter(Boolean);
+  logPage=page;logSession=session;
+  logLatest=!page&&detailed&&rows.length?Number(rows[0].split('|')[0]):0;
+  logOlder=detailed&&rows.length?Number(rows[rows.length-1].split('|')[0])-1:0;
+  $('olderLogs').disabled=!(logOlder>0);
+  $('clearLogs').disabled=!logLatest;
   if(data!==lastReceiptData){
    const list=$('receiptList');
    const items=records.map(record=>{
@@ -754,8 +760,17 @@ async function readReceipts(){
  }catch(e){if(session===key)$('receiptNote').textContent='记录未更新：'+e.message}
  finally{readingReceipts=false}
 }
-$('refreshReceipts').onclick=readReceipts;
-setInterval(()=>{if(!document.hidden)readReceipts()},5000);
+$('refreshReceipts').onclick=()=>readReceipts();
+$('olderLogs').onclick=()=>{if(key===logSession&&logOlder>0)readReceipts(logOlder)};
+$('clearLogs').onclick=async()=>{
+ if(readingReceipts||!logLatest||key!==logSession||!confirm('清空此白板全部播放记录？此操作影响所有教师。'))return;
+ readingReceipts=true;
+ try{await api('plan','clearlogs|'+logLatest)}
+ catch(e){$('receiptNote').textContent=e.message;return}
+ finally{readingReceipts=false}
+ await readReceipts();
+};
+setInterval(()=>{if(!document.hidden&&!logPage)readReceipts()},5000);
 
 $('planner').ontoggle=()=>{if($('planner').open&&key){refreshPlan();readReceipts()}};
 $('addTask').onclick=()=>planWork(async()=>{

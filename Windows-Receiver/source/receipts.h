@@ -10,7 +10,20 @@ typedef struct {
     U serial,started,ended,state,kind,style,plays,clipMs,error,legacy;
     char task[17],text[RECEIPT_TEXT_LIMIT+1];
 } Receipt;
-static struct {U magic,count;Receipt rows[RECEIPT_LIMIT];} history;
+typedef struct {U magic,count;Receipt rows[RECEIPT_LIMIT];} ReceiptPage;
+static ReceiptPage history,archive;
+static void archive_name(char name[32],U serial){sprintf(name,"history-%u.dat",serial);}
+static int read_archive(U serial){
+    char name[32];archive_name(name,serial);
+    int rc=read_file(name,&archive,sizeof archive);
+    if(rc!=1)return rc;
+    if(archive.magic!=0x32504352||archive.count!=RECEIPT_LIMIT)return -1;
+    for(U i=0;i<archive.count;i++){
+        Receipt *r=&archive.rows[i];
+        if(r->serial!=serial-i||r->text[RECEIPT_TEXT_LIMIT]||r->task[16])return -1;
+    }
+    return 1;
+}
 static int historyLoaded,historyDirty;
 static const char *scheduledId;
 static U playbackReceipt,noticeReceipt;
@@ -50,8 +63,13 @@ static void load_history(void){
 }
 static U receipt_start(const Command *c,U state,U style,U plays,const unsigned char *wav,U error){
     load_history();if(historyLoaded!=1)return 0;
-    U serial=history.count?history.rows[0].serial+1:1;
-    if(history.count<RECEIPT_LIMIT)history.count++;
+    U serial=history.rows[0].serial+1;
+    if(history.count==RECEIPT_LIMIT){
+        char name[32];archive_name(name,history.rows[0].serial);
+        if(!write_atomic(name,&history,sizeof history)){historyDirty=1;return 0;}
+        history.count=0;
+    }
+    history.count++;
     for(U i=history.count-1;i;i--)history.rows[i]=history.rows[i-1];
     Receipt *r=&history.rows[0];memset(r,0,sizeof *r);
     r->serial=serial;r->started=plan_time();r->state=state;r->kind=c->action;
@@ -70,6 +88,19 @@ static U receipt_start(const Command *c,U state,U style,U plays,const unsigned c
 static void receipt_finish(U *active,U state,U error){
     U serial=*active;*active=0;
     if(!serial||historyLoaded!=1)return;
+    if(history.count&&serial<history.rows[history.count-1].serial){
+        U top=history.rows[history.count-1].serial-1;
+        U page=top-((top-serial)/RECEIPT_LIMIT)*RECEIPT_LIMIT;
+        if(read_archive(page)==1){
+            Receipt *r=&archive.rows[page-serial];
+            if(r->state==R_PLAYING){
+                r->state=state;r->ended=plan_time();r->error=error;
+                char name[32];archive_name(name,page);
+                if(!write_atomic(name,&archive,sizeof archive))historyDirty=1;
+            }
+        }
+        return;
+    }
     for(U i=0;i<history.count;i++){
         Receipt *r=&history.rows[i];
         if(r->serial==serial&&r->state==R_PLAYING){
@@ -98,13 +129,44 @@ static int receipt_base64(char *out,const char *text){
     }
     return used;
 }
-static int receipt_list(Command *c,int detailed){
+static int receipt_clear(Command *c,U latest){
+    load_history();
+    if(historyLoaded!=1)return 503;
+    if(!history.count||history.rows[0].serial!=latest)return 409;
+    U top=history.rows[history.count-1].serial-1;
+    /* Only remove this profile's linked archive pages, including migrated v1 data. */
+    W path[455];task_path(path,"receipts.dat");
+    if(!DeleteFileW(path)&&GetLastError()!=2)return 503;
+    while(top){
+        char name[32];archive_name(name,top);task_path(path,name);
+        if(!DeleteFileW(path)){
+            if(GetLastError()!=2)return 503;
+            break; /* No archive exists before migration or the previous clear. */
+        }
+        top=top>RECEIPT_LIMIT?top-RECEIPT_LIMIT:0;
+    }
+    memset(&archive,0,sizeof archive);archive.magic=0x32504352;
+    archive.rows[0].serial=latest; /* Avoid reusing a stale confirmation after a clear. */
+    if(!write_atomic("receipts-v2.dat",&archive,sizeof archive))return 503;
+    history=archive;historyDirty=0;playbackReceipt=noticeReceipt=0;
+    return snapshot(c);
+}
+static int receipt_list(Command *c,int detailed,U page){
     load_history();if(historyLoaded!=1)return 503;
     if(historyDirty)save_history();
+    ReceiptPage *source=&history;
+    if(page){
+        if(!history.count||page>=history.rows[history.count-1].serial)return 409;
+        int rc=read_archive(page);
+        if(rc<0)return 503;
+        if(!rc)archive.count=0;
+        source=&archive;
+    }
     char *s=malloc(detailed?RECEIPT_REPLY_LIMIT:PLAN_REPLY);if(!s)return 503;
     int n=sprintf(s,"H%d|%d\n",detailed?2:1,historyDirty);
-    for(U i=0;i<history.count;i++){
-        const Receipt *r=&history.rows[i];
+    for(U i=0;i<source->count;i++){
+        Receipt *r=&source->rows[i];
+        if(page&&r->state==R_PLAYING&&r->serial!=playbackReceipt&&r->serial!=noticeReceipt)r->state=R_UNKNOWN;
         if(detailed){
             n+=sprintf(s+n,"%u|%u|%u|%u|%s|%s|%u|%u|%u|%u|%u|",r->serial,r->started,r->ended,r->state,
                        receipt_kind(r->kind),r->task,r->style,r->plays,r->clipMs,r->error,r->legacy);
