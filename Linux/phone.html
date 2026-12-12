@@ -195,7 +195,7 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 <button type="button" class="primary" id="addTask">加入这台白板的队列</button></fieldset>
 <div class="cardhead"><h2>待执行任务</h2><button type="button" id="refreshPlan" class="neutral">刷新</button></div>
 <ol id="taskList"></ol><p class="help" id="taskState"></p><p role="status" aria-live="polite" id="planNote"></p>
-<div class="cardhead"><h2>最近播放记录</h2><button type="button" class="neutral" id="refreshReceipts">最新记录</button><button type="button" class="neutral" id="olderLogs" disabled>更早记录</button><button type="button" id="clearLogs" disabled>清空播放记录</button></div><ol id="receiptList"></ol><p class="help" id="receiptNote" role="status"></p>
+<div class="cardhead"><h2>最近播放记录</h2><button type="button" class="neutral" id="refreshReceipts">刷新记录</button><button type="button" id="clearLogs" disabled>清空播放记录</button></div><ol id="receiptList"></ol><button type="button" class="neutral" id="olderLogs" aria-label="加载更早的播放记录" hidden>…</button><button type="button" class="neutral" id="foldLogs" hidden>收起</button><p class="help" id="receiptNote" role="status"></p>
 </details><details class="card planner"><summary>课堂工具与声音自检</summary>
 <h3>倒计时</h3><div class="row"><select id="minutes"><option value="180">3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select><label><input id="bell" type="checkbox">结束时响铃</label><button id="timerStart">开始</button><button id="timerPause">暂停 / 继续</button><button id="timerAdd">加 1 分钟</button></div>
 <h3>播报自检</h3><div class="row"><button id="diagnose">检查声音设备</button><button id="testVoice">试播一句中文</button></div><p id="report" role="status"></p>
@@ -799,52 +799,67 @@ function playbackRecord(row,detailed){
  return {title:'#'+serial+' · '+(task?'定时':'即时')+' · '+kind+' · '+state,details,text};
 }
 
-let readingReceipts=false,lastReceiptData=null;
-let logPage=0,logLatest=0,logOlder=0,logSession='';
-async function readReceipts(page=0){
+let readingReceipts=false,logRows=[],logLimit=30,logLatest=0,logOlder=0,logSession='';
+let renderedLogs=null;
+function showLogs(){
+ const records=logRows.slice(0,logLimit);
+ $('olderLogs').hidden=!(logOlder||logRows.length>logLimit);
+ $('foldLogs').hidden=records.length<=30;
+ $('clearLogs').disabled=!logLatest;
+ const signature=JSON.stringify(records);
+ if(signature===renderedLogs)return;
+ renderedLogs=signature;
+ const list=$('receiptList');
+ const items=records.map(record=>{
+  const item=document.createElement('li'),title=document.createElement('b'),info=document.createElement('small');
+  title.textContent=record.title;info.textContent=record.details.join('\n');item.append(title,info);
+  if(record.text){
+   const text=document.createElement('div');text.className='receipt-content';text.textContent=record.text;item.append(text);
+  }
+  return item;
+ });
+ list.replaceChildren(...items);
+}
+async function readReceipts(more=false){
  if(readingReceipts||!key||!$('planner').open)return;
- const session=key;
+ const session=key,limit=more?logLimit+30:30;
+ let records=more?logRows.slice():[],cursor=more?logOlder:0,latest=more?logLatest:0;
+ const notes=new Set();
  readingReceipts=true;
  try{
-  let data;
-  try{data=await (page?api('plan','receipts2|'+page):cloudMode?api('receiptdetails'):api('plan','receipts2'))}
-  catch(error){
-   if(page||error.status!==400&&error.status!==404)throw error;
-   data=await api('plan','receipts');
+  let first=!more;
+  while(records.length<limit&&(first||cursor)){
+   let data;
+   try{data=await (cursor?api('plan','receipts2|'+cursor):cloudMode?api('receiptdetails'):api('plan','receipts2'))}
+   catch(error){
+    if(error.status!==400&&error.status!==404)throw error;
+    if(cursor){cursor=0;break}
+    data=await api('plan','receipts');
+   }
+   if(session!==key)return;
+   const rows=data.trimEnd().split('\n'),head=rows.shift();
+   if(!['H1|0','H1|1','H2|0','H2|1'].includes(head))throw Error('白板返回的记录无效。');
+   const detailed=head.startsWith('H2|'),batch=rows.map(row=>playbackRecord(row,detailed)).filter(Boolean);
+   const top=detailed&&rows.length?Number(rows[0].split('|')[0]):0;
+   if(cursor&&top!==cursor){cursor=0;break}
+   if(first)latest=top;
+   first=false;
+   if(head.endsWith('|1'))notes.add('白板暂时无法将记录写入磁盘。');
+   if(!detailed)notes.add('当前白板或服务器提供旧版记录，文字仅保留摘要。');
+   if(batch.length<rows.length)notes.add('部分播放记录无法读取。');
+   records.push(...batch);
+   cursor=top?Math.max(0,Number(rows[rows.length-1].split('|')[0])-1):0;
   }
-  if(session!==key)return;
-  const rows=data.trimEnd().split('\n'),head=rows.shift();
-  if(!['H1|0','H1|1','H2|0','H2|1'].includes(head))throw Error('白板返回的记录无效。');
-  const detailed=head.startsWith('H2|'),records=rows.map(row=>playbackRecord(row,detailed)).filter(Boolean);
-  logPage=page;logSession=session;
-  logLatest=!page&&detailed&&rows.length?Number(rows[0].split('|')[0]):0;
-  logOlder=detailed&&rows.length?Number(rows[rows.length-1].split('|')[0])-1:0;
-  $('olderLogs').disabled=!(logOlder>0);
-  $('clearLogs').disabled=!logLatest;
-  if(data!==lastReceiptData){
-   const list=$('receiptList');
-   const items=records.map(record=>{
-    const item=document.createElement('li'),title=document.createElement('b'),info=document.createElement('small');
-    title.textContent=record.title;info.textContent=record.details.join('\n');item.append(title,info);
-    if(record.text){
-     const text=document.createElement('div');text.className='receipt-content';text.textContent=record.text;item.append(text);
-    }
-    return item;
-   });
-   list.replaceChildren(...items);
-   lastReceiptData=data;
-  }
-  $('receiptNote').textContent=[
-   head.endsWith('|1')?'白板暂时无法将记录写入磁盘。':'',
-   detailed?'':'当前白板或服务器提供旧版记录，文字仅保留摘要。',
-   records.length<rows.length?'部分播放记录无法读取。':'',
-   records.length?'':'暂无播放记录。'
-  ].filter(Boolean).join(' ');
+  if(!records.length)notes.add('暂无播放记录。');
+  logRows=records;logLimit=limit;logSession=session;logLatest=latest;logOlder=cursor;
+  showLogs();
+  $('receiptNote').textContent=[...notes].join(' ');
  }catch(e){if(session===key)$('receiptNote').textContent='记录未更新：'+e.message}
  finally{readingReceipts=false}
 }
 $('refreshReceipts').onclick=()=>readReceipts();
-$('olderLogs').onclick=()=>{if(key===logSession&&logOlder>0)readReceipts(logOlder)};
+$('olderLogs').onclick=()=>{if(key===logSession)readReceipts(true)};
+$('foldLogs').onclick=()=>{if(!readingReceipts&&key===logSession){logLimit=30;showLogs()}};
 $('clearLogs').onclick=async()=>{
  if(readingReceipts||!logLatest||key!==logSession||!confirm('清空此白板全部播放记录？此操作影响所有教师。'))return;
  readingReceipts=true;
@@ -853,7 +868,7 @@ $('clearLogs').onclick=async()=>{
  finally{readingReceipts=false}
  await readReceipts();
 };
-setInterval(()=>{if(!document.hidden&&!logPage)readReceipts()},5000);
+setInterval(()=>{if(!document.hidden&&logLimit===30)readReceipts()},5000);
 
 $('boardInbox').onclick=async()=>{
  if(cloudMode&&key){sessionStorage.setItem(android?'classboard.android.session':'classboard.teacher.session',key);location.href=deskURL+'#inbox';return}

@@ -581,7 +581,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         if action == "scene", payload?.first == 85, let code {
             throw TransferReplyError(code: code, reply: reply)
         }
-        if (code == 400 || code == 404) && (action == "receiptdetails" || (action == "plan" && text == "receipts2")) {
+        if (code == 400 || code == 404) && (action == "receiptdetails" || (action == "plan" && (text == "receipts2" || text.hasPrefix("receipts2|")))) {
             throw DetailedPlaybackHistoryUnavailable()
         }
         switch code {
@@ -1850,7 +1850,8 @@ private struct PlannedItem: Identifiable {
     @State private var skip = ""
     @AppStorage("teacher.planner.kind") private var kind = "read"
     @State private var confirmHistoryClear = false
-    @State private var historyPage: UInt32 = 0
+    @State private var historyLimit = 30
+    @State private var hasOlderHistory = false
     @State private var receipts: [PlaybackHistoryEntry] = []
     @State private var historyWarning = ""
     @State private var note = ""
@@ -1911,12 +1912,7 @@ private struct PlannedItem: Identifiable {
                 Section(boardString("最近播放记录")) {
                     Text(room.label).font(.subheadline).foregroundStyle(.secondary)
                     BoardRowButton(boardString("刷新播放记录")) { run { try await readHistory() } }
-                    if let last = receipts.last, last.id > 1 {
-                        BoardRowButton(boardString("更早的播放记录")) {
-                            run { try await readHistory(page: last.id - 1) }
-                        }
-                    }
-                    if historyPage == 0, let latest = receipts.first {
+                    if let latest = receipts.first {
                         Button(role: .destructive) { confirmHistoryClear = true } label: {
                             Label(boardString("清空播放记录"), systemImage: "trash")
                         }
@@ -1930,12 +1926,20 @@ private struct PlannedItem: Identifiable {
                         }
                     }
                     if !historyWarning.isEmpty { Text(historyWarning).font(.footnote).foregroundStyle(.secondary) }
-                    ForEach(receipts) { record in
+                    ForEach(receipts.prefix(historyLimit)) { record in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(record.title).font(.headline)
                             Text(record.detail).font(.footnote).foregroundStyle(.secondary)
                             if !record.text.isEmpty { MessageBodyText(text: record.text) }
                         }.padding(.vertical, 4)
+                    }
+                    if hasOlderHistory || receipts.count > historyLimit {
+                        BoardRowButton("…") { run { try await readHistory(more: true) } }
+                            .accessibilityLabel(boardString("更早的播放记录"))
+                    }
+                    if historyLimit > 30 {
+                        BoardRowButton(boardString("收起播放记录")) { historyLimit = 30 }
+                            .disabled(busy)
                     }
                 }
                 RoomTools(board:board,room:room)
@@ -2013,27 +2017,43 @@ private struct PlannedItem: Identifiable {
         let options = rows.dropFirst().filter { $0.count == 2 }
         voiceIDs = options.map { $0[0] }; labels = options.map { $0[1] }; voice = h[2]
     }
-    func readHistory(page: UInt32 = 0) async throws {
-        let raw: String
-        do {
-            if page > 0 { raw = try await board.call(room, "plan", "receipts2|\(page)") }
-            else if room.base.scheme == "https" { raw = try await board.call(room, "receiptdetails") }
-            else { raw = try await board.call(room, "plan", "receipts2") }
-        } catch is DetailedPlaybackHistoryUnavailable {
-            raw = try await board.call(room, "plan", "receipts")
+    func readHistory(more: Bool = false) async throws {
+        let limit = more ? historyLimit + 30 : 30
+        var items: [PlaybackHistoryEntry] = more ? receipts : []
+        var older = more ? hasOlderHistory : true
+        var notices = more && !historyWarning.isEmpty ? [historyWarning] : []
+        // H2 archive blocks contain 20 rows. Keep surplus rows for the next tap.
+        while items.count < limit && older {
+            let cursor = items.last.map { $0.id - 1 } ?? 0
+            let raw: String
+            do {
+                if cursor > 0 { raw = try await board.call(room, "plan", "receipts2|\(cursor)") }
+                else if room.base.scheme == "https" { raw = try await board.call(room, "receiptdetails") }
+                else { raw = try await board.call(room, "plan", "receipts2") }
+            } catch is DetailedPlaybackHistoryUnavailable {
+                if cursor > 0 { older = false; break }
+                raw = try await board.call(room, "plan", "receipts")
+            } catch {
+                if cursor > 0 && !more { break }
+                throw error
+            }
+            let rows = raw.split(separator: "\n")
+            guard let head = rows.first, ["H1|0", "H1|1", "H2|0", "H2|1"].contains(String(head)) else {
+                throw BoardError(boardString("无法读取播放记录。"))
+            }
+            let detailed = head.hasPrefix("H2|")
+            let batch = rows.dropFirst().compactMap { PlaybackHistoryEntry(line: String($0), detailed: detailed) }
+            if cursor > 0, let first = batch.first, first.id != cursor { older = false; break }
+            if head.hasSuffix("|1") { notices.append(boardString("白板暂时无法将记录写入磁盘。")) }
+            if !detailed { notices.append(boardString("当前白板或服务器提供旧版记录，文字仅保留摘要。")) }
+            if batch.count < rows.count - 1 { notices.append(boardString("部分播放记录无法读取。")) }
+            items += batch
+            older = detailed && (batch.last?.id ?? 0) > 1
         }
-        let rows = raw.split(separator: "\n")
-        guard let head = rows.first, ["H1|0", "H1|1", "H2|0", "H2|1"].contains(String(head)) else {
-            throw BoardError(boardString("无法读取播放记录。"))
-        }
-        let detailed = head.hasPrefix("H2|")
-        historyPage = page
-        receipts = rows.dropFirst().compactMap { PlaybackHistoryEntry(line: String($0), detailed: detailed) }
-        var notices: [String] = []
-        if head.hasSuffix("|1") { notices.append(boardString("白板暂时无法将记录写入磁盘。")) }
-        if !detailed { notices.append(boardString("当前白板或服务器提供旧版记录，文字仅保留摘要。")) }
-        if receipts.count < rows.count - 1 { notices.append(boardString("部分播放记录无法读取。")) }
-        if receipts.isEmpty { notices.append(boardString("暂无播放记录。")) }
+        if items.isEmpty { notices.append(boardString("暂无播放记录。")) }
+        receipts = items
+        hasOlderHistory = older
+        historyLimit = min(limit, max(30, items.count))
         historyWarning = notices.joined(separator: "\n")
     }
     func add() async throws {

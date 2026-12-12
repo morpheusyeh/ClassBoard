@@ -1,5 +1,7 @@
 # 开发与构建
 
+播放记录界面改动后运行 `node tests/playback-display.cjs`。同时核对 NativePlanner、Teacher.cs、Linux/phone.html 和 Windows-Receiver/source/phone.html。
+
 ## 从改动定位测试
 
 | 变更 | 需要一起看的代码 | 从仓库根目录运行 |

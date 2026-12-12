@@ -208,10 +208,6 @@ sealed partial class Teacher : Form {
         var logs=Page("播报记录","查看当前教室的展示、朗读与语音播放记录");
         var logCard=Card(logs);
         var logBtn=ActionButton(logCard,"读取最近播放记录",Receipts);StyleTint(logBtn);
-        ActionButton(logCard,"更早的播放记录",async ()=>{
-            if(logRoom==rooms.SelectedItem&&logSession==key&&olderLog>0)await ReceiptsPage(olderLog);
-            else status.Text="请先读取最新记录，或已没有更早记录。";
-        });
         ActionButton(logCard,"清空播放记录",async ()=>{
             var room=Selected(rooms);
             if(room!=logRoom||key!=logSession||latestLog==0){status.Text="请先读取最近播放记录。";return;}
@@ -220,6 +216,13 @@ sealed partial class Teacher : Form {
             await Receipts();
         });
         logCard.Controls.Add(history);
+        moreLogs=ActionButton(logCard,"…",()=>ReadLogs(true));
+        moreLogs.AccessibleName="加载更早的播放记录";
+        foldLogs=ActionButton(logCard,"收起",()=>{
+            if(!loadingLogs&&logRoom==rooms.SelectedItem&&logSession==key)ShowLogs(30);
+            return Task.CompletedTask;
+        });
+        moreLogs.Visible=foldLogs.Visible=false;
 
         var account=Page("账号连接","登录学校 HTTPS 服务器或使用局域网配对码直连教室");
         var loginCard=Card(account,"学校服务器账号登录");
@@ -825,30 +828,66 @@ sealed partial class Teacher : Form {
     uint olderLog,latestLog;
     Item logRoom;
     string logSession;
-    Task Receipts(){return ReceiptsPage(0);}
-    async Task ReceiptsPage(uint page){
-        var room=Selected(rooms);var session=key;
-        string raw;
-        try{raw=page>0?await Api("plan",Utf("receipts2|"+page),room:room):localRoom?await Api("plan",Utf("receipts2"),room:room):await Api("receiptdetails",room:room);}
-        catch(ApiException ex) when(page==0&&(ex.Code==400||ex.Code==404)){raw=await Api("plan",Utf("receipts"),room:room);}
-        if(key!=session||rooms.SelectedItem!=room||IsDisposed)return;
-        var rows=raw.TrimEnd('\r','\n').Split('\n');
-        if(rows.Length==0||!new[]{"H1|0","H1|1","H2|0","H2|1"}.Contains(rows[0]))throw new IOException("白板返回的记录无效。");
-        bool detailed=rows[0].StartsWith("H2|",StringComparison.Ordinal);
-        var result=new List<string>{room.Name};
-        if(rows[0].EndsWith("|1",StringComparison.Ordinal))result.Add("白板暂时无法将记录写入磁盘。");
-        if(!detailed)result.Add("当前白板或服务器提供旧版记录，文字仅保留摘要。");
-        logRoom=room;logSession=session;olderLog=latestLog=0;
-        if(detailed&&rows.Length>1){
-            if(page==0)uint.TryParse(rows[1].Split('|')[0],out latestLog);
-            if(uint.TryParse(rows.Last().Split('|')[0],out var oldest)&&oldest>1)olderLog=oldest-1;
-        }
-        var records=rows.Skip(1).Select(row=>FormatPlaybackRecord(row,detailed)).Where(row=>row!=null).ToList();
-        if(records.Count!=rows.Length-1)result.Add("部分播放记录无法读取。");
-        result.AddRange(records.Count==0?new[]{"暂无播放记录。"}:(IEnumerable<string>)records);
-        history.Text=string.Join(Environment.NewLine+Environment.NewLine,result);
-        history.SelectionStart=0;
+    Button moreLogs,foldLogs;
+    bool loadingLogs;
+    int shownLogs;
+    List<string> logRecords=new List<string>(),logNotes=new List<string>();
+    Task Receipts(){return ReadLogs(false);}
+    void ShowLogs(int limit){
+        int position=limit>30?history.TextLength:0;
+        shownLogs=Math.Min(limit,logRecords.Count);
+        history.Text=string.Join(Environment.NewLine+Environment.NewLine,logNotes.Concat(logRecords.Take(shownLogs)));
+        history.SelectionStart=Math.Min(position,history.TextLength);
         history.ScrollToCaret();
+        moreLogs.Visible=olderLog>0||shownLogs<logRecords.Count;
+        foldLogs.Visible=shownLogs>30;
+    }
+    async Task ReadLogs(bool more){
+        if(loadingLogs)return;
+        var room=Selected(rooms);var session=key;
+        if(more&&(logRoom!=room||logSession!=session)){status.Text="请先刷新播放记录。";return;}
+        int limit=more?shownLogs+30:30;
+        uint cursor=more?olderLog:0,latest=more?latestLog:0;
+        var records=more?new List<string>(logRecords):new List<string>();
+        var notes=more?new List<string>(logNotes):new List<string>{room.Name};
+        loadingLogs=true;
+        try{
+            bool first=!more;
+            while(records.Count<limit&&(first||cursor>0)){
+                string raw;
+                try{
+                    raw=cursor>0?await Api("plan",Utf("receipts2|"+cursor),room:room):
+                        localRoom?await Api("plan",Utf("receipts2"),room:room):await Api("receiptdetails",room:room);
+                }catch(ApiException ex) when(ex.Code==400||ex.Code==404){
+                    if(cursor>0){cursor=0;break;}
+                    raw=await Api("plan",Utf("receipts"),room:room);
+                }
+                if(key!=session||rooms.SelectedItem!=room||IsDisposed)return;
+                var rows=raw.TrimEnd('\r','\n').Split('\n');
+                if(!new[]{"H1|0","H1|1","H2|0","H2|1"}.Contains(rows[0]))throw new IOException("白板返回的记录无效。");
+                bool detailed=rows[0].StartsWith("H2|",StringComparison.Ordinal);
+                uint top=0,oldest=0;
+                if(detailed&&rows.Length>1){
+                    uint.TryParse(rows[1].Split('|')[0],out top);
+                    uint.TryParse(rows.Last().Split('|')[0],out oldest);
+                }
+                if(cursor>0&&top!=cursor){cursor=0;break;}
+                if(first)latest=top;
+                first=false;
+                cursor=oldest>1?oldest-1:0;
+                if(rows[0].EndsWith("|1",StringComparison.Ordinal))notes.Add("白板暂时无法将记录写入磁盘。");
+                if(!detailed)notes.Add("当前白板或服务器提供旧版记录，文字仅保留摘要。");
+                foreach(var row in rows.Skip(1)){
+                    var record=FormatPlaybackRecord(row,detailed);
+                    if(record!=null)records.Add(record);else notes.Add("部分播放记录无法读取。");
+                }
+            }
+            if(key!=session||rooms.SelectedItem!=room||IsDisposed)return;
+            if(records.Count==0)notes.Add("暂无播放记录。");
+            logRoom=room;logSession=session;olderLog=cursor;latestLog=latest;
+            logRecords=records;logNotes=notes.Distinct().ToList();
+            ShowLogs(limit);
+        }finally{loadingLogs=false;}
     }
 
     static string FormatPlaybackRecord(string row,bool detailed){
