@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 文档补录 v3.6.12 的 [Actions 与正式附件验收](docs/verification.md#v3612-发布验收)。
+
 - Android 原生端的历史改动保留在源码中，暂停打包。iOS Scriptable 已停止维护。
 
 ## v3.6.12

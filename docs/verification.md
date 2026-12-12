@@ -26,6 +26,14 @@
 
 每次验证注明源码提交、产物 SHA-256、平台和版本。报告要区分编译成功、模拟测试、验包和实体设备联调。
 
+## v3.6.12 发布验收
+
+2026-12-12，[构建 48995051218](https://github.com/morpheusyeh/ClassBoard/actions/runs/48995051218) 的全部任务通过。[正式发行](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.12)对应提交 `de50e06`。从发行页重新下载五个包和 `SHA256SUMS.txt`，逐项核对 GitHub 摘要、清单、包内版本及 ZIP 完整性，均通过。
+
+- 白板两包内的 `ClassBoard.exe` 逐字节相同。完整版有 `Voices/model.onnx`，轻量包没有 `Voices/` 目录。
+- Linux 二进制包含收件汇总接口，包内教师网页与发布提交一致。Windows 教师端版本文件为 3.6.12。
+- 个人 IPA 通过 `tests/ios-ipa.py`，版本 3.6.12（26），主程序和 WebRTC 均含 arm64。未在实体 iPhone 侧载，未操作学校服务器。
+
 ## v3.6.11 历史附件的验证记录
 
 - [Actions 打包](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726028550) 通过 Linux x86_64、Windows 教师端与白板端、iOS Xcode 构建。校验了四个 ZIP、两个 EXE 和 IPA，确认 IPA 的默认英文名称、简体中文显示名称和 Bundle Identifier，构建号为 25。

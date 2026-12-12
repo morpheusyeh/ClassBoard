@@ -7,7 +7,7 @@
 | 教师端多班级收件 | 本地 HTTPS 双账号双班级验证了权限、删除和清空。网页轮询覆盖空闲、增量、失败及旧版回退 | iPhone 与 Windows 前台长时间使用、学校网络后台 Bark 通知 |
 | 图片讲解 | Linux 中转可同时排队语音与调图，模拟设备延迟确认通过 | 真实白板扬声器、手机麦克风中断与 Wi-Fi 切换 |
 | 白板文件接收 | 原偏移重读、最大次数、权限失效和会话切换通过模拟测试 | Windows 实机断网恢复、磁盘空间不足 |
-| 构建与发布 | Linux、Windows 双端本地构建和 Swift 语法检查通过。iOS 版本 3.6.12（26） | [Actions](https://github.com/morpheusyeh/ClassBoard/actions/workflows/package-all.yml) 和[发布附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.12)以实际记录为准。学校升级另行安排 |
+| 构建与发布 | [Actions 全部通过](https://github.com/morpheusyeh/ClassBoard/actions/runs/48995051218)，[v3.6.12 已发布](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.12)。下载五包后校验通过，iOS 构建号 26 | 学校服务器与实际设备升级另行安排 |
 
 ## 当前源码与验证
 
