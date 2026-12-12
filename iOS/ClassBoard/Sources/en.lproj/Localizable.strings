@@ -171,7 +171,6 @@
 "完成" = "Done";
 "定时" = "Scheduled";
 "定时任务" = "Scheduled tasks";
-"实时讲话到白板" = "Speak live to the whiteboard";
 "实时讲话已结束。" = "Live speech ended.";
 "实时通话" = "Live call";
 "对准白板二维码" = "Scan the whiteboard QR code";
@@ -487,7 +486,6 @@
 "结束" = "End";
 "结束 %@" = "Ended %@";
 "结束听写" = "Stop dictation";
-"结束实时讲话" = "Stop live speech";
 "结束录音 %02d:%02d" = "Stop recording %02d:%02d";
 "结束情况未知" = "End status unknown";
 "结束时响铃" = "Ring when finished";
@@ -496,7 +494,6 @@
 "编辑班级" = "Edit classroom";
 "缩小" = "Zoom out";
 "缩小画面" = "Zoom out";
-"网络较慢，实时讲话已结束。" = "Live speech ended because the connection was slow.";
 "自动" = "Auto";
 "至少展示 %d 秒" = "Show for at least %d s";
 "要切换到哪个班级？请说出班级名称或编号。" = "Which classroom should I open? Say its name or ID.";
@@ -504,8 +501,6 @@
 "视频、课件和其他文件会保存到当前教室白板的 Windows 下载文件夹。每个文件最多 512 MiB。" = "Videos, lesson files and other items are saved in Downloads on this classroom’s whiteboard. Each file may be up to 512 MiB.";
 "视频通话" = "Video call";
 "让所选白板朗读" = "Read aloud on selected whiteboards";
-"讲解结束时退出图片" = "Close image when audio ends";
-"讲话结束时退出图片" = "Close image when speech ends";
 "设备：%@\n中文朗读：%@\n播报音量：%@%%\n系统静音：%@" = "Output: %@\nChinese narration: %@\nPlayback volume: %@%%\nSystem muted: %@";
 "设定播放 %d 遍" = "Scheduled for %d plays";
 "设置" = "Settings";
@@ -597,13 +592,11 @@
 "连接教室后继续执行 Siri 指令。" = "Connect to a classroom to continue the Siri shortcut.";
 "连接方式" = "Connection";
 "退出全屏" = "Exit full screen";
-"退出图片，保留声音" = "Close image and keep audio";
 "退出展示" = "Stop display";
 "适应" = "Fit";
 "适应屏幕" = "Fit to screen";
 "适应并居中" = "Fit and center";
 "选择并发送文件" = "Choose and send file";
-"选择本地音频" = "Choose local audio";
 "选择要操作的教室" = "Choose target classrooms";
 "选项一" = "Option one";
 "选项二" = "Option two";
@@ -630,7 +623,6 @@
 "音频自检" = "Audio diagnostics";
 "音频解码中断。" = "Audio decoding was interrupted.";
 "音频解码失败" = "Audio decoding failed";
-"音频转换后超过 64 MB（约 23 分钟）上限。" = "Converted audio exceeds 64 MB (about 23 minutes).";
 "音频输出失败" = "Audio output failed";
 "项目主页" = "Project website";
 "首次时间" = "First run";
@@ -676,3 +668,6 @@
 "当前班级的对话会从此账号的所有设备移除，白板和其他账号保留记录。" = "This class conversation will be removed on all devices using this account. The board and other accounts will keep their history.";
 "清除反馈" = "Clear feedback";
 "请同学们翻开课本，准备上课。" = "Please open your textbooks and get ready for class.";
+"结束讲话" = "Stop speaking";
+"选择本地音频（最多 10 分钟）" = "Choose audio (up to 10 minutes)";
+"本地语音不能超过 10 分钟。" = "Local audio cannot exceed 10 minutes.";

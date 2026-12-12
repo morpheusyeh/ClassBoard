@@ -949,6 +949,8 @@ private struct VoiceClip: Identifiable {
 @MainActor private struct VoiceComposer: View {
     @Environment(\.boardFamily) private var boardFamily
     @ObservedObject var board: BoardControl
+    let room: Connection
+    @ObservedObject var live: SpeechSession
     let beforeRecord: () -> Void
     let onClip: (VoiceClip) -> Void
     @State private var audioOwner = UUID()
@@ -985,15 +987,24 @@ private struct VoiceClip: Identifiable {
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color.red.opacity(0.12)))
                 .transition(.opacity)
             }
-            Button {
-                if recording { finish() } else { beforeRecord(); start() }
-            } label: {
-                Label(recording ? String(format: boardString("结束录音 %02d:%02d"), elapsed / 60, elapsed % 60) : (hasRecorded ? boardString("重新录音") : boardString("开始录音")),
-                      systemImage: recording ? "stop.circle.fill" : "mic.fill")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(BoardPressStyle(.prominent)).tint(recording ? BoardPalette.recording : boardFamily.action)
-            .disabled(requesting || board.busy)
+            GeometryReader { geometry in
+                let unit = max(0, geometry.size.width - 8) / 4
+                HStack(spacing: 8) {
+                    Button {
+                        if recording { finish() } else { beforeRecord(); start() }
+                    } label: {
+                        Label(recording ? String(format: boardString("结束录音 %02d:%02d"), elapsed / 60, elapsed % 60) : (hasRecorded ? boardString("重新录音") : boardString("开始录音")),
+                              systemImage: recording ? "stop.circle.fill" : "mic.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(BoardPressStyle(.prominent)).tint(recording ? BoardPalette.recording : boardFamily.action)
+                    .frame(width: unit * 3)
+                    .disabled(requesting || board.busy || live.active)
+                    LiveSpeechButton(board: board, room: room, live: live, iconOnly: true, beforeStart: beforeRecord)
+                        .frame(width: unit)
+                        .disabled(requesting || recording)
+                }
+            }.frame(height: 52)
             if !prompt.isEmpty { Text(prompt).font(.footnote) }
         }
         .animation(.easeInOut(duration: 0.2), value: recording)
@@ -1211,10 +1222,13 @@ private enum MediaFile {
         }
         return data
     }
+    static let maxVoiceBytes = 600 * 24_000 * 2
     static func wave(_ url: URL) throws -> Data {
-        let maxPcm = 64 * 1024 * 1024 - 44
         let file = try AVAudioFile(forReading: url)
         let input = file.processingFormat
+        guard Double(file.length) <= input.sampleRate * 600 else {
+            throw BoardError(boardString("本地语音不能超过 10 分钟。"))
+        }
         guard file.length > 0,
               let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: input, to: target),
@@ -1234,7 +1248,7 @@ private enum MediaFile {
             if let p = output.int16ChannelData?[0], output.frameLength > 0 {
                 pcm.append(Data(bytes: p, count: Int(output.frameLength)*2))
             }
-            guard pcm.count <= maxPcm else { throw BoardError(boardString("音频转换后超过 64 MB（约 23 分钟）上限。")) }
+            guard pcm.count <= maxVoiceBytes else { throw BoardError(boardString("本地语音不能超过 10 分钟。")) }
             if result == .endOfStream { break }
             if output.frameLength == 0 { throw BoardError(boardString("音频解码中断。")) }
         }
@@ -1454,7 +1468,7 @@ private enum BoardNoticeTone {
     @State private var player: AVAudioPlayer?
     @State private var playbackProgress = 0.0
     private var currentRecording: VoiceClip? { recordings.first { $0.id == selectedRecording } }
-    @AppStorage("teacher.media.finishDisplay") private var finishDisplay = false
+    @StateObject private var live = SpeechSession()
     @State private var busy = false
     @State private var note = "" { didSet { noteTone = .progress } }
     @State private var noteTone: BoardNoticeTone = .progress
@@ -1475,6 +1489,7 @@ private enum BoardNoticeTone {
             } else {
                 if room.base.scheme == "https" { InlineBoard(board: board, room: room, active: !showPhotoAdjustment).id(page) }
                 if page == 0 { pictureControls } else { audioControls }
+                if !live.note.isEmpty { Text(live.note).font(.footnote) }
                 if room.base.scheme == "https" { Section(boardString("投递")) { ExpiryPicker(value: $board.expiry) } }
             }
         }
@@ -1484,13 +1499,20 @@ private enum BoardNoticeTone {
                 mediaSendBar
             }
         }
-        .sheet(isPresented: $showPhotoAdjustment) { BoardPhotoPanel(board: board, room: room) }
+        .sheet(isPresented: $showPhotoAdjustment) { BoardPhotoPanel(board: board, room: room, live: live) }
         .confirmationDialog(boardString("清空白板上已收到的图片？"), isPresented: $confirmClearWhiteboard) {
             Button(boardString("清空白板图片"), role: .destructive) { scene("J") }
         } message: { Text(boardString("将退出当前图片展示，并删除白板本次会话接收的图片。")) }
-        .onChange(of: page) { _ in stopPreview(); note = "" }
-        .onDisappear { stopPreview() }
-        .onChange(of: phase) { if $0 != .active { stopPreview() } }
+        .onChange(of: page) { next in
+            stopPreview(); note = ""
+            if next == 2 { live.stop() }
+        }
+        .onDisappear { stopPreview(); if !showPhotoAdjustment { live.stop() } }
+        .onChange(of: phase) { state in
+            if state != .active { stopPreview() }
+            if state == .background { live.stop() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in live.stop() }
         .onReceive(playbackClock) { _ in
             guard let player else { return }
             if player.isPlaying && player.duration > 0 {
@@ -1530,11 +1552,18 @@ private enum BoardNoticeTone {
     }
     @ViewBuilder var pictureControls: some View {
         Section(boardString("图片")) {
-            PhotosPicker(selection: $picked, matching: .images) { Label(boardString("从相册选择"), systemImage:"photo.on.rectangle") }
-                .buttonStyle(BoardPressStyle(.row)).listRowInsets(EdgeInsets())
-            BoardRowButton { camera = true } label: { Label(boardString("拍照"),systemImage:"camera") }
-                .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
-            BoardRowButton { importingAudio = false; importing = true } label: { Label(boardString("从文件选择"),systemImage:"folder") }
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) {
+                    PhotosPicker(selection: $picked, matching: .images) { Label(boardString("从相册选择"), systemImage:"photo.on.rectangle") }
+                        .buttonStyle(BoardPressStyle(.row))
+                    BoardRowButton { camera = true } label: { Label(boardString("拍照"),systemImage:"camera") }
+                        .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+                    BoardRowButton { importingAudio = false; importing = true } label: { Label(boardString("从文件选择"),systemImage:"folder") }
+                }
+                Divider()
+                LiveSpeechButton(board: board, room: room, live: live, iconOnly: false, beforeStart: stopPreview)
+                    .frame(width: 112)
+            }.listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 12))
             if let photo, let image = UIImage(data: photo) {
                 Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
                 BoardRowButton(boardString("加入并排展示组")) {
@@ -1579,25 +1608,25 @@ private enum BoardNoticeTone {
                         }
                     }
                     if let data=sheet.jpegData(compressionQuality:0.86){send("photo",data)}
-                }
+                }.disabled(live.active)
                 BoardRowButton(boardString("逐张发送，白板可点编号选图")){
                     let items=selected.sorted().map{ pictures[$0] }
                     busy=true;Task {defer{busy=false};do{for item in items{try await board.deliver(room,"photo",item)};note=boardString("图片已发送。")}catch{note=error.localizedDescription}}
-                }.disabled(selected.isEmpty||busy)
+                }.disabled(selected.isEmpty||busy||live.active)
                 BoardRowButton(boardString("清空本机图片组")){selected.removeAll();pictures.removeAll()}
             }
-            BoardRowButton(boardString("退出图片，保留声音")) { scene("D") }
             BoardRowButton(boardString("清空白板图片"), role: .destructive) { confirmClearWhiteboard = true }
         }.disabled(busy)
     }
     @ViewBuilder var audioControls: some View {
         Section(boardString("录制与选取")) {
-            VoiceComposer(board: board, beforeRecord: stopPreview) { clip in
+            VoiceComposer(board: board, room: room, live: live, beforeRecord: stopPreview) { clip in
                 recordings.insert(clip, at: 0)
                 if recordings.count > 8 { recordings.removeLast() }
                 useAudio(clip.data, recording: clip.id)
             }
-            BoardRowButton(boardString("选择本地音频")) { importingAudio = true; importing = true }
+            BoardRowButton(boardString("选择本地音频（最多 10 分钟）")) { importingAudio = true; importing = true }
+                .disabled(live.active)
         }.disabled(busy)
         if !recordings.isEmpty {
             Section(boardString("本次会话的录音")) {
@@ -1648,15 +1677,13 @@ private enum BoardNoticeTone {
                 if selectedRecording == nil {
                     BoardRowButton(boardString("移除当前本地音频"), role: .destructive) { stopPreview(); self.sound = nil }
                 }
-                Toggle(boardString("讲解结束时退出图片"), isOn: $finishDisplay)
-                BoardRowButton(boardString("在当前图片上播放讲解")) { send("scene", Data((finishDisplay ? "V1" : "V0").utf8) + sound) }
+                BoardRowButton(boardString("在当前图片上播放讲解")) { send("scene", Data("V0".utf8) + sound) }
             }
             LocalShelf(kind:boardString("语音"),current:{
                 guard let sound else {throw BoardError(boardString("请先选择或录制语音。"))};return sound
             },choose:{ data in useAudio(data) })
             BoardRowButton(boardString("停止讲解声音")) { scene("S") }
-        }.disabled(busy)
-        LiveSpeechPanel(board: board, room: room)
+        }.disabled(busy || live.active)
 
     }
     private var mediaSendBar: some View {
@@ -1676,8 +1703,8 @@ private enum BoardNoticeTone {
                         .font(.headline).frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
-                .disabled(busy || board.busy || (page == 0 ? photo : sound) == nil)
-                StopDisplayButton { send("hide", Data()) }.disabled(busy || board.busy)
+                .disabled(busy || board.busy || live.active || (page == 0 ? photo : sound) == nil)
+                StopDisplayButton { live.stop(); send("hide", Data()) }.disabled(busy || board.busy)
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 6)
@@ -1700,6 +1727,9 @@ private enum BoardNoticeTone {
     }
 
     private func useAudio(_ data: Data, recording: UUID? = nil) {
+        guard data.count <= MediaFile.maxVoiceBytes + 44 else {
+            note = boardString("本地语音不能超过 10 分钟。"); return
+        }
         stopPreview()
         sound = data
         selectedRecording = recording
@@ -2027,7 +2057,7 @@ private final class SpeechPackets {
         job?.cancel()
         closeInput?()
     }
-    func start(_ board: BoardControl, room: Connection, exitImage: Bool) {
+    func start(_ board: BoardControl, room: Connection) {
         guard job == nil else { return }
         active = true; note = boardString("正在连接白板…")
         job = Task {
@@ -2046,18 +2076,17 @@ private final class SpeechPackets {
                 try session.setActive(true); configured = true
                 let input = engine.inputNode, format = input.outputFormat(forBus:0)
                 guard format.sampleRate >= 16000, format.channelCount > 0, format.commonFormat == .pcmFormatFloat32, !format.isInterleaved else { throw BoardError(boardString("麦克风格式不支持。")) }
-                try await board.deliver(room,"scene",Data(("B" + (exitImage ? "1" : "0") + id).utf8))
+                try await board.deliver(room,"scene",Data(("B0" + id).utf8))
                 opened = true
                 try Task.checkCancellation()
                 let packetizer = SpeechPackets()
                 typealias Stream = AsyncThrowingStream<Data,Error>
-                let stream = Stream(bufferingPolicy:.bufferingOldest(3)) { continuation in
+                // Keep recent speech if image traffic briefly delays a send.
+                let stream = Stream(bufferingPolicy: .bufferingNewest(3)) { continuation in
                     self.closeInput = { continuation.finish() }
                     input.installTap(onBus:0, bufferSize:2048, format:format) { buffer,_ in
                         packetizer.consume(buffer, rate:format.sampleRate) { data in
-                            if case .dropped = continuation.yield(data) {
-                                continuation.finish(throwing:BoardError(boardString("网络较慢，实时讲话已结束。")))
-                            }
+                            _ = continuation.yield(data)
                         }
                     }
                 }
@@ -2081,35 +2110,32 @@ private final class SpeechPackets {
         }
     }
 }
-@MainActor private struct LiveSpeechPanel: View {
+@MainActor private struct LiveSpeechButton: View {
     @ObservedObject var board: BoardControl
     let room: Connection
-    @StateObject private var live = SpeechSession()
-    @Environment(\.scenePhase) private var phase
-    @AppStorage("teacher.live.exitImage") private var exitImage = false
+    @ObservedObject var live: SpeechSession
+    let iconOnly: Bool
+    let beforeStart: () -> Void
+
     var body: some View {
-        Section(boardString("实时讲话到白板")) {
-            if live.active {
-                HStack {
-                    Text(boardString("当前传输通道")).foregroundStyle(.secondary)
-                    Spacer()
-                    Text(room.base.scheme == "https" ? boardString("HTTPS 单向通道") : boardString("局域网 HTTP 单向通道"))
-                        .font(.caption.weight(.bold))
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Color.orange.opacity(0.16))
-                        .foregroundStyle(Color.orange)
-                        .clipShape(Capsule())
+        let title = live.active ? boardString("结束讲话") : boardString("开始实时讲话")
+        Button {
+            if live.active { live.stop() }
+            else { beforeStart(); live.start(board, room: room) }
+        } label: {
+            VStack(spacing: 8) {
+                Image(systemName: live.active ? "stop.circle.fill" : "mic.fill")
+                    .font(iconOnly ? .title3 : .title)
+                if !iconOnly {
+                    Text(title).font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }
-            }
-            Toggle(boardString("讲话结束时退出图片"),isOn:$exitImage).disabled(live.active)
-            BoardRowButton(live.active ? boardString("结束实时讲话") : boardString("开始实时讲话")) {
-                if live.active { live.stop() } else { live.start(board,room:room,exitImage:exitImage) }
-            }
-            if !live.note.isEmpty { Text(live.note).font(.footnote) }
+            }.frame(maxWidth: .infinity, minHeight: iconOnly ? 36 : 112)
         }
-        .onDisappear { live.stop() }
-        .onChange(of:phase) { if $0 == .background { live.stop() } }
-        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in live.stop() }
+        .buttonStyle(BoardPressStyle(live.active ? .prominent : .bordered))
+        .tint(live.active ? Color.red : Color.accentColor)
+        .accessibilityLabel(title)
+        .disabled(board.busy && !live.active)
     }
 }
 
@@ -3510,6 +3536,7 @@ private enum BoardPhotoAdjustment {
     let room: Connection
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSize
+    @ObservedObject var live: SpeechSession
     @State private var pending: [BoardPhotoAdjustment] = []
     @State private var worker: Task<Void, Never>?
     @State private var note = ""
@@ -3545,6 +3572,15 @@ private enum BoardPhotoAdjustment {
             .padding(12)
             .background { BoardBackdrop() }
             .boardBar().navigationTitle(boardString("调整白板图片"))
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if live.active {
+                        Button(role: .destructive) { live.stop() } label: {
+                            Label(boardString("结束讲话"), systemImage: "stop.circle.fill")
+                        }.tint(.red)
+                    }
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(boardString("完成")) { dismiss() } } }
             .onDisappear {
