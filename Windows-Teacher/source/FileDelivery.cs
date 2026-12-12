@@ -11,12 +11,12 @@ using System.Windows.Forms;
 
 sealed partial class Teacher {
     const int ClassroomFileChunk=1048576;
-    const int ClassroomLocalFileMiB=1024,ClassroomRelayFileMiB=256;
+    const int ClassroomLocalFileMiB=2048,ClassroomRelayFileMiB=512;
 
     void AddFilePage(){
         var page=Page("发送文件","把视频、课件或其他文件发送到当前教室白板的 Windows「下载」文件夹");
         var card=Card(page,"文件送达");
-        var progress=new Label{AutoSize=true,ForeColor=IosMuted,Text="每次选择一个文件。局域网直传最多 1024 MiB，学校服务器中转最多 256 MiB。"};
+        var progress=new Label{AutoSize=true,ForeColor=IosMuted,Text="每次选择一个文件。局域网直传最多 2048 MiB，学校服务器中转最多 512 MiB。"};
         var actions=Row();
         card.Controls.Add(actions);card.Controls.Add(progress);
         Item target=null;
@@ -92,8 +92,8 @@ sealed partial class Teacher {
             var length=file.Length;
             int limitMiB=direct?ClassroomLocalFileMiB:ClassroomRelayFileMiB;
             if(length<1||length>(long)limitMiB*ClassroomFileChunk)
-                throw new IOException(direct?"局域网直传每个文件最多 1024 MiB，文件不能为空。":
-                                             "学校服务器中转每个文件最多 256 MiB。大文件请连接白板所在的局域网。");
+                throw new IOException(direct?"局域网直传每个文件最多 2048 MiB，文件不能为空。":
+                                             "学校服务器中转每个文件最多 512 MiB。大文件请连接白板所在的局域网。");
             string id,account=key;
             try{
                 id=await ClassroomFile(room,direct,"filebegin",Utf(length.ToString(CultureInfo.InvariantCulture)+"\n"+Path.GetFileName(path)));

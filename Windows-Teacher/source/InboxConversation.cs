@@ -13,6 +13,7 @@ sealed partial class Teacher {
         public Item Room;
         public readonly List<ConversationEntry> Entries=new List<ConversationEntry>();
         public bool InboxFailed,HistoryFailed;
+        public int Version;
         public InboxMessage LatestMessage=>Entries.Where(entry=>!entry.Outgoing)
             .OrderByDescending(entry=>entry.Sequence).FirstOrDefault()?.Message;
         public override string ToString(){return Room.Name;}
@@ -45,6 +46,8 @@ sealed partial class Teacher {
         var refresh=new PressButton{Text="刷新消息",AutoSize=true};StylePrimary(refresh);
         var summary=new Label{Text="白板消息",AutoSize=true,ForeColor=IosMuted,Margin=new Padding(8,10,8,6)};
         toolbar.Controls.Add(refresh);
+        var erase=new PressButton{Text="清空对话",AutoSize=true};
+        StyleDanger(erase);toolbar.Controls.Add(erase);
         ActionButton(toolbar,"当前控制教室发件设置",ChangeBoardMessaging);
         toolbar.Controls.Add(summary);
 
@@ -58,7 +61,8 @@ sealed partial class Teacher {
             WrapContents=false,BackColor=IosBg,AccessibleName="历史对话"};
         Func<Task> load=null;
         Action render=null;
-        var composer=BuildConversationComposer(list,()=>render(),out var syncComposer,out var quoteMessage);
+        int historyGeneration=0;
+        var composer=BuildConversationComposer(list,erase,()=>historyGeneration++,()=>render(),out var syncComposer,out var quoteMessage);
         conversation.Controls.Add(timeline);
         conversation.Controls.Add(composer);
         conversation.Controls.Add(heading);
@@ -113,7 +117,9 @@ sealed partial class Teacher {
             var session=key;
             loading=true;refresh.Enabled=false;summary.Text="正在读取各班消息…";
             try{
+                int version=historyGeneration;
                 var groups=await ReadInbox(session);
+                if(version!=historyGeneration){summary.Text="白板消息";return;}
                 if(IsDisposed||key!=session)return;
                 string previous=(list.SelectedItem as ClassroomInbox)?.Room.Id;
                 refilling=true;
@@ -138,7 +144,7 @@ sealed partial class Teacher {
         render();
     }
 
-    Control BuildConversationComposer(ListBox roomsList,Action render,
+    Control BuildConversationComposer(ListBox roomsList,Button erase,Action cleared,Action render,
         out Action syncComposer,out Action<InboxMessage> quoteMessage){
         var panel=new TableLayoutPanel{Dock=DockStyle.Bottom,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,
             ColumnCount=1,BackColor=IosCard,Padding=new Padding(9,7,9,7)};
@@ -171,6 +177,8 @@ sealed partial class Teacher {
         Func<ClassroomInbox> selected=()=>roomsList.SelectedItem as ClassroomInbox;
         Func<InboxMessage> target=()=>active?.Quote??selected()?.LatestMessage;
         Action updateButtons=()=>{
+            var current=selected();
+            erase.Enabled=active!=null&&!active.Sending&&current!=null&&!current.InboxFailed&&!current.HistoryFailed&&current.Entries.Count>0;
             bool enabled=active!=null&&!active.Sending&&target()!=null;
             length.Text=editor.TextLength+" / 300";
             editor.Enabled=fullScreen.Enabled=enabled;
@@ -239,6 +247,33 @@ sealed partial class Teacher {
             if(active==null||active.Sending||entry.Room.Id!=roomID)return;
             active.Quote=entry;active.Nonce=null;active.Status="";
             updateQuote();updateStatus();editor.Focus();
+        };
+        erase.Click+=async(s,e)=>{
+            var group=selected();
+            var draft=active;
+            if(group==null||draft==null||draft.Sending)return;
+            var account=key;
+            long received=group.Entries.Where(row=>!row.Outgoing).Select(row=>row.Sequence).DefaultIfEmpty().Max();
+            long sent=group.Entries.Where(row=>row.Outgoing).Select(row=>row.Sequence).DefaultIfEmpty().Max();
+            if(MessageBox.Show(this,"清空「"+group.Room.Name+"」的对话？此账号各端会同步清空，白板和其他账号保留记录。",
+                "清空对话",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes||
+                account!=key||group!=selected())return;
+            draft.Sending=true;updateButtons();
+            try{
+                if(await Api("chatclear",Utf(received+":"+sent),room:group.Room)!="cleared")throw new Exception();
+                if(account!=key||panel.IsDisposed)return;
+                cleared();
+                draft.Quote=null;draft.Nonce=null;draft.Status="";
+                foreach(var current in roomsList.Items.Cast<ClassroomInbox>().Where(x=>x.Room.Id==group.Room.Id)){
+                    current.Entries.RemoveAll(row=>row.Sequence<=(row.Outgoing?sent:received));
+                    current.Version++;
+                }
+            }catch(Exception){
+                draft.Status="清空失败，请检查连接或更新学校服务器。";draft.Tone=NoticeTone.Error;
+            }finally{
+                draft.Sending=false;
+                if(!panel.IsDisposed&&account==key)render();
+            }
         };
         clearQuote.Click+=(s,e)=>{
             if(active==null)return;
@@ -429,13 +464,14 @@ sealed partial class Teacher {
     async Task<bool> RefreshConversationHistory(ClassroomInbox group,string session){
         try{
             string raw;
+            int version=group.Version;
             int bodyIndex=5;
             try{raw=await Api("replyhistory",Utf("read"),room:group.Room);}
             catch(ApiException ex) when(ex.Code==400&&key==session){
                 raw=await Api("replyhistory",room:group.Room);
                 bodyIndex=4;
             }
-            if(key!=session||IsDisposed)return false;
+            if(key!=session||IsDisposed||version!=group.Version)return false;
             var history=new List<ConversationEntry>();
             foreach(var row in raw.Split('\n')){
                 var record=row.Split(new[]{'\t'},bodyIndex+1);

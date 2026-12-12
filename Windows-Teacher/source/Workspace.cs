@@ -17,7 +17,27 @@ sealed partial class Teacher {
         public int TabIndex;
         public override string ToString(){return Title;}
     }
-    readonly ListBox nav=new ListBox{Dock=DockStyle.Fill,IntegralHeight=false,DrawMode=DrawMode.OwnerDrawVariable,BorderStyle=BorderStyle.None};
+    sealed class MenuList : ListBox {
+        protected override void OnDrawItem(DrawItemEventArgs e){
+            if(e.Index<0||e.Bounds.Width<=0||e.Bounds.Height<=0)return;
+            using(var buffer=BufferedGraphicsManager.Current.Allocate(e.Graphics,e.Bounds)){
+                // GDI text and GDI+ shapes must share the same row-local origin.
+                buffer.Graphics.ResetTransform();
+                var row=new Rectangle(Point.Empty,e.Bounds.Size);
+                base.OnDrawItem(new DrawItemEventArgs(buffer.Graphics,e.Font,row,e.Index,e.State,e.ForeColor,e.BackColor));
+                buffer.Render(e.Graphics);
+            }
+        }
+    }
+    void HoverMenu(int next){
+        if(next==hoverNav)return;
+        int old=hoverNav;
+        hoverNav=next;
+        nav.Cursor=next>=0?Cursors.Hand:Cursors.Default;
+        if(old>=0&&old<nav.Items.Count)nav.Invalidate(nav.GetItemRectangle(old));
+        if(next>=0)nav.Invalidate(nav.GetItemRectangle(next));
+    }
+    readonly ListBox nav=new MenuList{Dock=DockStyle.Fill,IntegralHeight=false,DrawMode=DrawMode.OwnerDrawVariable,BorderStyle=BorderStyle.None};
     int hoverNav=-1, lastValidNav=-1;
     bool syncingNav;
     Control stopPanel;
@@ -168,8 +188,8 @@ sealed partial class Teacher {
             if(item==null)return;
             e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             if(item.IsGroup){
-                using(var fg=new Font(WorkspaceTypography.Family,8.2f*fontScale,FontStyle.Bold)){
-                    var r=new Rectangle(e.Bounds.X+16,e.Bounds.Y+8,e.Bounds.Width-24,e.Bounds.Height-10);
+                using(var fg=new Font(WorkspaceTypography.Family,MenuPoints*.8f,FontStyle.Bold)){
+                    var r=new Rectangle(e.Bounds.X+16,e.Bounds.Y+1,e.Bounds.Width-24,e.Bounds.Height-2);
                     TextRenderer.DrawText(e.Graphics,item.Title,fg,r,Foreground(IosMuted),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
                 }
                 return;
@@ -189,7 +209,7 @@ sealed partial class Teacher {
             using(var ib=new SolidBrush(selected?Background(IosCard):Background(IosBlueSoft)))e.Graphics.FillPath(ib,ip);
             DrawNavIcon(e.Graphics,iconBox,item.Icon,Foreground(IosBlue));
             var textRect=new Rectangle(iconBox.Right+11,pill.Y,pill.Right-iconBox.Right-16,pill.Height);
-            using(var f=new Font(WorkspaceTypography.Family,9.75f*fontScale,selected?FontStyle.Bold:FontStyle.Regular)){
+            using(var f=new Font(WorkspaceTypography.Family,MenuPoints,selected?FontStyle.Bold:FontStyle.Regular)){
                 TextRenderer.DrawText(e.Graphics,item.Title,f,textRect,Foreground(IosInk),TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
             }
             if((e.State&DrawItemState.Focus)!=0&&(e.State&DrawItemState.NoFocusRect)==0){
@@ -201,10 +221,9 @@ sealed partial class Teacher {
             int idx=nav.IndexFromPoint(e.Location);
             var item=(idx>=0&&idx<nav.Items.Count)?nav.Items[idx] as NavEntry:null;
             int next=(item!=null&&!item.IsGroup)?idx:-1;
-            nav.Cursor=next>=0?Cursors.Hand:Cursors.Default;
-            if(next!=hoverNav){hoverNav=next;nav.Invalidate();}
+            HoverMenu(next);
         };
-        nav.MouseLeave+=(s,e)=>{if(hoverNav!=-1){hoverNav=-1;nav.Invalidate();}nav.Cursor=Cursors.Default;};
+        nav.MouseLeave+=(s,e)=>HoverMenu(-1);
         nav.SelectedIndexChanged+=(s,e)=>{
             if(syncingNav||nav.SelectedIndex<0)return;
             var item=nav.Items[nav.SelectedIndex] as NavEntry;

@@ -20,6 +20,7 @@ extern void *realloc(void *,size_t);
 #define CLOUD_TEACHER_REPLIES 0x8048
 #define CLOUD_COMPOSER_VISIBLE 0x8049
 #define CLOUD_CHAT_READ 0x8059
+#define CLOUD_CHAT_CLEAR 0x805a
 typedef struct {const char *rows;int legacy;} ChatFeed;
 typedef struct {char ids[512];unsigned count;} ChatReceipts;
 typedef struct {
@@ -203,6 +204,13 @@ static U cloud_thread(void *arg){
             if(tick>=repliesAt){
                 repliesAt=tick+2400;
                 if(!legacyChat){
+                    char cursor[40]={0};
+                    if(SendMessageW(home,CLOUD_CHAT_CLEAR,c->generation,(IP)cursor)){
+                        code=cloud_call(c,"chatclear",cursor,32,&data,&len);
+                        cursor[0]=(code==200&&len==7&&bytes_eq(data,"cleared",7))?'Y':'N';
+                        free(data);data=0;
+                        SendMessageW(home,CLOUD_CHAT_CLEAR,c->generation,(IP)cursor);
+                    }
                     ChatReceipts receipt={0};
                     SendMessageW(home,CLOUD_CHAT_READ,c->generation,(IP)&receipt);
                     if(receipt.count){

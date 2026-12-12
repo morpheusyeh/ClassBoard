@@ -305,6 +305,7 @@ input,textarea,.inbox-bubble,#allInboxText{-webkit-user-select:text;user-select:
   <div id="inboxConversationTools" hidden>
     <button type="button" id="inboxBack">返回班级</button>
     <button type="button" id="inboxRefresh">刷新对话</button>
+    <button type="button" id="inboxClear">清空对话</button>
   </div>
   <div id="allInboxText"></div>
   <section id="inboxReply" hidden>
@@ -359,7 +360,7 @@ input,textarea,.inbox-bubble,#allInboxText{-webkit-user-select:text;user-select:
       <p class="hint">同一局域网内，也可在浏览器打开白板的局域网地址并配对，直接发送文件。</p>
       <form id="fileDeliveryForm">
         <label>目标教室<select id="fileRoom" required></select></label>
-        <label>视频、课件或其他文件（最大 256 MB）<input type="file" id="classroomFile" required></label>
+        <label>视频、课件或其他文件（最大 512 MiB）<input type="file" id="classroomFile" required></label>
         <button class="primary" id="fileDeliverySend" type="submit">发送到白板下载文件夹</button>
         <button type="button" id="fileDeliveryStatus" disabled>查看保存状态</button>
       </form>
@@ -596,6 +597,7 @@ function createClassInbox(room){
  return Object.assign(group,{button,preview});
 }
 function renderConversation(group,scrollToLatest=false){
+ el('inboxClear').disabled=!!group.clearing||group.loading||!group.entries||!group.replies||!(group.entries.length+group.replies.length);
  const list=el('allInboxText'),previous=list.scrollTop,messages=conversationMessages(group);
  list.replaceChildren();
  for(const title of [
@@ -621,7 +623,7 @@ function renderConversation(group,scrollToLatest=false){
 async function loadConversation(group,session,view,scrollToLatest=false){
  const generation=++group.generation;
  group.loading=true;
- if(activeConversation===group)el('inboxRefresh').disabled=true;
+ if(activeConversation===group)el('inboxRefresh').disabled=el('inboxClear').disabled=true;
  const [entries,replies]=await Promise.allSettled([fetchInbox(group.room),fetchReplyHistory(group.room)]);
  if(session!==token||view!==inboxView||generation!==group.generation||!inboxDialog.open)return;
  group.loading=false;
@@ -828,6 +830,28 @@ el('inboxBack').onclick=()=>{
  closeInboxReply();
  showClassroomList();
 };
+el('inboxClear').onclick=async()=>{
+ const group=activeConversation,session=token,view=inboxView;
+ if(!group||group.loading||group.clearing||replySend.disabled||!group.entries||!group.replies)return;
+ const max=rows=>Math.max(0,...rows.map(row=>row.seq));
+ const cursor=max(group.entries)+':'+max(group.replies);
+ if(!confirm('清空「'+group.room.name+'」的对话？此账号各端将同步清空，白板和其他账号保留记录。'+(replyDraft.value.trim()?'当前回复草稿也将丢弃。':'')))return;
+ group.clearing=true;group.generation++;
+ el('inboxClear').disabled=el('inboxRefresh').disabled=true;
+ replySend.disabled=true;
+ try{
+  if(await post(endpoint(group.room.id,'chatclear'),cursor)!=='cleared')throw Error();
+  if(token!==session||view!==inboxView)return;
+  closeInboxReply();
+  group.entries=[];group.replies=[];
+  await loadConversation(group,session,view);
+ }catch{
+  if(token===session&&view===inboxView)alert('清空失败，请检查连接或更新学校服务器。');
+ }finally{
+  group.clearing=false;replySend.disabled=false;
+  if(activeConversation===group){el('inboxRefresh').disabled=false;renderConversation(group)}
+ }
+};
 el('inboxRefresh').onclick=()=>{
  if(activeConversation&&!activeConversation.loading)loadConversation(activeConversation,token,inboxView);
 };
@@ -851,7 +875,7 @@ el('allInbox').onclick=openAllInbox;
 let checkingReplyReceipts=false;
 async function pollReplyReceipts(){
  const group=activeConversation,session=token,view=inboxView;
- if(checkingReplyReceipts||!group||group.loading||!session||!inboxDialog.open||document.hidden)return;
+ if(checkingReplyReceipts||!group||group.clearing||group.loading||!session||!inboxDialog.open||document.hidden)return;
  const generation=group.generation;
  checkingReplyReceipts=true;
  try{
@@ -889,7 +913,7 @@ async function pollInbox(){
 }
 setInterval(pollInbox,5000);
 const endpoint=(id,action)=>'/b/'+id+'/api/'+action;
-const fileLimit=256*1048576;
+const fileLimit=512*1048576;
 let fileReceipt=null,fileUploading=false,fileStatusBusy=false;
 const fileNote=el('fileDeliveryNote'),fileCheck=el('fileDeliveryStatus'),fileRoom=el('fileRoom');
 function fileStatus(text,tone='progress'){fileNote.textContent=text;fileNote.dataset.tone=tone;}
@@ -918,7 +942,7 @@ el('fileDeliveryForm').onsubmit=async event=>{
  event.preventDefault();
  const file=el('classroomFile').files[0],room=rooms.find(item=>item.id===fileRoom.value),session=token;
  if(!room||!session||!file||file.size<1||file.size>fileLimit){
-  fileStatus('请选择一个教室和 1 字节至 256 MB 的文件。','error');return;
+  fileStatus('请选择一个教室和 1 字节至 512 MiB 的文件。','error');return;
  }
  if(fileUploading||busy||fileStatusBusy)return;
  fileUploading=true;fileReceipt=null;updateFileButtons();

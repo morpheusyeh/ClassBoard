@@ -122,6 +122,30 @@ def test(root, directory):
             assert board("poll", b"photo|42")[0] == 204
             account = {"X-Board-Client": "1", "X-Board-Key": token}
             assert post("/b/c1/api/plan", b"lan1", **dict(account, **{"X-Board-Key": unrelated}))[0] == 403
+            # Keep classroom history independent from the teacher's view.
+            def api(action, body=b""):
+                return post("/b/c1/api/" + action, body, **account)[:2]
+
+            assert board("event", b"a" * 32 + b"\nfirst")[0] == 200
+            source = api("inbox")[1].split(b"\t")[0]
+            assert api("reply", source + b"\n" + b"b" * 32 + b"\nreply")[0] == 200
+            sent = api("replyhistory")[1].split(b"\t")[0]
+            cursor = source + b":" + sent
+            assert api("chatclear", b"-1:0")[0] == 400
+            assert post("/b/c1/api/chatclear", cursor, **{**account, "X-Board-Key": unrelated})[0] == 403
+            assert board("event", b"c" * 32 + b"\nlater")[0] == 200
+            assert api("chatclear", cursor) == (200, b"cleared")
+            assert api("chatclear", b"0:0") == (200, b"cleared")
+            assert api("replyhistory") == (200, b"")
+            assert b"first" not in api("inbox")[1] and b"later" in api("inbox")[1]
+            assert b"first" in board("conversation")[1] and b"reply" in board("conversation")[1]
+            assert board("chatclear", cursor) == (200, b"cleared")
+            assert b"first" not in board("conversation")[1] and b"later" in board("conversation")[1]
+            assert board("replies") == (200, b"")
+
+            assert api("filebegin", b"536870913\nlarge.mp4")[0] == 400
+            code, transfer = api("filebegin", b"536870912\nlarge.mp4")
+            assert code == 200 and api("filecancel", transfer)[0] == 200
             with ThreadPoolExecutor() as pool:
                 offer = pool.submit(post, "/b/c1/api/plan", b"lan1", **account)
                 code, job = board("poll", b"photo|42")
@@ -186,4 +210,4 @@ def test(root, directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as scratch:
         test(Path(__file__).resolve().parents[1], Path(scratch))
-    print("PASS: LAN grant room scope, resumable upload relay, native/browser WSS and photo movement")
+    print("PASS: conversation visibility, file limits, LAN grant room scope, resumable upload relay, native/browser WSS and photo movement")

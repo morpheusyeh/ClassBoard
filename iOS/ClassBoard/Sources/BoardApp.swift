@@ -1259,8 +1259,8 @@ private struct WaveDocument: FileDocument {
 }
 private enum ClassroomFileSize {
     static let chunk = 1_048_576
-    static let local = 1024 * chunk
-    static let relay = 256 * chunk
+    static let local = 2048 * chunk
+    static let relay = 512 * chunk
 }
 
 private struct ClassroomAlbumFile: Transferable {
@@ -1276,7 +1276,7 @@ private struct ClassroomAlbumFile: Transferable {
         let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard (1...ClassroomFileSize.local).contains(size) else {
-            throw BoardError(boardString("请选择 1 字节至 1024 MiB 的文件。"))
+            throw BoardError(boardString("请选择 1 字节至 2048 MiB 的文件。"))
         }
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         let target = directory.appendingPathComponent(source.lastPathComponent)
@@ -1335,12 +1335,12 @@ private enum BoardNoticeTone {
                 let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                 let chunkSize = ClassroomFileSize.chunk
                 guard (1...ClassroomFileSize.local).contains(size) else {
-                    throw BoardError(boardString("请选择 1 字节至 1024 MiB 的文件。"))
+                    throw BoardError(boardString("请选择 1 字节至 2048 MiB 的文件。"))
                 }
                 local = await board.supportsLocalFiles(room)
                 try Task.checkCancellation()
                 guard local || size <= ClassroomFileSize.relay else {
-                    throw BoardError(boardString("学校服务器中转每个文件最多 256 MiB。大文件请连接白板所在的局域网。"))
+                    throw BoardError(boardString("学校服务器中转每个文件最多 512 MiB。大文件请连接白板所在的局域网。"))
                 }
                 let file = try FileHandle(forReadingFrom: url)
                 defer { try? file.close() }
@@ -1380,7 +1380,7 @@ private enum BoardNoticeTone {
 
     var body: some View {
         Section(boardString("发送文件到白板")) {
-            Text(boardString("文件会保存到当前教室白板的 Windows 下载文件夹。局域网直传最多 1024 MiB，学校服务器中转最多 256 MiB。"))
+            Text(boardString("文件会保存到当前教室白板的 Windows 下载文件夹。局域网直传最多 2048 MiB，学校服务器中转最多 512 MiB。"))
                 .font(.footnote).foregroundStyle(.secondary)
             Button { importing = true } label: { Label(boardString("选择并发送文件"), systemImage: "doc.badge.plus") }
                 .disabled(upload != nil || preparing != nil || checking)
@@ -4220,6 +4220,7 @@ private extension BoardControl {
     @State private var imageEntry: InboxEntry?
     @State private var deletingEntry: InboxEntry?
     @State private var hiddenEntries = Set<Int64>()
+    @State private var historyVersion = 0
     @AppStorage("teacher.inbox.barkExpanded") private var barkExpanded = false
 
     private func delete(_ entry: InboxEntry) async {
@@ -4267,7 +4268,7 @@ private extension BoardControl {
             .boardBar()
             .navigationTitle(boardString("白板消息"))
             .navigationDestination(for: URL.self) { id in
-                ConversationView(board: board, id: id, classrooms: $classrooms, refresh: refresh,
+                ConversationView(board: board, id: id, classrooms: $classrooms, historyVersion: $historyVersion, refresh: refresh,
                                  openImage: { imageEntry = $0 },
                                  remove: { deletingEntry = $0 })
             }
@@ -4302,6 +4303,10 @@ private extension BoardControl {
         @ObservedObject var board: BoardControl
         let id: URL
         @Binding var classrooms: [ClassroomInbox]
+        @Binding var historyVersion: Int
+        @State private var confirmClear = false
+        @State private var clearIncoming: Int64 = 0
+        @State private var clearOutgoing: Int64 = 0
         let refresh: () async -> Void
         let openImage: (InboxEntry) -> Void
         let remove: (InboxEntry) -> Void
@@ -4358,6 +4363,29 @@ private extension BoardControl {
             }
         }
 
+        private func clearConversation() async {
+            guard !sending, let source = classroom?.source else { return }
+            sending = true
+            defer { sending = false }
+            do {
+                let cursor = String(clearIncoming) + ":" + String(clearOutgoing)
+                let ack = try await board.call(source, "chatclear", cursor, observing: true, allowLocal: false)
+                guard ack == "cleared" else { throw BoardError(ack) }
+                historyVersion += 1
+                if let index = classrooms.firstIndex(where: { $0.id == id && $0.source.token == source.token }) {
+                    classrooms[index].entries?.removeAll { $0.id <= clearIncoming }
+                    classrooms[index].replies?.removeAll { $0.id <= clearOutgoing }
+                }
+                quoted = nil
+                attempt = nil
+                status = ""
+                await refresh()
+            } catch {
+                statusTone = .error
+                status = boardString("清空失败，请检查连接或更新学校服务器。")
+            }
+        }
+
         private func pollWindow() async {
             guard let source = classroom?.source, phase == .active else { return }
             windowStatus = boardString("正在读取白板窗口状态…")
@@ -4365,7 +4393,8 @@ private extension BoardControl {
                 let value = await board.inboxReplyWindow(for: source)
                 guard !Task.isCancelled else { return }
                 windowStatus = value
-                if !sending, let history = try? await board.replyHistory(for: source),
+                let version = historyVersion
+                if !sending, let history = try? await board.replyHistory(for: source), version == historyVersion,
                    !Task.isCancelled, !sending,
                    let index = classrooms.firstIndex(where: { $0.id == id && $0.source.token == source.token }) {
                     classrooms[index].replies = history
@@ -4406,6 +4435,23 @@ private extension BoardControl {
             .boardBar()
             .navigationTitle(classroom?.source.label ?? boardString("班级对话"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(role: .destructive) {
+                        clearIncoming = classroom?.entries?.map { $0.id }.max() ?? 0
+                        clearOutgoing = classroom?.replies?.map { $0.id }.max() ?? 0
+                        confirmClear = true
+                    } label: {
+                        Label(boardString("清空对话"), systemImage: "trash")
+                    }.disabled(items.isEmpty || sending || classroom?.entries == nil || classroom?.replies == nil)
+                }
+            }
+            .alert(boardString("清空对话"), isPresented: $confirmClear) {
+                Button(boardString("取消"), role: .cancel) {}
+                Button(boardString("清空对话"), role: .destructive) { Task { await clearConversation() } }
+            } message: {
+                Text(boardString("当前班级的对话会从此账号的所有设备移除，白板和其他账号保留记录。"))
+            }
             .task(id: phase) { await pollWindow() }
             .onDisappear { dictation.cancel() }
             .onChange(of: phase) { if $0 == .background { dictation.cancel() } }
@@ -4532,6 +4578,7 @@ private extension BoardControl {
         refreshing = true
         defer { loading = false; refreshing = false }
         do {
+            let version = historyVersion
             var groups: [ClassroomInbox] = []
             for source in try await board.inboxRooms(for: room) {
                 let entries = try? await board.inboxEntries(for: source)
@@ -4543,6 +4590,7 @@ private extension BoardControl {
             for index in groups.indices {
                 groups[index].entries?.removeAll { hiddenEntries.contains($0.id) }
             }
+            guard version == historyVersion else { return }
             classrooms = groups
             error = ""
         } catch {
@@ -6008,6 +6056,11 @@ private struct BoardAbout: View {
             Section {
                 TextField(boardString("输入课堂通知，可换行"),text:$board.text,axis:.vertical)
                     .lineLimit(3...8).focused($noticeFocus, equals: .message).accessibilityLabel(boardString("通知正文"))
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(boardString("课堂反馈"), systemImage: "bubble.left.and.bubble.right")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                    Text(feedback).font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
                 if noticeFocus == .message { DraftClipboard(text: board.text).disabled(board.busy) }
                 BoardRowButton {
                     noticeFocus = nil
@@ -6044,9 +6097,6 @@ private struct BoardAbout: View {
                 }
                 if plain && room.base.scheme == "https" { ExpiryPicker(value:$board.expiry) }
             }
-            Section(boardString("课堂反馈")) {
-                Text(feedback).font(.callout)
-            }.disabled(board.busy)
             textTools
         }
         .boardForm()

@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define FILE_LIMIT (256u*1024u*1024u)
+#define FILE_LIMIT (512u*1024u*1024u)
 #define FILE_TOTAL (1024u*1024u*1024u)
 #define FILE_SLOTS 16
 

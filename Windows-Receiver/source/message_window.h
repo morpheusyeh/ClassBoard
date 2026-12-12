@@ -9,8 +9,10 @@ extern H MonitorFromPoint(Point,U);
 extern int IsDialogMessageW(H,Msg *);
 extern short GetKeyState(int);
 
-enum {MSG_EDIT=201,MSG_SEND=202,MSG_CLOSE=203,MSG_VOICE=204,MSG_IMAGE=205,MSG_IMAGE_EDIT=206,MSG_COPY=207,MSG_PASTE=208};
+enum {MSG_EDIT=201,MSG_SEND=202,MSG_CLOSE=203,MSG_VOICE=204,MSG_IMAGE=205,MSG_IMAGE_EDIT=206,MSG_COPY=207,MSG_PASTE=208,MSG_CLEAR=209};
 static H composerEdit;
+static char pendingClear[40];
+static U clearGeneration;
 #include "message_history.h"
 static const W *composerFeedback;
 static int composerError;
@@ -102,6 +104,26 @@ static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
     if(msg==MSG_IMAGE_RESULT){composer_image_result((int)wp);return 0;}
     if(msg==0x111){
         switch(wp&65535){
+        case MSG_CLEAR:{
+            if(cloudStatus!=1||!chatReady||chatLegacy||replyFeedGeneration!=cloudGeneration){
+                composer_status(L"请连接新版学校服务器后再清空。",1);return 0;
+            }
+            if(!chatCount||(*pendingClear&&clearGeneration==cloudGeneration))return 0;
+            const char *highest[2]={"0","0"};
+            for(unsigned i=0;i<chatCount;i++){
+                int side=chatRows[i].incoming;
+                const char *id=chatRows[i].id,*prev=highest[side];
+                if(strlen(id)>strlen(prev)||(strlen(id)==strlen(prev)&&strcmp(id,prev)>0))highest[side]=id;
+            }
+            char cursor[40];sprintf(cursor,"%s:%s",highest[0],highest[1]);
+            U generation=cloudGeneration;
+            if(MessageBoxW(hwnd,L"清空本教室白板上的对话？教师账号的记录不受影响。",L"清空对话",0x134)==6&&
+               generation==cloudGeneration&&cloudStatus==1){
+                strcpy(pendingClear,cursor);clearGeneration=generation;
+                composer_status(L"正在清空对话…",0);
+            }
+            return 0;
+        }
         case MSG_COPY:
             if(GetWindowTextLengthW(composerEdit)){
                 U start=0,end=0;
@@ -190,6 +212,9 @@ static void open_message_window(void){
             messageWindow,(H)(UP)MSG_EDIT,instance,0);
         composerReplies=CreateWindowExW(0x200,chatClass,L"教室对话",0x50210000,dp(22),dp(365),dp(460),dp(220),
             messageWindow,0,instance,0);
+        H clear=CreateWindowExW(0,L"BUTTON",L"清空对话",0x50010000,dp(366),dp(330),dp(116),dp(32),
+            messageWindow,(H)(UP)MSG_CLEAR,instance,0);
+        SendMessageW(clear,0x30,(UP)displayFont,1);
         H copy=CreateWindowExW(0,L"BUTTON",L"复制",0x50010000,dp(178),dp(87),dp(68),dp(32),
             messageWindow,(H)(UP)MSG_COPY,instance,0);
         H paste=CreateWindowExW(0,L"BUTTON",L"粘贴",0x50010000,dp(254),dp(87),dp(68),dp(32),

@@ -111,7 +111,7 @@ static U file_receiver_thread(void *arg){
             int bytes=0;
             if(name){
                 *len++=0;*name++=0;
-                if(ishexstr(id,32)&&decimal(len,&bytes)&&bytes>0&&bytes<=268435456){
+                if(ishexstr(id,32)&&decimal(len,&bytes)&&bytes>0&&bytes<=512*1024*1024){
                     W decoded[241]={0};
                     __atomic_add_fetch(&savingDownloads,1,__ATOMIC_RELEASE);
                     int saved=MultiByteToWideChar(65001,8,name,-1,decoded,241)?fetch_download(c,id,bytes,decoded):0;

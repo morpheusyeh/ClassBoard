@@ -60,6 +60,8 @@ int storage_open(void){
         "CREATE INDEX IF NOT EXISTS inbox_room ON inbox(room,seq DESC);"
         "CREATE TABLE IF NOT EXISTS teacher_replies(seq INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,source INTEGER NOT NULL,nonce TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,mode INTEGER NOT NULL DEFAULT 0,read_at INTEGER NOT NULL DEFAULT 0,UNIQUE(room,nonce));"
         "CREATE INDEX IF NOT EXISTS teacher_replies_room ON teacher_replies(room,seq DESC);"
+        "CREATE TABLE IF NOT EXISTS chat_limits(room TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,uid TEXT NOT NULL,received INTEGER NOT NULL,sent INTEGER NOT NULL,PRIMARY KEY(room,uid));"
+        "CREATE TRIGGER IF NOT EXISTS drop_chat_limits AFTER DELETE ON users BEGIN DELETE FROM chat_limits WHERE uid=OLD.id; END;"
         "CREATE TABLE IF NOT EXISTS inbox_hidden(uid TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,seq INTEGER NOT NULL REFERENCES inbox(seq) ON DELETE CASCADE,PRIMARY KEY(uid,seq));"
         "CREATE TABLE IF NOT EXISTS inbox_images(seq INTEGER PRIMARY KEY REFERENCES inbox(seq) ON DELETE CASCADE,type INTEGER NOT NULL,data BLOB NOT NULL);"
         "DROP TRIGGER IF EXISTS inbox_push;"
@@ -469,12 +471,36 @@ Reply delete_inbox_entry(Request *r,const char *room,const char *user){
     return message(ok?200:503,ok?"deleted":"storage");
 }
 
+/* The empty uid represents the classroom display, never a teacher account.
+   Cap both cursors independently so retries and stale dialogs cannot hide future rows. */
+Reply clear_conversation(const Request *r,const char *room,const char *user){
+    if(!r->length||r->length>39)return message(400,"cursor");
+    char input[40];
+    memcpy(input,r->body,r->length);input[r->length]=0;
+    size_t first=strspn(input,"0123456789");
+    if(!first||first>19||input[first]!=':'||first+1>=r->length||
+       r->length-first-1>19||strspn(input+first+1,"0123456789")!=r->length-first-1)return message(400,"cursor");
+    input[first]=0;
+    pthread_mutex_lock(&lock);
+    sqlite3_stmt *s=statement("INSERT INTO chat_limits(room,uid,received,sent) VALUES(?1,?2,"
+        "min(CAST(?3 AS INTEGER),coalesce((SELECT max(seq) FROM inbox WHERE room=?1),0)),"
+        "min(CAST(?4 AS INTEGER),coalesce((SELECT max(seq) FROM teacher_replies WHERE room=?1),0))) "
+        "ON CONFLICT(room,uid) DO UPDATE SET received=max(received,excluded.received),sent=max(sent,excluded.sent)");
+    int ok=0;
+    if(s){
+        bindstr(s,1,room);bindstr(s,2,user);bindstr(s,3,input);bindstr(s,4,input+first+1);
+        ok=done(s);
+    }
+    pthread_mutex_unlock(&lock);
+    return message(ok?200:503,ok?"cleared":"storage");
+}
+
 Reply room_inbox(const char *room,const char *user,int images){
     char *text=NULL;size_t n=0;
     FILE *out=open_memstream(&text,&n);
     if(!out)return message(503,"storage");
     pthread_mutex_lock(&lock);
-    sqlite3_stmt *s=statement("SELECT i.seq,i.created,i.body,a.seq IS NOT NULL FROM inbox i LEFT JOIN inbox_images a ON i.seq=a.seq WHERE i.room=? AND NOT EXISTS(SELECT 1 FROM inbox_hidden h WHERE h.uid=? AND h.seq=i.seq) ORDER BY i.seq DESC LIMIT 30");
+    sqlite3_stmt *s=statement("SELECT i.seq,i.created,i.body,a.seq IS NOT NULL FROM inbox i LEFT JOIN inbox_images a ON i.seq=a.seq WHERE i.room=?1 AND i.seq>coalesce((SELECT received FROM chat_limits WHERE room=?1 AND uid=?2),0) AND NOT EXISTS(SELECT 1 FROM inbox_hidden h WHERE h.uid=?2 AND h.seq=i.seq) ORDER BY i.seq DESC LIMIT 30");
     int rc=SQLITE_ERROR;
     if(s){
         bindstr(s,1,room);bindstr(s,2,user);
@@ -582,15 +608,15 @@ Reply save_teacher_reply(Request *r,const char *room,int display){
     return message(code,code==200?"reply-saved":code==404?"source-missing":code==409?"reply-conflict":shown?"reply-record":"storage");
 }
 
-Reply teacher_reply_history(const char *room,int receipts){
+Reply teacher_reply_history(const char *room,const char *user,int receipts){
     char *text=NULL;size_t n=0;
     FILE *out=open_memstream(&text,&n);
     if(!out)return message(503,"storage");
     pthread_mutex_lock(&lock);
-    sqlite3_stmt *s=statement("SELECT seq,source,created,mode,body,read_at FROM teacher_replies WHERE room=? ORDER BY seq DESC LIMIT 50");
+    sqlite3_stmt *s=statement("SELECT seq,source,created,mode,body,read_at FROM teacher_replies WHERE room=?1 AND seq>coalesce((SELECT sent FROM chat_limits WHERE room=?1 AND uid=?2),0) ORDER BY seq DESC LIMIT 50");
     int rc=SQLITE_ERROR;
     if(s){
-        bindstr(s,1,room);
+        bindstr(s,1,room);bindstr(s,2,user);
         while((rc=sqlite3_step(s))==SQLITE_ROW){
             fprintf(out,"%s\t%s\t%s\t%s\t",value(s,0),value(s,1),value(s,2),sqlite3_column_int(s,3)?"display":"window");
             if(receipts)fprintf(out,"%s\t",value(s,5));
@@ -611,7 +637,7 @@ Reply board_replies(const char *room){
     if(!out)return message(503,"storage");
     pthread_mutex_lock(&lock);
     sqlite3_stmt *s=statement("SELECT source,datetime(created,'unixepoch'),body FROM "
-        "(SELECT seq,source,created,body FROM teacher_replies WHERE room=? AND mode=0 ORDER BY seq DESC LIMIT 12) ORDER BY seq");
+        "(SELECT seq,source,created,body FROM teacher_replies WHERE room=?1 AND mode=0 AND seq>coalesce((SELECT sent FROM chat_limits WHERE room=?1 AND uid=''),0) ORDER BY seq DESC LIMIT 12) ORDER BY seq");
     int rc=SQLITE_ERROR;
     if(s){
         bindstr(s,1,room);
@@ -632,8 +658,8 @@ Reply board_conversation(const char *room){
     if(!out)return message(503,"storage");
     pthread_mutex_lock(&lock);
     sqlite3_stmt *s=statement("SELECT direction,seq,created,read_at,body FROM ("
-        "SELECT 0 AS direction,seq,created,0 AS read_at,body FROM inbox WHERE room=?1 "
-        "UNION ALL SELECT 1,seq,created,read_at,body FROM teacher_replies WHERE room=?1 AND mode=0 "
+        "SELECT 0 AS direction,seq,created,0 AS read_at,body FROM inbox WHERE room=?1 AND seq>coalesce((SELECT received FROM chat_limits WHERE room=?1 AND uid=''),0) "
+        "UNION ALL SELECT 1,seq,created,read_at,body FROM teacher_replies WHERE room=?1 AND mode=0 AND seq>coalesce((SELECT sent FROM chat_limits WHERE room=?1 AND uid=''),0) "
         "ORDER BY created DESC,direction DESC,seq DESC LIMIT 24) ORDER BY created,direction,seq");
     int rc=SQLITE_ERROR;
     if(s){

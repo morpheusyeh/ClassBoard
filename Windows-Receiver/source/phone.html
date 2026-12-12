@@ -582,7 +582,7 @@ $('voiceStop').onclick=async()=>{
 };
 window.addEventListener('pagehide',()=>{if(recStopFn)recStopFn();if(micSession){micSession.closed=true;micCleanup(micSession)}});
 
-const boardFileLimitMiB=cloudMode?256:1024;
+const boardFileLimitMiB=cloudMode?512:2048;
 $('boardFileLimit').textContent=(cloudMode?'学校服务器中转':'直连白板')+'每个文件最多 '+boardFileLimitMiB+' MiB。';
 $('boardFileForm').onsubmit=async event=>{
  event.preventDefault();

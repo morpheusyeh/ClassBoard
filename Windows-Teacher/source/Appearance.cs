@@ -30,7 +30,8 @@ sealed partial class Teacher {
                 e.Graphics.DrawLine(inset,2,2,Width-3,2);
         }
     }
-    readonly ComboBox themeChoice=Choice(), fontChoice=Choice();
+    readonly ComboBox themeChoice=Choice(), fontChoice=Choice(), menuChoice=Choice();
+    float MenuPoints { get { return menuChoice.SelectedIndex>0?10f+menuChoice.SelectedIndex*2:12f*fontScale; } }
     readonly Dictionary<Control,Tuple<Color,Color,Font>> originalStyles=new Dictionary<Control,Tuple<Color,Color,Font>>();
     readonly Dictionary<Button,Tuple<Color,Color>> originalButtonColors=new Dictionary<Button,Tuple<Color,Color>>();
     readonly Dictionary<Font,Font> scaledFonts=new Dictionary<Font,Font>();
@@ -41,24 +42,26 @@ sealed partial class Teacher {
         return Convert.ToString(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1))=="0";
     }
     void InitAppearance(Control card){
-        Add(card,"主题",themeChoice);Add(card,"界面字号",fontChoice);
+        Add(card,"主题",themeChoice);Add(card,"界面字号",fontChoice);Add(card,"菜单字号",menuChoice);
+        Choices(menuChoice,"跟随界面","12 磅","14 磅","16 磅");
         Choices(themeChoice,"跟随系统","浅色","夜间");Choices(fontChoice,"标准","大","更大");
         string path=saved+".appearance";
         try{
             var values=File.ReadAllLines(path);
-            if(values.Length==2){
+            if(values.Length>=2){
                 int a,b;
                 if(int.TryParse(values[0],out a)&&a>=0&&a<3)themeChoice.SelectedIndex=a;
                 if(int.TryParse(values[1],out b)&&b>=0&&b<3)fontChoice.SelectedIndex=b;
+                if(values.Length>=3&&int.TryParse(values[2],out int m)&&m>=0&&m<4)menuChoice.SelectedIndex=m;
             }
         }catch(IOException){}
         RememberStyles(this);
         EventHandler changed=(s,e)=>{
-            try{Atomic(path,Utf(themeChoice.SelectedIndex+"\n"+fontChoice.SelectedIndex));}
+            try{Atomic(path,Utf(themeChoice.SelectedIndex+"\n"+fontChoice.SelectedIndex+"\n"+menuChoice.SelectedIndex));}
             catch(IOException){status.Text="无法保存外观设置。";}
             ApplyAppearance();
         };
-        themeChoice.SelectedIndexChanged+=changed;fontChoice.SelectedIndexChanged+=changed;
+        themeChoice.SelectedIndexChanged+=changed;fontChoice.SelectedIndexChanged+=changed;menuChoice.SelectedIndexChanged+=changed;
         poll.Tick+=(s,e)=>{if(WantsDark()!=darkMode)ApplyAppearance();};
         ApplyAppearance();
         FormClosed+=(s,e)=>{foreach(var f in scaledFonts.Values)f.Dispose();};
@@ -133,6 +136,11 @@ sealed partial class Teacher {
     }
     void ApplyAppearance(){
         darkMode=WantsDark();
+        using(var font=new Font(WorkspaceTypography.Family,MenuPoints,FontStyle.Bold)){
+            int needed=TextRenderer.MeasureText("白板画面",font).Width+90+SystemInformation.VerticalScrollBarWidth;
+            workspaceLayout.ColumnStyles[0].Width=Math.Max(216,needed);
+        }
+        nav.Invalidate();
         var oldFonts=scaledFonts.Values.ToArray();scaledFonts.Clear();
         foreach(var c in originalStyles.Keys.ToArray())if(!c.IsDisposed)ApplyControlAppearance(c);
         foreach(var font in oldFonts)font.Dispose();

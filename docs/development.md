@@ -1,5 +1,11 @@
 # 开发与构建
 
+## 对话和菜单维护
+
+- `storage.c` 统一处理清空范围。修改收件、回复、旧版回复或白板对话查询时，先按教室及身份过滤再截取最近记录。保留单条删除、回执和清空各自的语义。
+- `Workspace.cs` 按行绘制菜单，鼠标悬停仅更新相邻的旧、新命中区域。`Appearance.cs` 的外观配置第三行保存菜单字号选项，旧两行配置默认跟随界面。
+- 修改文件大小时同时核对原生端、学校网页、白板内嵌网页、`server.h`、`local_files.h`、`cloud_files.h` 和 `Linux/native/files.c`。运行 `python3 tests/classroom-transport.py` 检查会话权限、清空游标和中转边界。
+
 本指南适用于从源码构建、修改或验证 ClassBoard 的开发者。部署、协议和验证分别见 [部署与发布](deployment.md)、[接口与兼容性](protocol.md) 和 [测试与验收](verification.md)。
 
 ## 仓库结构与入口

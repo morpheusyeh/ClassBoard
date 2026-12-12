@@ -4,7 +4,8 @@ typedef struct {
     W name[241],partial[1024];
     W *directory;
     H file;
-    int size,offset,saved;
+    unsigned size,offset; /* The final offset can equal 2^31. */
+    int saved;
     uint64_t expires;
 } LocalFile;
 static UP localFileLock;
@@ -32,10 +33,10 @@ static void poll_local_files(void){
 }
 static int local_file_begin(unsigned char *body,int size,char result[160]){
     char *text=(char*)body,*line=strchr(text,'\n');
-    int length;
+    unsigned length;
     if(!line||strlen(text)!=(size_t)size){sprintf(result,"file-size");return 400;}
     *line++=0;
-    if(!decimal_limit(text,LAN_FILE_LIMIT,&length)||length<1){sprintf(result,"file-size");return 400;}
+    if(!unsigned_limit(text,LAN_FILE_LIMIT,&length)||length<1){sprintf(result,"file-size");return 400;}
     W name[241];
     if(strlen(line)>240||!MultiByteToWideChar(65001,8,line,-1,name,241)||!file_name_valid(name)){
         sprintf(result,"file-name");return 400;
@@ -81,7 +82,7 @@ static int local_file_operation(const char *route,unsigned char *body,int size,i
     if(!t){strcpy(result,"file-missing");return 404;}
     if(chunk){
         int bytes=size-32;
-        if(!t->file||offset!=t->offset||bytes<=0||bytes>t->size-offset){strcpy(result,"file-offset");return 409;}
+        if(!t->file||offset<0||(unsigned)offset!=t->offset||bytes<=0||(unsigned)bytes>t->size-t->offset){strcpy(result,"file-offset");return 409;}
         U written;
         if(!WriteFile(t->file,body+32,(U)bytes,&written,0)||written!=(U)bytes){
             local_file_drop(t);strcpy(result,"storage");return 503;

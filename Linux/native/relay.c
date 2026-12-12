@@ -141,6 +141,7 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
         clear(c);c->planning=!strcmp(r->features,"plan1");strcpy(c->boot,body);random_hex(c->epoch,16);c->seen=now();return message(200,c->epoch);
     }
     if(!constant_equal(r->epoch,c->epoch)||now()-c->seen>=8)return message(410,"reconnect");
+    if(!strcmp(action,"chatclear"))return clear_conversation(r,c->id,"");
     if(!strcmp(action,"conversation"))return r->length?message(400,"conversation"):board_conversation(c->id);
     if(replyread)return mark_board_replies_read(r,c->id);
     if(!strcmp(action,"bye")){clear(c);return message(200,"closed");}

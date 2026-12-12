@@ -501,7 +501,7 @@
 "至少展示 %d 秒" = "Show for at least %d s";
 "要切换到哪个班级？请说出班级名称或编号。" = "Which classroom should I open? Say its name or ID.";
 "要向当前班级发送什么文字？" = "What should I send to the current classroom?";
-"视频、课件和其他文件会保存到当前教室白板的 Windows 下载文件夹。每个文件最多 256 MB。" = "Videos, lesson files and other items are saved in Downloads on this classroom’s whiteboard. Each file may be up to 256 MB.";
+"视频、课件和其他文件会保存到当前教室白板的 Windows 下载文件夹。每个文件最多 512 MiB。" = "Videos, lesson files and other items are saved in Downloads on this classroom’s whiteboard. Each file may be up to 512 MiB.";
 "视频通话" = "Video call";
 "让所选白板朗读" = "Read aloud on selected whiteboards";
 "讲解结束时退出图片" = "Close image when audio ends";
@@ -557,7 +557,7 @@
 "请输入最多 600 字、16 行的文字" = "Enter up to 600 characters and 16 lines.";
 "请输入有效的素材名称，最多 40 字。" = "Enter a valid item name of up to 40 characters.";
 "请输入电脑上的 8 位配对码。" = "Enter the 8-digit pairing code shown on the computer.";
-"请选择 1 字节至 256 MB 的文件。" = "Choose a file between 1 byte and 256 MB.";
+"请选择 1 字节至 512 MiB 的文件。" = "Choose a file between 1 byte and 512 MiB.";
 "请选择 RGB 颜色。" = "Choose an RGB color.";
 "请选择不同的开始和结束时间。" = "Choose different start and end times.";
 "请选择星期与一年内的截止日期。" = "Choose weekdays and an end date within one year.";
@@ -664,10 +664,13 @@
 
 "请更新白板程序后再走局域网发送文件。" = "Update the whiteboard app to send files over the local network.";
 
-"请选择 1 字节至 1024 MiB 的文件。" = "Choose a file from 1 byte to 1024 MiB.";
-"学校服务器中转每个文件最多 256 MiB。大文件请连接白板所在的局域网。" = "The school server can relay files up to 256 MiB. For larger files, join the whiteboard’s local network.";
-"文件会保存到当前教室白板的 Windows 下载文件夹。局域网直传最多 1024 MiB，学校服务器中转最多 256 MiB。" = "Files go to the whiteboard’s Windows Downloads folder. The limit is 1024 MiB over the local network or 256 MiB through the school server.";
+"请选择 1 字节至 2048 MiB 的文件。" = "Choose a file from 1 byte to 2048 MiB.";
+"学校服务器中转每个文件最多 512 MiB。大文件请连接白板所在的局域网。" = "The school server can relay files up to 512 MiB. For larger files, join the whiteboard’s local network.";
+"文件会保存到当前教室白板的 Windows 下载文件夹。局域网直传最多 2048 MiB，学校服务器中转最多 512 MiB。" = "Files go to the whiteboard’s Windows Downloads folder. The limit is 2048 MiB over the local network or 512 MiB through the school server.";
 "退出登录" = "Sign Out";
 "复制消息" = "Copy Message";
 "复制全文" = "Copy All";
 "粘贴" = "Paste";
+"清空对话" = "Clear Conversation";
+"清空失败，请检查连接或更新学校服务器。" = "Could not clear the conversation. Check your connection or update the school server.";
+"当前班级的对话会从此账号的所有设备移除，白板和其他账号保留记录。" = "This class conversation will be removed on all devices using this account. The board and other accounts will keep their history.";

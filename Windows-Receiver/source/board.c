@@ -706,6 +706,17 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         if((U)wp==cloudGeneration)composer_show_replies(feed?feed->rows:0,feed?feed->legacy:0);
         return 0;
     }
+    if(msg==CLOUD_CHAT_CLEAR){
+        char *cursor=(char *)lp;
+        if(!cursor||(U)wp!=cloudGeneration||clearGeneration!=cloudGeneration||!*pendingClear)return 0;
+        if(!*cursor){strcpy(cursor,pendingClear);return 1;}
+        pendingClear[0]=0;
+        if(*cursor=='Y'){
+            composer_show_replies("",0);
+            composer_status(L"已清空白板对话。",0);
+        }else composer_status(L"清空失败，请检查连接或更新服务器。",1);
+        return 0;
+    }
     if(msg==CLOUD_CHAT_READ){
         if((U)wp==cloudGeneration&&lp)composer_receipts((ChatReceipts *)lp);
         return 0;
