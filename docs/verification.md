@@ -1,5 +1,7 @@
 # 本地测试与真机验收
 
+- 播放记录分批显示提交 `f17dc8c` 的[四端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49006036703)和 [macOS 26 补充构建](https://github.com/morpheusyeh/ClassBoard/actions/runs/49006449603)通过。五个程序包已校验，两个 IPA 均通过真机架构与名称检查。沿用 3.6.12（26），未替换 Release。
+
 播放列表使用 77 条记录验证 30 → 60 → 77，末尾隐藏「…」。点收起应回到 30 条，再次展开应为 60 条。刷新后检查最新记录在首位且无序号重复。
 
 发版前检查白板两个 ZIP 的 ClassBoard.exe 和 ClassBoard.VERSION 完全一致，完整版包含 Voices/model.onnx，轻量包不带 Voices 目录。核对五个程序包及校验清单。

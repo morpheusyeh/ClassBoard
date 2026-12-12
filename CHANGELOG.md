@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 播放记录分批显示提交 `f17dc8c` 的[四端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49006036703)和 [macOS 26 补充构建](https://github.com/morpheusyeh/ClassBoard/actions/runs/49006449603)通过。五个程序包已校验，两个 IPA 均通过真机架构与名称检查。沿用 3.6.12（26），未替换 Release。
+
 - iOS、Windows 教师端和两个网页播放记录面板支持按 30 条追加和收起。网页展开后暂停定时刷新。白板存档格式保持兼容。
 
 - Linux 不再按条数自动删除来信、原图、教师回复和未读状态。iOS、Windows、网页按页补读，回复状态无变化时跳过历史重载。白板发件窗口可翻阅早期对话。
