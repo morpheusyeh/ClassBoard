@@ -268,6 +268,30 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         connection = room; password = ""; pin = ""; address = ""; nickname = ""; status = ""; text = ""
         UserDefaults.standard.set(room?.base.absoluteString, forKey: "classboard.active")
     }
+    func signOut() throws {
+        guard let room = connection, let origin = room.serverOrigin else { return }
+        let signedOut = rooms.filter { $0.serverOrigin == origin && $0.token == room.token }
+        let remaining = rooms.filter { $0.serverOrigin != origin || $0.token != room.token }
+        guard StoredBoard.save(remaining, removed: removed, aliases: aliases) else {
+            throw BoardError(boardString("无法保存到本机，请重试。"))
+        }
+        for item in signedOut {
+            localProbes.removeValue(forKey: item.base)?.cancel()
+            localRoutes[item.base] = nil
+            nextLocalProbe[item.base] = nil
+            UserDefaults.standard.removeObject(forKey: "classboard.inbox.latest." + item.base.absoluteString)
+        }
+        rooms = remaining
+        choose(nil)
+        username = ""
+        address = origin.absoluteString
+        var request = URLRequest(url: origin.appendingPathComponent("account/logout"), timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("1", forHTTPHeaderField: "X-Board-Client")
+        request.setValue(room.token, forHTTPHeaderField: "X-Board-Key")
+        Task { _ = try? await network.data(for: request) }
+    }
+
     func rename(_ base: URL, to input: String) throws {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty && value.count <= 40 else { throw BoardError(boardString("请输入 1 至 40 个字的班级名称。")) }
@@ -1835,7 +1859,7 @@ private struct PlannedItem: Identifiable {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(record.title).font(.headline)
                             Text(record.detail).font(.footnote).foregroundStyle(.secondary)
-                            if !record.text.isEmpty { Text(record.text).textSelection(.enabled) }
+                            if !record.text.isEmpty { MessageBodyText(text: record.text) }
                         }.padding(.vertical, 4)
                     }
                 }
@@ -3835,6 +3859,52 @@ private enum BoardPhotoAdjustment {
     }
 }
 
+private struct DraftClipboard: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 4) {
+            Button { UIPasteboard.general.string = text } label: {
+                Image(systemName: "doc.on.doc").frame(width: 36, height: 36)
+            }.disabled(text.isEmpty).accessibilityLabel(boardString("复制全文"))
+            Button {
+                UIApplication.shared.sendAction(#selector(UIResponderStandardEditActions.paste(_:)), to: nil, from: nil, for: nil)
+            } label: {
+                Image(systemName: "doc.on.clipboard").frame(width: 36, height: 36)
+            }.accessibilityLabel(boardString("粘贴"))
+        }.font(.body).buttonStyle(BoardPressStyle(.plain))
+    }
+}
+
+private struct MessageBodyText: View {
+    let text: String
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    private var linked: AttributedString {
+        var result = AttributedString(text)
+        let range = NSRange(text.startIndex..., in: text)
+        for match in Self.detector?.matches(in: text, range: range) ?? [] {
+            guard let url = match.url, let scheme = url.scheme?.lowercased(),
+                  ["http", "https"].contains(scheme), url.host != nil,
+                  let stringRange = Range(match.range, in: text),
+                  let start = AttributedString.Index(stringRange.lowerBound, within: result),
+                  let end = AttributedString.Index(stringRange.upperBound, within: result) else { continue }
+            let range = start..<end
+            result[range].link = url
+            result[range].underlineStyle = .single
+        }
+        return result
+    }
+
+    var body: some View {
+        Text(linked).textSelection(.enabled)
+            .contextMenu {
+                Button { UIPasteboard.general.string = text } label: {
+                    Label(boardString("复制消息"), systemImage: "doc.on.doc")
+                }
+            }
+    }
+}
+
 private struct InboxEntry: Identifiable {
     let id: Int64
     let source: Connection
@@ -4391,6 +4461,7 @@ private extension BoardControl {
                     Spacer(minLength: 0)
                     Text("\(draft.utf16.count) / 300").monospacedDigit().foregroundStyle(.secondary)
                     if editing {
+                        DraftClipboard(text: draft)
                         Button {
                             editing = false
                         } label: {
@@ -4419,7 +4490,7 @@ private extension BoardControl {
                     Text(boardString(message.outgoing ? "已发送" : "收到"))
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(message.text).textSelection(.enabled)
+                        MessageBodyText(text: message.text)
                             .fixedSize(horizontal: false, vertical: true)
                         switch message {
                         case .received(let entry):
@@ -5019,7 +5090,7 @@ private extension View {
                 VStack(alignment: .leading, spacing: 14) {
                     if let entry = selected {
                         Text(boardString("回复 %@", entry.roomLabel)).font(.headline)
-                        Text(entry.text).foregroundStyle(.secondary)
+                        MessageBodyText(text: entry.text).foregroundStyle(.secondary)
                         if entry.hasImage { Button(boardString("查看图片")) { previewEntry = entry } }
                         Text(replyWindowStatus).font(.footnote).foregroundStyle(.secondary)
                         Toggle(boardString("在白板全屏展示回复（全班可见）"), isOn: $fullScreenReply)
@@ -5047,7 +5118,7 @@ private extension View {
                         ForEach(messages) { entry in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(entry.roomLabel).font(.headline)
-                                Text(entry.text)
+                                MessageBodyText(text: entry.text)
                                 if entry.hasImage { Button(boardString("查看图片")) { previewEntry = entry } }
                                 Button(boardString("回复")) { selected = entry; status = "" }.buttonStyle(BoardPressStyle(.bordered))
                             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -5204,6 +5275,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
 }
 
 @MainActor private struct BoardSettings: View {
+    @State private var signOutError = ""
     @ObservedObject var board: BoardControl
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -5271,6 +5343,17 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                 Section(boardString("支持")) {
                     NavigationLink { BoardHelp() } label: { Label(boardString("使用帮助"), systemImage: "questionmark.circle") }
                     NavigationLink { BoardAbout() } label: { Label(boardString("关于课堂白板"), systemImage: "info.circle") }
+                }
+                if let room = board.connection, room.roomId != nil {
+                    Section {
+                        BoardRowButton(boardString("退出登录"), role: .destructive) {
+                            do {
+                                try board.signOut()
+                                dismiss()
+                            } catch { signOutError = error.localizedDescription }
+                        }.disabled(board.busy)
+                        if !signOutError.isEmpty { Text(signOutError).foregroundStyle(.red) }
+                    } header: { Text(room.serverOrigin?.absoluteString ?? room.label) }
                 }
             }
             .pickerStyle(.navigationLink)
@@ -5925,6 +6008,7 @@ private struct BoardAbout: View {
             Section {
                 TextField(boardString("输入课堂通知，可换行"),text:$board.text,axis:.vertical)
                     .lineLimit(3...8).focused($noticeFocus, equals: .message).accessibilityLabel(boardString("通知正文"))
+                if noticeFocus == .message { DraftClipboard(text: board.text).disabled(board.busy) }
                 BoardRowButton {
                     noticeFocus = nil
                     noticeDictation.toggle { board.text = TeacherDictation.appended($0, to: board.text, limit: 600) }

@@ -1,5 +1,7 @@
 # 部署、升级与发布
 
+iOS 退出登录支持本机离线清除。要同步撤销服务端会话，请先升级 Linux，确保代理转发 POST `/account/logout` 及两个 X-Board 请求头。无需更改数据库结构。
+
 ## 环境与上线顺序
 
 1. 准备 Debian 或 Ubuntu、systemd、固定公网 IPv4，以及可访问的 HTTPS 端口。TCP 80 用于公网 IP 证书签发和续期。若部署 Nginx，确认公网端口由 Nginx 监听，上游绑定到回环地址。

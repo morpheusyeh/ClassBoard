@@ -1,5 +1,9 @@
 # 接口、数据格式与兼容性
 
+## 原生客户端退出登录
+
+POST `/account/logout`，带 `X-Board-Client: 1` 和 `X-Board-Key: <32 位十六进制令牌>`，正文为空。撤销指定会话，返回 200 和 `ok`。令牌格式错误返回 403。其他登录会话保持有效。旧服务端或断网时，iOS 仍完成本机退出。消息正文中的链接无需新增协议字段。
+
 本页列出开发时需要跨端对齐的主要协议。实际请求校验以 [routes.c](../Linux/native/routes.c)、[relay.c](../Linux/native/relay.c) 和 [calls.c](../Linux/native/calls.c) 为准。
 
 ## 连接与鉴权

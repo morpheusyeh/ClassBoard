@@ -12,6 +12,7 @@ typedef struct {
     char id[20];
     W stamp[28],body[1232];
     int incoming,unread;
+    Rect copy,link;
 } ChatRow;
 static const W chatClass[]=L"ClassBoardMessageHistory";
 static ChatRow chatRows[24];
@@ -121,6 +122,17 @@ static void chat_scroll(H hwnd,int y){
 static IP chat_proc(H hwnd,U msg,UP wp,IP lp){
     if(msg==20)return 1;
     if(msg==0x201){SetFocus(hwnd);return 0;}
+    if(msg==0x202){
+        int x=(short)lp,y=(short)(lp>>16);
+        for(unsigned i=0;i<chatCount;i++){
+            ChatRow *row=&chatRows[i];
+            if(y<row->copy.top||y>=row->copy.bottom)continue;
+            if(x>=row->copy.left&&x<row->copy.right)copy_message(hwnd,row->body);
+            else if(x>=row->link.left&&x<row->link.right)open_message_url(hwnd,row->body);
+            return 0;
+        }
+        return 0;
+    }
     if(msg==0x20a){
         chat_scroll(hwnd,chatScrollY-(short)(wp>>16)*dp(54)/120);
         return 0;
@@ -153,7 +165,7 @@ static IP chat_proc(H hwnd,U msg,UP wp,IP lp){
         if(!chatCount){
             label(dc,chatReady?L"暂无对话":L"等待学校服务器同步对话",area,dp(18),500,UI_MUTED,1|4|32);
         }
-        int bubbleWidth=area.right*83/100,margin=dp(10),gap=dp(9),meta=dp(24);
+        int bubbleWidth=area.right*83/100,margin=dp(10),gap=dp(9),meta=dp(36);
         int heights[24],total=gap;
         H bodyFont=font(dp(20),500),old=SelectObject(dc,bodyFont);
         for(unsigned i=0;i<chatCount;i++){
@@ -172,12 +184,21 @@ static IP chat_proc(H hwnd,U msg,UP wp,IP lp){
         for(unsigned i=0;i<chatCount;i++){
             ChatRow *row=&chatRows[i];
             int bottom=top+heights[i],left=row->incoming?margin:area.right-margin-bubbleWidth;
+            row->copy=row->link=rect(0,0,0,0);
             if(bottom>0&&top<area.bottom){
                 Rect bubble=rect(left,top,left+bubbleWidth,bottom);
                 ui_round(dc,bubble,dp(16),row->incoming?RGB(255,255,255):RGB(217,237,250));
                 W caption[62];
                 _snwprintf(caption,62,L"%ls  %ls",row->incoming?L"教师":L"白板",row->stamp);
-                label(dc,caption,rect(left+margin,top+dp(4),bubble.right-margin,top+meta),dp(14),600,UI_MUTED,4|32);
+                row->copy=rect(bubble.right-dp(62),top,bubble.right,top+meta);
+                label(dc,L"复制",row->copy,dp(16),600,UI_ACCENT,1|4|32);
+                int right=row->copy.left;
+                if(message_url(row->body,0)){
+                    row->link=rect(right-dp(86),top,right,top+meta);
+                    label(dc,L"打开链接",row->link,dp(16),600,UI_ACCENT,1|4|32);
+                    right=row->link.left;
+                }
+                label(dc,caption,rect(left+margin,top,right,top+meta),dp(14),600,UI_MUTED,4|32);
                 Rect body=rect(left+margin,top+meta,bubble.right-margin,bottom-dp(5));
                 label(dc,row->body,body,dp(20),500,UI_INK,16);
                 if(front&&body.top>=0&&body.top+dp(24)<=area.bottom&&

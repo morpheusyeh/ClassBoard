@@ -119,7 +119,8 @@ sealed partial class Teacher {
             StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,BackColor=IosBg,Padding=new Padding(14)}){
             var picker=Choice();picker.Dock=DockStyle.Top;picker.AccessibleName="要回复的白板消息";
             picker.Items.AddRange(entries.ToArray());
-            var original=new TextBox{Dock=DockStyle.Fill,ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical};
+            var original=new RichTextBox{Dock=DockStyle.Fill,ReadOnly=true,DetectUrls=true,ScrollBars=RichTextBoxScrollBars.Vertical};
+            original.LinkClicked+=(s,e)=>OpenMessageLink(e.LinkText);
             var draft=new TextBox{Dock=DockStyle.Bottom,Multiline=true,Height=82,MaxLength=300,
                 Visible=false,AccessibleName="回复内容",ScrollBars=ScrollBars.Vertical};
             var line=new Label{Dock=DockStyle.Bottom,Height=44,ForeColor=IosMuted,AutoEllipsis=true};

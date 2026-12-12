@@ -667,3 +667,7 @@
 "请选择 1 字节至 1024 MiB 的文件。" = "Choose a file from 1 byte to 1024 MiB.";
 "学校服务器中转每个文件最多 256 MiB。大文件请连接白板所在的局域网。" = "The school server can relay files up to 256 MiB. For larger files, join the whiteboard’s local network.";
 "文件会保存到当前教室白板的 Windows 下载文件夹。局域网直传最多 1024 MiB，学校服务器中转最多 256 MiB。" = "Files go to the whiteboard’s Windows Downloads folder. The limit is 1024 MiB over the local network or 256 MiB through the school server.";
+"退出登录" = "Sign Out";
+"复制消息" = "Copy Message";
+"复制全文" = "Copy All";
+"粘贴" = "Paste";

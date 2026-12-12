@@ -63,7 +63,23 @@ sealed partial class Teacher {
         ApplyAppearance();
         FormClosed+=(s,e)=>{foreach(var f in scaledFonts.Values)f.Dispose();};
     }
+    static void CopyDraft(object sender,KeyEventArgs e){
+        var field=(TextBox)sender;
+        if(e.KeyData!= (Keys.Control|Keys.C)||field.SelectionLength!=0||field.TextLength==0||
+            field.UseSystemPasswordChar||field.PasswordChar!='\0')return;
+        int caret=field.SelectionStart;
+        field.SelectAll();
+        field.Copy();
+        field.Select(caret,0);
+        e.SuppressKeyPress=true;
+    }
     void RememberStyles(Control c,bool apply=false){
+        var input=c as TextBox;
+        if(input!=null&&!input.ReadOnly&&!input.UseSystemPasswordChar&&input.PasswordChar=='\0'){
+            input.ShortcutsEnabled=true;
+            input.KeyDown-=CopyDraft;
+            input.KeyDown+=CopyDraft;
+        }
         originalStyles[c]=Tuple.Create(c.BackColor,c.ForeColor,c.Font);
         var button=c as Button;
         if(button!=null)RememberButtonColors(button);
@@ -107,6 +123,7 @@ sealed partial class Teacher {
             scaledFonts[style.Item3]=f;
         }
         c.Font=f;
+        if(c is LinkLabel link)link.LinkColor=darkMode?Color.FromArgb(150,208,255):IosBlue;
         var button=c as Button;
         Tuple<Color,Color> colors;
         if(button==null||!originalButtonColors.TryGetValue(button,out colors))return;

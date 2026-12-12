@@ -384,11 +384,23 @@ static void paint_message(H dc,Rect r){
     for(int i=0;i<count;i++,y+=step){Point box={0,0};GetTextExtentPoint32W(dc,message+starts[i],lengths[i],&box);TextOutW(dc,r.left+(width-box.x)/2,y,message+starts[i],lengths[i]);}
     SelectObject(dc,old);DeleteObject(f);
 }
+#include "message_actions.h"
+static Rect copyArea,linkArea;
 static void draw_overlay(H dc,Rect r){
     int w=r.right,h=r.bottom,margin=w/24,top=dp(68);solid(dc,&r,UI_MEDIA);
     closeArea=rect(w-dp(122),dp(12),w-dp(15),dp(54));ui_round(dc,closeArea,dp(12),UI_MEDIA_BAR);
     label(dc,L"退出全屏",closeArea,dp(17),600,RGB(245,245,247),1|4|32);
     label(dc,L"课堂白板",rect(margin,dp(12),w/2,dp(54)),dp(17),600,UI_MEDIA_MUTED,4|32);
+    if(showing==A_TEXT||showing==A_READ){
+        copyArea=rect(closeArea.left-dp(112),dp(12),closeArea.left-dp(8),dp(54));
+        linkArea=rect(copyArea.left-dp(112),dp(12),copyArea.left-dp(8),dp(54));
+        ui_round(dc,copyArea,dp(12),UI_MEDIA_BAR);
+        label(dc,L"复制文字",copyArea,dp(17),600,0xffffff,1|4|32);
+        if(message_url(message,0)){
+            ui_round(dc,linkArea,dp(12),UI_ACCENT);
+            label(dc,L"打开链接",linkArea,dp(17),600,0xffffff,1|4|32);
+        }
+    }
     Rect body=rect(margin,top,w-margin,h-dp(35));
     if(questionRev==revision&&showing!=A_HIDE){
         int bottom=h-dp(22),y=bottom-dp(82);
@@ -787,6 +799,13 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         }
         if((wp&65535)==102&&ipCount){ipIndex=(ipIndex+1)%ipCount;update_address();InvalidateRect(home,0,0);}
         return 0;
+    }
+    if(hwnd==overlay&&(showing==A_TEXT||showing==A_READ)&&msg==0x202){
+        int x=(short)lp,y=(short)(lp>>16);
+        if(y>=copyArea.top&&y<copyArea.bottom){
+            if(x>=copyArea.left&&x<copyArea.right){copy_message(hwnd,message);return 0;}
+            if(x>=linkArea.left&&x<linkArea.right){open_message_url(hwnd,message);return 0;}
+        }
     }
     if(hwnd==overlay&&questionRev==revision&&msg==0x202){
         int x=(short)(lp&65535),y=(short)((lp>>16)&65535);

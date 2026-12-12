@@ -9,7 +9,7 @@ extern H MonitorFromPoint(Point,U);
 extern int IsDialogMessageW(H,Msg *);
 extern short GetKeyState(int);
 
-enum {MSG_EDIT=201,MSG_SEND=202,MSG_CLOSE=203,MSG_VOICE=204,MSG_IMAGE=205,MSG_IMAGE_EDIT=206};
+enum {MSG_EDIT=201,MSG_SEND=202,MSG_CLOSE=203,MSG_VOICE=204,MSG_IMAGE=205,MSG_IMAGE_EDIT=206,MSG_COPY=207,MSG_PASTE=208};
 static H composerEdit;
 #include "message_history.h"
 static const W *composerFeedback;
@@ -102,6 +102,19 @@ static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
     if(msg==MSG_IMAGE_RESULT){composer_image_result((int)wp);return 0;}
     if(msg==0x111){
         switch(wp&65535){
+        case MSG_COPY:
+            if(GetWindowTextLengthW(composerEdit)){
+                U start=0,end=0;
+                SendMessageW(composerEdit,0xb0,(UP)&start,(IP)&end);
+                if(start==end)SendMessageW(composerEdit,0xb1,0,-1);
+                SendMessageW(composerEdit,0x301,0,0);
+            }
+            return 0;
+        case MSG_PASTE:
+            if(!messageBlocked&&!imageSending&&!voiceInput&&!voiceDecoding){
+                SetFocus(composerEdit);SendMessageW(composerEdit,0x302,0,0);
+            }
+            return 0;
         case MSG_SEND:composer_send();return 0;
         case MSG_CLOSE:composer_hide();return 0;
         case MSG_VOICE:if(!messageBlocked){composer_toggle_voice();composer_update_policy();}return 0;
@@ -177,6 +190,12 @@ static void open_message_window(void){
             messageWindow,(H)(UP)MSG_EDIT,instance,0);
         composerReplies=CreateWindowExW(0x200,chatClass,L"教室对话",0x50210000,dp(22),dp(365),dp(460),dp(220),
             messageWindow,0,instance,0);
+        H copy=CreateWindowExW(0,L"BUTTON",L"复制",0x50010000,dp(178),dp(87),dp(68),dp(32),
+            messageWindow,(H)(UP)MSG_COPY,instance,0);
+        H paste=CreateWindowExW(0,L"BUTTON",L"粘贴",0x50010000,dp(254),dp(87),dp(68),dp(32),
+            messageWindow,(H)(UP)MSG_PASTE,instance,0);
+        SendMessageW(copy,0x30,(UP)displayFont,1);
+        SendMessageW(paste,0x30,(UP)displayFont,1);
         voiceButton=CreateWindowExW(0,L"BUTTON",L"语音转文字",0x50010000,dp(22),dp(259),dp(140),dp(36),
             messageWindow,(H)(UP)MSG_VOICE,instance,0);
         imageButton=CreateWindowExW(0,L"BUTTON",L"选择原图",0x50010000,dp(168),dp(259),dp(108),dp(36),

@@ -215,6 +215,11 @@ Reply dispatch(Request *r){
         Reply response=message(code,code==200?key:"denied");
         OPENSSL_cleanse(key,sizeof key);return response;
     }
+    if(!strcmp(r->path,"/account/logout")&&!strcmp(r->client,"1")){
+        if(!is_hex(r->token,32))return message(403,"denied");
+        logout(r->token);
+        return message(200,"ok");
+    }
     if(!strcmp(r->path,"/account/bark"))return bark_settings(r);
     if(!strcmp(r->path,"/account/who")&&!strcmp(r->client,"1")){char user[32];if(permitted(r->token,"",0,user))return message(200,user);return message(403,"denied");}
     if(!strcmp(r->path,"/account/rooms")&&!strcmp(r->client,"1")){

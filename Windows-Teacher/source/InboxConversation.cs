@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Diagnostics;
 using System.Linq;
 using System.Net.Http;
 using System.Text.RegularExpressions;
@@ -305,6 +306,28 @@ sealed partial class Teacher {
         timeline.Controls.Add(label);RememberStyles(label,true);
     }
 
+    static void OpenMessageLink(string text){
+        var address=text.StartsWith("www.",StringComparison.OrdinalIgnoreCase)?"https://"+text:text;
+        if(!Uri.TryCreate(address,UriKind.Absolute,out var url)||
+            (url.Scheme!="http"&&url.Scheme!="https")||url.Host.Length==0)return;
+        try{Process.Start(new ProcessStartInfo(url.AbsoluteUri){UseShellExecute=true});}
+        catch(System.ComponentModel.Win32Exception){MessageBox.Show("无法打开浏览器。");}
+    }
+
+    LinkLabel ConversationText(string body){
+        var label=new LinkLabel{AutoSize=true,Text=body,UseMnemonic=false,ForeColor=IosInk,
+            LinkColor=IosBlue,ActiveLinkColor=IosBlue,Margin=new Padding(3,4,3,4)};
+        label.Links.Clear();
+        foreach(Match match in Regex.Matches(body,@"(?:https?://|\bwww\.)[^\s<>""'，。；！？、（）【】「」]+",RegexOptions.IgnoreCase)){
+            string link=match.Value.TrimEnd('.',',',';',':','!', '?',')',']');
+            int start=new System.Globalization.StringInfo(body.Substring(0,match.Index)).LengthInTextElements;
+            int length=new System.Globalization.StringInfo(link).LengthInTextElements;
+            label.Links.Add(start,length,link);
+        }
+        label.LinkClicked+=(s,e)=>OpenMessageLink((string)e.Link.LinkData);
+        return label;
+    }
+
     Control BuildConversationRow(ConversationEntry entry,Action<InboxMessage> quote,Func<bool,Task> photo){
         var row=new TableLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,ColumnCount=2,RowCount=1,
             Margin=new Padding(0,3,0,7)};
@@ -315,15 +338,20 @@ sealed partial class Teacher {
             BackColor=entry.Outgoing?IosBlueSoft:IosCard,Margin=Padding.Empty};
         var direction=entry.Outgoing?"已发送":"收到";
         var stamp=new Label{AutoSize=true,Text=direction+" · "+entry.Date.LocalDateTime,ForeColor=IosMuted};
-        var text=new Label{AutoSize=true,Text=entry.Text,UseMnemonic=false,ForeColor=IosInk,Margin=new Padding(3,4,3,4)};
+        var text=ConversationText(entry.Text);
         bubble.Controls.Add(stamp);bubble.Controls.Add(text);
+        var actions=new ContextMenuStrip();
+        actions.Items.Add("复制消息",null,(s,e)=>{
+            if(String.IsNullOrEmpty(entry.Text))return;
+            try{Clipboard.SetText(entry.Text);}
+            catch(System.Runtime.InteropServices.ExternalException){MessageBox.Show("剪贴板正忙，请重试。");}
+        });
+        bubble.ContextMenuStrip=stamp.ContextMenuStrip=text.ContextMenuStrip=actions;
+        row.Disposed+=(s,e)=>actions.Dispose();
         if(entry.Outgoing){
             bubble.Controls.Add(new Label{AutoSize=true,Text=entry.DeliveryStatus+" · 原消息 #"+entry.Source,ForeColor=IosMuted,UseMnemonic=false});
         }else{
-            var actions=new ContextMenuStrip();
             actions.Items.Add("引用这条消息",null,(s,e)=>quote(entry.Message));
-            bubble.ContextMenuStrip=stamp.ContextMenuStrip=text.ContextMenuStrip=actions;
-            row.Disposed+=(s,e)=>actions.Dispose();
             if(entry.Photo!=null){
                 var photos=new FlowLayoutPanel{AutoSize=true,WrapContents=true,Margin=Padding.Empty};
                 var view=new PressButton{Text="查看图片",AutoSize=true};
