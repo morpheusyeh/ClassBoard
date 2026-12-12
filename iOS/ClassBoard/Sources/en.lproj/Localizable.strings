@@ -674,3 +674,5 @@
 "清空对话" = "Clear Conversation";
 "清空失败，请检查连接或更新学校服务器。" = "Could not clear the conversation. Check your connection or update the school server.";
 "当前班级的对话会从此账号的所有设备移除，白板和其他账号保留记录。" = "This class conversation will be removed on all devices using this account. The board and other accounts will keep their history.";
+"清除反馈" = "Clear feedback";
+"请同学们翻开课本，准备上课。" = "Please open your textbooks and get ready for class.";

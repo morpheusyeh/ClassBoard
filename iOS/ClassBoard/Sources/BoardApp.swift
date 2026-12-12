@@ -4335,12 +4335,12 @@ private extension BoardControl {
                 ?? InboxReplyAttempt(sourceID: target.id, text: body, fullScreen: fullScreen)
             attempt = reply
             sending = true
-            editing = false
+            let originalDraft = draft
+            withAnimation(.easeOut(duration: 0.12)) { draft = "" }
             status = ""
             defer { sending = false }
             do {
                 try await board.sendInboxReply(reply, to: source)
-                draft = ""
                 quoted = nil
                 attempt = nil
                 fullScreen = false
@@ -4352,11 +4352,13 @@ private extension BoardControl {
                     classrooms[index].replies = history
                 }
             } catch is InboxReplySourceExpired {
+                draft = originalDraft
                 quoted = nil
                 attempt = nil
                 statusTone = .error
                 status = boardString("原消息已过期，请刷新对话后重试。")
             } catch {
+                draft = originalDraft
                 statusTone = .error
                 status = (error as? BoardError)?.localizedDescription ??
                     boardString("回复未获确认，请检查连接、教室权限或服务端版本后重试。")
@@ -4494,7 +4496,11 @@ private extension BoardControl {
                         .lineLimit(1...4).padding(10)
                         .background(BoardPalette.surface, in: RoundedRectangle(cornerRadius: 12))
                         .focused($editing).disabled(sending || target == nil)
-                    Button { Task { await send() } } label: {
+                    Button {
+                        editing = false
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        Task { await send() }
+                    } label: {
                         Image(systemName: "paperplane.fill").frame(minWidth: 29, minHeight: 32)
                     }
                     .buttonStyle(BoardPressStyle(.prominent)).tint(family.action)
@@ -4536,16 +4542,11 @@ private extension BoardControl {
                     Text(boardString(message.outgoing ? "已发送" : "收到"))
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 8) {
-                        MessageBodyText(text: message.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                        switch message {
-                        case .received(let entry):
-                            if entry.hasImage {
-                                Button { openImage(entry) } label: {
-                                    Label(boardString("查看图片"), systemImage: "photo")
-                                }.buttonStyle(BoardPressStyle(.bordered))
-                            }
-                            HStack(spacing: 8) {
+                        HStack(alignment: .top, spacing: 4) {
+                            MessageBodyText(text: message.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, message.outgoing ? 0 : 10)
+                            if case .received(let entry) = message {
                                 Menu {
                                     Button(boardString("引用这条消息")) {
                                         quoted = entry
@@ -4557,6 +4558,14 @@ private extension BoardControl {
                                     Label(boardString("消息操作"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                                         .frame(minWidth: 44, minHeight: 44)
                                 }
+                            }
+                        }
+                        switch message {
+                        case .received(let entry):
+                            if entry.hasImage {
+                                Button { openImage(entry) } label: {
+                                    Label(boardString("查看图片"), systemImage: "photo")
+                                }.buttonStyle(BoardPressStyle(.bordered))
                             }
                         case .sent(let reply):
                             Text(boardString("%@ · 原消息 #%@", reply.deliveryStatus, reply.sourceID))
@@ -5368,8 +5377,17 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                             }.tag(option)
                         }
                     }
-                    Label(boardString("课堂通知预览"), systemImage: "text.bubble")
-                        .foregroundStyle(textTone.color(colorScheme))
+                    DisclosureGroup {
+                        Text(board.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                             ? boardString("请同学们翻开课本，准备上课。") : board.text)
+                            .font(.body)
+                            .foregroundStyle(textTone.color(colorScheme))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(BoardPalette.surface, in: RoundedRectangle(cornerRadius: 12))
+                    } label: {
+                        Label(boardString("课堂通知预览"), systemImage: "text.bubble")
+                    }
                     BoardRowButton(boardString("恢复默认外观")) {
                         appearance = "system"
                         fontSize = "system"
@@ -5735,6 +5753,7 @@ private struct BoardAbout: View {
     @AppStorage("teacher.desk.secondChoice") private var secondChoice = "需要讲解"
     @AppStorage("teacher.desk.count") private var count = 0
     @State private var feedback = boardString("正在读取回应…")
+    @State private var dismissedFeedback: String?
     @State private var viewport = false
     @State private var group = false
     @State private var photo: Data?
@@ -6047,27 +6066,56 @@ private struct BoardAbout: View {
         else { board.quickNotice(hold,ask,speak,firstChoice,secondChoice) }
     }
 
+    private var noticeActions: some View {
+        HStack(spacing: 10) {
+            Button {
+                noticeFocus = nil
+                noticeDictation.toggle { board.text = TeacherDictation.appended($0, to: board.text, limit: 600) }
+            } label: {
+                Label(noticeDictation.listening ? boardString("结束听写") : boardString("语音转文字"), systemImage: "mic")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44)
+            }.buttonStyle(BoardPressStyle(.plain)).foregroundStyle(.tint)
+            Spacer(minLength: 0)
+            Toggle(isOn: $ask) {
+                Text(boardString("请学生回应")).fixedSize(horizontal: false, vertical: true)
+            }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 165)
+        }.font(.subheadline).disabled(board.busy)
+    }
+
+    private var feedbackSection: some View {
+        Section {
+            HStack {
+                Label(boardString("课堂反馈"), systemImage: "bubble.left.and.bubble.right")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+                Spacer()
+                Button(role: .destructive) { dismissedFeedback = feedback } label: {
+                    Label(boardString("清除反馈"), systemImage: "trash").font(.caption)
+                        .frame(minHeight: 44)
+                }.buttonStyle(BoardPressStyle(.plain))
+                    .disabled(feedback.isEmpty || dismissedFeedback == feedback || feedback == "暂无课堂反馈")
+            }
+            if !feedback.isEmpty && dismissedFeedback != feedback {
+                Text(feedback).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     private var notice: some View {
         Form {
             Section {
                 InlineBoard(board: board, room: room,
                             active: tab == 0 && !viewport && !showCallSheet && !showInbox && !group)
-            }
-            Section {
                 TextField(boardString("输入课堂通知，可换行"),text:$board.text,axis:.vertical)
                     .lineLimit(3...8).focused($noticeFocus, equals: .message).accessibilityLabel(boardString("通知正文"))
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(boardString("课堂反馈"), systemImage: "bubble.left.and.bubble.right")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
-                    Text(feedback).font(.callout).fixedSize(horizontal: false, vertical: true)
-                }
                 if noticeFocus == .message { DraftClipboard(text: board.text).disabled(board.busy) }
-                BoardRowButton {
-                    noticeFocus = nil
-                    noticeDictation.toggle { board.text = TeacherDictation.appended($0, to: board.text, limit: 600) }
-                } label: {
-                    Label(noticeDictation.listening ? boardString("结束听写") : boardString("语音转文字"), systemImage: "mic")
-                }.disabled(board.busy)
+                noticeActions
+                if ask {
+                    TextField(boardString("选项一"),text:$firstChoice)
+                        .focused($noticeFocus, equals: .firstChoice)
+                    TextField(boardString("选项二"),text:$secondChoice)
+                        .focused($noticeFocus, equals: .secondChoice)
+                }
                 if !noticeDictation.status.isEmpty { Text(noticeDictation.status).font(.footnote) }
                 HStack {
                     Text(board.text.components(separatedBy:"\n").count > 16 ? boardString("最多 16 行") : boardString("通知内容"))
@@ -6080,6 +6128,7 @@ private struct BoardAbout: View {
                     .disabled(board.text.isEmpty || board.busy)
                 }.font(.caption).foregroundStyle(.secondary)
             }
+            feedbackSection
             Section(boardString("展示与朗读")) {
                 Picker(boardString("展示时长"),selection:$hold) {
                     ForEach(0..<5,id:\.self) { index in
@@ -6088,13 +6137,6 @@ private struct BoardAbout: View {
                 }
                 Toggle(boardString("同时朗读"),isOn:$speak)
                 if speak && plain { ReadCountPicker(count:$count) }
-                Toggle(boardString("请学生回应"),isOn:$ask)
-                if ask {
-                    TextField(boardString("选项一"),text:$firstChoice)
-                        .focused($noticeFocus, equals: .firstChoice)
-                    TextField(boardString("选项二"),text:$secondChoice)
-                        .focused($noticeFocus, equals: .secondChoice)
-                }
                 if plain && room.base.scheme == "https" { ExpiryPicker(value:$board.expiry) }
             }
             textTools
@@ -6102,6 +6144,11 @@ private struct BoardAbout: View {
         .boardForm()
         .scrollDismissesKeyboard(.interactively)
         .onDisappear { noticeDictation.cancel() }
+        .onChange(of: feedback) { value in
+            if value != dismissedFeedback && value != boardString("白板离线") && value != boardString("暂时无法读取回应") {
+                dismissedFeedback = nil
+            }
+        }
         .onChange(of: phase) { if $0 == .background { noticeDictation.cancel() } }
         .onChange(of: ask) { enabled in
             if !enabled && (noticeFocus == .firstChoice || noticeFocus == .secondChoice) {
