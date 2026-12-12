@@ -108,6 +108,14 @@ sealed partial class Teacher {
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.IsStatusBarEnabled = false;
         core.Settings.IsZoomControlEnabled = false;
+        core.WebMessageReceived += (s,e) => {
+            if(!rtcActive||origin==null||!Uri.TryCreate(e.Source,UriKind.Absolute,out var source)||
+               source.GetLeftPart(UriPartial.Authority)!=origin.GetLeftPart(UriPartial.Authority)||source.AbsolutePath!="/call")return;
+            string state;
+            try{state=e.TryGetWebMessageAsString();}catch(ArgumentException){return;}
+            if(state=="classboard-call-connected")SetCallState("视频通话已接通",NoticeTone.Success);
+            else if(state=="classboard-call-ended")SetCallState("通话已结束",NoticeTone.Progress);
+        };
         core.PermissionRequested += (s, e) => {
             if (e.PermissionKind == CoreWebView2PermissionKind.Microphone || e.PermissionKind == CoreWebView2PermissionKind.Camera) {
                 e.State = CoreWebView2PermissionState.Allow;

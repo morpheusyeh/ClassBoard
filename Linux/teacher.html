@@ -269,6 +269,9 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
 #inboxImageStatus{margin:0}
 #inboxImageStatus:not(:empty){margin-top:8px}
 
+#msg[data-tone="success"],#fileDeliveryNote[data-tone="success"]{color:#146442;color:light-dark(#146442,#91e0b7)}
+#msg[data-tone="progress"],#fileDeliveryNote[data-tone="progress"]{color:#215c9f;color:light-dark(#215c9f,#9ac8ff)}
+#msg[data-tone="error"],#fileDeliveryNote[data-tone="error"]{color:#a72d33;color:light-dark(#a72d33,#ffacae)}
 </style>
 <main><details class="appearance"><summary>外观</summary><label>主题<select id="appearanceTheme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">夜间</option></select></label><label>界面字号<select id="appearanceFont"><option value="1">标准</option><option value="1.15">大</option><option value="1.3">更大</option></select></label></details><script>
 (()=>{
@@ -352,6 +355,7 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
     <div class="toolbar"><button id="refresh" class="tint">刷新教室状态</button></div>
     <details class="fold" id="fileDelivery">
       <summary>发送文件到白板</summary>
+      <p class="hint">同一局域网内，也可在浏览器打开白板的局域网地址并配对，直接发送文件。</p>
       <form id="fileDeliveryForm">
         <label>目标教室<select id="fileRoom" required></select></label>
         <label>视频、课件或其他文件（最大 256 MB）<input type="file" id="classroomFile" required></label>
@@ -524,11 +528,17 @@ async function fetchInbox(room){
  return rows;
 }
 async function fetchReplyHistory(room){
- const raw=await post(endpoint(room.id,'replyhistory'));
+ let raw,receipts=true;
+ try{raw=await post(endpoint(room.id,'replyhistory'),'read')}
+ catch(error){
+  if(error.code!==400)throw error;
+  receipts=false;raw=await post(endpoint(room.id,'replyhistory'));
+ }
  return raw.split('\n').flatMap(line=>{
-  const [seq,source,time,mode,body]=line.split('\t');
+  const fields=line.split('\t'),[seq,source,time,mode]=fields;
+  const body=fields[receipts?5:4],readAt=receipts&&/^\d+$/.test(fields[4])?Number(fields[4]):null;
   if(!/^\d+$/.test(seq)||!/^\d+$/.test(time)||!body||!['window','display'].includes(mode))return [];
-  return [{seq:Number(seq),time:Number(time),source,mode,body,sent:true}];
+  return [{seq:Number(seq),time:Number(time),source,mode,body,readAt,sent:true}];
  });
 }
 function conversationMessages(group){
@@ -583,7 +593,7 @@ function renderConversation(group,scrollToLatest=false){
   bubble.className='inbox-bubble';bubble.append(row.body);
   meta.className='inbox-message-meta';
   meta.textContent=(row.sent?'已发送':'收到')+' · '+messageTime(row);
-  if(row.sent)meta.textContent+=' · '+(row.mode==='display'?'全屏展示':'白板发消息窗口')+' · 原消息 #'+row.source;
+  if(row.sent)meta.textContent+=' · '+(row.mode==='display'?'已展示':row.readAt===null?'已读状态未知':row.readAt>0?'已读':'未读')+' · 原消息 #'+row.source;
   else bubble.append(incomingActions(row));
   message.append(bubble,meta);list.append(message);
  }
@@ -819,6 +829,22 @@ async function openAllInbox(){
  }
 }
 el('allInbox').onclick=openAllInbox;
+let checkingReplyReceipts=false;
+async function pollReplyReceipts(){
+ const group=activeConversation,session=token,view=inboxView;
+ if(checkingReplyReceipts||!group||group.loading||!session||!inboxDialog.open||document.hidden)return;
+ const generation=group.generation;
+ checkingReplyReceipts=true;
+ try{
+  const history=await fetchReplyHistory(group.room);
+  if(token!==session||view!==inboxView||activeConversation!==group||generation!==group.generation||!inboxDialog.open)return;
+  if(group.replies?.length===history.length&&history.every((row,i)=>row.seq===group.replies[i].seq&&row.readAt===group.replies[i].readAt))return;
+  group.replies=history;
+  const list=el('allInboxText'),follow=list.scrollHeight-list.scrollTop-list.clientHeight<36;
+  renderConversation(group,follow);
+ }catch{}finally{checkingReplyReceipts=false}
+}
+setInterval(pollReplyReceipts,5000);
 async function pollInbox(){
  if(checkingInbox||!owner||!token||document.hidden||inboxDialog.open)return;
  checkingInbox=true;const session=token,updates=[],pending=[];
@@ -847,6 +873,8 @@ const endpoint=(id,action)=>'/b/'+id+'/api/'+action;
 const fileLimit=256*1048576;
 let fileReceipt=null,fileUploading=false,fileStatusBusy=false;
 const fileNote=el('fileDeliveryNote'),fileCheck=el('fileDeliveryStatus'),fileRoom=el('fileRoom');
+function fileStatus(text,tone='progress'){fileNote.textContent=text;fileNote.dataset.tone=tone;}
+function deskStatus(text,tone='progress'){const note=el('msg');note.textContent=text;note.dataset.tone=tone;}
 function updateFileButtons(){
  el('fileDeliverySend').disabled=busy||fileUploading||!rooms.length;
  fileCheck.disabled=busy||fileUploading||fileStatusBusy||!fileReceipt;
@@ -871,12 +899,12 @@ el('fileDeliveryForm').onsubmit=async event=>{
  event.preventDefault();
  const file=el('classroomFile').files[0],room=rooms.find(item=>item.id===fileRoom.value),session=token;
  if(!room||!session||!file||file.size<1||file.size>fileLimit){
-  fileNote.textContent='请选择一个教室和 1 字节至 256 MB 的文件。';return;
+  fileStatus('请选择一个教室和 1 字节至 256 MB 的文件。','error');return;
  }
  if(fileUploading||busy||fileStatusBusy)return;
  fileUploading=true;fileReceipt=null;updateFileButtons();
  let id='';
- fileNote.textContent='正在准备文件…';
+ fileStatus('正在准备文件…');
  try{
   id=await fileRequest(room.id,'filebegin',file.size+'\n'+file.name);
   if(!/^[0-9a-f]{32}$/.test(id))throw Error('学校服务器未返回有效的文件编号。');
@@ -884,20 +912,20 @@ el('fileDeliveryForm').onsubmit=async event=>{
    if(token!==session)return;
    const end=Math.min(offset+1048576,file.size);
    await fileRequest(room.id,'filechunk',new Blob([id,file.slice(offset,end)],{type:'application/octet-stream'}),offset);
-   fileNote.textContent='正在上传 '+Math.floor(end*100/file.size)+'%';
+   fileStatus('正在上传 '+Math.floor(end*100/file.size)+'%');
   }
   if(token!==session)return;
   await fileRequest(room.id,'filefinish',id);
   if(token!==session)return;
   fileReceipt={room,id,session};
-  fileNote.textContent='文件已上传，等待 '+room.name+' 白板保存。';
+  fileStatus('文件已上传，等待 '+room.name+' 白板保存。');
  }catch(error){
   if(token!==session)return;
   if(/^[0-9a-f]{32}$/.test(id))try{await fileRequest(room.id,'filecancel',id)}catch{}
   if(token!==session)return;
-  fileNote.textContent=error.raw==='file-busy'?'这个教室还有文件等待保存，请稍后重试。':
+  fileStatus(error.raw==='file-busy'?'这个教室还有文件等待保存，请稍后重试。':
    error.raw==='file-name'?'文件名不适用于 Windows，请重命名后再发送。':
-   error.code===404?'学校服务器需要更新后才能发送文件。':error.message;
+   error.code===404?'学校服务器需要更新后才能发送文件。':error.message,'error');
  }finally{fileUploading=false;updateFileButtons()}
 };
 fileCheck.onclick=async()=>{
@@ -907,10 +935,10 @@ fileCheck.onclick=async()=>{
  try{
   const result=await fileRequest(receipt.room.id,'filestatus',receipt.id);
   if(fileReceipt!==receipt||token!==receipt.session)return;
-  fileNote.textContent=result==='saved'?'文件已保存到 '+receipt.room.name+' 白板的「下载」文件夹。':
-   result==='failed'?'白板未能保存文件，请检查白板磁盘与下载文件夹权限。':'文件已上传，等待白板保存。';
+  fileStatus(result==='saved'?'文件已保存到 '+receipt.room.name+' 白板的「下载」文件夹。':
+   result==='failed'?'白板未能保存文件，请检查白板磁盘与下载文件夹权限。':'文件已上传，等待白板保存。',result==='saved'?'success':result==='failed'?'error':'progress');
  }catch(error){
-  if(fileReceipt===receipt&&token===receipt.session)fileNote.textContent=error.code===404?'服务器已没有这条送达记录，请到白板下载文件夹核对。':error.message;
+  if(fileReceipt===receipt&&token===receipt.session)fileStatus(error.code===404?'服务器已没有这条送达记录，请到白板下载文件夹核对。':error.message,'error');
  }finally{fileStatusBusy=false;updateFileButtons()}
 };
 async function state(room){
@@ -1298,14 +1326,14 @@ async function load(){
  el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;signed(true);if(location.hash==='#inbox'){history.replaceState(null,'',location.pathname);openAllInbox()}
  updateFileRooms();updateResumeRoom();syncSelection();saveDeskOptions();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
 }
-async function run(fn){if(busy)return;busy=true;el('msg').textContent='';for(const b of document.querySelectorAll('main button'))b.disabled=true;
- try{await fn()}catch(e){el('msg').textContent=e.message}finally{busy=false;for(const b of document.querySelectorAll('main button'))b.disabled=false;updateFileButtons()}}
+async function run(fn){if(busy)return;busy=true;deskStatus('');for(const b of document.querySelectorAll('main button'))b.disabled=true;
+ try{await fn()}catch(e){deskStatus(e.message,'error')}finally{busy=false;for(const b of document.querySelectorAll('main button'))b.disabled=false;updateFileButtons()}}
 async function group(stop){
- const selected=rooms.filter(r=>r.check.checked),text=el('words').value.trim(),result=[];
+ const selected=rooms.filter(r=>r.check.checked),text=el('words').value.trim(),result=[];let failed=false;
  if(!selected.length)throw Error('请先勾选教室。');if(!stop&&(!text||text.split(/\r\n|\n|\r/).length>16))throw Error('请输入朗读文字，最多 16 行。');
  for(const room of selected){
   try{if(stop){await post(endpoint(room.id,'hide'))}else{const s=await state(room);if(s.kind==='offline')throw Error('白板离线');await post(endpoint(room.id,'read'),text,s.rev)}
-   result.push(room.name+' · 已确认')}catch(e){result.push(room.name+' · '+e.message)}el('msg').textContent=result.join('\n');
+   result.push(room.name+' · 已确认')}catch(e){failed=true;result.push(room.name+' · '+e.message)}deskStatus(result.join('\n'),failed?'error':'success');
  }
 }
 el('login').onsubmit=e=>{e.preventDefault();run(async()=>{const body=new URLSearchParams({user:el('user').value.trim(),password:el('pw').value});const t=await post('/account/login',body);if(!/^[0-9a-f]{32}$/.test(t))throw Error('登录响应无效。');el('pw').value='';token=t;sessionStorage.setItem(android?mobileSlot:slot,t);if(android){if(el('remember').checked)localStorage.setItem(mobileSlot,t);else localStorage.removeItem(mobileSlot)}await load()})};
@@ -1521,7 +1549,7 @@ async function uploadMedia(room,kind,data){
    try{return /^(U[12])\|(\d+)$/.exec(await timedPost(scene,packet,12000))}
    catch(e){
     if(performance.now()>=until||(e.code&&e.code!==503&&e.code!==408&&!(e.code===409&&e.raw==='changed')))throw e;
-    el('msg').textContent=room.name+' · 网络中断，正在续传…';
+    deskStatus(room.name+' · 网络中断，正在续传…');
     await new Promise(resolve=>setTimeout(resolve,delay));
    }
   }
@@ -1536,7 +1564,7 @@ async function uploadMedia(room,kind,data){
  throw Error('白板返回的续传进度无效。');
 }
 el('confirmSend').onclick=()=>run(async()=>{
- const p=prepared;if(!p)return;clearPreview();const result=[];
+ const p=prepared;if(!p)return;clearPreview();const result=[];let hasError=false;
  const cbad=(!p.ttl&&p.kind==='audio'&&p.data&&p.data.size>=65536)?await encodeCbad(p.data):null;
  for(const room of p.targets){
   try{
@@ -1551,8 +1579,8 @@ el('confirmSend').onclick=()=>run(async()=>{
     try{await deliver(cbad||p.data)}
     catch(e){if(cbad&&e.code===415)await deliver(p.data);else throw e}
     result.push(room.name+' · 白板已确认')}
-  }catch(e){result.push(room.name+' · '+e.message)}
-  el('msg').textContent=result.join('\n');
+  }catch(e){hasError=true;result.push(room.name+' · '+e.message)}
+  deskStatus(result.join('\n'),hasError?'error':p.ttl?'progress':'success');
  }
  if(p.kind==='readn'){el('messageCount').value='0';saveDeskOptions()}
 });

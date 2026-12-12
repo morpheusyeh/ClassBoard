@@ -189,7 +189,7 @@ static const W *run_native_update(U pid,int automatic){
     if(!parent||!QueryFullProcessImageNameW(parent,0,path,&n)||lstrcmpiW(path,mainExe))return L"原白板程序已关闭，请重新打开后更新。";
     _snwprintf(name,100,L"Local\\ClassBoardUpdateExit-%u",pid);
     H event=OpenEventW(2,0,name);if(!event)return L"未能连接白板程序，请从白板更新按钮打开。";
-    CloudClient cfg={0};if(!config(&cfg))return L"无法读取本教室的 ClassBoard-server.ini。";
+    CloudClient cfg={0};if(!config(&cfg))return L"请先用白板账号连接学校服务器。";
     cfg.session=WinHttpOpen(L"ClassBoard Update",4,0,0,0);
     if(cfg.session){WinHttpSetTimeouts(cfg.session,6000,6000,12000,30000);cfg.connection=WinHttpConnect(cfg.session,cfg.whost,cfg.port,0);}
     if(!cfg.connection)return L"无法连接更新服务。";
@@ -293,7 +293,7 @@ static void check_release(void){
 static int update_idle(void){
     return !handlingCommand&&showing==A_HIDE&&!liveDevice&&!noticeDevice&&!sound&&
         !__atomic_load_n(&savingDownloads,__ATOMIC_ACQUIRE)&&
-        (!messageWindow||!IsWindowVisible(messageWindow))&&call_strip_top()==-2147483647;
+        (!messageWindow||!IsWindowVisible(messageWindow))&&!call_is_live();
 }
 
 /* A deferred automatic install can try again the same day once class ends. */
@@ -370,7 +370,7 @@ static U asr_download_worker(void *unused){
     _snwprintf(asrDir,1024,L"%lsVoices\\ASR",dir);
     _snwprintf(hashPath,1024,L"%lsVoices\\ASR\\asr.sha256",dir);
     CloudClient cfg={0};
-    if(!config(&cfg)){result=L"未找到学校服务器配置（ClassBoard-server.ini），无法从服务器下载模型。";goto finish;}
+    if(!config(&cfg)){result=L"请先用白板账号连接学校服务器，再下载模型。";goto finish;}
     cfg.session=WinHttpOpen(L"ClassBoard ASR",4,0,0,0);
     if(cfg.session){WinHttpSetTimeouts(cfg.session,6000,6000,15000,45000);cfg.connection=WinHttpConnect(cfg.session,cfg.whost,cfg.port,0);}
     if(!cfg.connection){if(cfg.session)WinHttpCloseHandle(cfg.session);result=L"无法连接学校服务器。";goto finish;}

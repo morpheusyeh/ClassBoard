@@ -328,6 +328,9 @@ function fallbackFromRtc(s,reason){
   if(el('mic').checked&&s.stream&&!s.node&&s.audio)enableMic(s).catch(()=>{});
   if(s.wantVideo&&s.split&&!s.videoRunning)videoLoop(s);
 }
+function nativeCallState(open){
+  if(embedded&&window.chrome?.webview)window.chrome.webview.postMessage(open?'classboard-call-connected':'classboard-call-ended');
+}
 function stop(s,message){
   if(current!==s)return;
   current=null;
@@ -340,6 +343,7 @@ function stop(s,message){
   el('picture').hidden=true;el('picture').removeAttribute('src');
   const sb=el('start');sb.disabled=el('camera').disabled=false;sb.classList.remove('hangup');sb.textContent='开始通话';
   el('status').textContent=message;
+  nativeCallState(false);
 }
 el('mic').onchange=async()=>{
   if(!current)return;
@@ -534,6 +538,7 @@ async function start(){
           nextTick=performance.now();
           continue;
         }
+        if(!s.nativeConnected){s.nativeConnected=true;nativeCallState(true);}
         const rtcTag=s.rtcLabel||'WebRTC 通道';
         el('status').textContent='['+rtcTag+'] '+(wantVideo?'高清音视频通话中':'低延迟语音通话中')+micTag;
         await post(s,'audio',new Uint8Array([0,0]),true);
@@ -550,6 +555,7 @@ async function start(){
       const res=new Uint8Array(raw);
       if(current!==s)return;
       if(res.length<3)throw Error('音频数据异常。');
+      if(!s.nativeConnected){s.nativeConnected=true;nativeCallState(true);}
       const n=res[1]*256+res[2];
       if(n&&n%2===0&&3+n<=res.length){
         const pcm=new DataView(res.buffer,3,n),audio=s.audio.createBuffer(1,n/2,16000),out=audio.getChannelData(0);

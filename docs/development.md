@@ -47,7 +47,7 @@ python3 Windows-Receiver/source/build.py --output ClassBoard.exe
 - `message_image_editor.h` 在独立 Win32 窗口中编辑待发附件。编辑用原像素位图，预览按窗口缩放。支持最长边 8192 像素、最多 2400 万像素的编辑用图，导出受原发件接口 8 MiB 限制。
 - 实时通话需要 Windows x64 Python 3.12 与 `py` 启动器。在测试白板运行一次 `StartCall.cmd` 来初始化依赖。看白板、桌面输入和双路监听由 EXE 处理。
 - `message_window.h` 负责「发给教师」独立窗口。 `startup.h` 通过 Windows 每用户桌面路径保存快捷方式 `课堂白板 - 发给教师.lnk`，参数为 `--message`。已有接收端时交给同一实例显示，窗口使用已有本地发件队列与 HTTPS 连接。关闭窗口后草稿仍保留在运行进程中。发件快捷方式显式使用接收端的图标资源，启动时会刷新旧快捷方式。`message_voice.h` 管理默认麦克风和听写状态，并与播放字幕共享 `asr.h` 的离线识别引擎。
-- 用固定测试目录和测试教室配置升级。保留 `ClassBoard-server.ini`，本地定时任务、素材及发件队列保存在 Windows 用户的 ClassBoard 数据目录。
+- 用固定测试目录和测试教室配置升级。保留当前 Windows 用户的 ClassBoard 数据目录。旧版教室同时保留 `ClassBoard-server.ini`。账号登录的设备凭据用该 Windows 用户的 DPAPI 保护。
 
 ### Windows 教师端
 
@@ -114,3 +114,7 @@ v3.6.10 为最终发行版。后续 iPhone 开发、编译和验收使用上方�
 
 
 构建 Linux 服务端后运行 `python3 tests/classroom-transport.py`。测试用临时学校服务、测试账号及模拟白板验证跨教室授权和 WebSocket 位移。白板和 Windows 教师端需要编译新源码，iOS 还需用 Xcode 真机确认本地网络权限与切网行为。
+
+## AppCraft Pro 原生界面
+
+Windows 教师工作台的柔光底场和光学曲面在 `Windows-Teacher/source/WorkspaceOptics.cs`，白板共用曲面在 `Windows-Receiver/source/appearance.h`，iOS 使用 `BoardBackdrop`、`BoardGlassSurface` 和 `BoardPressStyle`。字体为 Noto Sans SC 的界面子集，命名为 ClassBoard Sans，许可文件与字体同目录。更新文案时核对两个字重的字形覆盖。教师端导航和 iOS 切页尊重系统减少动画设置。AppCraft Pro 的网页审计脚本面向 HTML 和 TSX，原生端按桌面与手机验收表检查。

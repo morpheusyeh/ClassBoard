@@ -2,7 +2,7 @@
 import argparse
 import asyncio
 import configparser
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from fractions import Fraction
 import io
 from ipaddress import IPv4Address
@@ -46,20 +46,64 @@ def acquire_mutex(name):
     return handle
 
 
+def read_enrolled_board():
+    if os.name != 'nt' or not os.environ.get('LOCALAPPDATA'):
+        return None
+    path = Path(os.environ['LOCALAPPDATA']) / 'ClassBoard' / 'board-login.bin'
+    try:
+        with path.open('rb') as stream:
+            encrypted = stream.read(1025)
+    except FileNotFoundError:
+        return None
+    if not 1 <= len(encrypted) <= 1024:
+        raise ValueError('白板设备凭据格式无效')
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [('size', wintypes.DWORD), ('data', ctypes.c_void_p)]
+
+    crypt = ctypes.WinDLL('crypt32', use_last_error=True)
+    unprotect = crypt.CryptUnprotectData
+    unprotect.argtypes = [ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p,
+                          ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Blob)]
+    unprotect.restype = wintypes.BOOL
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    buffer = ctypes.create_string_buffer(encrypted)
+    source = Blob(len(encrypted), ctypes.addressof(buffer))
+    clear = Blob()
+    if not unprotect(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(clear)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return decode_enrolled_board(ctypes.string_at(clear.data, clear.size))
+    finally:
+        ctypes.memset(clear.data, 0, clear.size)
+        kernel.LocalFree(clear.data)
+
+
+def decode_enrolled_board(record):
+    # Must match the BoardLogin layout asserted by board_login.h.
+    host, room, key, port = struct.unpack('<40s32s65sxH', record)
+    return tuple(item.split(b'\0', 1)[0].decode('ascii') for item in (host, room, key)) + (port,)
+
+
 def load_config(root=ROOT):
-    secrets = configparser.ConfigParser(interpolation=None)
-    raw = (root / 'ClassBoard-server.ini').read_bytes()
-    secrets.read_string(raw.decode('utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'))
-    cfg = secrets['server']
-    host = IPv4Address(cfg['Host'])
-    room = cfg['Room']
-    if not re.fullmatch('[a-z0-9-]{1,31}', room):
+    enrolled = read_enrolled_board()
+    if enrolled is None:
+        secrets = configparser.ConfigParser(interpolation=None)
+        raw = (root / 'ClassBoard-server.ini').read_bytes()
+        secrets.read_string(raw.decode('utf-16' if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else 'utf-8-sig'))
+        cfg = secrets['server']
+        enrolled = cfg['Host'], cfg['Room'], cfg['BoardKey'], cfg.getint('Port', 443)
+    host, room, key, port = enrolled
+    host = IPv4Address(host)
+    if not re.fullmatch('[a-z0-9][a-z0-9-]{0,30}', room):
         raise ValueError('教室编号无效')
-    key = cfg['BoardKey']
-    if not re.fullmatch('[0-9a-f]{64}', key):
-        raise ValueError('设备密钥无效')
-    base = f"https://{host}:{cfg.getint('Port', 443)}/b/{room}/station/"
-    return base, key
+    if not re.fullmatch('[0-9a-f]{64}', key) or not 1 <= port <= 65535:
+        raise ValueError('设备凭据或服务器端口无效')
+    return f"https://{host}:{port}/b/{room}/station/", key
 
 
 VIDEO_TIERS = (
@@ -554,7 +598,29 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
     return th
 
 
-def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=None):
+@contextmanager
+def call_signal(name):
+    if os.name != 'nt':
+        yield lambda: None
+        return
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateEventW.restype = wintypes.HANDLE
+    kernel.SetEvent.argtypes = [wintypes.HANDLE]
+    kernel.ResetEvent.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateEventW(None, True, False, 'Local\\ClassBoardCall' + name)
+    try:
+        yield lambda: kernel.SetEvent(handle) if handle else None
+    finally:
+        if handle:
+            kernel.ResetEvent(handle)
+            kernel.CloseHandle(handle)
+
+
+def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=None, ready=None, connected=None):
     import requests
 
     http = requests.Session()
@@ -573,6 +639,10 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
     direct = sid is not None
     if not direct:
         sid = post('arm', b'V').decode()
+        if not re.fullmatch('[0-9a-f]{32}', sid):
+            raise ValueError('无效的通话服务会话')
+        if ready:
+            ready()
     http.headers['X-Device-Session'] = sid
 
     captured, speaker = bytearray(), bytearray()
@@ -675,6 +745,9 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                     if data == b'W':
                         if direct:
                             raise SessionEnded()
+                    elif data is not None and connected:
+                        connected()
+                        connected = None
                     stop_workers.wait(1.2)
                     next_tick = time.monotonic()
                     continue
@@ -722,6 +795,9 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                         start_media_workers(want_video)
                     elif want_video:
                         feed.ensure_started()
+                if connected:
+                    connected()
+                    connected = None
                 n = int.from_bytes(data[1:3], 'big')
                 if n and 3 + n <= len(data):
                     with lock:
@@ -755,7 +831,9 @@ def run_standby(source='camera'):
     while True:
         try:
             base, key = load_config()
-            stream_call(base, key, sid=None, mode='V', source=source, script_mtime=mtime)
+            with call_signal('Ready') as ready, call_signal('StationLive') as connected:
+                stream_call(base, key, sid=None, mode='V', source=source, script_mtime=mtime,
+                            ready=ready, connected=connected)
         except SessionEnded:
             time.sleep(0.1)
         except ReloadRequested:
@@ -781,7 +859,8 @@ def main(argv=None):
             return
         base, key = load_config()
         try:
-            stream_call(base, key, sid=args.session, mode=args.mode, source=args.source)
+            with call_signal('DirectLive') as connected:
+                stream_call(base, key, sid=args.session, mode=args.mode, source=args.source, connected=connected)
         except SessionEnded:
             pass
         return

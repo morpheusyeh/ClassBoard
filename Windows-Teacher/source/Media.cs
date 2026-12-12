@@ -18,7 +18,16 @@ sealed partial class Teacher {
     readonly PictureBox classroom=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black};
     readonly Label connectionNote=new Label{Dock=DockStyle.Bottom,Height=30,ForeColor=Color.FromArgb(108,108,112),TextAlign=ContentAlignment.MiddleLeft};
     readonly CheckBox callMic=new CheckBox{Text="开启教师端麦克风（默认关闭）",Checked=false,AutoSize=true,Margin=new Padding(6,8,8,4)};
-    readonly Label callTxBadge=new Label{Text="通道：未连接",AutoSize=true,Padding=new Padding(10,6,10,6),Margin=new Padding(6,5,6,4),BackColor=Color.FromArgb(238,238,242),ForeColor=Color.FromArgb(108,108,112),Font=new Font("Microsoft YaHei UI",9f,FontStyle.Bold)};
+    readonly Label callTxBadge=new Label{Text="通道：未连接",AutoSize=true,Padding=new Padding(10,6,10,6),Margin=new Padding(6,5,6,4),BackColor=Color.FromArgb(238,238,242),ForeColor=Color.FromArgb(108,108,112),Font=new Font(WorkspaceTypography.Family,9f,FontStyle.Bold)};
+    readonly Label callStateBadge=new Label{Text="通话未连接",AutoSize=true,Padding=new Padding(10,6,10,6),Margin=new Padding(6,5,6,4),Font=new Font(WorkspaceTypography.Family,9f,FontStyle.Bold)};
+    void SetCallState(string text,NoticeTone tone){
+        callStateBadge.BackColor=tone==NoticeTone.Success?Color.FromArgb(229,246,237):IosBlueSoft;
+        SetNotice(callStateBadge,text,tone);
+        if(originalStyles.TryGetValue(callStateBadge,out var style)){
+            originalStyles[callStateBadge]=Tuple.Create(callStateBadge.BackColor,style.Item2,style.Item3);
+            ApplyControlAppearance(callStateBadge);
+        }
+    }
     Label popTxBadge;
     Panel callStageHost;
     TableLayoutPanel workspaceLayout;
@@ -52,6 +61,7 @@ sealed partial class Teacher {
         if(callPopout!=null&&!callPopout.IsDisposed)callPopout.Close();
         StopEmbeddedWebRtcCore();
         SetCallTx("通道：未连接",0);
+        SetCallState("通话已结束",NoticeTone.Progress);
         rooms.Enabled=true;
         resetCallUi();
         connectionNote.Text="内置 WebRTC 通话已结束。";
@@ -83,8 +93,9 @@ sealed partial class Teacher {
             btn.Text=stopText;StyleSolidDanger(btn);
             foreach(var other in new[]{rtcBtn,camBtn,voiceBtn,speakBtn})if(other!=btn)other.Enabled=false;
             rooms.Enabled=false;
+            SetCallState("正在接通…",NoticeTone.Progress);
             try{await Live(mode);}
-            catch(Exception ex){status.Text=ex.GetBaseException().Message;connectionNote.Text=status.Text;}
+            catch(Exception ex){status.Text=ex.GetBaseException().Message;connectionNote.Text=status.Text;SetCallState("通话未连接",NoticeTone.Error);}
             finally{rooms.Enabled=true;resetCallBtns();}
         };
         var onCam=bindToggle(camBtn,2,"■ 结束视频通话");camBtn.Click+=async(s,e)=>await onCam();
@@ -100,6 +111,7 @@ sealed partial class Teacher {
                 var room=Selected(rooms);
                 StopPreview();
                 rtcActive=true;
+                SetCallState("正在接通…",NoticeTone.Progress);
                 rtcBtn.Text="■ 结束 WebRTC 通话";StyleSolidDanger(rtcBtn);
                 foreach(var other in new[]{camBtn,voiceBtn,speakBtn})other.Enabled=false;
                 rooms.Enabled=false;
@@ -150,6 +162,8 @@ sealed partial class Teacher {
         };
         bar.Controls.Add(callMic);
         bar.Controls.Add(callTxBadge);
+        bar.Controls.Add(callStateBadge);
+        SetCallState("通话未连接",NoticeTone.Progress);
         callStageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
         callStageHost.Controls.Add(classroom);
         callFocusButton.Anchor=AnchorStyles.Top|AnchorStyles.Right;
@@ -169,7 +183,7 @@ sealed partial class Teacher {
         Control activeView=(rtcActive&&rtcHost!=null&&!rtcHost.IsDisposed)?(Control)rtcHost:classroom;
         var pop=new Form{Text="实时通话画面 · 大窗预览",ClientSize=new Size(1280,740),StartPosition=FormStartPosition.CenterParent,BackColor=Color.Black};
         var bar=new Panel{Dock=DockStyle.Bottom,Height=42,BackColor=MediaToolbar,Padding=new Padding(12,6,12,6)};
-        popTxBadge=new Label{Text=callTxBadge.Text,Dock=DockStyle.Left,AutoSize=true,ForeColor=Color.FromArgb(255,179,64),TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(4,6,8,0),Font=new Font("Microsoft YaHei UI",9.5f,FontStyle.Bold)};
+        popTxBadge=new Label{Text=callTxBadge.Text,Dock=DockStyle.Left,AutoSize=true,ForeColor=Color.FromArgb(255,179,64),TextAlign=ContentAlignment.MiddleLeft,Padding=new Padding(4,6,8,0),Font=new Font(WorkspaceTypography.Family,9.5f,FontStyle.Bold)};
         var fs=new PressButton{Text="全屏切换",AutoSize=true,Dock=DockStyle.Right};StyleTint(fs);
         var back=new PressButton{Text="返回主窗口",AutoSize=true,Dock=DockStyle.Right};StyleNeutral(back);
         bool isFs=false;
@@ -251,6 +265,7 @@ sealed partial class Teacher {
             }
             if(callMic.Checked)startMic();
             if(type!=0){output=new WaveOutEvent{DesiredLatency=140};output.Init(buffer);output.Play();}
+            SetCallState(type==2?"视频通话已接通":type==1?"语音通话已接通":"实时讲话已启动",NoticeTone.Success);
             connectionNote.Text="["+chName()+"] "+(type==0?"正在向 "+room.Name+" 实时讲话":"已接入 "+room.Name+(type==2?" · 等待白板共享画面":callMic.Checked?" · 双向语音":" · 仅收听白板语音"));
             var frameTime=DateTime.UtcNow;bool videoStarted=false;
             Action<byte[],int,int> applyFrame=(raw,off,len)=>{
@@ -311,6 +326,7 @@ sealed partial class Teacher {
             callFocusButton.Visible=false;
             SetCallTx("通道：未连接",0);
             ClearFrame();connectionNote.Text="通话已结束。";
+            SetCallState("通话已结束",NoticeTone.Progress);
             try{if(opened){if(type==0)await Api("scene",Utf("E"+id),room:room);else await Call(room,"end",id,new byte[0],CancellationToken.None);}}catch{connectionNote.Text+=" 白板结束确认未收到。";}
             pcm.Dispose();streamStop=null;streaming=false;stop.Dispose();if(closeAfterCall){closeAfterCall=false;BeginInvoke((Action)Close);}
         }

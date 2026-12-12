@@ -81,6 +81,9 @@ fieldset legend{font-weight:600;font-size:13px;color:var(--muted);padding:0 6px}
 #report{white-space:pre-line;font-size:13px;color:var(--muted)}#weekdays input,#bell{width:auto}#expiryRoom{margin-top:12px}
 #receiptList small,.receipt-content{white-space:pre-wrap}
 .receipt-content{margin-top:6px}
+#note[data-tone="success"],#boardFileNote[data-tone="success"]{color:#146442;color:light-dark(#146442,#91e0b7)}
+#note[data-tone="progress"],#boardFileNote[data-tone="progress"]{color:#215c9f;color:light-dark(#215c9f,#9ac8ff)}
+#note[data-tone="error"],#boardFileNote[data-tone="error"]{color:#a72d33;color:light-dark(#a72d33,#ffacae)}
 </style></head><body>
 <main><header><div class="brand"><span class="mark" aria-hidden="true"></span>课堂白板</div><div class="status"><i class="dot" id="dot"></i><span id="conn">等待配对</span></div></header>
 <section id="login"><h1>连接白板</h1><p class="sub">输入电脑接收端显示的 8 位配对码。</p>
@@ -95,7 +98,11 @@ fieldset legend{font-weight:600;font-size:13px;color:var(--muted);padding:0 6px}
 <div id="recBanner" class="rec-banner" hidden role="status"><div class="rec-left"><span class="rec-dot"></span><span>正在录音</span><span class="rec-bars" id="recBars"><i></i><i></i><i></i><i></i><i></i></span></div><span class="rec-time" id="recTime">00:00 / 01:55</span></div>
 <p class="help" id="audiohelp">点“开始录音”，结束后可先在手机试听，再点发送。</p>
 <p class="filename" id="audioName"></p><label id="listenLabel" hidden>在手机试听</label><audio controls aria-label="在手机试听" id="listen" hidden></audio><fieldset class="card"><legend>配图讲解</legend><label class="inline"><input type="checkbox" id="endPicture">讲解结束时退出展示</label><div class="row"><button class="neutral" type="button" id="voiceOver">播放语音并保留当前画面</button><button class="neutral" type="button" id="liveMic">开始实时讲话</button><button class="neutral" type="button" id="voiceStop">停止讲解语音</button><button class="neutral" type="button" id="pictureOff">只退出画面，继续语音</button></div></fieldset></section>
-<label id="expiryRoom">消息有效期<select id="singleTTL"><option value="0">仅现在发送</option><option value="60">1 分钟内</option><option value="600">10 分钟内</option><option value="3600">1 小时内</option><option value="86400">24 小时内</option></select></label><button id="sendBtn" class="primary">让白板朗读</button><button id="textOnly" class="neutral" style="width:100%;margin-top:8px">只显示文字</button></div><details class="card planner" id="planner"><summary>定时任务与播放设置</summary>
+<label id="expiryRoom">消息有效期<select id="singleTTL"><option value="0">仅现在发送</option><option value="60">1 分钟内</option><option value="600">10 分钟内</option><option value="3600">1 小时内</option><option value="86400">24 小时内</option></select></label><button id="sendBtn" class="primary">让白板朗读</button><button id="textOnly" class="neutral" style="width:100%;margin-top:8px">只显示文字</button></div><details class="card" id="boardFileDelivery"><summary>发送文件到白板</summary>
+<form id="boardFileForm"><label for="boardFile">照片、视频、课件或其他文件</label><span id="boardFileLimit" class="help"></span>
+<input id="boardFile" type="file" required><button id="boardFileSend" type="submit" class="neutral">发送到白板下载文件夹</button></form>
+<p id="boardFileNote" role="status" aria-live="polite"></p></details>
+<details class="card planner" id="planner"><summary>定时任务与播放设置</summary>
 <p class="help" id="planClock"></p>
 <fieldset id="planControls" disabled><legend>播放设置</legend>
 <div class="planGrid"><label>全屏文字大小<select id="planFont"><option value="0">自动适应屏幕</option><option value="32">32 · 小</option><option value="48">48 · 中</option><option value="72">72 · 大</option><option value="96">96 · 特大</option><option value="144">144 · 超大</option><option value="192">192 · 最大</option></select></label>
@@ -177,7 +184,7 @@ let mode='text', key='', revision=0, version=0, pending=null, audioBlob=null, im
 let recorder=null, recordTimer=null, recording=false;
 const labels={offline:'白板离线',idle:'待机',text:'正在显示文字',read:'文字朗读页',photo:'正在显示图片',audio:'语音播放页'};
 const captions={text:'让白板朗读',photo:'全屏显示图片',audio:'发送录音到白板'};
-function note(s,bad=false){$('note').textContent=s;$('note').classList.toggle('err',bad)}
+function note(s,bad=false,tone='progress'){const item=$('note');item.textContent=s;item.classList.toggle('err',bad);item.dataset.tone=bad?'error':tone}
 function online(yes){$('dot').classList.toggle('on',yes);$('conn').textContent=yes?(boardOffline?'白板离线':cloudMode?'服务器已连接':remoteMode?'异地已连接':'已连接'):key?'连接中断':'等待配对'}
 let openPlannerOnLogin=false,openVoice=false;
 function showPanel(yes){if(yes&&openVoice){openVoice=false;document.querySelector('[data-mode=audio]').click()}if(yes&&openPlannerOnLogin){openPlannerOnLogin=false;$('planner').open=true;}$('login').hidden=yes;$('panel').hidden=!yes;$('dock').hidden=!yes;online(yes)}
@@ -461,7 +468,7 @@ async function sendContent(kind){
    try{sent=await deliver(await encodeCbad(data))}
    catch(e){if(e.status===415){cbadOk=false;sent=await deliver(data)}else throw e}
   }else sent=await deliver(data);
-  showState(sent);if(count){$('messageCount').value='0';saveRoomOptions()}if(v===version)note(count?'白板已接收，将朗读 '+count+' 遍。':kind==='read'?'朗读文字已发送到白板。':'白板已接收。');
+  showState(sent);if(count){$('messageCount').value='0';saveRoomOptions()}if(v===version)note(count?'白板已接收，将朗读 '+count+' 遍。':kind==='read'?'朗读文字已发送到白板。':'白板已接收。',false,'success');
  }catch(e){if(v===version)note(e.message,true)}
  finally{if(v===version){pending=null;$('sendBtn').disabled=false}}
 }
@@ -481,7 +488,7 @@ async function sceneControl(body){
 }
 function afterVoice(){return $('endPicture').checked?'1':'0'}
 async function sceneButton(body){
- try{await sceneControl(body);note('白板已确认。')}catch(e){note(e.message,true)}
+ try{await sceneControl(body);note('白板已确认。',false,'success')}catch(e){note(e.message,true)}
 }
 for(const [id,cmd] of [['pictureOff','D'],['zoomIn','+'],['zoomOut','-'],['zoomFit','=']])$(id).onclick=()=>sceneButton(cmd);
 $('readOver').onclick=async()=>{
@@ -574,6 +581,37 @@ $('voiceStop').onclick=async()=>{
 };
 window.addEventListener('pagehide',()=>{if(recStopFn)recStopFn();if(micSession){micSession.closed=true;micCleanup(micSession)}});
 
+const boardFileLimitMiB=cloudMode?256:1024;
+$('boardFileLimit').textContent=(cloudMode?'学校服务器中转':'直连白板')+'每个文件最多 '+boardFileLimitMiB+' MiB。';
+$('boardFileForm').onsubmit=async event=>{
+ event.preventDefault();
+ const item=$('boardFile').files[0],button=$('boardFileSend'),account=key;
+ if(!item||!account||button.disabled)return;
+ const update=(text,tone)=>{$('boardFileNote').textContent=text;$('boardFileNote').dataset.tone=tone;};
+ if(item.size<1||item.size>boardFileLimitMiB*1048576){
+  update('请选择 1 字节至 '+boardFileLimitMiB+' MiB 的文件。','error');return;
+ }
+ let id='';
+ button.disabled=true;
+ update('正在准备文件…','progress');
+ try{
+  id=await api('filebegin',item.size+'\n'+item.name);
+  if(!/^[0-9a-f]{32}$/.test(id))throw Error('未收到有效的文件编号。');
+  for(let offset=0;offset<item.size;offset+=1048576){
+   if(key!==account)return;
+   const end=Math.min(offset+1048576,item.size);
+   await api('filechunk',new Blob([id,item.slice(offset,end)]),offset);
+   update('正在上传 '+Math.floor(end*100/item.size)+'%','progress');
+  }
+  if(key!==account)return;
+  await api('filefinish',id);
+  update(cloudMode?'文件已上传，等待白板保存。':'文件已保存到白板的下载文件夹。',cloudMode?'progress':'success');
+  $('boardFile').value='';
+ }catch(error){
+  if(key===account&&/^[0-9a-f]{32}$/.test(id)){try{await api('filecancel',id)}catch{}}
+  if(key===account)update(error.message,'error');
+ }finally{button.disabled=false;}
+};
 async function poll(force=false){if(!key||pollBusy||pending||(document.hidden&&force!==true))return;pollBusy=true;try{showState(await api('status'));showPanel(true)}catch(e){if(!key)note(e.message,true)}finally{pollBusy=false}}
 const taskNames={read:'朗读',text:'显示文字',photo:'图片',audio:'录音',readfeedback:'朗读与反馈',feedback:'文字与反馈',photofeedback:'图片与反馈',audiofeedback:'录音与反馈'};
 let planVersion=0, planWorking=false, boardClock=0, planTasks=[];

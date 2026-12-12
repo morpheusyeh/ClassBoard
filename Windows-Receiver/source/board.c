@@ -24,6 +24,7 @@ static Socket listener=INVALID_SOCKET_VALUE;static volatile L workers;
 static const Guid emptyGuid={0},dispatchGuid={0x00020400,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 
 static void expire_uploads(uint64_t tick);
+static void poll_local_files(void);
 static int revision=1,failedPairs;static uint64_t pairWindow;
 static enum Action showing=A_HIDE;static W message[604];
 static H picture,stream;static unsigned char *sound;static U imageWidth,imageHeight;
@@ -77,7 +78,24 @@ static const char *kind_name(void){
     switch(showing){case A_TEXT:return "text";case A_READ:return "read";case A_PHOTO:return "photo";case A_AUDIO:return "audio";default:return "idle";}
 }
 static int dp(int x){return (x*scaleDpi+48)/96;}
-static H font(int px,int weight){return CreateFontW(-px,0,0,0,weight,0,0,0,1,0,0,5,0,L"Microsoft YaHei UI");}
+extern H FindResourceW(H,const W *,const W *);
+extern H LoadResource(H,H);
+extern void *LockResource(H);
+extern U SizeofResource(H,H);
+extern H AddFontMemResourceEx(void *,U,void *,U *);
+static int boardFontLoaded;
+static void load_board_fonts(void){
+    for(int id=201;id<=202;id++){
+        H resource=FindResourceW(instance,(const W*)(UP)id,(const W*)(UP)10);
+        H loaded=resource?LoadResource(instance,resource):0;
+        void *bytes=loaded?LockResource(loaded):0;
+        U size=bytes?SizeofResource(instance,resource):0,count=0;
+        if(size&&AddFontMemResourceEx(bytes,size,0,&count))boardFontLoaded=1;
+    }
+}
+static H font(int px,int weight){
+    return CreateFontW(-px,0,0,0,weight,0,0,0,1,0,0,5,0,boardFontLoaded?L"ClassBoard Sans":0);
+}
 static void solid(H dc,const Rect *r,U color){H b=CreateSolidBrush(color);FillRect(dc,r,b);DeleteObject(b);}
 static void label(H dc,const W *s,Rect r,int size,int weight,U color,U style){
     H f=font(size,weight),old=SelectObject(dc,f);SetBkMode(dc,1);SetTextColor(dc,color);
@@ -145,15 +163,8 @@ static void hide_message(void){
 }
 extern H FindWindowW(const W *,const W *);
 extern int GetWindowRect(H,Rect *);
-static int lastCallTop;
-static int call_strip_top(void){
-    H strip=FindWindowW(0,L"ClassBoard · 实时通话状态");
-    Rect r;return strip&&GetWindowRect(strip,&r)?r.top:-2147483647;
-}
 static void pop(void){
     MonitorInfo m={0};m.size=sizeof(m);GetMonitorInfoW(MonitorFromWindow(home,2),&m);
-    lastCallTop=call_strip_top();
-    if(lastCallTop>m.monitor.top&&lastCallTop<m.monitor.bottom)m.monitor.bottom=lastCallTop;
     SetWindowPos(overlay,(H)(IP)-1,m.monitor.left,m.monitor.top,m.monitor.right-m.monitor.left,m.monitor.bottom-m.monitor.top,0x10|0x40);
     InvalidateRect(overlay,0,0);UpdateWindow(overlay);
 }
@@ -303,7 +314,9 @@ static int handle(Command *c){
 #include "tasktimer.h"
 static int dispatch(Command *c){return (int)SendMessageW(home,APP_CMD,0,(IP)c);}
 #include "cloud.h"
+#include "local_files.h"
 #include "startup.h"
+#include "board_login.h"
 static U worker(void *arg){
     Socket s=(Socket)arg;serve(s);closesocket(s);__atomic_sub_fetch(&workers,1,__ATOMIC_SEQ_CST);return 0;
 }
@@ -420,8 +433,11 @@ static void draw_overlay(H dc,Rect r){
 #include "remote_input.h"
 #include "audio_monitor.h"
 static void draw_home(H dc,Rect r){
-    ui_panel(dc,r,dp(102));int pad=dp(26);
-    label(dc,L"课堂白板",rect(pad,dp(16),r.right-pad,dp(65)),dp(33),700,UI_INK,4|32);
+    ui_panel(dc,r,dp(100));int pad=dp(26);
+    ui_card(dc,rect(dp(14),dp(303),r.right-dp(14),dp(475)),0);
+    ui_card(dc,rect(dp(14),dp(480),r.right-dp(14),dp(628)),0);
+    label(dc,L"连接与通话",rect(pad,dp(306),r.right-pad,dp(327)),dp(13),650,UI_ACCENT,4|32);
+    label(dc,L"课堂白板",rect(pad,dp(16),r.right-pad,dp(65)),dp(35),700,UI_INK,4|32);
 #ifdef CB_VERSION
     W ver[32];wide("v" CB_VERSION,ver,32);
     label(dc,ver,rect(pad,dp(24),r.right-pad,dp(56)),dp(15),600,UI_ACCENT,2|4|32);
@@ -430,25 +446,34 @@ static void draw_home(H dc,Rect r){
         W pending[45];_snwprintf(pending,45,L"待发送给教师：%u 条",outbox.count);
         label(dc,pending,rect(pad,dp(630),r.right-pad,dp(655)),dp(15),500,UI_ACCENT,4|32);
     }
-    label(dc,(cloudGeneration&1)?(cloudStatus==1?L"服务器已连接。iPhone 请使用下方地址和老师账号登录。":cloudStatus==3?L"服务器拒绝设备密钥。请核对本教室的配置文件。":cloudStatus==4?L"此教室已有电脑在线。请为每台电脑分配不同的教室。":L"正在连接服务器。请检查网络、HTTPS 证书和配置。"):(U)mesh_state()?L"异地连接已开启。手机连上 Tailscale，扫码或输入下方地址。":L"同一网络可直接扫码。手机在外地时，请先开启异地连接。",rect(pad,dp(65),r.right-pad,dp(97)),dp(15),400,UI_MUTED,4|32);
+    label(dc,(cloudGeneration&1)?(cloudStatus==1?L"服务器已连接。iPhone 请使用下方地址和老师账号登录。":cloudStatus==3?L"设备凭据失效，请重新登录白板账号。":cloudStatus==4?L"此教室已有电脑在线。请为每台电脑分配不同的教室。":L"正在连接服务器。请检查网络、HTTPS 证书和配置。"):(U)mesh_state()?L"异地连接已开启。手机连上 Tailscale，扫码或输入下方地址。":L"同一网络可直接扫码。手机在外地时，请先开启异地连接。",rect(pad,dp(65),r.right-pad,dp(97)),dp(15),400,UI_MUTED,4|32);
     if(!address[0]){label(dc,L"尚未找到局域网地址。可连接 Wi-Fi 后重启，或连接 Tailscale 后点击“开启异地连接”。",rect(pad,dp(120),r.right-pad,dp(265)),dp(20),600,UI_INK,16);return;}
-    int cell=dp(5);int left=pad,top=dp(113);
-    Rect card=rect(pad-dp(6),top-dp(8),r.right-pad+dp(6),top+41*cell+dp(8));ui_round(dc,card,dp(16),RGB(255,255,255));
+    int cell=dp(4);int left=pad,top=dp(116);
+    Rect card=rect(dp(14),top-dp(10),r.right-dp(14),dp(296));ui_card(dc,card,1);
     Rect white=rect(left,top,left+41*cell,top+41*cell);solid(dc,&white,RGB(255,255,255));
     H b=GetStockObject(4);
     for(int y=0;y<33;y++)for(int x=0;x<33;x++)if(qr[y][x]){Rect tile=rect(left+(x+4)*cell,top+(y+4)*cell,left+(x+5)*cell,top+(y+5)*cell);FillRect(dc,&tile,b);}
     int start=white.right+dp(21);W addr[96],pin[12];wide(address,addr,96);wide(pairPin,pin,12);
     label(dc,(cloudGeneration&1)?L"服务器教室地址":(U)mesh_state()?L"手机异地控制地址":L"手机局域网地址",rect(start,top+dp(12),r.right-pad,top+dp(42)),dp(15),500,UI_MUTED,4|32);
     label(dc,addr,rect(start,top+dp(42),r.right-dp(16),top+dp(83)),(cloudGeneration&1)?dp(15):dp(19),600,UI_INK,(cloudGeneration&1)?16:4|32);
-    if(cloudGeneration&1){label(dc,L"使用管理员分配的手机账号登录",rect(start,top+dp(95),r.right-pad,top+dp(155)),dp(15),400,UI_MUTED,4|32);return;}
+    if(cloudGeneration&1){
+        U tint=cloudStatus==1?RGB(231,247,240):RGB(231,242,253);
+        Rect chip=rect(start,top+dp(100),r.right-pad,top+dp(142));
+        ui_round(dc,chip,dp(19),tint);
+        label(dc,cloudStatus==1?L"学校服务器已连接":L"学校服务器连接中",rect(start+dp(12),chip.top,chip.right-dp(10),chip.bottom),
+              dp(15),650,cloudStatus==1?RGB(19,94,61):UI_ACCENT,4|32);
+        return;
+    }
     label(dc,L"配对码",rect(start,top+dp(95),r.right-pad,top+dp(125)),dp(15),500,UI_MUTED,4|32);
-    label(dc,pin,rect(start,top+dp(125),r.right-pad,top+dp(192)),dp(39),700,UI_ACCENT,4|32);
+    label(dc,pin,rect(start,top+dp(125),r.right-pad,top+dp(169)),dp(32),700,UI_ACCENT,4|32);
 }
 extern H ShellExecuteW(H,const W *,const W *,const W *,const W *,int);
 extern H CreateEventW(void *,int,int,const W *);
 extern U GetCurrentProcessId(void);
 extern U WaitForSingleObject(H,U);
 extern U GetSystemDirectoryW(W *,U);
+extern int GetExitCodeProcess(H,U *);
+static int call_is_live(void);
 static H updateExit;
 #include "receiver_update.h"
 static int launch_call(char mode,const char *sid,Command *cmd){
@@ -465,19 +490,101 @@ static int launch_call(char mode,const char *sid,Command *cmd){
     }
     wide(sid,wsid,33);
     _snwprintf(args,127,L"\"ClassBoardCall.py\" --session %ls --mode %ls",wsid,mode=='V'?L"V":L"A");args[127]=0;
-    if((IP)ShellExecuteW(0,L"open",pyw,args,dir,0)<=32){
+    UpdateShell launch={.size=sizeof(launch),.mask=0x400,.file=pyw,.parameters=args,.directory=dir};
+    if(!ShellExecuteExW(&launch)){
         sprintf(cmd->result,"call-launch-failed");return 503;
     }
     sprintf(cmd->result,"B1|call-ok");
     return 200;
 }
+extern H OpenEventW(U,int,const W *);
+extern H OpenMutexW(U,int,const W *);
+enum CallVisual {CALL_OFF,CALL_STARTING,CALL_READY,CALL_LIVE,CALL_FAILED};
+static H callButton;
+static enum CallVisual callVisual;
+static uint64_t callLaunchAt;
+static H callSetup;
+static int callLaunchFailed;
+
+static int call_signalled(const W *name){
+    H event=OpenEventW(0x00100000,0,name);
+    if(!event)return 0;
+    int ready=WaitForSingleObject(event,0)==0;CloseHandle(event);return ready;
+}
+static int call_is_live(void){
+    return call_signalled(L"Local\\ClassBoardCallDirectLive")||call_signalled(L"Local\\ClassBoardCallStationLive");
+}
+static enum CallVisual call_visual(void){
+    if(callSetup){
+        if(WaitForSingleObject(callSetup,0)==258)return CALL_STARTING;
+        U result=1;
+        callLaunchFailed=!GetExitCodeProcess(callSetup,&result)||result!=0;
+        CloseHandle(callSetup);callSetup=0;
+        callLaunchAt=callLaunchFailed?0:GetTickCount64();
+    }
+    if(call_is_live())return CALL_LIVE;
+    if(call_signalled(L"Local\\ClassBoardCallReady"))return CALL_READY;
+    H station=OpenMutexW(0x00100000,0,L"Local\\ClassBoardCallStation");
+    if(station){CloseHandle(station);return CALL_STARTING;}
+    if(callLaunchAt){
+        if(GetTickCount64()-callLaunchAt<180000)return CALL_STARTING;
+        callLaunchAt=0;callLaunchFailed=1;
+    }
+    return callLaunchFailed?CALL_FAILED:CALL_OFF;
+}
+static void refresh_call_panel(void){
+    enum CallVisual next=call_visual();
+    if(next==CALL_READY||next==CALL_LIVE){callLaunchAt=0;callLaunchFailed=0;}
+    if(next==callVisual)return;
+    callVisual=next;
+    const W *labels[]={L"启动实时通话服务",L"实时通话：正在启动…",L"实时通话：已启动",L"实时通话：通话中",L"实时通话：启动失败，点击重试"};
+    SetWindowTextW(callButton,labels[next]);
+    if(IsWindowVisible(home))InvalidateRect(callButton,0,0);
+}
+typedef struct {U type,id,item,action,state;H control,dc;Rect area;UP data;} HomeButtonDraw;
+static void draw_home_button(const HomeButtonDraw *item){
+    Rect r=item->area;H dc=item->dc;
+    int pressed=(item->state&1)!=0,disabled=(item->state&4)!=0;
+    int featured=item->id==104||item->id==112||item->id==114;
+    int ready=item->id==107&&(callVisual==CALL_READY||callVisual==CALL_LIVE);
+    solid(dc,&r,UI_CANVAS);
+    Rect edge=rect(r.left+1,r.top+1,r.right-1,r.bottom-1);
+    ui_round(dc,edge,dp(17),featured?RGB(150,193,222):RGB(186,209,225));
+    Rect face=rect(edge.left+1,edge.top+1,edge.right-1,edge.bottom-1);
+    U color=disabled?RGB(226,234,241):pressed?RGB(202,225,245):ready?RGB(221,244,232):
+        featured?RGB(222,239,253):RGB(246,251,255);
+    ui_round(dc,face,dp(16),color);
+    if(!pressed){
+        Rect shine=rect(face.left+dp(7),face.top+1,face.right-dp(7),face.top+2);
+        solid(dc,&shine,RGB(255,255,255));
+    }
+    W title[96]={0};GetWindowTextW(item->control,title,96);
+    Rect text=rect(r.left+dp(3),r.top+(pressed?1:0),r.right-dp(3),r.bottom);
+    label(dc,title,text,dp(15),featured||ready?650:500,disabled?UI_MUTED:ready?RGB(19,94,61):featured?UI_ACCENT:UI_INK,1|4|32);
+    if(item->state&16){
+        extern int DrawFocusRect(H,const Rect *);
+        Rect focus=rect(face.left+dp(4),face.top+dp(3),face.right-dp(4),face.bottom-dp(3));DrawFocusRect(dc,&focus);
+    }
+}
 static void call_panel(void){
-    W path[1024];U n=GetModuleFileNameW(0,path,1024);
-    if(!n||n>=1000)return;
-    while(n&&path[n-1]!=92)n--;
-    const W *name=L"StartCall.cmd";while(*name)path[n++]=*name++;path[n]=0;
-    if(GetFileAttributesW(path)==(U)-1||(IP)ShellExecuteW(home,L"open",path,0,0,1)<=32)
-        MessageBoxW(home,L"请把新版 Windows 文件夹中的 StartCall.cmd 和 ClassBoardCall.py 放到白板程序旁。",L"实时通话",0x40);
+    refresh_call_panel();
+    if(callVisual!=CALL_OFF&&callVisual!=CALL_FAILED)return;
+    W dir[1024],cmd[1024];U n=GetModuleFileNameW(0,dir,1024);
+    U systemLength=GetSystemDirectoryW(cmd,1024);
+    callLaunchFailed=1;
+    if(n&&n<1024&&systemLength&&systemLength<1015){
+        while(n&&dir[n-1]!=92)n--;
+        dir[n]=0;
+        const W *exe=L"\\cmd.exe";while(*exe)cmd[systemLength++]=*exe++;cmd[systemLength]=0;
+        UpdateShell launch={0};
+        launch.size=sizeof(launch);launch.mask=0x40|0x400;
+        launch.file=cmd;launch.parameters=L"/d /c StartCall.cmd --quiet";launch.directory=dir;
+        if(ShellExecuteExW(&launch)&&launch.process){
+            callSetup=launch.process;
+            callLaunchFailed=0;
+        }
+    }
+    refresh_call_panel();
 }
 #include "message_window.h"
 #include "tray.h"
@@ -514,7 +621,9 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         if(showing==A_PHOTO)invalidate_photo();
         return 0;
     }
+    if(msg==0x2b&&hwnd==home&&lp){draw_home_button((const HomeButtonDraw*)lp);return 1;}
     if(msg==APP_CMD)return handle((Command *)lp);
+    if(msg==APP_BOARD_LOGIN){finish_board_login((int)wp);return 0;}
     if(msg==APP_OUTBOX){
         if((U)wp!=cloudGeneration||!outbox.count)return 0;
         BoardEvent *event=(BoardEvent *)lp;
@@ -563,6 +672,10 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         return 0;
     }
     if(msg==0x113&&hwnd==home&&wp==PLAN_TIMER){
+        if(loginRestartPending&&!handlingCommand&&!__atomic_load_n(&savingDownloads,__ATOMIC_ACQUIRE)){
+            loginRestartPending=0;
+            if(restart_after_board_login())return 0;
+        }
         if(updateExit&&!handlingCommand&&WaitForSingleObject(updateExit,0)==0){
             if(!automaticUpdate||update_idle()){DestroyWindow(home);return 0;}
             ResetEvent(updateExit);lastUpdateCheck=0;
@@ -570,14 +683,19 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         }
         if(!handlingCommand&&timedRev==revision&&expiresAt&&GetTickCount64()>=expiresAt){expiresAt=0;hide_message();}
         if(!handlingCommand)task_tick();
-        if(showing!=A_HIDE&&lastCallTop!=call_strip_top())pop();
+        refresh_call_panel();
         check_daily_update();
         return 0;
     }
     if(msg==CLOUD_COMPOSER_VISIBLE)
         return (U)wp==cloudGeneration&&messageWindow&&IsWindowVisible(messageWindow);
     if(msg==CLOUD_TEACHER_REPLIES){
-        if((U)wp==cloudGeneration)composer_show_replies((const char *)lp);
+        ChatFeed *feed=(ChatFeed *)lp;
+        if((U)wp==cloudGeneration)composer_show_replies(feed?feed->rows:0,feed?feed->legacy:0);
+        return 0;
+    }
+    if(msg==CLOUD_CHAT_READ){
+        if((U)wp==cloudGeneration&&lp)composer_receipts((ChatReceipts *)lp);
         return 0;
     }
     if(msg==CLOUD_MESSAGE_POLICY){
@@ -648,7 +766,13 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
             return 0;
         }
         if((wp&65535)==105){toggle_startup();return 0;}
-        if((wp&65535)==104){toggle_cloud();return 0;}
+        if((wp&65535)==114){open_board_login();return 0;}
+        if((wp&65535)==104){
+            CloudClient existing={0};
+            if(cloudStatus==3||(!(cloudGeneration&1)&&!config(&existing)))open_board_login();
+            else toggle_cloud();
+            wipe_login(&existing,sizeof existing);return 0;
+        }
         if((wp&65535)==101){management(SET_PASSWORD);return 0;}
         if((wp&65535)==103){
             U ip=0;
@@ -702,7 +826,7 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
 }
 static int unattendedStartup;
 static void activate_running_receiver(enum LaunchMode mode){
-    if(mode==LAUNCH_LOGIN)return;
+    if(mode==LAUNCH_LOGIN||mode==LAUNCH_RECONNECT)return;
     H existing=0;
     for(int attempt=0;!existing&&attempt<40;attempt++){
         existing=FindWindowW(L"ClassBoardLocalWindowV1",L"课堂白板 · 电脑接收端");
@@ -717,10 +841,17 @@ static void fail(const W *s){if(!unattendedStartup)MessageBoxW(0,s,L"课堂白�
 void entry(void){
     update_mode();
     enum LaunchMode mode=launch_mode();
-    int autoStart=mode==LAUNCH_LOGIN;unattendedStartup=autoStart;
+    unattendedStartup=mode==LAUNCH_LOGIN||mode==LAUNCH_RECONNECT;
     H singleton=CreateMutexW(0,0,L"Local\\ClassBoardReceiverDesktopV1");
     if(!singleton)fail(L"无法创建白板接收端。");
-    if(GetLastError()==183){
+    U exists=GetLastError();
+    for(int attempt=0;exists==183&&mode==LAUNCH_RECONNECT&&attempt<120;attempt++){
+        CloseHandle(singleton);Sleep(250);
+        singleton=CreateMutexW(0,0,L"Local\\ClassBoardReceiverDesktopV1");
+        if(!singleton)fail(L"无法重新启动白板。");
+        exists=GetLastError();
+    }
+    if(exists==183){
         activate_running_receiver(mode);
         CloseHandle(singleton);ExitProcess(0);
     }
@@ -730,13 +861,14 @@ void entry(void){
     sprintf(pairPin,"%08u",le32(secret+16)%100000000);
     SetProcessDPIAware();H dc=GetDC(0);if(dc){scaleDpi=GetDeviceCaps(dc,88);ReleaseDC(0,dc);}if(scaleDpi<72||scaleDpi>384)scaleDpi=96;
     GdiInit init={1,0,0,0};if(GdiplusStartup(&gdiToken,&init,0))fail(L"电脑图形组件未能启动。");
-    comReady=CoInitializeEx(0,2)>=0;instance=GetModuleHandleW(0);
+    comReady=CoInitializeEx(0,2)>=0;instance=GetModuleHandleW(0);load_board_fonts();
     WClass cls={0};cls.size=sizeof(cls);cls.proc=window_proc;cls.instance=instance;cls.cursor=LoadCursorW(0,(W *)(UP)32512);cls.icon=LoadIconW(instance,(W *)(UP)1);cls.name=L"ClassBoardLocalWindowV1";
     if(!RegisterClassExW(&cls))fail(L"无法创建接收窗口。");
     int desktopLinkReady=message_shortcut();
     int lanReady=start_network();
     CloudClient configured={0};int hasCloud=config(&configured);hasServer=hasCloud;
-    if(!lanReady&&!hasCloud)fail(L"本地接收端无法启动。请检查端口 18765，或放入本教室的服务器配置文件。");
+    if(!lanReady&&!hasCloud&&(mode==LAUNCH_LOGIN||mode==LAUNCH_MESSAGE))
+        fail(L"本地接收端无法启动。请检查端口 18765，或打开白板接收端登录学校账号。");
     home=CreateWindowExW(0,cls.name,L"课堂白板 · 电脑接收端",0x00ca0000,0x80000000,0x80000000,dp(650),dp(716),0,0,instance,0);
     overlay=CreateWindowExW(0x08000088,cls.name,L"课堂白板 · 消息",0x80000000,0,0,1,1,0,0,instance,0);
     if(!home||!overlay)fail(L"无法创建白板窗口。");
@@ -751,15 +883,15 @@ void entry(void){
     if(planReady)read_file("update-check.dat",&lastUpdateCheck,sizeof lastUpdateCheck);
     if(!SetTimer(home,PLAN_TIMER,250,0))planReady=0;
     displayFont=font(dp(17),500);
-    passwordButton=CreateWindowExW(0,L"BUTTON",L"设置教师管理密码",0x50010000,dp(25),dp(330),dp(210),dp(45),home,(H)(UP)101,instance,0);
-    nextButton=CreateWindowExW(0,L"BUTTON",L"切换网络地址",0x40010000,dp(419),dp(330),dp(185),dp(45),home,(H)(UP)102,instance,0);
-    remoteButton=CreateWindowExW(0,L"BUTTON",L"开启异地连接",0x50010000,dp(249),dp(330),dp(156),dp(45),home,(H)(UP)103,instance,0);
-    cloudButton=CreateWindowExW(0,L"BUTTON",L"连接我的服务器",0x50010000,dp(25),dp(384),dp(210),dp(40),home,(H)(UP)104,instance,0);
-    startupButton=CreateWindowExW(0,L"BUTTON",L"启用开机自启",0x50010000,dp(249),dp(384),dp(156),dp(40),home,(H)(UP)105,instance,0);
-    H speechButton=CreateWindowExW(0,L"BUTTON",L"测试中文朗读",0x50010000,dp(419),dp(384),dp(185),dp(40),home,(H)(UP)106,instance,0);
-    H updater=CreateWindowExW(0,L"BUTTON",L"检查并安装更新",0x50010000,dp(419),dp(435),dp(185),dp(40),home,(H)(UP)110,instance,0);
+    passwordButton=CreateWindowExW(0,L"BUTTON",L"设置教师管理密码",0x5001000b,dp(25),dp(330),dp(210),dp(45),home,(H)(UP)101,instance,0);
+    nextButton=CreateWindowExW(0,L"BUTTON",L"切换网络地址",0x4001000b,dp(419),dp(330),dp(185),dp(45),home,(H)(UP)102,instance,0);
+    remoteButton=CreateWindowExW(0,L"BUTTON",L"开启异地连接",0x5001000b,dp(249),dp(330),dp(156),dp(45),home,(H)(UP)103,instance,0);
+    cloudButton=CreateWindowExW(0,L"BUTTON",L"连接我的服务器",0x5001000b,dp(25),dp(384),dp(210),dp(40),home,(H)(UP)104,instance,0);
+    startupButton=CreateWindowExW(0,L"BUTTON",L"启用开机自启",0x5001000b,dp(249),dp(384),dp(156),dp(40),home,(H)(UP)105,instance,0);
+    H speechButton=CreateWindowExW(0,L"BUTTON",L"测试中文朗读",0x5001000b,dp(419),dp(384),dp(185),dp(40),home,(H)(UP)106,instance,0);
+    H updater=CreateWindowExW(0,L"BUTTON",L"检查并安装更新",0x5001000b,dp(419),dp(435),dp(185),dp(40),home,(H)(UP)110,instance,0);
     SendMessageW(updater,0x30,(UP)displayFont,1);
-    H callButton=CreateWindowExW(0,L"BUTTON",L"启动实时通话服务",0x50010000,dp(25),dp(435),dp(210),dp(40),home,(H)(UP)107,instance,0);
+    callButton=CreateWindowExW(0,L"BUTTON",L"启动实时通话服务",0x5001000b,dp(25),dp(435),dp(210),dp(40),home,(H)(UP)107,instance,0);
     rateBox=CreateWindowExW(0,L"COMBOBOX",L"",0x50010003,dp(249),dp(438),dp(200),dp(190),home,(H)(UP)108,instance,0);
     const W *rates[]={L"朗读速度 · 很慢",L"朗读速度 · 较慢",L"朗读速度 · 标准",L"朗读速度 · 较快",L"朗读速度 · 很快"};
     SendMessageW(rateBox,0x30,(UP)displayFont,1);
@@ -779,14 +911,16 @@ void entry(void){
         if(savedVoice[0]&&!lstrcmpiW(savedVoice,chineseVoices[i].id))chosenVoice=i;
     }
     SendMessageW(voiceBox,0x14e,chosenVoice+1,0);
-    H composeButton=CreateWindowExW(0,L"BUTTON",L"发给教师…",0x50010000,dp(25),dp(588),dp(210),dp(38),home,(H)(UP)112,instance,0);
+    H composeButton=CreateWindowExW(0,L"BUTTON",L"发给教师…",0x5001000b,dp(25),dp(588),dp(210),dp(38),home,(H)(UP)112,instance,0);
     SendMessageW(composeButton,0x30,(UP)displayFont,1);
-    H repairShortcut=CreateWindowExW(0,L"BUTTON",L"创建桌面消息图标",0x50010000,dp(249),dp(588),dp(240),dp(38),home,(H)(UP)113,instance,0);
+    H repairShortcut=CreateWindowExW(0,L"BUTTON",L"创建桌面消息图标",0x5001000b,dp(249),dp(588),dp(240),dp(38),home,(H)(UP)113,instance,0);
     SendMessageW(repairShortcut,0x30,(UP)displayFont,1);
+    H accountButton=CreateWindowExW(0,L"BUTTON",L"白板账号登录",0x5001000b,dp(380),dp(640),dp(224),dp(36),home,(H)(UP)114,instance,0);
+    SendMessageW(accountButton,0x30,(UP)displayFont,1);
     if(!desktopLinkReady)SetTimer(home,MESSAGE_SHORTCUT_TIMER,60000,0);
-    asrButton=CreateWindowExW(0,L"BUTTON",asr_find_model()?L"更新语音转文字模型（已就绪）":L"一键下载语音转文字模型",0x50010000,dp(25),dp(536),dp(579),dp(40),home,(H)(UP)111,instance,0);
+    asrButton=CreateWindowExW(0,L"BUTTON",asr_find_model()?L"更新语音转文字模型（已就绪）":L"一键下载语音转文字模型",0x5001000b,dp(25),dp(536),dp(579),dp(40),home,(H)(UP)111,instance,0);
     SendMessageW(asrButton,0x30,(UP)displayFont,1);
-    SendMessageW(callButton,0x30,(UP)displayFont,1);
+    SendMessageW(callButton,0x30,(UP)displayFont,1);refresh_call_panel();
     SendMessageW(speechButton,0x30,(UP)displayFont,1);
     SendMessageW(startupButton,0x30,(UP)displayFont,1);set_startup_caption();
     SendMessageW(cloudButton,0x30,(UP)displayFont,1);
@@ -805,6 +939,7 @@ void entry(void){
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     closesocket(listener);stop_media();audmon_stop();
+    if(callSetup)CloseHandle(callSetup);
     for(int i=0;i<voiceCount;i++)release_object(chineseVoices[i].token);
     composer_finish_voice(0);
     if(asrThread){WaitForSingleObject(asrThread,(U)-1);CloseHandle(asrThread);}

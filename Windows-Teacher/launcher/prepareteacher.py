@@ -19,6 +19,12 @@ for p in sorted(src.iterdir()):
 refs=['System','System.Core','System.Net.Http','System.Windows.Forms','System.Drawing','System.Security','System.IO.Compression']
 args=['/nologo','/codepage:65001','/utf8output','/langversion:5','/target:winexe','/platform:anycpu','/optimize+','/win32icon:ClassBoard.ico','/out:ClassBoardTeacher.exe']+['/reference:'+k+'.dll' for k in refs]
 for p in sorted(d.glob('*.dll')):args+=['/reference:'+p.name,'/resource:'+p.name+','+p.name]
+font_dir=Path(__file__).resolve().parents[2]/'Windows-Receiver'/'source'/'fonts'
+for name in ('ClassBoardSans-Regular.ttf','ClassBoardSans-Bold.ttf','OFL.txt'):
+    font=font_dir/name
+    if font.is_file():
+        (d/name).write_bytes(font.read_bytes())
+        args.append(f'/resource:{name},{name}')
 args.extend(p.name for p in sorted(d.glob('*.cs')))
 (d/'teacher.rsp').write_bytes(('\r\n'.join(args)+'\r\n').encode('ascii'))
 a=['.section .rdata,"dr"','.balign 8','.globl files','files:'];data=[];sig=hashlib.sha256()

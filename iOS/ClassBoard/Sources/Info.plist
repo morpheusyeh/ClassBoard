@@ -20,6 +20,11 @@
 	<string>3.6.11</string>
 	<key>CFBundleVersion</key>
 	<string>25</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>ClassBoardSans-Regular.ttf</string>
+		<string>ClassBoardSans-Bold.ttf</string>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>

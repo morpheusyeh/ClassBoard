@@ -130,7 +130,7 @@ sealed partial class Teacher {
             var item=nav.Items[i] as NavEntry;
             if(item!=null&&!item.IsGroup&&item.Title==tabTitle){
                 syncingNav=true;
-                try{nav.SelectedIndex=i;lastValidNav=i;if(item.TabIndex>=0&&item.TabIndex<tabs.TabPages.Count)tabs.SelectedIndex=item.TabIndex;}
+                try{nav.SelectedIndex=i;lastValidNav=i;if(item.TabIndex>=0&&item.TabIndex<tabs.TabPages.Count)tabs.SelectedIndex=item.TabIndex;AnimateNavigation();}
                 finally{syncingNav=false;}
                 return;
             }
@@ -138,19 +138,17 @@ sealed partial class Teacher {
     }
     Panel BuildSidebar(){
         var sideBg=Color.FromArgb(244,248,250);
-        var sidebar=new Panel{Dock=DockStyle.Fill,BackColor=sideBg,Margin=new Padding(0,0,1,0)};
-        var brand=new Panel{Dock=DockStyle.Top,Height=62,BackColor=sideBg,Padding=new Padding(14,12,12,8)};
+        var sidebar=new Panel{Dock=DockStyle.Fill,BackColor=sideBg,Margin=new Padding(0,0,8,0),Padding=new Padding(4)};
+        var brand=new Panel{Dock=DockStyle.Top,Height=72,BackColor=sideBg,Padding=new Padding(14,12,12,8)};
         brand.Paint+=(s,e)=>{
             if(brand.ClientRectangle.Width==0||brand.ClientRectangle.Height==0)return;
-            var highlight=darkMode?Color.FromArgb(39,54,66):Color.FromArgb(224,240,244);
-            using(var wash=new System.Drawing.Drawing2D.LinearGradientBrush(brand.ClientRectangle,highlight,brand.BackColor,0f))
-                e.Graphics.FillRectangle(wash,brand.ClientRectangle);
+            WorkspaceField(e.Graphics,brand.ClientRectangle,darkMode,brand.BackColor);
             e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            var badge=new Rectangle(14,15,32,32);
-            using(var p=PillPath(badge,9))using(var b=new SolidBrush(IosBlue))e.Graphics.FillPath(b,p);
-            DrawNavIcon(e.Graphics,new Rectangle(badge.X+3,badge.Y+3,26,26),"board",Color.White);
-            using(var ft=new Font("Microsoft YaHei UI",10.8f*fontScale,FontStyle.Bold))
-            using(var fs=new Font("Microsoft YaHei UI",8.2f*fontScale,FontStyle.Regular)){
+            var badge=new Rectangle(10,13,36,36);
+            GlassSurface(e.Graphics,badge,darkMode?Color.FromArgb(32,74,106):IosBlueSoft,true,12);
+            DrawNavIcon(e.Graphics,new Rectangle(badge.X+5,badge.Y+4,27,27),"board",Foreground(IosBlue));
+            using(var ft=new Font(WorkspaceTypography.Family,10.8f*fontScale,FontStyle.Bold))
+            using(var fs=new Font(WorkspaceTypography.Family,8.2f*fontScale,FontStyle.Regular)){
                 TextRenderer.DrawText(e.Graphics,"ClassBoard",ft,new Rectangle(54,13,150,20),Foreground(IosInk),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
                 TextRenderer.DrawText(e.Graphics,"教师控制工作台",fs,new Rectangle(54,32,150,16),Foreground(IosMuted),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
             }
@@ -161,7 +159,7 @@ sealed partial class Teacher {
         nav.MeasureItem+=(s,e)=>{
             if(e.Index<0||e.Index>=nav.Items.Count)return;
             var item=nav.Items[e.Index] as NavEntry;
-            e.ItemHeight=(item!=null&&item.IsGroup)?30:44;
+            e.ItemHeight=(item!=null&&item.IsGroup)?31:43;
         };
         nav.DrawItem+=(s,e)=>{
             if(e.Index<0||e.Index>=nav.Items.Count)return;
@@ -170,7 +168,7 @@ sealed partial class Teacher {
             if(item==null)return;
             e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             if(item.IsGroup){
-                using(var fg=new Font("Microsoft YaHei UI",8.2f*fontScale,FontStyle.Bold)){
+                using(var fg=new Font(WorkspaceTypography.Family,8.2f*fontScale,FontStyle.Bold)){
                     var r=new Rectangle(e.Bounds.X+16,e.Bounds.Y+8,e.Bounds.Width-24,e.Bounds.Height-10);
                     TextRenderer.DrawText(e.Graphics,item.Title,fg,r,Foreground(IosMuted),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
                 }
@@ -180,21 +178,23 @@ sealed partial class Teacher {
             bool hovered=!selected&&e.Index==hoverNav;
             var pill=new Rectangle(e.Bounds.X+10,e.Bounds.Y+3,e.Bounds.Width-20,e.Bounds.Height-6);
             if(selected){
-                using(var path=PillPath(pill,10))using(var fill=new SolidBrush(IosBlue))e.Graphics.FillPath(fill,path);
+                int inset=(int)(pill.Width*(1-NavTransitionScale)/2f);
+                GlassSurface(e.Graphics,Rectangle.Inflate(pill,-inset,-Math.Min(3,inset)),
+                    darkMode?Color.FromArgb(39,65,86):IosBlueSoft,true,12);
             }else if(hovered){
                 using(var path=PillPath(pill,10))using(var fill=new SolidBrush(Background(Color.FromArgb(232,236,244))))e.Graphics.FillPath(fill,path);
             }
             var iconBox=new Rectangle(pill.X+10,pill.Y+(pill.Height-26)/2,26,26);
             using(var ip=PillPath(iconBox,7))
-            using(var ib=new SolidBrush(selected?Color.FromArgb(56,255,255,255):Background(IosBlueSoft)))e.Graphics.FillPath(ib,ip);
-            DrawNavIcon(e.Graphics,iconBox,item.Icon,selected?Color.White:Foreground(IosBlue));
+            using(var ib=new SolidBrush(selected?Background(IosCard):Background(IosBlueSoft)))e.Graphics.FillPath(ib,ip);
+            DrawNavIcon(e.Graphics,iconBox,item.Icon,Foreground(IosBlue));
             var textRect=new Rectangle(iconBox.Right+11,pill.Y,pill.Right-iconBox.Right-16,pill.Height);
-            using(var f=new Font("Microsoft YaHei UI",9.75f*fontScale,selected?FontStyle.Bold:FontStyle.Regular)){
-                TextRenderer.DrawText(e.Graphics,item.Title,f,textRect,selected?Color.White:Foreground(IosInk),TextFormatFlags.Left|TextFormatFlags.VerticalCenter);
+            using(var f=new Font(WorkspaceTypography.Family,9.75f*fontScale,selected?FontStyle.Bold:FontStyle.Regular)){
+                TextRenderer.DrawText(e.Graphics,item.Title,f,textRect,Foreground(IosInk),TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
             }
             if((e.State&DrawItemState.Focus)!=0&&(e.State&DrawItemState.NoFocusRect)==0){
                 var focus=Rectangle.Inflate(pill,-3,-3);
-                ControlPaint.DrawFocusRectangle(e.Graphics,focus,selected?Color.White:Foreground(IosInk),selected?IosBlue:nav.BackColor);
+                ControlPaint.DrawFocusRectangle(e.Graphics,focus,Foreground(IosInk),selected?Background(IosBlueSoft):nav.BackColor);
             }
         };
         nav.MouseMove+=(s,e)=>{
@@ -212,7 +212,7 @@ sealed partial class Teacher {
                 if(lastValidNav>=0&&lastValidNav<nav.Items.Count){syncingNav=true;try{nav.SelectedIndex=lastValidNav;}finally{syncingNav=false;}}
                 return;
             }
-            lastValidNav=nav.SelectedIndex;
+            lastValidNav=nav.SelectedIndex;AnimateNavigation();
             if(item.TabIndex>=0&&item.TabIndex<tabs.TabPages.Count)tabs.SelectedIndex=item.TabIndex;
         };
         tabs.SelectedIndexChanged+=(s,e)=>{

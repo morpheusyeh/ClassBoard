@@ -5,6 +5,39 @@
 	};
 	"objectVersion" = "56";
 	"objects" = {
+		"000000000000000000000040" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "file";
+			"name" = "ClassBoardSans-Regular.ttf";
+			"path" = "../../Windows-Receiver/source/fonts/ClassBoardSans-Regular.ttf";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		"000000000000000000000043" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "000000000000000000000040";
+		};
+		"000000000000000000000041" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "file";
+			"name" = "ClassBoardSans-Bold.ttf";
+			"path" = "../../Windows-Receiver/source/fonts/ClassBoardSans-Bold.ttf";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		"000000000000000000000044" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "000000000000000000000041";
+		};
+		"000000000000000000000042" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "text";
+			"name" = "OFL.txt";
+			"path" = "../../Windows-Receiver/source/fonts/OFL.txt";
+			"sourceTree" = "SOURCE_ROOT";
+		};
+		"000000000000000000000045" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "000000000000000000000042";
+		};
 		"000000000000000000000006" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -103,7 +136,7 @@
 		};
 		"000000000000000000000004" = {
 			"isa" = "PBXGroup";
-			"children" = ("000000000000000000000006", "000000000000000000000007", "000000000000000000000014", "000000000000000000000016", "00000000000000000000001D");
+			"children" = ("000000000000000000000006", "000000000000000000000007", "000000000000000000000014", "000000000000000000000016", "00000000000000000000001D", "000000000000000000000040", "000000000000000000000041", "000000000000000000000042");
 			"path" = "Sources";
 			"sourceTree" = "<group>";
 		};
@@ -122,7 +155,7 @@
 		"00000000000000000000000C" = {
 			"isa" = "PBXResourcesBuildPhase";
 			"buildActionMask" = "2147483647";
-			"files" = ("00000000000000000000000A", "000000000000000000000017", "00000000000000000000001E");
+			"files" = ("00000000000000000000000A", "000000000000000000000017", "00000000000000000000001E", "000000000000000000000043", "000000000000000000000044", "000000000000000000000045");
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
 		"00000000000000000000000D" = {

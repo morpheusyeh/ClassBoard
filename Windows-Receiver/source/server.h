@@ -5,6 +5,7 @@ enum Action {A_PAIR,A_STATUS,A_TEXT,A_READ,A_PHOTO,A_AUDIO,A_HIDE,A_PLAN,A_ADDTA
 typedef struct {enum Action action;unsigned char *data;int size,revision;char result[160];uint64_t remoteLease,deadline;U cloudLease;char *details;int detailsLen;} Command;
 static char sessionKey[33], pairPin[9];
 static int dispatch(Command *c);
+static int local_file_action(const char *,unsigned char *,int,int,char [160]);
 #include "lan_route.h"
 static const unsigned char phonePage[]={
 #include "phone.inc"
@@ -13,11 +14,18 @@ static int match_ci(const char *a,const char *b){
     while(*a&&*b){int x=*a++,y=*b++;if(x>='A'&&x<='Z')x+=32;if(y>='A'&&y<='Z')y+=32;if(x!=y)return 0;}
     return *a==*b;
 }
-static int decimal(const char *p,int *v){
+#define LAN_FILE_CHUNK 1048576
+#define LAN_FILE_LIMIT (1024*LAN_FILE_CHUNK)
+static int decimal_limit(const char *p,int maximum,int *v){
     int n=0;if(!*p)return 0;
-    while(*p){if(*p<'0'||*p>'9'||n>99999999)return 0;n=10*n+(*p++-'0');}
+    while(*p){
+        int digit=*p++-'0';
+        if(digit<0||digit>9||n>maximum/10||(n==maximum/10&&digit>maximum%10))return 0;
+        n=10*n+digit;
+    }
     *v=n;return 1;
 }
+static int decimal(const char *p,int *v){return decimal_limit(p,999999999,v);}
 static int jpeg_size(const unsigned char *p,int n,int *w,int *h){
     if(n<12||p[0]!=255||p[1]!=216)return 0;
     int i=2;
@@ -135,7 +143,10 @@ static void serve(Socket s){
     char *route=h+10,*sp=strchr(route,' ');if(!sp||strncmp(sp," HTTP/1.",8)){error_reply(s,400,"request");return;}*sp=0;
     Command cmd={0};cmd.remoteLease=lease;
     int uploadFeatures=!strcmp(route,"uploadfeatures");
-    if(uploadFeatures)cmd.action=A_PLAN;
+    int fileChunk=!strcmp(route,"filechunk");
+    int localFile=!strcmp(route,"filefeatures")||!strcmp(route,"filebegin")||fileChunk||
+        !strcmp(route,"filefinish")||!strcmp(route,"filecancel")||!strcmp(route,"filestatus");
+    if(uploadFeatures||localFile)cmd.action=A_PLAN;
     else if(!strcmp(route,"pair"))cmd.action=A_PAIR;else if(!strcmp(route,"status"))cmd.action=A_STATUS;
     else if(!strcmp(route,"text"))cmd.action=A_TEXT;else if(!strcmp(route,"read"))cmd.action=A_READ;
     else if(!strcmp(route,"photo"))cmd.action=A_PHOTO;else if(!strcmp(route,"audio"))cmd.action=A_AUDIO;
@@ -164,12 +175,13 @@ static void serve(Socket s){
         else if(match_ci(p,"X-Lan-Sequence")){
             if(sequence||!decimal(sep,&sequence)||!sequence){error_reply(s,400,"sequence");return;}
         }
-        else if(match_ci(p,"X-Board-Revision")&&!decimal(sep,&rev)){error_reply(s,400,"revision");return;}
+        else if(match_ci(p,"X-Board-Revision")&&!decimal_limit(sep,fileChunk?LAN_FILE_LIMIT-1:999999999,&rev)){error_reply(s,400,"revision");return;}
         p=next+2;
     }
     if(!client||(cmd.action!=A_PAIR&&(!lan&&(!key||strcmp(key,sessionKey))))){error_reply(s,403,"pair");return;}
     if(len<0)len=0;
-    int max=uploadFeatures?0:cmd.action==A_SCENE?LIMIT_DATA:cmd.action==A_PLAN?100:cmd.action==A_ADDTASK?LIMIT_DATA:cmd.action==A_AUDIO||cmd.action==A_PHOTO?LIMIT_DATA:cmd.action==A_READN||cmd.action==A_READ||cmd.action==A_TEXT?4000:cmd.action==A_PAIR?8:0;
+    int max=localFile?(fileChunk?LAN_FILE_CHUNK+32:!strcmp(route,"filebegin")?251:
+                      !strcmp(route,"filefeatures")?0:32):uploadFeatures?0:cmd.action==A_SCENE?LIMIT_DATA:cmd.action==A_PLAN?100:cmd.action==A_ADDTASK?LIMIT_DATA:cmd.action==A_AUDIO||cmd.action==A_PHOTO?LIMIT_DATA:cmd.action==A_READN||cmd.action==A_READ||cmd.action==A_TEXT?4000:cmd.action==A_PAIR?8:0;
     if(len>max){error_reply(s,413,"limit");return;}
     if((cmd.action==A_PAIR&&len!=8)||(cmd.action>=A_TEXT&&cmd.action<=A_AUDIO&&(rev<0||len==0))){error_reply(s,400,"input");return;}
     int initial=got-headerSize;
@@ -195,7 +207,7 @@ static void serve(Socket s){
     int ok=(cmd.action!=A_PHOTO||jpeg_size(body,len,&width,&height))&&(cmd.action!=A_AUDIO||valid_audio(body,len));
     if((cmd.action==A_TEXT||cmd.action==A_READ)&&(int)strlen((char *)body)!=len)ok=0;
     if(uploadFeatures){cmd.data=(unsigned char*)"upload1";cmd.size=7;}
-    int code=ok?dispatch(&cmd):415;
+    int code=localFile?local_file_action(route,body,len,rev,cmd.result):ok?dispatch(&cmd):415;
     const char *result=cmd.details?cmd.details:cmd.result;
     int rlen=cmd.detailsLen>0?cmd.detailsLen:(int)strlen(result);
     char extra[88]="";

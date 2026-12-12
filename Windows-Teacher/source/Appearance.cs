@@ -100,7 +100,7 @@ sealed partial class Teacher {
     }
     void ApplyControlAppearance(Control c){
         var style=originalStyles[c];
-        c.BackColor=Background(style.Item1);c.ForeColor=Foreground(style.Item2);
+        c.BackColor=Background(style.Item1);c.ForeColor=c is Label&&c.Tag is NoticeTone tone?NoticeColor(tone):Foreground(style.Item2);
         Font f=style.Item3;
         if(fontScale!=1&&!scaledFonts.TryGetValue(style.Item3,out f)){
             f=new Font(style.Item3.FontFamily,style.Item3.Size*fontScale,style.Item3.Style);

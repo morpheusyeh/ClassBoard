@@ -56,6 +56,9 @@
 - 新版白板在 `POST /b/{room}/board/poll` 中传 `X-Board-Composer: open|closed`。服务端只接收有效设备租约的轮询状态。获授权的教师通过空正文 `POST /b/{room}/api/replywindow` 读取 `open`、`closed`、`unknown`（白板在线但未上报）或 `offline`。默认回复沿用 `/api/reply`。
 - `POST /b/{room}/api/replydisplay` 使用相同回复正文格式，并携带从 `/api/status` 读取的 `X-Board-Revision`。服务器复用原有 `text` 命令及免打扰规则，白板确认后保存并返回 `reply-saved`。同一重试 ID 仍在等待白板确认时返回 409 和 `reply-in-progress`。同一个 ID 只绑定一种发送方式，已确认的相同回复可幂等重试。
 - `POST /b/{room}/api/replyhistory` 需要教师会话和当前教室授权，正文为空。返回最近 50 条，按回复序号倒序，每行 `回复序号<TAB>原消息序号<TAB>Unix秒<TAB>window或display<TAB>回复正文`。服务器升级时自动为旧回复补充 `window` 类型。旧版客户端直接使用 `text` 进行的全屏展示没有可回溯记录。
+- `POST /b/{room}/api/replyhistory` 正文为 `read` 时，在模式和正文之间增加首次显示的 Unix 秒，`0` 表示没有白板已读回执。全屏回复仍根据已确认的 `display` 模式显示「已展示」。旧服务端返回 400 时，客户端可改用空正文。
+- `POST /b/{room}/board/conversation` 需要教室设备密钥与当前设备租约，正文为空。返回按时间升序排列的最近 24 项，每行是 `方向<TAB>序号<TAB>Unix秒<TAB>首次显示Unix秒<TAB>正文`。方向 `0` 为白板发件，`1` 为教师窗口回复。同一秒先列白板发件，方向内按序号排序。旧版白板沿用 `/board/replies`。
+- `POST /b/{room}/board/replyread` 同样要求当前设备租约，正文为最多 24 个以换行分隔的教师回复序号，成功返回 `read`。服务器只会更新本班普通回复，并保留首次已读时间。白板只报告发件窗口在前台且消息正文已显示的序号。拉取对话不会产生已读回执。
 - `POST /account/bark` 接受 `status`、`disable` 或 `set\n<设备键>`。每个学校账号保存一个 Bark 设备键。服务器仅向 `https://api.day.app/push` 发送带班级名称和事件正文的提醒，消息也保存在 ClassBoard 收件箱。Bark 服务为后台提醒，iOS 前台消息通过收件箱轮询显示。
 
 ## 错误处理与发布接口
@@ -83,11 +86,21 @@
 
 iOS 主应用的版本字段无效时返回 HTTP 400 `ipa-version`。Android、Scriptable 和语音模型的元数据解析失败时返回 `package-metadata`。桌面端或服务端 ZIP 的版本文件格式无效时返回 `invalid-package`。发布失败后，先前发布的文件仍可下载。旧包没有可读取的可选版本时，`/downloads/list` 的 `version` 为空，下载中心显示「版本未知」。通过 `/downloads/{id}` 获取包文件。参见[部署与发布](deployment.md)。
 
+学校后台的 Linux 更新页可在浏览器中提取 Actions 外层 ZIP 根目录中的单个 `ClassBoard-Linux-Server.zip`。解包后验证成员大小及 CRC-32，并用内层文件计算上传 SHA-256。服务端发布接口仍以部署 ZIP 为请求内容。
+
+## 白板账号与设备凭据
+
+管理员通过 `POST /admin/board-password` 提交 `id` 和 `password`。白板账号使用教室编号，密码输入至少 10 个字符且 UTF-8 最多 128 字节。保存使用独立的加盐密码哈希，并轮换该教室设备密钥、撤销现有设备租约。
+
+Windows 接收端通过 HTTPS `POST /board-login` 提交表单字段 `user` 和 `password`，并发送 `X-Board-Client: 1`。成功返回 64 字符十六进制设备凭据，后续保留设备注册和租约协议。接收端使用当前 Windows 用户的 DPAPI 保护本地设备凭据，实时通话组件读取同一份受保护的凭据。旧教室在管理员设置白板密码前继续支持原 INI 接入。教师与管理后台继续使用各自已有的登录接口。
+
 ## 文件投递与清空图片
 
 教师使用 `POST /b/{room}/api/filebegin`（正文 `字节数<LF>UTF-8 文件名`）或 `filechunk`（正文为 32 位十六进制传输 ID 接最多 1 MiB 原始数据，`X-Board-Revision` 为偏移），再用 `filefinish` 提交。`filestatus` 读取 `uploading|ready|saved|failed`，`filecancel` 取消尚未提交的上传。这些操作需该教室的教师授权，传输 ID 隶属发件账号。
 
 白板通过设备密钥和有效的 `X-Device-Session` 调用 `board/fileoffer`，以 `board/fileget` 分块领取，再用 `board/fileack` 回传状态。单文件 256 MiB，每教室同时暂存一个文件。已上传文件最多等待两小时，服务重启会清空暂存。白板只保存数据，原文件保留，重名自动加序号。
+
+局域网页使用同一套教师操作格式直接请求白板的 `/api/filebegin`、`filechunk`、`filefinish`、`filestatus` 和 `filecancel`。已配对的连接使用本地会话。学校账号登录的原生端先通过签名请求 `POST /api/filefeatures`，验证收到 `file1` 后走直连。直连保存成功时 `filefinish` 已提交到白板 Windows「下载」，`filestatus` 返回 `saved`。局域网直传的单文件上限为 1024 MiB，分块仍为最多 1 MiB，文件长度及偏移允许十位十进制数。学校中转的单文件上限为 256 MiB。直连凭据可续期，文件编号保存在同一台白板上。上传开始后沿原路径完成；手动重发前可先核对白板下载目录。浏览器中的学校工作台继续通过 HTTPS 中转。
 
 `POST /b/{room}/api/inboxdelete` 正文为消息序号。删除仅影响当前教师账号的收件列表，其他账号继续可见。`scene` 正文 `J` 清空白板当次图片记录，并退出正在展示的图片。
 

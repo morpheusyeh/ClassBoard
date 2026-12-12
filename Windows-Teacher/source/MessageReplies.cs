@@ -19,6 +19,10 @@ sealed partial class Teacher {
 
     SpeechRecognitionEngine dictating;
     Button DictationButton(TextBox editor,Label notice,int maxLength,Form owner){
+        return DictationButton(editor,notice,maxLength,owner,out _);
+    }
+
+    Button DictationButton(TextBox editor,Label notice,int maxLength,Form owner,out Action cancel){
         var button=new PressButton{Text="语音转文字",AutoSize=true};
         StyleTint(button);
         SpeechRecognitionEngine engine=null;
@@ -28,6 +32,11 @@ sealed partial class Teacher {
             engine=null;
             if(dictating==used)dictating=null;
             used.Dispose();
+        };
+        cancel=()=>{
+            release();
+            button.Text="语音转文字";
+            button.Enabled=true;
         };
         owner.FormClosed+=(s,e)=>release();
         button.Click+=(s,e)=>{
@@ -80,7 +89,31 @@ sealed partial class Teacher {
         return button;
     }
 
-    void ReplyPanel(string title,IReadOnlyList<InboxMessage> entries,Func<Task> refreshHistory=null,bool composeImmediately=false){
+    async Task<string> ReadReplyWindow(Item room){
+        var result=await Api("replywindow",room:room);
+        return result=="open"?"白板发消息窗口已打开":result=="closed"?"白板发消息窗口已关闭":
+            result=="offline"?"白板离线":"白板发消息窗口状态未知";
+    }
+
+    static string ReplyText(string draft){
+        return new string(draft.Select(ch=>char.IsControl(ch)?' ':ch).ToArray()).Trim();
+    }
+
+    async Task SendReply(string session,Item room,long source,string nonce,string body,bool display){
+        if(key!=session||localRoom)throw new InvalidOperationException("连接已更改，请重新打开消息。");
+        var payload=Utf(source.ToString(CultureInfo.InvariantCulture)+"\n"+nonce+"\n"+body);
+        string revision=null;
+        if(display){
+            var state=(await Post("/b/"+room.Id+"/api/status",new System.Net.Http.ByteArrayContent(EmptyRequest))).Split('|');
+            if(key!=session||localRoom)throw new InvalidOperationException("连接已更改，请重新打开消息。");
+            if(state.Length!=2||state[0]=="offline")throw new InvalidOperationException("白板离线或状态无效。");
+            revision=state[1];
+        }
+        var result=await Api(display?"replydisplay":"reply",payload,revision,room);
+        if(result!="reply-saved")throw new InvalidOperationException("未获回复确认。");
+    }
+
+    void ReplyPanel(string title,IReadOnlyList<InboxMessage> entries){
         var session=key;
         using(var dlg=new Form{Text=title,Size=new Size(570,480),MinimumSize=new Size(420,400),
             StartPosition=FormStartPosition.CenterParent,MinimizeBox=false,MaximizeBox=false,BackColor=IosBg,Padding=new Padding(14)}){
@@ -112,10 +145,9 @@ sealed partial class Teacher {
                     var entry=(InboxMessage)picker.SelectedItem;
                     checkingWindow=true;
                     try{
-                        var result=await Api("replywindow",room:entry.Room);
+                        var result=await ReadReplyWindow(entry.Room);
                         if(dlg.IsDisposed||!destination.Visible||key!=session||picker.SelectedItem!=entry)return;
-                        windowState.Text=result=="open"?"白板发消息窗口已打开":result=="closed"?"白板发消息窗口已关闭":
-                            result=="offline"?"白板离线":"白板发消息窗口状态未知";
+                        windowState.Text=result;
                     }catch(Exception){
                         if(!dlg.IsDisposed&&destination.Visible&&picker.SelectedItem==entry)windowState.Text="白板发消息窗口状态未知";
                     }finally{checkingWindow=false;}
@@ -132,7 +164,7 @@ sealed partial class Teacher {
                         return;
                     }
                     if(dictating!=null&&dictate.Text=="结束听写"){line.Text="请先结束听写。";return;}
-                    var text=new string(draft.Text.Select(ch=>char.IsControl(ch)?' ':ch).ToArray()).Trim();
+                    var text=ReplyText(draft.Text);
                     if(text.Length==0){line.Text="请输入回复。";return;}
                     if(key!=session||localRoom){line.Text="连接已更改，请重新打开消息。";return;}
                     var entry=(InboxMessage)picker.SelectedItem;
@@ -143,16 +175,7 @@ sealed partial class Teacher {
                     draft.Enabled=reply.Enabled=dictate.Enabled=fullScreen.Enabled=false;
                     line.Text="正在发送…";
                     try{
-                        var payload=Utf(entry.Seq.ToString(CultureInfo.InvariantCulture)+"\n"+nonce+"\n"+text);
-                        string revision=null;
-                        if(display){
-                            var state=(await Post("/b/"+entry.Room.Id+"/api/status",new System.Net.Http.ByteArrayContent(EmptyRequest))).Split('|');
-                            if(state.Length!=2||state[0]=="offline")throw new Exception("白板离线或状态无效。");
-                            revision=state[1];
-                        }
-                        var result=await Api(display?"replydisplay":"reply",payload,revision,entry.Room);
-                        if(result!="reply-saved")throw new Exception("未获回复确认。");
-                        if(refreshHistory!=null)_=refreshHistory();
+                        await SendReply(session,entry.Room,entry.Seq,nonce,text,display);
                         if(dlg.IsDisposed)return;
                         windowPoll.Stop();
                         draft.Clear();draft.Visible=dictate.Visible=destination.Visible=false;
@@ -162,7 +185,6 @@ sealed partial class Teacher {
                         if(!dlg.IsDisposed)line.Text=display?ex.Message:"回复未获确认，请检查连接、教室权限或服务端版本后重试。";
                     }finally{if(!dlg.IsDisposed)draft.Enabled=reply.Enabled=dictate.Enabled=fullScreen.Enabled=true;}
                 };
-                if(composeImmediately)dlg.Shown+=(s,e)=>reply.PerformClick();
                 StyleOwnedWindow(dlg);
                 dlg.ShowDialog(this);
             }

@@ -1,2 +1,5 @@
 1 ICON "ClassBoard.ico"
 1 24 "ClassBoard.manifest"
+201 RCDATA "fonts/ClassBoardSans-Regular.ttf"
+202 RCDATA "fonts/ClassBoardSans-Bold.ttf"
+203 RCDATA "fonts/OFL.txt"

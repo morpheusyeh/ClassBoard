@@ -125,6 +125,12 @@ jobs:
           sha = hashlib.sha256(out.read_bytes()).hexdigest()
           print(f"Created {out} ({out.stat().st_size} bytes) SHA256={sha}")
           PY
+      - name: Add server upload instructions to build summary
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ### Linux 服务端更新
+          下载 **ClassBoard-Linux-Server** 后，在新版学校后台的「服务端更新」选择下载的 ZIP 即可。旧版后台请先解开外层，然后上传里面的 `ClassBoard-Linux-Server.zip`。
+          EOF
       - uses: actions/upload-artifact@v6
         with:
           name: ClassBoard-Linux-Server
@@ -174,6 +180,7 @@ jobs:
           dll_root = Path("voices-stage/sherpa-onnx-v1.12.23-win-x64-shared-MT-Release/lib")
           model_root = Path("voices-stage/vits-icefall-zh-aishell3")
           files = [
+              (Path("Windows-Receiver/source/fonts/OFL.txt"), "ClassBoardSans-OFL.txt"),
               (Path("ClassBoard.exe"), "ClassBoard.exe"),
               (Path("Windows-Receiver/ClassBoardCall.py"), "ClassBoardCall.py"),
               (Path("Windows-Receiver/StartCall.cmd"), "StartCall.cmd"),
@@ -194,8 +201,8 @@ jobs:
           readme = (
               f"ClassBoard 课堂白板 Windows x64 完整版 v{ver}\r\n\r\n"
               "1. 将本压缩包解压到固定目录（例如 D:\\ClassBoard\\）。\r\n"
-              "2. 从学校服务器管理后台下载本教室配置，命名为 ClassBoard-server.ini 放到 ClassBoard.exe 同级目录。\r\n"
-              "3. 双击运行 ClassBoard.exe，点击“连接我的服务器”并按需开启“启用开机自启”。\r\n"
+              "2. 在学校管理后台按教室设置白板登录密码。\r\n"
+              "3. 打开 ClassBoard.exe 的“白板账号登录”，填写学校地址、教室编号和密码。连接后可启用开机自启。\r\n"
               "4. 首次使用摄像头和麦克风实时通话前，需先安装 64 位 Python 3.12（勾选 py 启动器），再运行一次 StartCall.cmd 初始化 .call-env 环境。\r\n"
               "5. 本包已内置 Voices/ 离线普通话语音包，无需单独下载。如需开启异常退出自动恢复，可运行 EnableRecovery.cmd。\r\n"
           )

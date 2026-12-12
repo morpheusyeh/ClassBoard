@@ -3,6 +3,7 @@ import AppIntents
 import Combine
 import Security
 import CryptoKit
+import CoreTransferable
 import PhotosUI
 import Photos
 import ImageIO
@@ -301,7 +302,8 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         didSet { UserDefaults.standard.set(expiry, forKey: Self.expiryKey) }
     }
     @Published var text = ""
-    @Published var status = ""
+    @Published var status = "" { didSet { statusTone = .progress } }
+    @Published private(set) var statusTone: BoardNoticeTone = .progress
     @Published var busy = false
     private var operation: Task<Void, Never>?
     private var generation = 0
@@ -373,6 +375,34 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         guard parts.count == 2, ["idle", "text", "read", "photo", "audio"].contains(String(parts[0])),
               let revision = Int(parts[1]) else { return data }
         return Data("\(parts[0])|\(revision + LocalBoardRoute.revisionBase)".utf8)
+    }
+
+    func supportsLocalFiles(_ room: Connection) async -> Bool {
+        if room.base.scheme != "https" { return true }
+        return (try? await classroomFile(room, "filefeatures", local: true)) == "file1"
+    }
+
+    func classroomFile(_ room: Connection, _ action: String, _ text: String = "",
+                       revision: Int? = nil, payload: Data? = nil, local: Bool) async throws -> String {
+        guard local, room.base.scheme == "https" else {
+            return try await call(room, action, text, revision: revision, payload: payload,
+                                  observing: true, allowLocal: false)
+        }
+        guard let grant = await localRoute(for: room), let address = grant.address else {
+            throw BoardError(boardString("局域网连接已失效。请重试。"))
+        }
+        let (response, code) = try await grant.exchange(using: localNetwork, address: address, action: action,
+                                                       body: payload ?? Data(text.utf8), revision: revision, timeout: 10)
+        let value = String(decoding: response, as: UTF8.self)
+        guard code == 200 else {
+            switch value {
+            case "file-name": throw BoardError(boardString("文件名不适用于 Windows，请重命名后再发送。"))
+            case "file-busy": throw BoardError(boardString("这个教室还有文件等待保存，请稍后重试。"))
+            case "storage": throw BoardError(boardString("白板无法保存文件，请检查磁盘空间和文件夹权限。"))
+            default: throw BoardError(boardString("白板未能完成操作，请重试。"))
+            }
+        }
+        return value
     }
 
     func barkSettings(_ room: Connection, command: String) async throws -> Bool {
@@ -533,11 +563,13 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         switch code {
         case 400 where reply == "file-name": throw BoardError(boardString("文件名不适用于 Windows，请重命名后再发送。"))
         case 409 where reply == "file-busy": throw BoardError(boardString("这个教室还有文件等待保存，请稍后重试。"))
-        case 404 where reply == "source-missing": throw BoardError(boardString("原消息已过期，无法回复。"))
+        case 404 where reply == "source-missing": throw InboxReplySourceExpired()
         case 404 where action == "replydisplay": throw BoardError(boardString("请先更新学校服务器，以记录全屏回复。"))
         case 409 where reply == "reply-in-progress": throw BoardError(boardString("正在等待白板确认，请稍后查看回复记录。"))
         case 503 where reply == "reply-record": throw BoardError(boardString("白板已展示，回复记录暂未保存。"))
-        case 404 where action == "filebegin": throw BoardError(boardString("学校服务器需要更新后才能发送文件。"))
+        case 404 where action == "filebegin":
+            throw BoardError(board.base.scheme == "https" ? boardString("学校服务器需要更新后才能发送文件。") :
+                             boardString("请更新白板程序后再走局域网发送文件。"))
         case 404 where action == "filestatus": throw BoardError(boardString("服务器已没有这条送达记录，请到白板下载文件夹核对。"))
         case 403 where reply == "remote-stopped":
             throw BoardError(boardString("白板端已停止远程桌面操控。"))
@@ -564,10 +596,18 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let id = generation
         busy = true
         operation = Task {
-            do { let result = try await work(); if id == generation { status = result } }
-            catch { if id == generation {
-                status = (error as? BoardError)?.message ?? boardString("无法连接当前教室，请检查服务器地址、手机网络和电脑接收端。")
-            } }
+            do {
+                let result = try await work()
+                if id == generation {
+                    status = result
+                    statusTone = result == boardString("已加入有效期队列。") ? .progress : .success
+                }
+            } catch {
+                if id == generation {
+                    status = (error as? BoardError)?.message ?? boardString("无法连接当前教室，请检查服务器地址、手机网络和电脑接收端。")
+                    statusTone = .error
+                }
+            }
             if id == generation { busy = false; operation = nil }
         }
     }
@@ -1041,6 +1081,8 @@ private struct VoiceClip: Identifiable {
 }
 
 @MainActor private struct RoomTools: View {
+    @Environment(\.colorScheme) private var scheme
+    @State private var tone: BoardNoticeTone = .progress
     @ObservedObject var board: BoardControl
     let room: Connection
     @AppStorage("teacher.timer.minutes") private var minutes = 3
@@ -1073,7 +1115,7 @@ private struct VoiceClip: Identifiable {
                 BoardRowButton(boardString("关闭免打扰")) { quiet("0|0|0") }
             }.disabled(busy)
         }
-        if !note.isEmpty { Text(note).font(.footnote) }
+        if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(tone.color(scheme)) }
     }
     func minute(_ date: Date) -> Int { Calendar.current.component(.hour,from:date)*60 + Calendar.current.component(.minute,from:date) }
     func quiet(_ cmd: String) {
@@ -1092,7 +1134,18 @@ private struct VoiceClip: Identifiable {
     }
     func scene(_ text: String) {
         guard !busy else { return }; busy = true
-        Task { defer { busy = false }; do { try await board.deliver(room,"scene",Data(text.utf8)); note = boardString("白板已确认。") } catch { note = error.localizedDescription } }
+        tone = .progress
+        Task {
+            defer { busy = false }
+            do {
+                try await board.deliver(room, "scene", Data(text.utf8))
+                tone = .success
+                note = boardString("白板已确认。")
+            } catch {
+                tone = .error
+                note = error.localizedDescription
+            }
+        }
     }
 }
 private struct ExpiryPicker: View {
@@ -1180,35 +1233,96 @@ private struct WaveDocument: FileDocument {
     init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
+private enum ClassroomFileSize {
+    static let chunk = 1_048_576
+    static let local = 1024 * chunk
+    static let relay = 256 * chunk
+}
+
+private struct ClassroomAlbumFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { try copy($0.file) }
+        FileRepresentation(importedContentType: .image) { try copy($0.file) }
+    }
+
+    private static func copy(_ source: URL) throws -> Self {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard (1...ClassroomFileSize.local).contains(size) else {
+            throw BoardError(boardString("请选择 1 字节至 1024 MiB 的文件。"))
+        }
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let target = directory.appendingPathComponent(source.lastPathComponent)
+        do {
+            try manager.copyItem(at: source, to: target)
+            return Self(url: target)
+        } catch {
+            try? manager.removeItem(at: directory)
+            throw error
+        }
+    }
+}
+
+private enum BoardNoticeTone {
+    case progress, success, error
+
+    func color(_ scheme: ColorScheme) -> Color {
+        let dark = scheme == .dark
+        switch self {
+        case .progress: return dark ? Color(red: 0.57, green: 0.78, blue: 1) : Color(red: 0.12, green: 0.35, blue: 0.69)
+        case .success: return dark ? Color(red: 0.51, green: 0.88, blue: 0.67) : Color(red: 0.08, green: 0.39, blue: 0.23)
+        case .error: return dark ? Color(red: 1, green: 0.61, blue: 0.60) : Color(red: 0.69, green: 0.16, blue: 0.18)
+        }
+    }
+}
+
 @MainActor private struct ClassroomFileDelivery: View {
     @ObservedObject var board: BoardControl
     let room: Connection
+    @Environment(\.colorScheme) private var scheme
     @State private var importing = false
+    @State private var picked: PhotosPickerItem?
+    @State private var preparing: Task<Void, Never>?
+    @State private var receiptLocal = false
+    @State private var tone: BoardNoticeTone = .progress
     @State private var upload: Task<Void, Never>?
     @State private var receipt: String?
     @State private var checking = false
     @State private var note = ""
 
-    private func send(_ url: URL) {
+    private func send(_ url: URL, temporary: Bool = false) {
         guard upload == nil else { return }
         receipt = nil
+        tone = .progress
         note = boardString("正在准备 %@…", url.lastPathComponent)
         upload = Task {
-            defer { upload = nil }
+            defer {
+                upload = nil
+                if temporary { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             var id: String?
+            var local = false
             do {
                 let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                let chunkSize = 1_048_576
-                guard size > 0, size <= 256 * chunkSize else {
-                    throw BoardError(boardString("请选择 1 字节至 256 MB 的文件。"))
+                let chunkSize = ClassroomFileSize.chunk
+                guard (1...ClassroomFileSize.local).contains(size) else {
+                    throw BoardError(boardString("请选择 1 字节至 1024 MiB 的文件。"))
+                }
+                local = await board.supportsLocalFiles(room)
+                try Task.checkCancellation()
+                guard local || size <= ClassroomFileSize.relay else {
+                    throw BoardError(boardString("学校服务器中转每个文件最多 256 MiB。大文件请连接白板所在的局域网。"))
                 }
                 let file = try FileHandle(forReadingFrom: url)
                 defer { try? file.close() }
-                let token = try await board.call(room, "filebegin", "\(size)\n\(url.lastPathComponent)", observing: true)
+                let token = try await board.classroomFile(room, "filebegin", "\(size)\n\(url.lastPathComponent)", local: local)
                 guard token.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else {
-                    throw BoardError(boardString("学校服务器未返回有效的文件编号。"))
+                    throw BoardError(boardString("未收到有效的文件编号。"))
                 }
                 id = token
                 var offset = 0
@@ -1219,17 +1333,21 @@ private struct WaveDocument: FileDocument {
                     }
                     var packet = Data(token.utf8)
                     packet.append(data)
-                    _ = try await board.call(room, "filechunk", revision: offset, payload: packet, observing: true)
+                    _ = try await board.classroomFile(room, "filechunk", revision: offset, payload: packet, local: local)
                     offset += data.count
                     note = boardString("正在上传 %d%%", Int(offset * 100 / size))
                 }
-                _ = try await board.call(room, "filefinish", token, observing: true)
+                _ = try await board.classroomFile(room, "filefinish", token, local: local)
                 receipt = token
-                note = boardString("文件已上传，等待白板保存。")
+                receiptLocal = local
+                tone = local ? .success : .progress
+                note = local ? boardString("文件已保存到白板的下载文件夹。") : boardString("文件已上传，等待白板保存。")
             } catch {
+                tone = Task.isCancelled ? .progress : .error
                 note = Task.isCancelled ? boardString("发送已停止。") : error.localizedDescription
                 if let id {
-                    let cancel = Task { try? await board.call(room, "filecancel", id, observing: true) }
+                    let useLocal = local
+                    let cancel = Task { try? await board.classroomFile(room, "filecancel", id, local: useLocal) }
                     _ = await cancel.value
                 }
             }
@@ -1238,10 +1356,13 @@ private struct WaveDocument: FileDocument {
 
     var body: some View {
         Section(boardString("发送文件到白板")) {
-            Text(boardString("视频、课件和其他文件会保存到当前教室白板的 Windows 下载文件夹。每个文件最多 256 MB。"))
+            Text(boardString("文件会保存到当前教室白板的 Windows 下载文件夹。局域网直传最多 1024 MiB，学校服务器中转最多 256 MiB。"))
                 .font(.footnote).foregroundStyle(.secondary)
             Button { importing = true } label: { Label(boardString("选择并发送文件"), systemImage: "doc.badge.plus") }
-                .disabled(upload != nil || checking)
+                .disabled(upload != nil || preparing != nil || checking)
+            PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
+                Label(boardString("从相册选照片或视频"), systemImage: "photo.on.rectangle")
+            }.disabled(upload != nil || preparing != nil || checking)
             if upload != nil {
                 Button(boardString("停止上传"), role: .cancel) { upload?.cancel() }
             }
@@ -1251,20 +1372,40 @@ private struct WaveDocument: FileDocument {
                     Task {
                         defer { checking = false }
                         do {
-                            let reply = try await board.call(room, "filestatus", receipt, observing: true)
+                            let reply = try await board.classroomFile(room, "filestatus", receipt, local: receiptLocal)
+                            tone = reply == "saved" ? .success : reply == "failed" ? .error : .progress
                             note = reply == "saved" ? boardString("文件已保存到白板的下载文件夹。") :
                                 reply == "failed" ? boardString("白板无法保存文件，请检查磁盘空间和文件夹权限。") :
                                 boardString("文件已上传，等待白板保存。")
-                        } catch { note = error.localizedDescription }
+                        } catch { tone = .error; note = error.localizedDescription }
                     }
                 }.disabled(checking || upload != nil)
             }
-            if !note.isEmpty { Text(note).font(.footnote) }
+            if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(tone.color(scheme)) }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-            do { send(try result.get()) } catch { note = error.localizedDescription }
+            do { send(try result.get()) } catch { tone = .error; note = error.localizedDescription }
         }
-        .onDisappear { upload?.cancel() }
+        .onChange(of: picked) { item in
+            guard let item else { return }
+            picked = nil
+            tone = .progress
+            note = boardString("正在从相册准备文件…")
+            preparing = Task {
+                defer { preparing = nil }
+                do {
+                    guard let media = try await item.loadTransferable(type: ClassroomAlbumFile.self) else {
+                        throw BoardError(boardString("无法读取相册中的文件。"))
+                    }
+                    if Task.isCancelled {
+                        try? FileManager.default.removeItem(at: media.url.deletingLastPathComponent())
+                    } else { send(media.url, temporary: true) }
+                } catch {
+                    if !Task.isCancelled { tone = .error; note = error.localizedDescription }
+                }
+            }
+        }
+        .onDisappear { preparing?.cancel(); upload?.cancel() }
     }
 }
 
@@ -1291,9 +1432,10 @@ private struct WaveDocument: FileDocument {
     private var currentRecording: VoiceClip? { recordings.first { $0.id == selectedRecording } }
     @AppStorage("teacher.media.finishDisplay") private var finishDisplay = false
     @State private var busy = false
-    @State private var note = ""
+    @State private var note = "" { didSet { noteTone = .progress } }
+    @State private var noteTone: BoardNoticeTone = .progress
     @AppStorage("teacher.media.page") private var lastMediaPage = 0
-    private var page: Int { lastMediaPage == 2 && room.base.scheme != "https" ? 0 : lastMediaPage }
+    private var page: Int { lastMediaPage }
     @State private var confirmClearWhiteboard = false
     @State private var showPhotoAdjustment = false
     var body: some View {
@@ -1301,9 +1443,9 @@ private struct WaveDocument: FileDocument {
             Picker(boardString("素材类型"),selection: Binding(get: { page }, set: { lastMediaPage = $0 })) {
                 Text(boardString("图片")).tag(0)
                 Text(boardString("语音")).tag(1)
-                if room.base.scheme == "https" { Text(boardString("文件")).tag(2) }
+                Text(boardString("文件")).tag(2)
             }.pickerStyle(.segmented)
-            if !note.isEmpty { Text(note).font(.callout) }
+            if !note.isEmpty { Text(note).font(.callout).foregroundStyle(noteTone.color(colorScheme)) }
             if page == 2 {
                 ClassroomFileDelivery(board: board, room: room).id(room.base)
             } else {
@@ -1554,8 +1696,8 @@ private struct WaveDocument: FileDocument {
             do {
                 if action == "audio" || action == "photo" { note = try await board.submit(room,action:action,payload:payload) }
                 else { try await board.deliver(room,action,payload); note = boardString("白板已确认。") }
-            }
-            catch { note = error.localizedDescription }
+                if note != boardString("已加入有效期队列。") { noteTone = .success }
+            } catch { note = error.localizedDescription; noteTone = .error }
         }
     }
 }
@@ -3006,10 +3148,40 @@ private enum RemotePacket {
     }
 }
 
+private enum RemoteDeckKey: String, CaseIterable, Identifiable {
+    case previous = "上一页"
+    case next = "下一页"
+    case scrollUp = "向上滚动"
+    case scrollDown = "向下滚动"
+    case text = "输入文字"
+    case space = "空格"
+    case enter = "回车"
+    case escape = "Esc"
+    case refresh = "F5"
+
+    var id: String { rawValue }
+
+    func perform(send: (Data) -> Void, onText: () -> Void) {
+        switch self {
+        case .previous: send(RemotePacket.key(37))
+        case .next: send(RemotePacket.key(39))
+        case .scrollUp: send(RemotePacket.wheel(32768, 32768, 240))
+        case .scrollDown: send(RemotePacket.wheel(32768, 32768, -240))
+        case .text: onText()
+        case .space: send(RemotePacket.key(32))
+        case .enter: send(RemotePacket.key(13))
+        case .escape: send(RemotePacket.key(27))
+        case .refresh: send(RemotePacket.key(116))
+        }
+    }
+}
+
 @MainActor private struct RemoteDeckBar: View {
     @Binding var clickMode: UInt8
     let send: (Data) -> Void
     let onText: () -> Void
+    var onKeyboard: (() -> Void)? = nil
+    var keyboardExpanded = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -3021,24 +3193,26 @@ private enum RemotePacket {
             }
             .pickerStyle(.segmented)
             .colorScheme(.dark)
-            Menu {
-                Button(boardString("上一页")) { send(RemotePacket.key(37)) }
-                Button(boardString("下一页")) { send(RemotePacket.key(39)) }
-                Button(boardString("向上滚动")) { send(RemotePacket.wheel(32768, 32768, 240)) }
-                Button(boardString("向下滚动")) { send(RemotePacket.wheel(32768, 32768, -240)) }
-                Button(boardString("输入文字"), action: onText)
-                Button(boardString("空格")) { send(RemotePacket.key(32)) }
-                Button(boardString("回车")) { send(RemotePacket.key(13)) }
-                Button("Esc") { send(RemotePacket.key(27)) }
-                Button("F5") { send(RemotePacket.key(116)) }
-            } label: {
-                Label(boardString("键盘和滚动"), systemImage: "keyboard")
-                    .labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 36)
+            if let onKeyboard {
+                Button(action: onKeyboard) { keyboardLabel }
+                    .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+                    .accessibilityValue(keyboardExpanded ? boardString("开") : boardString("关"))
+            } else {
+                Menu {
+                    ForEach(RemoteDeckKey.allCases) { key in
+                        Button(boardString(key.rawValue)) { key.perform(send: send, onText: onText) }
+                    }
+                } label: { keyboardLabel }
+                    .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
             }
-            .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var keyboardLabel: some View {
+        Label(boardString("键盘和滚动"), systemImage: keyboardExpanded ? "keyboard.chevron.compact.down" : "keyboard")
+            .labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 36)
     }
 }
 
@@ -3515,6 +3689,7 @@ private enum BoardPhotoAdjustment {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showTextAlert = false
     @State private var textDraft = ""
+    @State private var keyboardExpanded = false
     @Environment(\.dismiss) private var dismiss
     private var canRemote: Bool { room.base.scheme == "https" }
     var body:some View {
@@ -3523,10 +3698,14 @@ private enum BoardPhotoAdjustment {
             VStack(spacing: 0) {
                 HDCanvas(board:board,room:room,localViewport:true,showZoomControls:showBar,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendRemote)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        if showBar && remoteControl && keyboardExpanded { keyboardPanel }
+                    }
                 if showBar {
                     VStack(spacing: 6) {
                         if remoteControl {
-                            RemoteDeckBar(clickMode: $clickMode, send: sendRemote, onText: { showTextAlert = true })
+                            RemoteDeckBar(clickMode: $clickMode, send: sendRemote, onText: { showTextAlert = true },
+                                          onKeyboard: { keyboardExpanded.toggle() }, keyboardExpanded: keyboardExpanded)
                         }
                         if !listening.status.isEmpty || !remoteStatus.isEmpty {
                             Text(listening.status.isEmpty ? remoteStatus : listening.status)
@@ -3538,12 +3717,16 @@ private enum BoardPhotoAdjustment {
                             if canRemote {
                                 Button(remoteControl ? boardString("切回浏览") : boardString("操控白板")) {
                                     remoteControl.toggle()
+                                    keyboardExpanded = false
                                     remoteStatus = ""
                                 }
                                 .buttonStyle(BoardPressStyle(.prominent)).tint(remoteControl ? BoardPalette.active : boardFamily.action)
                             }
-                            Button(boardString("隐藏工具栏")) { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showBar = false } }
-                                .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+                            Button(boardString("隐藏工具栏")) {
+                                keyboardExpanded = false
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showBar = false }
+                            }
+                            .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
                             Button { dismiss() } label: { Image(systemName: "xmark") }
                                 .buttonStyle(BoardPressStyle(.bordered)).tint(.white).accessibilityLabel(boardString("结束预览"))
                         }.controlSize(.small)
@@ -3572,6 +3755,7 @@ private enum BoardPhotoAdjustment {
             }
             .rotationEffect(.degrees(portrait ? 90 : 0))
             .position(x: g.size.width / 2, y: g.size.height / 2)
+            .animation(nil, value: portrait)
         }
         .background(Color.black.ignoresSafeArea())
         .background { BoardLandscapeRequest() }
@@ -3583,6 +3767,30 @@ private enum BoardPhotoAdjustment {
             }
             Button(boardString("取消"), role: .cancel) { textDraft = "" }
         }
+    }
+
+    // Keep the expanded buttons in the viewport so they share its landscape transform
+    // even when the system keeps the window in portrait.
+    private var keyboardPanel: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(RemoteDeckKey.allCases) { key in
+                    Button {
+                        keyboardExpanded = false
+                        key.perform(send: sendRemote, onText: { showTextAlert = true })
+                    } label: {
+                        Text(boardString(key.rawValue)).font(.subheadline)
+                            .fixedSize()
+                            .frame(minHeight: 36)
+                    }
+                }
+            }
+            .padding(6)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+        .background(BoardPalette.mediaBar.opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
+        .padding([.horizontal, .bottom], 8)
     }
 }
 
@@ -3790,20 +3998,75 @@ private struct InboxReplyRecord: Identifiable {
     let sourceID: String
     let date: Date
     let fullScreen: Bool
+    let readAt: Int64?
     let text: String
+
+    var deliveryStatus: String {
+        if fullScreen { return boardString("已展示") }
+        guard let readAt else { return boardString("已读状态未知") }
+        return boardString(readAt > 0 ? "已读" : "未读")
+    }
+}
+
+private struct InboxReplySourceExpired: LocalizedError {
+    var errorDescription: String? { boardString("原消息已过期，无法回复。") }
+}
+
+private struct InboxReplyAttempt {
+    let sourceID: Int64
+    let text: String
+    let fullScreen: Bool
+    let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+
+    static func body(_ draft: String) -> String {
+        draft.components(separatedBy: .controlCharacters).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 private extension BoardControl {
+    func inboxReplyWindow(for room: Connection) async -> String {
+        switch try? await call(room, "replywindow", observing: true) {
+        case "open": return boardString("白板发消息窗口已打开")
+        case "closed": return boardString("白板发消息窗口已关闭")
+        case "offline": return boardString("白板离线")
+        default: return boardString("白板发消息窗口状态未知")
+        }
+    }
+
+    func sendInboxReply(_ reply: InboxReplyAttempt, to room: Connection) async throws {
+        guard rooms.contains(where: {
+            $0.base.host == room.base.host && $0.base.port == room.base.port && $0.token == room.token
+        }) else { throw BoardError(boardString("此教室连接已更改，请刷新白板消息。")) }
+        let request = "\(reply.sourceID)\n\(reply.nonce)\n\(reply.text)"
+        if reply.fullScreen {
+            try await deliver(room, "replydisplay", Data(request.utf8))
+        } else {
+            let ack = try await call(room, "reply", request, observing: true)
+            guard ack == "reply-saved" else { throw BoardError(boardString("未获回复确认")) }
+        }
+    }
+
     func replyHistory(for room: Connection) async throws -> [InboxReplyRecord] {
-        let raw = try await call(room, "replyhistory", observing: true)
+        let raw: String
+        let reportsRead: Bool
+        do {
+            raw = try await call(room, "replyhistory", "read", observing: true)
+            reportsRead = true
+        } catch {
+            try Task.checkCancellation()
+            raw = try await call(room, "replyhistory", observing: true)
+            reportsRead = false
+        }
         return raw.split(separator: "\n").compactMap { row in
-            let fields = row.split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false)
-            guard fields.count == 5, let id = Int64(fields[0]), id > 0,
+            let bodyIndex = reportsRead ? 5 : 4
+            let fields = row.split(separator: "\t", maxSplits: bodyIndex, omittingEmptySubsequences: false)
+            guard fields.count == bodyIndex + 1, let id = Int64(fields[0]), id > 0,
                   let time = Double(fields[2]), time.isFinite,
                   fields[3] == "window" || fields[3] == "display" else { return nil }
             return InboxReplyRecord(id: id, sourceID: String(fields[1]),
                                     date: Date(timeIntervalSince1970: time), fullScreen: fields[3] == "display",
-                                    text: String(fields[4]))
+                                    readAt: reportsRead ? Int64(fields[4]) : nil, text: String(fields[bodyIndex]))
         }
     }
 
@@ -3830,7 +4093,7 @@ private extension BoardControl {
     private struct ClassroomInbox: Identifiable {
         let source: Connection
         var entries: [InboxEntry]?
-        let replies: [InboxReplyRecord]?
+        var replies: [InboxReplyRecord]?
         var id: URL { source.base }
 
         var conversation: [ConversationMessage] {
@@ -3862,7 +4125,6 @@ private extension BoardControl {
     }
 
     @State private var classrooms: [ClassroomInbox] = []
-    @State private var replyEntry: InboxEntry?
     @State private var refreshing = false
     @State private var error = ""
     @State private var loading = true
@@ -3935,16 +4197,12 @@ private extension BoardControl {
             .boardBar()
             .navigationTitle(boardString("白板消息"))
             .navigationDestination(for: URL.self) { id in
-                ConversationView(id: id, classrooms: $classrooms, refresh: refresh,
-                                 openImage: { imageEntry = $0 }, reply: { replyEntry = $0 },
+                ConversationView(board: board, id: id, classrooms: $classrooms, refresh: refresh,
+                                 openImage: { imageEntry = $0 },
                                  remove: { deletingEntry = $0 })
             }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(boardString("完成")) { dismiss() } } }
             .refreshable { await refresh() }
-        }
-        .sheet(item: $replyEntry, onDismiss: { Task { await refresh() } }) { entry in
-            InboxNotice(board: board, title: boardString("白板消息"), messages: [entry], initialReply: entry,
-                        onSent: { replyEntry = nil }, close: { replyEntry = nil })
         }
         .task { await loadMessagePolicy() }
         .task { await refresh() }
@@ -3971,16 +4229,80 @@ private extension BoardControl {
     }
 
     @MainActor private struct ConversationView: View {
+        @ObservedObject var board: BoardControl
         let id: URL
         @Binding var classrooms: [ClassroomInbox]
         let refresh: () async -> Void
         let openImage: (InboxEntry) -> Void
-        let reply: (InboxEntry) -> Void
         let remove: (InboxEntry) -> Void
 
         @Environment(\.boardFamily) private var family
         @Environment(\.colorScheme) private var scheme
+        @Environment(\.scenePhase) private var phase
+        @FocusState private var editing: Bool
+        @StateObject private var dictation = TeacherDictation()
+        @State private var draft = ""
+        @State private var quoted: InboxEntry?
+        @State private var attempt: InboxReplyAttempt?
+        @State private var fullScreen = false
+        @State private var sending = false
+        @State private var windowStatus = boardString("正在读取白板窗口状态…")
+        @State private var status = ""
+        @State private var statusTone = BoardNoticeTone.progress
         private var classroom: ClassroomInbox? { classrooms.first { $0.id == id } }
+        private var target: InboxEntry? { quoted ?? classroom?.entries?.max(by: { $0.id < $1.id }) }
+
+        private func send() async {
+            let body = InboxReplyAttempt.body(draft)
+            guard let source = classroom?.source, let target, !sending, !dictation.listening,
+                  !body.isEmpty, draft.utf16.count <= 300 else { return }
+            let reply = attempt.flatMap { $0.text == body && $0.fullScreen == fullScreen ? $0 : nil }
+                ?? InboxReplyAttempt(sourceID: target.id, text: body, fullScreen: fullScreen)
+            attempt = reply
+            sending = true
+            editing = false
+            status = ""
+            defer { sending = false }
+            do {
+                try await board.sendInboxReply(reply, to: source)
+                draft = ""
+                quoted = nil
+                attempt = nil
+                fullScreen = false
+                statusTone = .success
+                status = reply.fullScreen ? boardString("白板已确认全屏展示。") :
+                    boardString("回复已保存，白板联网后可在发件窗口查看。")
+                if let history = try? await board.replyHistory(for: source),
+                   let index = classrooms.firstIndex(where: { $0.id == id && $0.source.token == source.token }) {
+                    classrooms[index].replies = history
+                }
+            } catch is InboxReplySourceExpired {
+                quoted = nil
+                attempt = nil
+                statusTone = .error
+                status = boardString("原消息已过期，请刷新对话后重试。")
+            } catch {
+                statusTone = .error
+                status = (error as? BoardError)?.localizedDescription ??
+                    boardString("回复未获确认，请检查连接、教室权限或服务端版本后重试。")
+            }
+        }
+
+        private func pollWindow() async {
+            guard let source = classroom?.source, phase == .active else { return }
+            windowStatus = boardString("正在读取白板窗口状态…")
+            while !Task.isCancelled {
+                let value = await board.inboxReplyWindow(for: source)
+                guard !Task.isCancelled else { return }
+                windowStatus = value
+                if !sending, let history = try? await board.replyHistory(for: source),
+                   !Task.isCancelled, !sending,
+                   let index = classrooms.firstIndex(where: { $0.id == id && $0.source.token == source.token }) {
+                    classrooms[index].replies = history
+                }
+                do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
+            }
+        }
 
         var body: some View {
             let items = classroom?.conversation ?? []
@@ -4000,16 +4322,89 @@ private extension BoardControl {
                         Color.clear.frame(height: 1).id("conversation-end").accessibilityHidden(true)
                     }.padding(16)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .task(id: items.last?.id) {
                     await Task.yield()
                     if !Task.isCancelled { proxy.scrollTo("conversation-end", anchor: .bottom) }
                 }
                 .refreshable { await refresh() }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if classroom != nil { composer }
+                }
             }
             .background { BoardBackdrop() }
             .boardBar()
             .navigationTitle(classroom?.source.label ?? boardString("班级对话"))
             .navigationBarTitleDisplayMode(.inline)
+            .task(id: phase) { await pollWindow() }
+            .onDisappear { dictation.cancel() }
+            .onChange(of: phase) { if $0 == .background { dictation.cancel() } }
+        }
+
+        private var composer: some View {
+            VStack(alignment: .leading, spacing: 6) {
+                if let quoted {
+                    HStack {
+                        Text(boardString("引用 #%@ · %@", String(quoted.id), quoted.text))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Button {
+                            self.quoted = nil
+                            attempt = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .frame(minWidth: 44, minHeight: 30)
+                        }
+                        .accessibilityLabel(boardString("取消引用"))
+                        .disabled(sending)
+                    }
+                }
+                Text(windowStatus).font(.caption).foregroundStyle(.secondary)
+                Toggle(boardString("在白板全屏展示回复（全班可见）"), isOn: $fullScreen)
+                    .font(.footnote).disabled(sending || target == nil)
+                HStack(alignment: .bottom, spacing: 8) {
+                    Button {
+                        editing = false
+                        dictation.toggle { draft = TeacherDictation.appended($0, to: draft, limit: 300) }
+                    } label: {
+                        Image(systemName: dictation.listening ? "mic.fill" : "mic")
+                            .frame(minWidth: 29, minHeight: 32)
+                    }
+                    .buttonStyle(BoardPressStyle(.bordered))
+                    .accessibilityLabel(dictation.listening ? boardString("结束听写") : boardString("语音转文字"))
+                    .disabled(sending || target == nil)
+                    TextField(target == nil ? boardString("收到白板消息后可回复") : boardString("输入回复"),
+                              text: $draft, axis: .vertical)
+                        .lineLimit(1...4).padding(10)
+                        .background(BoardPalette.surface, in: RoundedRectangle(cornerRadius: 12))
+                        .focused($editing).disabled(sending || target == nil)
+                    Button { Task { await send() } } label: {
+                        Image(systemName: "paperplane.fill").frame(minWidth: 29, minHeight: 32)
+                    }
+                    .buttonStyle(BoardPressStyle(.prominent)).tint(family.action)
+                    .accessibilityLabel(fullScreen ? boardString("发送全屏回复") : boardString("发送回复"))
+                    .disabled(sending || dictation.listening || target == nil || InboxReplyAttempt.body(draft).isEmpty || draft.utf16.count > 300)
+                }
+                HStack {
+                    if sending { ProgressView(boardString("正在发送…")).controlSize(.small) }
+                    else if !dictation.status.isEmpty { Text(dictation.status) }
+                    Spacer(minLength: 0)
+                    Text("\(draft.utf16.count) / 300").monospacedDigit().foregroundStyle(.secondary)
+                    if editing {
+                        Button {
+                            editing = false
+                        } label: {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                                .frame(minWidth: 34, minHeight: 28)
+                        }
+                        .buttonStyle(BoardPressStyle(.plain))
+                        .accessibilityLabel(boardString("收起键盘"))
+                    }
+                }.font(.caption)
+                if !status.isEmpty { Text(status).font(.footnote).foregroundStyle(statusTone.color(scheme)) }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background { BoardActionBar() }
         }
 
         private func unavailable(_ title: String) -> some View {
@@ -4034,8 +4429,12 @@ private extension BoardControl {
                                 }.buttonStyle(BoardPressStyle(.bordered))
                             }
                             HStack(spacing: 8) {
-                                Button(boardString("回复")) { reply(entry) }.buttonStyle(BoardPressStyle(.bordered))
                                 Menu {
+                                    Button(boardString("引用这条消息")) {
+                                        quoted = entry
+                                        attempt = nil
+                                        editing = true
+                                    }.disabled(sending)
                                     Button(boardString("删除消息"), role: .destructive) { remove(entry) }
                                 } label: {
                                     Label(boardString("消息操作"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
@@ -4043,7 +4442,7 @@ private extension BoardControl {
                                 }
                             }
                         case .sent(let reply):
-                            Text(boardString("%@ · 原消息 #%@", boardString(reply.fullScreen ? "全屏展示" : "白板发消息窗口"), reply.sourceID))
+                            Text(boardString("%@ · 原消息 #%@", reply.deliveryStatus, reply.sourceID))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -4144,15 +4543,16 @@ private struct BoardPressStyle: ButtonStyle {
                    alignment: kind == .row ? .leading : .center)
             .background {
                 if padded {
-                    let shape = RoundedRectangle(cornerRadius: 10)
-                    shape.fill(.tint).opacity(kind == .prominent ? 1 : pressed ? 0.24 : 0.14)
+                    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    shape.fill(.tint).opacity(kind == .prominent ? 1 : pressed ? 0.24 : 0.12)
+                    shape.strokeBorder(Color.white.opacity(kind == .prominent ? 0.34 : 0.38))
                     if kind == .prominent && pressed { shape.fill(.black.opacity(0.14)) }
                 } else if pressed {
                     Rectangle().fill(.tint).opacity(0.13)
                 }
             }
             .contentShape(Rectangle())
-            .scaleEffect(pressed && !reduceMotion && kind != .row ? 0.96 : 1)
+            .scaleEffect(pressed && !reduceMotion && kind != .row ? 0.95 : 1)
             .offset(y: pressed && !reduceMotion ? 1 : 0)
             .opacity(enabled ? (pressed && !padded ? 0.82 : 1) : 0.48)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: pressed)
@@ -4257,6 +4657,12 @@ private extension EnvironmentValues {
     }
 }
 
+private enum BoardTypography {
+    static let body = Font.custom("ClassBoardSans-Regular", size: 17, relativeTo: .body)
+    static let headline = Font.custom("ClassBoardSans-Bold", size: 17, relativeTo: .headline)
+    static let title = Font.custom("ClassBoardSans-Bold", size: 24, relativeTo: .title2)
+}
+
 private struct BoardAppearance: ViewModifier {
     @Environment(\.dynamicTypeSize) private var systemSize
     @Environment(\.colorScheme) private var inheritedScheme
@@ -4275,6 +4681,7 @@ private struct BoardAppearance: ViewModifier {
             .environment(\.boardFamily, family)
             .environment(\.locale, Locale(identifier: language.resourceCode))
             .tint(family.tint(scheme ?? inheritedScheme))
+            .font(BoardTypography.body)
             .foregroundStyle(textTone.color(scheme ?? inheritedScheme))
             .buttonStyle(BoardPressStyle())
             .preferredColorScheme(scheme)
@@ -4292,14 +4699,22 @@ private enum BoardPalette {
 
 private struct BoardBackdrop: View {
     @Environment(\.boardFamily) private var boardFamily
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         ZStack {
             Color(uiColor: .systemGroupedBackground)
             if !reduceTransparency {
-                LinearGradient(colors: [boardFamily.highlight.opacity(0.22), .clear, boardFamily.action.opacity(0.08)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                let strength = scheme == .dark ? 0.22 : 0.30
+                RadialGradient(colors: [boardFamily.highlight.opacity(strength), .clear],
+                               center: .topLeading, startRadius: 0, endRadius: 370)
+                RadialGradient(colors: [Color(red: 0.94, green: 0.72, blue: 0.52).opacity(strength * 0.65), .clear],
+                               center: .topTrailing, startRadius: 0, endRadius: 330)
+                RadialGradient(colors: [Color(red: 0.48, green: 0.76, blue: 0.66).opacity(strength * 0.64), .clear],
+                               center: .bottomLeading, startRadius: 0, endRadius: 390)
+                RadialGradient(colors: [Color(red: 0.62, green: 0.73, blue: 0.89).opacity(strength * 0.58), .clear],
+                               center: .bottomTrailing, startRadius: 0, endRadius: 340)
             }
         }
         .ignoresSafeArea()
@@ -4307,14 +4722,38 @@ private struct BoardBackdrop: View {
     }
 }
 
-private struct BoardActionBar: View {
+private struct BoardGlassSurface: View {
+    var radius: CGFloat = 18
+    var accented = false
+    @Environment(\.boardFamily) private var boardFamily
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        Rectangle()
-            .fill(reduceTransparency ? AnyShapeStyle(BoardPalette.surface) : AnyShapeStyle(Material.regular))
-            .overlay(alignment: .top) { Divider() }
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        shape.fill(reduceTransparency ? AnyShapeStyle(BoardPalette.surface) : AnyShapeStyle(Material.thin))
+            .overlay {
+                if !reduceTransparency {
+                    shape.fill(LinearGradient(colors: [.clear, boardFamily.highlight.opacity(accented ? 0.16 : 0.06)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+            }
+            .overlay {
+                shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(scheme == .dark ? 0.25 : 0.90),
+                                                           boardFamily.tint(scheme).opacity(0.16)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+            }
+            .shadow(color: boardFamily.action.opacity(reduceTransparency ? 0 : accented ? 0.15 : 0.065),
+                    radius: accented ? 16 : 8, y: accented ? 7 : 4)
             .accessibilityHidden(true)
+    }
+}
+
+private struct BoardActionBar: View {
+    var body: some View {
+        BoardGlassSurface(radius: 17)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
     }
 }
 
@@ -4335,15 +4774,15 @@ private struct ClassroomTabEntrance: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .opacity(reduceMotion || revealed ? 1 : 0.76)
-            .offset(y: reduceMotion || revealed ? 0 : 5)
+            .scaleEffect(reduceMotion || revealed ? 1 : 0.986, anchor: .top)
+            .opacity(reduceMotion || revealed ? 1 : 0.88)
             .onAppear { updateEntrance() }
             .onChange(of: isSelected) { _ in updateEntrance() }
             .onDisappear { revealed = false }
     }
 
     private func updateEntrance() {
-        withAnimation(isSelected && !reduceMotion ? .easeOut(duration: 0.20) : nil) {
+        withAnimation(isSelected && !reduceMotion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.20) : nil) {
             revealed = isSelected
         }
     }
@@ -4521,81 +4960,50 @@ private extension View {
     let title: String
     let messages: [InboxEntry]
     let close: () -> Void
-    let onSent: (() -> Void)?
     @Environment(\.scenePhase) private var phase
     @FocusState private var editing: Bool
     @StateObject private var dictation = TeacherDictation()
     @State private var selected: InboxEntry?
     @State private var previewEntry: InboxEntry?
     @State private var draft = ""
-    @State private var retryBody = ""
-    @State private var retryDisplay = false
-    @State private var nonce = ""
+    @State private var attempt: InboxReplyAttempt?
     @State private var sending = false
     @State private var status = ""
     @State private var fullScreenReply = false
     @State private var replyWindowStatus = boardString("正在读取白板窗口状态…")
 
-    init(board: BoardControl, title: String, messages: [InboxEntry], initialReply: InboxEntry? = nil,
-         onSent: (() -> Void)? = nil, close: @escaping () -> Void) {
-        self.board = board
-        self.title = title
-        self.messages = messages
-        self.close = close
-        self.onSent = onSent
-        _selected = State(initialValue: initialReply)
-    }
-
     private func refreshReplyWindow() async {
         guard let entry = selected else { return }
         replyWindowStatus = boardString("正在读取白板窗口状态…")
         while !Task.isCancelled {
-            let state = try? await board.call(entry.source, "replywindow", observing: true)
+            let state = await board.inboxReplyWindow(for: entry.source)
             guard !Task.isCancelled, selected?.id == entry.id else { return }
-            switch state {
-            case "open": replyWindowStatus = boardString("白板发消息窗口已打开")
-            case "closed": replyWindowStatus = boardString("白板发消息窗口已关闭")
-            case "offline": replyWindowStatus = boardString("白板离线")
-            default: replyWindowStatus = boardString("白板发消息窗口状态未知")
-            }
+            replyWindowStatus = state
             do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
         }
     }
 
     private func send(_ entry: InboxEntry) {
-        let body = draft.components(separatedBy: .controlCharacters).joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = InboxReplyAttempt.body(draft)
         guard !body.isEmpty, body.utf16.count <= 300, !sending, !dictation.listening else { return }
-        guard board.rooms.contains(where: { $0.base.host == entry.source.base.host && $0.base.port == entry.source.base.port && $0.token == entry.source.token }) else {
-            status = boardString("此教室连接已更改，请刷新白板消息。")
-            return
-        }
         let display = fullScreenReply
-        if retryBody != body || retryDisplay != display {
-            retryBody = body
-            retryDisplay = display
-            nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        }
+        let reply = attempt.flatMap { $0.sourceID == entry.id && $0.text == body && $0.fullScreen == display ? $0 : nil }
+            ?? InboxReplyAttempt(sourceID: entry.id, text: body, fullScreen: display)
+        attempt = reply
         sending = true
         editing = false
         Task {
             defer { sending = false }
             do {
-                let request = "\(entry.id)\n\(nonce)\n\(body)"
-                if display {
-                    try await board.deliver(entry.source, "replydisplay", Data(request.utf8))
-                } else {
-                    let ack = try await board.call(entry.source, "reply", request, observing: true)
-                    guard ack == "reply-saved" else { throw BoardError(boardString("未获回复确认")) }
-                }
+                try await board.sendInboxReply(reply, to: entry.source)
                 selected = nil
                 draft = ""
-                retryBody = ""
+                attempt = nil
                 fullScreenReply = false
                 status = display ? boardString("白板已确认全屏展示。") : boardString("回复已保存，白板联网后可在发件窗口查看。")
-                onSent?()
             } catch {
-                status = display ? error.localizedDescription : boardString("回复未获确认，请检查连接、教室权限或服务端版本后重试。")
+                status = (display || error is BoardError || error is InboxReplySourceExpired) ? error.localizedDescription :
+                    boardString("回复未获确认，请检查连接、教室权限或服务端版本后重试。")
             }
         }
     }
@@ -4627,7 +5035,7 @@ private extension View {
                         if !dictation.status.isEmpty { Text(dictation.status).font(.footnote) }
                         HStack {
                             Button(boardString("取消回复")) {
-                                dictation.cancel(); selected = nil; draft = ""; retryBody = ""; status = ""; fullScreenReply = false
+                                dictation.cancel(); selected = nil; draft = ""; attempt = nil; status = ""; fullScreenReply = false
                             }.disabled(sending)
                             Spacer()
                             Button(fullScreenReply ? boardString("发送全屏回复") : boardString("发送回复")) { send(entry) }
@@ -5250,7 +5658,7 @@ private struct BoardAbout: View {
 
     private var roomHeading: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(room.label).font(.title2.weight(.semibold))
+            Text(room.label).font(BoardTypography.title)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             RoomPresence(room: room, board: board, feedback: $feedback)
@@ -5314,30 +5722,14 @@ private struct BoardAbout: View {
     }
 
     private func deskSurface(radius: CGFloat, emphasized: Bool = false) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius)
-        return shape
-            .fill(BoardPalette.surface)
-            .overlay {
-                if emphasized && !reduceTransparency {
-                    shape.fill(LinearGradient(colors: [boardFamily.highlight.opacity(0.18), boardFamily.action.opacity(0.07), .clear],
-                                              startPoint: .topLeading, endPoint: .bottomTrailing))
-                }
-            }
-            .overlay {
-                if emphasized && !reduceTransparency {
-                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.36), Color.primary.opacity(0.09)],
-                                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                } else {
-                    shape.strokeBorder(Color.primary.opacity(0.08))
-                }
-            }
+        BoardGlassSurface(radius: radius, accented: emphasized)
     }
 
     private var classroomHeader: some View {
         Group {
             if verticalSize == .compact {
                 HStack(spacing: 10) {
-                    Text(room.label).font(.headline).lineLimit(2).accessibilityAddTraits(.isHeader)
+                    Text(room.label).font(BoardTypography.headline).lineLimit(2).accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
                     Button(action: preview) {
                         Label(boardString("看白板"), systemImage: "display").labelStyle(.iconOnly)
@@ -5372,7 +5764,8 @@ private struct BoardAbout: View {
                 HStack(spacing:8) {
                     if board.busy { ProgressView().controlSize(.small) }
                     Text(board.busy ? boardString("正在联系白板…") : board.status)
-                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        .font(.footnote).foregroundStyle((board.busy ? BoardNoticeTone.progress : board.statusTone).color(colorScheme))
+                        .fixedSize(horizontal:false,vertical:true)
                 }.padding(.horizontal,16).padding(.vertical,6).frame(maxWidth:.infinity,alignment:.leading)
                     .background(Color(uiColor:.systemGroupedBackground))
             }
@@ -5594,7 +5987,7 @@ private struct BoardAbout: View {
                 }
                 Button(action: sendNotice) {
                     Label(plain && room.base.scheme == "https" && board.expiry > 0 ? boardString("加入投递队列") : boardString("发送到当前班级"), systemImage: "paperplane.fill")
-                        .font(.headline)
+                        .font(BoardTypography.headline)
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)

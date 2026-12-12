@@ -19,6 +19,9 @@ extern void *realloc(void *,size_t);
 #define CLOUD_MESSAGE_POLICY 0x8047
 #define CLOUD_TEACHER_REPLIES 0x8048
 #define CLOUD_COMPOSER_VISIBLE 0x8049
+#define CLOUD_CHAT_READ 0x8059
+typedef struct {const char *rows;int legacy;} ChatFeed;
+typedef struct {char ids[512];unsigned count;} ChatReceipts;
 typedef struct {
     U generation;
     int updateOffset,messageBlocked;
@@ -39,19 +42,25 @@ static int ini_ascii(const W *path,const W *field,char *out,int capacity){
     if(!n||n>=(U)capacity)return 0;
     for(U i=0;i<n;i++){if(w[i]<33||w[i]>126)return 0;out[i]=(char)w[i];}out[n]=0;return 1;
 }
-static int config(CloudClient *c){
-    W path[1024];U n=GetModuleFileNameW(0,path,1024);
-    if(!n||n>=990)return 0;
-    while(n&&path[n-1]!='\\'&&path[n-1]!='/')n--;
-    const W *name=L"ClassBoard-server.ini";while(*name)path[n++]=*name++;path[n]=0;
-    if(!ini_ascii(path,L"Host",c->host,40)||!ini_ascii(path,L"Room",c->room,32)||!ini_ascii(path,L"BoardKey",c->key,65)||!ishexstr(c->key,64))return 0;
-    const char *ip=c->host;
+static int read_board_login(CloudClient *);
+static int cloud_host_valid(const char *host){
+    const char *ip=host;
     for(int i=0;i<4;i++){
         unsigned value=0,count=0;
         while(*ip>='0'&&*ip<='9'){value=value*10+(unsigned)(*ip++-'0');count++;}
         if(!count||count>3||value>255)return 0;
         if(i==3){if(*ip)return 0;}else if(*ip++!='.')return 0;
     }
+    return 1;
+}
+static int config(CloudClient *c){
+    int enrolled=read_board_login(c);if(enrolled)return enrolled>0;
+    W path[1024];U n=GetModuleFileNameW(0,path,1024);
+    if(!n||n>=990)return 0;
+    while(n&&path[n-1]!='\\'&&path[n-1]!='/')n--;
+    const W *name=L"ClassBoard-server.ini";while(*name)path[n++]=*name++;path[n]=0;
+    if(!ini_ascii(path,L"Host",c->host,40)||!ini_ascii(path,L"Room",c->room,32)||!ini_ascii(path,L"BoardKey",c->key,65)||!ishexstr(c->key,64))return 0;
+    if(!cloud_host_valid(c->host))return 0;
     for(int i=0;c->room[i];i++)if(!(c->room[i]>='a'&&c->room[i]<='z')&&!(c->room[i]>='0'&&c->room[i]<='9')&&c->room[i]!='-')return 0;
     W portText[12];U count=GetPrivateProfileStringW(L"server",L"Port",L"443",portText,12,path);
     if(count<1||count>5)return 0;
@@ -168,7 +177,7 @@ static U cloud_thread(void *arg){
         int code=c->connection?cloud_call(c,"connect",registration,100,&data,&len):0;
         if(code==200&&data&&ishexstr((char *)data,32)){memcpy(c->epoch,data,33);connected=1;}free(data);
         if(connected)start_file_receiver(c);
-        uint64_t repliesAt=0;
+        uint64_t repliesAt=0;int legacyChat=0;
         while(connected&&c->generation==__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)){
             BoardEvent event={0};
             event.wire[1]=(char)c->messageBlocked;
@@ -191,15 +200,33 @@ static U cloud_thread(void *arg){
                 event.wire[1]=(char)c->messageBlocked;
             }
             uint64_t tick=GetTickCount64();
-            if(tick>=repliesAt&&SendMessageW(home,CLOUD_COMPOSER_VISIBLE,c->generation,0)){
+            if(tick>=repliesAt){
                 repliesAt=tick+2400;
-                code=cloud_call(c,"replies","",16384,&data,&len);
-                if(code==200)SendMessageW(home,CLOUD_TEACHER_REPLIES,c->generation,(IP)data);
-                else if(code==404){
-                    SendMessageW(home,CLOUD_TEACHER_REPLIES,c->generation,0);
-                    repliesAt=tick+60000;
+                if(!legacyChat){
+                    ChatReceipts receipt={0};
+                    SendMessageW(home,CLOUD_CHAT_READ,c->generation,(IP)&receipt);
+                    if(receipt.count){
+                        code=cloud_call(c,"replyread",receipt.ids,32,&data,&len);
+                        if(code==200)SendMessageW(home,CLOUD_CHAT_READ,c->generation,(IP)&receipt);
+                        free(data);data=0;
+                    }
                 }
-                free(data);data=0;
+                if(SendMessageW(home,CLOUD_COMPOSER_VISIBLE,c->generation,0)){
+                    code=cloud_call(c,legacyChat?"replies":"conversation","",32768,&data,&len);
+                    if(code==404&&!legacyChat){
+                        legacyChat=1;
+                        free(data);data=0;
+                        code=cloud_call(c,"replies","",16384,&data,&len);
+                    }
+                    if(code==200){
+                        ChatFeed feed={(const char *)data,legacyChat};
+                        SendMessageW(home,CLOUD_TEACHER_REPLIES,c->generation,(IP)&feed);
+                    }else if(code==404){
+                        SendMessageW(home,CLOUD_TEACHER_REPLIES,c->generation,0);
+                        repliesAt=tick+60000;
+                    }
+                    free(data);data=0;
+                }
             }
             Command state={0};state.action=A_STATUS;if(dispatch(&state)!=200)break;
             uint64_t began=GetTickCount64();data=0;
@@ -230,7 +257,7 @@ static void toggle_cloud(void){
         SetWindowTextW(cloudButton,L"连接我的服务器");
     }else{
         CloudClient *c=malloc(sizeof(*c));if(!c)return;memset(c,0,sizeof(*c));
-        if(!config(c)){free(c);MessageBoxW(home,L"请把服务器为本教室生成的 ClassBoard-server.ini 放到 ClassBoard.exe 旁，再试一次。",L"服务器配置",0x40);return;}
+        if(!config(c)){free(c);MessageBoxW(home,L"请先用白板账号登录学校服务器。",L"服务器配置",0x40);return;}
         unsigned char random[16];if(BCryptGenRandom(0,random,16,2)<0){free(c);return;}
         for(int i=0;i<16;i++)sprintf(c->boot+2*i,"%02x",random[i]);
         if(c->port==443)sprintf(cloudAddress,"https://%s/b/%s",c->host,c->room);

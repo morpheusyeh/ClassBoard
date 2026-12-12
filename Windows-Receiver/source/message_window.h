@@ -10,48 +10,8 @@ extern int IsDialogMessageW(H,Msg *);
 extern short GetKeyState(int);
 
 enum {MSG_EDIT=201,MSG_SEND=202,MSG_CLOSE=203,MSG_VOICE=204,MSG_IMAGE=205,MSG_IMAGE_EDIT=206};
-static H composerEdit,composerReplies;
-static char lastReplyFeed[16385];
-static U replyFeedGeneration;
-static void composer_show_replies(const char *rows){
-    if(!composerReplies)return;
-    const char *feed=rows?rows:"";
-    if(rows&&replyFeedGeneration==cloudGeneration&&!strcmp(lastReplyFeed,feed))return;
-    replyFeedGeneration=rows?cloudGeneration:0;
-    memcpy(lastReplyFeed,feed,strlen(feed)+1);
-    if(!*feed){
-        SetWindowTextW(composerReplies,rows?L"暂无教师回复":L"等待学校服务器提供教师回复");
-        return;
-    }
-    W *rendered=malloc(18000*sizeof(W));
-    if(!rendered)return;
-    int used=0;
-    for(const char *row=feed;*row;){
-        const char *end=strchr(row,'\n');
-        if(!end)break;
-        const char *sourceEnd=strchr(row,'\t');
-        const char *dateEnd=sourceEnd&&sourceEnd<end?strchr(sourceEnd+1,'\t'):0;
-        if(dateEnd&&dateEnd<end){
-            char source[20],stamp[20],body[1201];
-            size_t refLen=(size_t)(sourceEnd-row),stampLen=(size_t)(dateEnd-sourceEnd-1),bodyLen=(size_t)(end-dateEnd-1);
-            if(refLen<sizeof source&&stampLen<sizeof stamp&&bodyLen<sizeof body){
-                memcpy(source,row,refLen);source[refLen]=0;
-                memcpy(stamp,sourceEnd+1,stampLen);stamp[stampLen]=0;
-                memcpy(body,dateEnd+1,bodyLen);body[bodyLen]=0;
-                W ref[20],time[20],message[1201];wide(source,ref,20);wide(stamp,time,20);wide(body,message,1201);
-                int n=_snwprintf(rendered+used,18000-used,L"教师回复 #%ls · %ls UTC\r\n%ls\r\n\r\n",ref,time,message);
-                if(n<0||n>=18000-used)break;
-                used+=n;
-            }
-        }
-        row=end+1;
-    }
-    rendered[used]=0;
-    SetWindowTextW(composerReplies,rendered);
-    SendMessageW(composerReplies,0xB1,(UP)used,(IP)used); // EM_SETSEL
-    SendMessageW(composerReplies,0xB7,0,0); // EM_SCROLLCARET
-    free(rendered);
-}
+static H composerEdit;
+#include "message_history.h"
 static const W *composerFeedback;
 static int composerError;
 static const W composeClass[]=L"ClassBoardTeacherMessageV1";
@@ -131,6 +91,13 @@ static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
         return 0;
     }
     if(msg==2){if(imageEditor.window)DestroyWindow(imageEditor.window);composer_finish_voice(0);composer_clear_image();imageButton=imageEditButton=0;imageSending=0;voiceDecoding=0;messageWindow=0;composerEdit=composerReplies=0;replyFeedGeneration=0;voiceButton=0;sendButton=0;return 0;}
+    if(msg==0x0006&&composerReplies)InvalidateRect(composerReplies,0,0);
+    if(msg==5&&composerReplies){
+        Rect r;GetClientRect(hwnd,&r);
+        int height=r.bottom-dp(377);
+        SetWindowPos(composerReplies,0,0,0,dp(460),height>0?height:0,0x0002|0x0004|0x0010);
+        InvalidateRect(composerReplies,0,0);
+    }
     if(msg==20)return 1;
     if(msg==MSG_IMAGE_RESULT){composer_image_result((int)wp);return 0;}
     if(msg==0x111){
@@ -171,7 +138,7 @@ static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
             ui_round(dc,queue,dp(11),RGB(228,240,248));
             label(dc,pending,rect(dp(31),dp(300),dp(155),dp(327)),dp(15),600,UI_ACCENT,4|32);
         }
-        label(dc,L"教师回复",rect(dp(22),dp(335),r.right-dp(22),dp(362)),dp(17),600,UI_INK,4|32);
+        label(dc,L"教室对话",rect(dp(22),dp(335),r.right-dp(22),dp(362)),dp(17),600,UI_INK,4|32);
         EndPaint(hwnd,&ps);return 0;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
@@ -183,10 +150,13 @@ static void position_message_window(void){
     Rect window;
     if(!GetMonitorInfoW(monitor,&info)||!GetWindowRect(messageWindow,&window))return;
     int horizontal=(info.work.right-info.work.left)-(window.right-window.left);
-    int vertical=(info.work.bottom-info.work.top)-(window.bottom-window.top);
+    int available=info.work.bottom-info.work.top;
+    int height=dp(654);
+    if(height>available)height=available;
+    int vertical=available-height;
     int x=info.work.left+(horizontal>0?horizontal/2:0);
     int y=info.work.top+(vertical>0?vertical*2/3:0);
-    SetWindowPos(messageWindow,0,x,y,0,0,0x0001|0x0004|0x0010); /* keep size, z-order and activation */
+    SetWindowPos(messageWindow,0,x,y,window.right-window.left,height,0x0004|0x0010);
 }
 static void open_message_window(void){
     if(imageEditor.window){SetForegroundWindow(imageEditor.window);return;}
@@ -196,14 +166,16 @@ static void open_message_window(void){
             WClass cls={0};cls.size=sizeof cls;cls.proc=composer_proc;cls.instance=instance;
             cls.cursor=LoadCursorW(0,(W *)(UP)32512);cls.icon=LoadIconW(instance,(W *)(UP)1);cls.name=composeClass;
             if(!RegisterClassExW(&cls))return;
+            cls.proc=chat_proc;cls.name=chatClass;
+            if(!RegisterClassExW(&cls))return;
             registered=1;
         }
         messageWindow=CreateWindowExW(0x00040008,composeClass,L"课堂白板 · 发给教师",0x00ca0000,
-            0x80000000,0x80000000,dp(520),dp(524),0,0,instance,0);
+            0x80000000,0x80000000,dp(520),dp(654),0,0,instance,0);
         if(!messageWindow)return;
         composerEdit=CreateWindowExW(0x200,L"EDIT",L"",0x50a11044,dp(22),dp(122),dp(460),dp(91),
             messageWindow,(H)(UP)MSG_EDIT,instance,0);
-        composerReplies=CreateWindowExW(0x200,L"EDIT",L"正在读取教师回复…",0x50a10844,dp(22),dp(365),dp(460),dp(101),
+        composerReplies=CreateWindowExW(0x200,chatClass,L"教室对话",0x50210000,dp(22),dp(365),dp(460),dp(220),
             messageWindow,0,instance,0);
         voiceButton=CreateWindowExW(0,L"BUTTON",L"语音转文字",0x50010000,dp(22),dp(259),dp(140),dp(36),
             messageWindow,(H)(UP)MSG_VOICE,instance,0);
@@ -218,7 +190,6 @@ static void open_message_window(void){
         if(!composerEdit||!composerReplies||!voiceButton||!imageButton||!imageEditButton||!close||!sendButton){DestroyWindow(messageWindow);return;}
         SendMessageW(composerEdit,0xc5,300,0);
         SendMessageW(composerEdit,0x30,(UP)displayFont,1);
-        SendMessageW(composerReplies,0x30,(UP)displayFont,1);
         SendMessageW(voiceButton,0x30,(UP)displayFont,1);
         SendMessageW(imageButton,0x30,(UP)displayFont,1);
         SendMessageW(imageEditButton,0x30,(UP)displayFont,1);
@@ -226,7 +197,7 @@ static void open_message_window(void){
         SendMessageW(sendButton,0x30,(UP)displayFont,1);
     }
     if(!IsWindowVisible(messageWindow)){
-        if(replyFeedGeneration!=cloudGeneration||!(cloudGeneration&1))composer_show_replies(0);
+        if(replyFeedGeneration!=cloudGeneration||!(cloudGeneration&1))composer_show_replies(0,0);
         position_message_window();
     }
     composer_update_policy();

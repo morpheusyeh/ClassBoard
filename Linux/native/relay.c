@@ -65,6 +65,16 @@ static void clear(Classroom *c){
     for(Job *j=c->jobs;j;j=j->next)if(!j->code)complete(j,503,j->taken?"unconfirmed":"offline");
     pthread_cond_broadcast(&c->changed);
 }
+void revoke_board_session(const char *room){
+    Classroom *c=lookup(room);
+    if(!c)return;
+    char sid[33]="";
+    pthread_mutex_lock(&c->lock);
+    strcpy(sid,c->call_active_sid);
+    clear(c);
+    pthread_mutex_unlock(&c->lock);
+    if(sid[0])call_abort(room,sid);
+}
 static int set_state(Classroom *c,const char *input){
     char kind[8],revision[12],extra;
     if(sscanf(input,"%7[a-z]|%9[0-9]%c",kind,revision,&extra)!=2||revision[0]=='0')return 0;
@@ -121,7 +131,8 @@ static Job *next_device_job(Classroom *c){
 static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33]){
     char *body=(char*)r->body;
     int is_ack=!strcmp(action,"ack");
-    if(r->length>(is_ack?2097216u:180u)||(!is_ack&&strlen(body)!=r->length))return message(400,"size");
+    int replyread=!strcmp(action,"replyread");
+    if(r->length>(is_ack?2097216u:replyread?512u:180u)||(!is_ack&&strlen(body)!=r->length))return message(400,"size");
     if(!strcmp(action,"connect")){
         char *sep=strchr(body,'|');
         if(!sep||strlen(sep+1)!=8||strspn(sep+1,"0123456789")!=8)return message(400,"registration");
@@ -130,6 +141,8 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
         clear(c);c->planning=!strcmp(r->features,"plan1");strcpy(c->boot,body);random_hex(c->epoch,16);c->seen=now();return message(200,c->epoch);
     }
     if(!constant_equal(r->epoch,c->epoch)||now()-c->seen>=8)return message(410,"reconnect");
+    if(!strcmp(action,"conversation"))return r->length?message(400,"conversation"):board_conversation(c->id);
+    if(replyread)return mark_board_replies_read(r,c->id);
     if(!strcmp(action,"bye")){clear(c);return message(200,"closed");}
     if(!strcmp(action,"poll")){
         if(!set_state(c,body))return message(400,"state");

@@ -102,6 +102,7 @@ static int scene_command(Command *c){
 }
 static void scene_tick(void){
     expire_uploads(GetTickCount64());
+    poll_local_files();
     if(liveDevice&&GetTickCount64()-liveSeen>5000)stop_voice(exitAfter);
     if(exitAfter&&!remaining&&output_finished())stop_voice(1);
 }

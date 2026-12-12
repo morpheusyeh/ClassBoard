@@ -149,6 +149,7 @@ def main():
             (source_dir / "NAudio-LICENSE.txt", "NAudio-LICENSE.txt"),
             (source_dir / "AForge-LGPL.txt", "AForge-LGPL.txt"),
             (source_dir / "ZXing-LICENSE.txt", "ZXing-LICENSE.txt"),
+            (teacher_dir.parent / "Windows-Receiver" / "source" / "fonts" / "OFL.txt", "ClassBoardSans-OFL.txt"),
         ]
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.write(output, "ClassBoardTeacher.exe")

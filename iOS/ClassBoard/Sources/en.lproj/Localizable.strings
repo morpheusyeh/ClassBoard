@@ -192,6 +192,9 @@
 "已加入有效期队列。" = "Queued for delivery.";
 "已完整播放" = "Completed";
 "已展示" = "Displayed";
+"已读" = "Read";
+"未读" = "Unread";
+"已读状态未知" = "Read status unavailable";
 "已登录，授权教室已载入。" = "Signed in. Authorized classrooms loaded.";
 "已登录，本次连接可用。" = "Signed in for this session.";
 "已移除本服务器的班级。可扫描班级二维码或输入完整班级地址重新添加。" = "Classrooms from this server were removed. Scan a classroom QR code or enter its full address to add it again.";
@@ -580,6 +583,11 @@
 "较快" = "Fast";
 "较慢" = "Slow";
 "输入回复" = "Enter reply";
+"收到白板消息后可回复" = "You can reply once the whiteboard sends a message";
+"引用这条消息" = "Quote this message";
+"引用 #%@ · %@" = "Quoting #%@ · %@";
+"取消引用" = "Remove quote";
+"原消息已过期，请刷新对话后重试。" = "The original message expired. Refresh the conversation and try again.";
 "输入文字" = "Type text";
 "输入课堂通知，可换行" = "Enter a classroom notice. Line breaks are allowed.";
 "这个教室还有文件等待保存，请稍后重试。" = "This classroom has a file waiting to be saved. Try again later.";
@@ -648,3 +656,14 @@
 "续传已过期，请重新发送。" = "The upload expired. Send it again.";
 "白板展示已改变，请重新发送。" = "The whiteboard display changed. Send it again.";
 "正在恢复白板声音…" = "Reconnecting whiteboard audio…";
+
+"从相册选照片或视频" = "Choose Photos or a Video";
+"正在从相册准备文件…" = "Preparing the selected media…";
+"无法读取相册中的文件。" = "Could not read the selected media.";
+"未收到有效的文件编号。" = "The whiteboard did not return a valid file ID.";
+
+"请更新白板程序后再走局域网发送文件。" = "Update the whiteboard app to send files over the local network.";
+
+"请选择 1 字节至 1024 MiB 的文件。" = "Choose a file from 1 byte to 1024 MiB.";
+"学校服务器中转每个文件最多 256 MiB。大文件请连接白板所在的局域网。" = "The school server can relay files up to 256 MiB. For larger files, join the whiteboard’s local network.";
+"文件会保存到当前教室白板的 Windows 下载文件夹。局域网直传最多 1024 MiB，学校服务器中转最多 256 MiB。" = "Files go to the whiteboard’s Windows Downloads folder. The limit is 1024 MiB over the local network or 256 MiB through the school server.";

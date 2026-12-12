@@ -1,5 +1,6 @@
 #include "board.h"
 #include <ctype.h>
+#include <openssl/crypto.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -141,8 +142,15 @@ static Reply admin_api(Request *r,const char *action){
         int rc=account_save(field(&f,"user"),field(&f,"password"),field(&f,"rooms"),*enabled=='1',!strcmp(action,"create-user"),0);
         return message(rc,rc==200?"ok":"account");
     }
+    if(!strcmp(action,"board-password")){
+        const char *id=field(&f,"id");
+        int code=board_password_save(id,field(&f,"password"));
+        if(code==200)revoke_board_session(id);
+        return message(code,code==200?"ok":"board-password");
+    }
     if(!strcmp(action,"ini")){
         const char *id=field(&f,"id");char key[65];if(!room_id(id)||!room_key(id,key))return message(404,"room");
+        if(board_has_account(id))return message(409,"board-account-required");
         int ext_port=0;const char *colon=strrchr(r->host,':');
         if(colon&&colon[1]&&strlen(colon+1)<=5&&strspn(colon+1,"0123456789")==strlen(colon+1)){
             int p=atoi(colon+1);if(p>0&&p<=65535)ext_port=p;
@@ -198,6 +206,15 @@ Reply dispatch(Request *r){
         if(strcmp(r->client,"1")||!permitted(r->token,"",0,NULL))return message(403,"denied");
         return read_release(r,!strcmp(r->path,"/account/teacher-release"),1);
     }
+    if(!strcmp(r->path,"/board-login")&&!strcmp(r->client,"1")){
+        Form f={0};if(!parse_form(r,&f))return message(400,"form");
+        if(!login_slot(r->peer))return message(429,"wait");
+        char key[65]={0};
+        int code=board_authenticate(field(&f,"user"),field(&f,"password"),key);
+        pthread_mutex_lock(&throttle);active_hashes--;pthread_mutex_unlock(&throttle);
+        Reply response=message(code,code==200?key:"denied");
+        OPENSSL_cleanse(key,sizeof key);return response;
+    }
     if(!strcmp(r->path,"/account/bark"))return bark_settings(r);
     if(!strcmp(r->path,"/account/who")&&!strcmp(r->client,"1")){char user[32];if(permitted(r->token,"",0,user))return message(200,user);return message(403,"denied");}
     if(!strcmp(r->path,"/account/rooms")&&!strcmp(r->client,"1")){
@@ -225,7 +242,10 @@ Reply dispatch(Request *r){
         if(strcmp(r->client,"1")||!permitted(r->token,room,0,user))return message(403,"denied");
         if(!strcmp(action,"inboxdelete"))return delete_inbox_entry(r,room,user);
         if(!strcmp(action,"reply")||!strcmp(action,"replydisplay"))return save_teacher_reply(r,room,!strcmp(action,"replydisplay"));
-        if(!strcmp(action,"replyhistory"))return r->length?message(400,"replyhistory"):teacher_reply_history(room);
+        if(!strcmp(action,"replyhistory")){
+            int receipts=r->length==4&&!memcmp(r->body,"read",4);
+            return r->length&&!receipts?message(400,"replyhistory"):teacher_reply_history(room,receipts);
+        }
         if(!strcmp(action,"inboximage"))return inbox_image(r,room);
         if(!strcmp(action,"messagepolicy"))return message_policy(r,room);
         return room_inbox(room,user,r->length==6&&!memcmp(r->body,"images",6));

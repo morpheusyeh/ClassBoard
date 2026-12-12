@@ -87,13 +87,14 @@ static int message_shortcut(void){
     SHChangeNotify(existed?0x2000:2,5,shortcut,0); /* UPDATEITEM / CREATE, PATHW */
     return 1;
 }
-enum LaunchMode { LAUNCH_HOME, LAUNCH_LOGIN, LAUNCH_MESSAGE };
+enum LaunchMode { LAUNCH_HOME, LAUNCH_LOGIN, LAUNCH_MESSAGE, LAUNCH_RECONNECT };
 static enum LaunchMode launch_mode(void){
     int argc=0;W **argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     enum LaunchMode mode=LAUNCH_HOME;
     if(argv&&argc==2){
         if(!lstrcmpiW(argv[1],L"--autostart"))mode=LAUNCH_LOGIN;
         if(!lstrcmpiW(argv[1],L"--message"))mode=LAUNCH_MESSAGE;
+        if(!lstrcmpiW(argv[1],L"--reconnect"))mode=LAUNCH_RECONNECT;
     }
     if(argv)LocalFree(argv);
     return mode;

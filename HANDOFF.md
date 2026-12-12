@@ -1,5 +1,19 @@
 # ClassBoard 交接记录
 
+已读回执需要新版 Linux 服务端、Windows 白板和所用教师端。服务端启动时为现有回复记录补充回执字段，旧请求格式可继续使用。白板对话中的前台显示触发普通回复回执，全屏回复仍按白板的展示确认记录。
+
+iOS 全屏看白板的操控快捷键在预览视图内展开，和工具栏共用横屏布局。按 [测试与验收](docs/verification.md) 核对系统实际横屏和锁定方向两种情况。
+
+iOS 和 Windows 教师端在班级对话底部发送回复。默认使用该班最新来信的序号，可从消息菜单引用其他来信。前台新消息弹窗继续提供快捷回复，继续使用已部署的回复、状态及历史接口。
+
+白板通话服务状态由 Python 通话进程在成功注册后报告，接收端轮询 Windows 事件，只更新管理窗口按钮。开机自启、账号重连和发起通话均在后台运行，通话结束时也不弹窗。升级时使用 Windows 白板完整版，确保接收端与通话组件同步。Windows 教师端的网页通话状态还需要新版 Linux 通话页面。
+
+白板账号上线时，先更新 Linux 与 Windows 白板完整版，再在学校后台按教室设置密码。旧 INI 教室在迁移前仍可连接；密码变更会撤销该教室的旧设备凭据。Windows 接收端和通话组件使用同一 Windows 用户保护的凭据。
+
+新增文件直传需更新 Windows 白板、iOS 和 Windows 教师端。局域网单文件上限 1024 MiB，学校中转 256 MiB。学校登录的原生端沿用既有局域网凭据，探测白板的文件功能后再选择传输路径。学校网页工作台继续使用中转文件槽位；浏览器直传从白板的局域网页面配对后进入。
+
+新版管理后台支持直接选择 GitHub Actions 服务端产物 ZIP，并在浏览器内提取部署包。旧版后台或者浏览器无法自动解包时，上传内层的 `ClassBoard-Linux-Server.zip`。Actions 的 Linux 打包摘要也提供这两种入口的说明。
+
 当前开发入口见 [开发与构建](docs/development.md)，本次补丁版为 `v3.6.11`。发布 Linux 服务端、Windows 教师端与白板端，以及 iOS 原生 IPA。Android 原生端暂停维护，历史 APK 保留在 v3.6.10。以下保留历史基线和当前实现摘要。历史版本与生产状态需以对应发布记录和实际部署为准。
 
 [v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 最新附件来自[源码提交](https://github.com/morpheusyeh/ClassBoard/commit/2f0a2b485b3f198fe6f0c5a3c9624d1a28e47590)，包含后台自动识别上传版本、教师回复的白板窗口状态和全屏选项、Windows 教师端离线预览修复。iOS 版本 3.6.11，构建号 25。[Actions 打包](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726028550) · [附件替换记录](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726702441)

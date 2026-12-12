@@ -50,6 +50,11 @@ $extra += @(
     "/resource:$wv2Loader86,WebView2Loader.x86.dll",
     "/resource:$wv2Setup,MicrosoftEdgeWebview2Setup.exe"
 )
+$fontDir = Join-Path $PSScriptRoot '..\..\Windows-Receiver\source\fonts'
+foreach ($fontName in @('ClassBoardSans-Regular.ttf','ClassBoardSans-Bold.ttf','OFL.txt')) {
+    $fontFile = Join-Path $fontDir $fontName
+    $extra += "/resource:$fontFile,$fontName"
+}
 $inputs = @(Get-ChildItem '*.cs' | ForEach-Object { $_.Name })
 $verFile = Join-Path $PSScriptRoot '..\..\VERSION'
 $ver = if (Test-Path $verFile) { (Get-Content $verFile -Raw).Trim() } else { '3.3.0' }

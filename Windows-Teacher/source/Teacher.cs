@@ -27,7 +27,7 @@ static class Program {
     static void Launch() {
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new Teacher());
+        using(var typography=new WorkspaceTypography())Application.Run(new Teacher());
     }
 }
 
@@ -69,16 +69,31 @@ sealed partial class Teacher : Form {
     sealed class Item { public string Id,Name; public long Due; public override string ToString(){return Name;} }
     static readonly Color MediaToolbar=Color.FromArgb(26,38,48);
     static readonly Color IosBg=Color.FromArgb(241,245,247),IosCard=Color.White,IosLine=Color.FromArgb(219,228,234),IosInk=Color.FromArgb(22,39,51),IosMuted=Color.FromArgb(82,101,115),IosBlue=Color.FromArgb(24,91,144),IosBlueSoft=Color.FromArgb(229,242,251),IosGreen=Color.FromArgb(25,111,76),IosRed=Color.FromArgb(255,59,48),IosRedSoft=Color.FromArgb(255,236,235),IosFill=Color.FromArgb(233,239,243);
+    enum NoticeTone { Progress, Success, Error }
+    Color NoticeColor(NoticeTone tone){
+        if(SystemInformation.HighContrast)return SystemColors.WindowText;
+        switch(tone){
+            case NoticeTone.Success:return darkMode?Color.FromArgb(145,224,183):IosGreen;
+            case NoticeTone.Error:return darkMode?Color.FromArgb(255,172,174):Color.FromArgb(167,37,42);
+            default:return darkMode?Color.FromArgb(154,200,255):IosBlue;
+        }
+    }
+    void SetNotice(Label label,string text,NoticeTone tone){
+        label.Tag=tone;
+        label.ForeColor=NoticeColor(tone);
+        label.Text=text;
+    }
     public Teacher() {
-        Text="课堂白板 · Windows 教师工作台 3.6.11"; Font=new Font("Microsoft YaHei UI",9.75f); BackColor=IosBg; ForeColor=IosInk;
+        Text="课堂白板 · Windows 教师工作台 3.6.11"; Font=new Font(WorkspaceTypography.Family,9.75f); BackColor=IosBg; ForeColor=IosInk;
         MinimumSize=new Size(860,580); Size=new Size(1160,790); StartPosition=FormStartPosition.CenterScreen;
         status.BackColor=Color.White;status.ForeColor=IosMuted;status.Height=44;status.Padding=new Padding(16,10,16,8);
         feedbackLine.BackColor=IosBlueSoft;feedbackLine.ForeColor=IosInk;
         login.Dock=DockStyle.None;login.AutoSize=true;login.Padding=new Padding(0);
         host.Width=360;user.Width=password.Width=260;
         try { if(File.Exists(saved))host.Text=File.ReadAllText(saved); }catch(IOException){}
-        top.BackColor=Color.White;top.WrapContents=false;top.Height=56;top.Padding=new Padding(16,10,16,8);top.Dock=DockStyle.Top;
-        rooms.Width=220;Add(top,"当前教室",rooms);
+        top.BackColor=IosCard;top.WrapContents=true;top.AutoSize=true;top.AutoSizeMode=AutoSizeMode.GrowAndShrink;
+        top.MinimumSize=new Size(0,58);top.Padding=new Padding(14,8,12,7);top.Dock=DockStyle.Top;top.Paint+=PaintSurface;
+        rooms.Width=186;Add(top,"当前教室",rooms);
         var topBoard=PreviewButton(top,"全屏看白板");StylePrimary(topBoard);
         var topCall=new PressButton{Text="实时通话",AutoSize=true};StyleGreen(topCall);topCall.Click+=(s,e)=>SelectPage("实时通话");top.Controls.Add(topCall);
         var topState=ActionButton(top,"刷新状态",async()=>{status.Text=State(await Api("status"));});StyleTint(topState);
@@ -209,10 +224,11 @@ sealed partial class Teacher : Form {
         var bottom=Row();bottom.BackColor=Color.White;bottom.Dock=DockStyle.Bottom;bottom.Height=50;bottom.Padding=new Padding(16,7,16,7);
         var stopShowBtn=ActionButton(bottom,"停止播放并退出展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});StyleDanger(stopShowBtn);
         var sidebar=workspaceSidebar=BuildSidebar();
-        var layout=workspaceLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,BackColor=IosLine,Margin=Padding.Empty,Padding=Padding.Empty};
+        var layout=workspaceLayout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,BackColor=IosBg,Margin=Padding.Empty,Padding=new Padding(10,10,10,6)};
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,216));layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        top.Margin=new Padding(0,0,0,1);tabs.Margin=Padding.Empty;bottom.Margin=new Padding(0,1,0,0);status.Margin=new Padding(0,1,0,0);
+        top.Margin=new Padding(2,0,0,6);tabs.Margin=new Padding(2,0,0,0);bottom.Margin=new Padding(2,4,0,0);status.Margin=new Padding(0,4,0,0);
+        bottom.Paint+=PaintSurface;
         layout.Controls.Add(sidebar,0,0);layout.SetRowSpan(sidebar,3);
         layout.Controls.Add(top,1,0);layout.Controls.Add(tabs,1,1);
         tabs.Appearance=TabAppearance.FlatButtons;tabs.SizeMode=TabSizeMode.Fixed;tabs.ItemSize=new Size(1,1);
@@ -225,26 +241,17 @@ sealed partial class Teacher : Form {
         InitTeacherOptions(duration,ask,speak,first,second);
         ShowLogin(true);InitAppearance(appearanceCard);
     }
-    static FlowLayoutPanel Column(){return new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(16)};}
+    static FlowLayoutPanel Column(){return new WorkspaceFlow{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(16)};}
     static FlowLayoutPanel Row(){return new FlowLayoutPanel{AutoSize=true,WrapContents=true,Padding=new Padding(0,4,0,4),Margin=new Padding(0,2,0,2)};}
     static FlowLayoutPanel Card(Control parent,string heading=null){
-        var c=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,MinimumSize=new Size(680,0),BackColor=IosCard,Padding=new Padding(18,14,18,16),Margin=new Padding(0,0,0,14)};
-        c.Paint+=PaintSurface;
-        if(!string.IsNullOrEmpty(heading))c.Controls.Add(new Label{AutoSize=true,Text=heading,Font=new Font("Microsoft YaHei UI",11.5f,FontStyle.Bold),ForeColor=IosInk,Margin=new Padding(0,0,0,8)});
+        var c=new WorkspaceFlow(true){FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,MinimumSize=new Size(540,0),BackColor=IosCard,Padding=new Padding(20,15,20,17),Margin=new Padding(0,0,0,14)};
+        if(!string.IsNullOrEmpty(heading))c.Controls.Add(new Label{AutoSize=true,Text=heading,Font=new Font(WorkspaceTypography.Family,11.5f,FontStyle.Bold),ForeColor=IosInk,Margin=new Padding(0,0,0,8)});
         parent.Controls.Add(c);return c;
     }
     static void PaintSurface(object sender,PaintEventArgs e){
         var c=(Control)sender;
-        if(c.Width<2||c.Height<2)return;
-        bool dark=c.BackColor.GetBrightness()<.5f;
-        var border=dark?Color.FromArgb(61,80,94):IosLine;
-        var top=dark?Color.FromArgb(44,64,79):Color.FromArgb(224,240,244);
-        var edge=new Rectangle(1,1,c.Width-2,3);
-        if(edge.Width>0){
-            using(var wash=new System.Drawing.Drawing2D.LinearGradientBrush(edge,top,c.BackColor,0f))
-                e.Graphics.FillRectangle(wash,edge);
-        }
-        using(var pen=new Pen(border))e.Graphics.DrawRectangle(pen,0,0,c.Width-1,c.Height-1);
+        if(c is Label)return;
+        GlassSurface(e.Graphics,c.ClientRectangle,c.BackColor,false,12);
     }
     static void StyleBase(Button b,Color bg,Color fg,Color hover){
         b.FlatStyle=FlatStyle.Flat;b.BackColor=bg;b.ForeColor=fg;b.UseVisualStyleBackColor=false;
@@ -279,9 +286,9 @@ sealed partial class Teacher : Form {
     }
     Button ActionButton(Control parent,string name,Func<Task> action){
         var b=new PressButton{Text=name,AutoSize=true};StyleNeutral(b);parent.Controls.Add(b);
-        b.Click+=async(s,e)=>{if(busy||mic!=null||streaming||rtcActive){status.Text="请先结束录音或等待当前操作完成。";return;}
-            busy=true;rooms.Enabled=false;status.Text="处理中…";
-            try {await action();if(status.Text=="处理中…")status.Text="操作完成。";}catch(Exception ex){status.Text=ex.GetBaseException().Message;}
+        b.Click+=async(s,e)=>{if(busy||mic!=null||streaming||rtcActive){SetNotice(status,"请先结束录音或等待当前操作完成。",NoticeTone.Progress);return;}
+            busy=true;rooms.Enabled=false;SetNotice(status,"处理中…",NoticeTone.Progress);
+            try {await action();if(status.Text=="处理中…")SetNotice(status,"操作完成。",NoticeTone.Success);}catch(Exception ex){SetNotice(status,ex.GetBaseException().Message,NoticeTone.Error);}
             finally {rooms.Enabled=true;busy=false;}
         };return b;
     }
@@ -450,7 +457,7 @@ sealed partial class Teacher : Form {
                 await SendMediaOrCommand(body);
             }else throw;
         }
-        status.Text="白板已确认接收。";}
+        SetNotice(status,"白板已确认接收。",NoticeTone.Success);}
     Task Scene(string code){return Send("scene",Utf(code));}
     static string State(string raw){var k=raw.Split('|')[0];return k=="offline"?"白板离线":k=="idle"?"白板在线 · 待机":k=="read"?"白板正在朗读":k=="photo"?"正在展示图片":k=="audio"?"正在播放录音":"白板状态："+k;}
     void ResetImage(){var old=preview.Image;preview.Image=null;if(old!=null)old.Dispose();}
@@ -667,7 +674,7 @@ sealed partial class Teacher : Form {
             bool bright=SystemInformation.UIEffectsEnabled&&(recTick%6)<3;
             using(var halo=new SolidBrush(Color.FromArgb(bright?72:28,255,59,48)))g.FillEllipse(halo,10,11,22,22);
             using(var dot=new SolidBrush(IosRed))g.FillEllipse(dot,16,17,10,10);
-            using(var fBold=new Font("Microsoft YaHei UI",9.75f*fontScale,FontStyle.Bold))
+            using(var fBold=new Font(WorkspaceTypography.Family,9.75f*fontScale,FontStyle.Bold))
             using(var fMono=new Font("Consolas",10f*fontScale,FontStyle.Bold)){
                 var ink=darkMode?Color.FromArgb(255,181,176):Color.FromArgb(167,30,25);
                 var labelBounds=new Rectangle(34,0,TextRenderer.MeasureText("正在录音",fBold).Width,recBanner.Height);
