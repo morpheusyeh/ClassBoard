@@ -1,4 +1,5 @@
 from pathlib import Path
+import zipfile
 import hashlib
 import json
 import os
@@ -47,7 +48,14 @@ assert workflow['path'] == '.github/workflows/package-all.yml'
 assert workflow['head_branch'] == 'main' and workflow['conclusion'] == 'success'
 commit = workflow['head_sha']
 local = {path.name:path for path in (root/'release').iterdir()}
+light = 'ClassBoard-Windows-Receiver-Light.zip'
+with zipfile.ZipFile(local['ClassBoard-Windows-Receiver.zip']) as full, zipfile.ZipFile(local[light]) as small:
+    assert full.testzip() is None and small.testzip() is None
+    assert 'Voices/model.onnx' in full.namelist() and not any(n.startswith('Voices/') for n in small.namelist())
+    for member in ('ClassBoard.exe', 'ClassBoard.VERSION'):
+        assert full.read(member) == small.read(member)
 assert set(local) == {
+    light,
     'ClassBoard-Linux-Server.zip', 'ClassBoard-Windows-Receiver.zip',
     'ClassBoard-Windows-Teacher.zip', 'ClassBoardTeacher-ios.ipa', 'SHA256SUMS.txt',
 }
@@ -58,20 +66,21 @@ entries = dict(line.split('  ', 1)[::-1] for line in local['SHA256SUMS.txt'].rea
 assert entries == {name:digest for name,digest in digests.items() if name != 'SHA256SUMS.txt'}
 original = list_assets()
 legacy = set(original) - set(local)
-assert set(local) <= set(original)
-assert legacy <= {'ClassBoard.exe', 'ClassBoardTeacher.exe', 'ClassBoard-Windows-Receiver-Light.zip'}
-changed = {name for name in local if original[name]['digest'] != 'sha256:'+digests[name]}
+added = set(local) - set(original)
+assert added <= {light}
+assert legacy <= {'ClassBoard.exe', 'ClassBoardTeacher.exe'}
+changed = {name for name in local if name in added or original[name]['digest'] != 'sha256:'+digests[name]}
 assert changed or legacy
 component = os.environ.get('REFRESH_COMPONENT', 'all')
 assert component in ('all', 'receiver')
 if component == 'receiver':
-    assert changed <= {'ClassBoard-Windows-Receiver.zip', 'SHA256SUMS.txt'}
+    assert changed <= {light,'ClassBoard-Windows-Receiver.zip', 'SHA256SUMS.txt'}
 (root/'before.json').write_text(json.dumps(release,ensure_ascii=False,indent=2))
 before = release['body'] or ''
 if legacy:
     before = before.replace('。Windows 同时提供单独 EXE。', '。')
-    before = '\n'.join(line for line in before.splitlines()
-                       if not line.startswith('- 已安装白板可选 ClassBoard-Windows-Receiver-Light.zip'))
+if light not in before:
+    before += f'\n- 已安装白板可选 {light}，沿用已有语音资源。首次安装请使用完整版。\n'
 heading = f"### {tag} 附件更新（构建 {run}）"
 assert heading not in before
 insert = (f"{heading}\n\n{os.environ['REFRESH_NOTES'].strip()}\n\n"
@@ -82,6 +91,7 @@ marker = '### 下载与安装'
 release_notes.write_text(before.replace(marker,insert+marker,1) if marker in before else before.rstrip()+'\n\n'+insert)
 ready = False
 try:
+    uploaded = {}
     staged_paths = []
     for name in sorted(changed):
         path = local[name]
@@ -95,12 +105,14 @@ try:
         print(gh('release','upload',tag,*staged_paths,'--repo',repo),flush=True)
     uploaded = list_assets()
     for name in local:
-        assert uploaded[name]['id']==original[name]['id']
+        if name not in added:
+            assert uploaded[name]['id']==original[name]['id']
         if name in changed:
             verify(uploaded[stage_prefix+name],name)
     # Once all uploads are verified, switch the canonical names. Move the checksum last.
     for name in sorted(changed,key=lambda n:(n=='SHA256SUMS.txt',n)):
-        rename(uploaded[name],backup_prefix+name)
+        if name not in added:
+            rename(uploaded[name],backup_prefix+name)
         rename(uploaded[stage_prefix+name],name)
     for name in sorted(legacy):
         rename(uploaded[name],backup_prefix+name)
@@ -111,6 +123,9 @@ try:
     ready = True
 except Exception:
     current = list_assets()
+    for name in added:
+        if stage_prefix+name in uploaded and name in current and current[name]['id'] == uploaded[stage_prefix+name]['id']:
+            delete(current[name])
     by_id = {item['id']:item for item in current.values()}
     for name in original:
         old = by_id[original[name]['id']]

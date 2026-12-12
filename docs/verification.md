@@ -1,5 +1,7 @@
 # 本地测试与真机验收
 
+发版前检查白板两个 ZIP 的 ClassBoard.exe 和 ClassBoard.VERSION 完全一致，完整版包含 Voices/model.onnx，轻量包不带 Voices 目录。核对五个程序包及校验清单。
+
 ## 本轮交互验收
 
 1. iPhone 分别开启与关闭「请学生回应」，使用大字号输入多行文字。课堂反馈应紧贴输入框，键盘收起后仍可看到反馈及固定发送栏。

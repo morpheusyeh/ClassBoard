@@ -7,7 +7,7 @@
 - 按 [测试与验收](docs/verification.md) 写清验证的平台和版本。构建、验包、模拟测试和真机联调分别记录。
 - 仅在用户明确要求时触发 GitHub Actions。日常提交沿用当前版本，不打 `v*` 标签。用户要求发版或升级时，按 [部署与发布](docs/deployment.md) 核对范围、产物和线上目标。
 
-- GitHub Release 仅发布 Linux 服务端、Windows 白板接收端、Windows 教师端的完整 ZIP、iOS IPA 及 SHA-256 清单。独立 EXE 与轻量 ZIP 可用于 Actions 调试。
+- GitHub Release 必须同时发布 Windows 白板完整版和轻量更新 ZIP，另附 Linux 和 Windows 教师端完整 ZIP、iOS IPA 和 SHA-256 清单。独立 EXE 仅供 Actions 调试。
 
 iOS Scriptable 脚本端已于 v3.6.10 停止维护。后续功能、缺陷修复、版本号更新、测试与发行打包仅针对受维护的客户端。iOS 使用原生 App。Android 原生端自 v3.6.11 起暂停维护，保留源码与历史 APK，常规构建及发行不含 Android 原生端。
 

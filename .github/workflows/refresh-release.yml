@@ -16,7 +16,7 @@ on:
         type: string
         required: true
       component:
-        description: Replace all full packages or only the Windows receiver
+        description: Replace all packages or both Windows receiver ZIPs
         type: choice
         options: [all, receiver]
         default: all
@@ -70,7 +70,7 @@ jobs:
               cp action/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release/
               cp action/ClassBoard-iOS/ClassBoardTeacher.ipa release/ClassBoardTeacher-ios.ipa
             fi
-            cp "$board_package" release/
+            cp "$board_package" "${board_package%.zip}-Light.zip" release/
             (cd release && sha256sum * > SHA256SUMS.txt)
           )
           python3 .github/scripts/refresh_release.py
