@@ -38,6 +38,7 @@ int board_password_save(const char *room,const char *password);
 int board_authenticate(const char *room,const char *password,char key[65]);
 void revoke_board_session(const char *room);
 char *room_list(const char *user);
+char *inbox_heads(const char *user);
 char *user_list(void);
 int account_save(const char *name,const char *password,const char *rooms,int enabled,int create,int admin);
 int authenticate(const char *name,const char *password,int admin,char token[33]);

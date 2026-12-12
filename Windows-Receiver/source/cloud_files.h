@@ -58,6 +58,8 @@ static int save_download_name(const W *temporary,const W *directory,const W *nam
     return 0;
 }
 
+#include "file_chunk.h"
+
 /* -1 means the transport can retry, 0 means the file could not be saved, 1 means saved. */
 static int fetch_download(CloudClient *c,const char *id,int size,const W *name){
     W *directory=0,temporary[1024],wideId[33];
@@ -69,16 +71,14 @@ static int fetch_download(CloudClient *c,const char *id,int size,const W *name){
     if(file==(H)(IP)-1){CoTaskMemFree(directory);return 0;}
     int result=-1,offset=0;
     while(offset<size&&c->generation==__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)){
-        unsigned char *data=0;int count=0;
         int wanted=size-offset>1048576?1048576:size-offset;
-        c->updateOffset=offset;
-        int code=cloud_call(c,"fileget",id,wanted,&data,&count);
+        unsigned char *data=read_file_chunk(c,id,offset,wanted);
+        if(!data)break;
         U written;
-        if(code!=200||count!=wanted){free(data);break;}
-        int ok=WriteFile(file,data,(U)count,&written,0)&&written==(U)count;
+        int ok=WriteFile(file,data,(U)wanted,&written,0)&&written==(U)wanted;
         free(data);
         if(!ok){result=0;break;}
-        offset+=count;
+        offset+=wanted;
     }
     int flushed=offset==size&&FlushFileBuffers(file);
     int closed=CloseHandle(file);

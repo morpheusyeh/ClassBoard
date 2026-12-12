@@ -1,5 +1,16 @@
 # 开发与构建
 
+## 从改动定位测试
+
+| 变更 | 需要一起看的代码 | 从仓库根目录运行 |
+| --- | --- | --- |
+| 教师收件消息 | `storage.c` 的 `VISIBLE_INBOX`、`routes.c`、`BoardApp.swift` 的 `watchInbox`、`Connections.cs` 的 `PollInbox`、`teacher.html` 的 `pollInbox` | `node tests/inbox-poll.cjs` 与下方 HTTPS 测试 |
+| 实时讲话和拖图 | `relay.c` 的 `phone`、`next_device_job` 及白板的 `scene` 处理 | `make -C Linux/native && python3 tests/classroom-transport.py` |
+| 中转文件下载 | `files.c`、白板的 `cloud_files.h` 和 `file_chunk.h` | `cc -std=c11 -Wall -Wextra tests/file-chunk.c -o /tmp/cb-chunk && /tmp/cb-chunk` |
+| 个人侧载包 | 仓库 `VERSION`、iOS `Info.plist` 和中文本地化 | `python3 tests/ios-ipa.py ClassBoardTeacher-ios.ipa` |
+
+版本升级时同步根目录 `VERSION` 和 iOS 的 `CFBundleShortVersionString`，递增 `CFBundleVersion`。Windows 教师端标题读取构建时写入的程序集版本。Linux 本地更换版本号后先运行 `make -C Linux/native clean` 再构建，以免沿用旧二进制。发布说明提取自 CHANGELOG 中与标签同名的二级标题。
+
 ## 对话和菜单维护
 
 - `storage.c` 统一处理清空范围。修改收件、回复、旧版回复或白板对话查询时，先按教室及身份过滤再截取最近记录。保留单条删除、回执和清空各自的语义。

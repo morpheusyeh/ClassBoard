@@ -1,0 +1,68 @@
+// Exercise the actual web poller with a deterministic clock and two granted rooms.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const html = fs.readFileSync(require.resolve('../Linux/teacher.html'), 'utf8');
+const start = html.indexOf('let inboxHeadsRetryAt=');
+const end = html.indexOf('setInterval(pollInbox', start);
+assert(start >= 0 && end > start);
+
+async function check() {
+  const events = [], reads = [], storage = new Map();
+  let clock = 100, code = 200, heads = 0, latest = {a: 7,b: 0};
+  const context = {
+    owner:'teacher',token:'session',checkingInbox:false,
+    rooms:[{id:'a'},{id:'b'}],document:{hidden:false},Date:{now:()=>clock},
+    localStorage:{getItem:key=>storage.get(key) ?? null,setItem:(key,value)=>storage.set(key,value)},
+    inboxDialog:{open:false,showModal(){}},inboxTitle:{},el:()=>({}),closeInboxReply(){},
+    renderInboxPopup:(_,rows)=>events.push(...rows.map(r=>r.seq)),
+    async timedPost(path,body) {
+      assert.equal(path,'/account/inbox-heads');
+      assert.equal(body,'');
+      heads++;
+      if(code!==200)throw Object.assign(Error(),{code});
+      return Object.entries(latest).map(([id,n])=>id+'\t'+n+'\n').join('');
+    },
+    async fetchInbox({id}) {
+      reads.push(id);
+      return latest[id] ? [{seq:latest[id]}] : [];
+    }
+  };
+  const poll = vm.runInNewContext(html.slice(start,end)+'\npollInbox',context);
+  await poll();await poll();
+  assert.equal(heads,2);
+  assert.deepEqual(reads,[]);
+  assert.deepEqual(events,[]);
+  latest.b=8;
+  code=503;
+  await poll();
+  assert.deepEqual(reads,[]);
+  code=200;
+  await poll();await poll();
+  assert.deepEqual(reads,['b']);
+  assert.deepEqual(events,[8]);
+  latest.a=0;latest.b=6;
+  await poll();
+  assert.deepEqual(reads,['b']);
+  latest.a=9;latest.b=10;
+  await poll();
+  assert.deepEqual(events,[8,9,10]);
+  code=404;
+  await poll();
+  const count=heads;
+  clock+=299999;
+  latest.a=11;
+  await poll();
+  assert.equal(heads,count);
+  assert.deepEqual(reads.slice(-4),['a','b','a','b']);
+  assert.deepEqual(events,[8,9,10,11]);
+  clock++;code=200;
+  await poll();
+  assert.equal(heads,count+1);
+  assert.equal(reads.length,7);
+  context.document.hidden=true;
+  await poll();
+  assert.equal(heads,count+1);
+  console.log('PASS: idle, per-room changes, 503, clear/delete, legacy fallback and recovery');
+}
+check().catch(error=>{console.error(error);process.exitCode=1;});

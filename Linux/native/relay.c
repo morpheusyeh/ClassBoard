@@ -114,6 +114,12 @@ static int preview_job(const Job *j){
          (j->length==17&&(!memcmp(j->body,"hdframe2|",9)||!memcmp(j->body,"hdframe3|",9))));
 }
 
+static int speech_packet(unsigned char op){return op=='C'||op=='E';}
+static int stream_packet(unsigned char op){return speech_packet(op)||op=='M'||op=='U';}
+static int photo_adjustment(unsigned char op,size_t length){
+    return (op=='P'&&length==5)||(length==1&&(op=='+'||op=='-'||op=='='));
+}
+
 static Job *next_device_job(Classroom *c){
     Job *first=NULL;
     double current=now();
@@ -121,7 +127,7 @@ static Job *next_device_job(Classroom *c){
         if(j->code||j->taken||j->expires<=current)continue;
         if(!first)first=j;
         if(!preview_job(j)){
-            if(!strcmp(j->action,"scene")&&j->length&&(j->body[0]=='M'||j->body[0]=='P'))return j;
+            if(!strcmp(j->action,"scene")&&j->length&&(j->body[0]=='M'||j->body[0]=='P'||speech_packet(j->body[0])))return j;
             break;
         }
     }
@@ -287,7 +293,9 @@ static Reply phone(Request *r,Classroom *c,const char *action){
     if(!strcmp(action,"previewquality"))return message(200,"original1");
     int hide=!strcmp(action,"hide"),text=!strcmp(action,"text")||!strcmp(action,"readn")||!strcmp(action,"read");
     int planning=plan_action(action);
-    int scene=!strcmp(action,"scene"),packet=scene&&r->length&&(*r->body=='C'||*r->body=='E'||*r->body=='M'||*r->body=='U');
+    int scene=!strcmp(action,"scene");
+    unsigned char op=scene&&r->length?r->body[0]:0;
+    int packet=stream_packet(op);
     if(!planning&&!scene&&!hide&&!text&&strcmp(action,"photo")&&strcmp(action,"audio"))return message(404,"route");
     if(!live(c))return message(503,"offline");
     if(planning&&!c->planning)return message(503,"upgrade-board");
@@ -302,8 +310,13 @@ static Reply phone(Request *r,Classroom *c,const char *action){
     Job **tail=&c->jobs;
     for(;*tail;tail=&(*tail)->next){
         Job *prev=*tail;
-        int prev_pkt=!strcmp(prev->action,"scene")&&prev->length&&(*prev->body=='C'||*prev->body=='E'||*prev->body=='M'||*prev->body=='U');
-        if(prev->code||planning||plan_action(prev->action)||(packet&&prev_pkt))continue;
+        if(prev->code||planning||plan_action(prev->action))continue;
+        unsigned char prior=!strcmp(prev->action,"scene")&&prev->length?prev->body[0]:0;
+        if(packet&&stream_packet(prior))continue;
+        /* Audio packets use a session ID independent of the photo revision.
+           Keep display changes exclusive, but let audio queue during a drag. */
+        if((speech_packet(op)&&photo_adjustment(prior,prev->length))||
+           (photo_adjustment(op,r->length)&&speech_packet(prior)))continue;
         if(!hide)return message(409,"changed");
         if(!prev->taken)complete(prev,409,"cancelled");
     }

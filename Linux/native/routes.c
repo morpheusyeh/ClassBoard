@@ -222,6 +222,12 @@ Reply dispatch(Request *r){
     }
     if(!strcmp(r->path,"/account/bark"))return bark_settings(r);
     if(!strcmp(r->path,"/account/who")&&!strcmp(r->client,"1")){char user[32];if(permitted(r->token,"",0,user))return message(200,user);return message(403,"denied");}
+    if(!strcmp(r->path,"/account/inbox-heads")){
+        char user[32];
+        if(strcmp(r->client,"1")||!permitted(r->token,"",0,user))return message(403,"denied");
+        if(r->length)return message(400,"inbox-heads");
+        return list_reply(inbox_heads(user));
+    }
     if(!strcmp(r->path,"/account/rooms")&&!strcmp(r->client,"1")){
         char user[32];if(!permitted(r->token,"",0,user))return message(403,"denied");
         return list_reply(room_list(user));

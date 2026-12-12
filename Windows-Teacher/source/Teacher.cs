@@ -84,7 +84,7 @@ sealed partial class Teacher : Form {
         label.Text=text;
     }
     public Teacher() {
-        Text="课堂白板 · Windows 教师工作台 3.6.11"; Font=new Font(WorkspaceTypography.Family,9.75f); BackColor=IosBg; ForeColor=IosInk;
+        Text="课堂白板 · Windows 教师工作台 "+Assembly.GetExecutingAssembly().GetName().Version.ToString(3); Font=new Font(WorkspaceTypography.Family,9.75f); BackColor=IosBg; ForeColor=IosInk;
         MinimumSize=new Size(860,580); Size=new Size(1160,790); StartPosition=FormStartPosition.CenterScreen;
         status.BackColor=Color.White;status.ForeColor=IosMuted;status.Height=44;status.Padding=new Padding(16,10,16,8);
         feedbackLine.BackColor=IosBlueSoft;feedbackLine.ForeColor=IosInk;

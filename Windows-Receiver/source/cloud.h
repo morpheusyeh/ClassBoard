@@ -99,7 +99,8 @@ static int cloud_call_n(CloudClient *c,const char *action,const void *body,int b
         }
     }
     if(ok&&code==200){
-        int cap=limit<4096?limit+1:4096;unsigned char *buf=malloc(cap);
+        int cap=(limit<4096||!strcmp(action,"fileget"))?limit+1:4096;
+        unsigned char *buf=malloc(cap);
         ok=buf!=0;int used=0;
         while(ok){
             if(used==cap-1){

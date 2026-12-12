@@ -1,5 +1,12 @@
 # 部署、升级与发布
 
+## 升级后核对消息和图片讲解
+
+1. 先备份并更新 Linux 服务和配套网页。代理需转发 `POST /account/inbox-heads` 的两个 `X-Board-*` 鉴权头，禁用共享缓存。仅此项优化不需要新表或新端口。
+2. 用获授权的测试账号登录，在网页前台关闭对话框。网络面板应看到汇总请求返回 200。若始终是 404，检查服务二进制、代理路由以及客户端 5 分钟的回退期。403 时检查会话与请求头，切勿将令牌贴入日志。
+3. 更新 Windows 白板以启用文件分块重试。更新 iOS、Windows 教师端并刷新网页以启用汇总查询。只安装新版 IPA 时仍可连接旧服务器，但异地讲解与拖图的并发改进依赖新版 Linux。
+4. 用测试图片边讲边拖，确认学生端仍显示图片并能听见讲话。回退 Linux 服务时一并还原同版网页，客户端在收到 404 后会恢复逐班查询。
+
 ## 升级对话和文件服务
 
 1. 备份学校数据库并更新 Linux 服务。首次启动自动创建 `chat_limits` 表和账号清理触发器。保留原有消息和附件。检查代理允许两个 `chatclear` 接口以及单块 1 MiB 加 32 字节传输编号的请求体。
@@ -32,11 +39,11 @@ GitHub Actions 在用户明确要求时执行。只需要编译时，按组件�
 
 如需替换现有附件，使用 `refresh-release.yml`，指定原标签、成功的构建 ID、五个程序包的 SHA256SUMS.txt 文件摘要及说明。选择 `component=receiver` 同时更新两个白板包，保留其他三个包。旧版缺少轻量包时自动补齐。
 
-## v3.6.11 附件更新
+## v3.6.12 升级步骤
 
-1. 从 [GitHub Release](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 下载新版 Linux、Windows 和 iOS 产物。使用 `sha256sum -c SHA256SUMS.txt --ignore-missing` 核对已下载的文件。
-2. 在学校后台的「服务端更新」上传 `ClassBoard-Linux-Server.zip`。已有自动更新定时器时，等待检查或执行 `sudo systemctl start classboard-auto-update.service`。检查服务日志，并重新打开后台，确认「移动端与脚本」不再显示版本输入框。该批附件仍显示版本 3.6.11。
-3. 发布 Windows 两端 ZIP，分别从白板和教师端检查并安装更新。已装白板可用轻量 ZIP，保留原教室配置与语音资源。iOS 从更新后的 IPA 重新侧载，IPA 内版本仍为 3.6.11、构建号 25。
+1. 从 [GitHub Release](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.12) 下载新版 Linux、Windows 和 iOS 产物。使用 `sha256sum -c SHA256SUMS.txt --ignore-missing` 核对已下载的文件。
+2. 在学校后台的「服务端更新」上传 `ClassBoard-Linux-Server.zip`。已有自动更新定时器时，等待检查或执行 `sudo systemctl start classboard-auto-update.service`。检查服务日志，并重新打开后台，确认「移动端与脚本」不再显示版本输入框。检查 `/version` 已返回 3.6.12。
+3. 发布 Windows 两端 ZIP，分别从白板和教师端检查并安装更新。已装白板可用轻量 ZIP，保留原教室配置与语音资源。iOS 从更新后的 IPA 重新侧载，核对版本 3.6.12、构建号 26。
 4. 在测试教室关闭、打开白板「发给教师」窗口，核对教师端状态。分别发送默认回复与全屏回复，再断开白板测试 Windows 教师端的离线提示。
 
 GitHub 上的附件替换与学校服务器的上传、安装是独立操作。已上传的移动端历史包保留原发布记录，重新上传可按包内元数据刷新卡片。

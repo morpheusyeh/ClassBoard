@@ -4,6 +4,13 @@
 
 ## 本轮交互验收
 
+| 场景 | 操作 | 通过条件 |
+| --- | --- | --- |
+| 空闲轮询与账号隔离 | 账号 A 授权两个班，B 只授权一个。先保留历史来信，再依次发新消息、删除、清空和再发 | 初次无旧弹窗。无变化时每轮一次汇总。只读取有新消息的班。A 的操作不影响 B |
+| 兼容与恢复 | 测试环境分别返回 404、503，恢复后核对消息 | 404 期间回退，5 分钟后再探测。503 不推进序号。新消息只提示一次 |
+| 讲话与图片 | 延迟白板对平移的确认，同时提交讲话包，反向再测。换图后重放旧版本的拖动 | 允许前两种顺序，拒绝已过期的图片操作 |
+| 下载短暂中断 | 在第二块模拟短读和网关错误，再模拟租约失效 | 只重复当前偏移，最多两次额外请求。租约失效不继续重试，未完成文件不能以最终文件名出现 |
+
 - 在 iPhone 选择 599 秒、600 秒、601 秒音频，应仅拒绝最后一个。录音和讲话按钮宽度应为 3∶1。图片页开始讲话不应打开通话窗口，连续拖图、缩放、关闭调整面板后核对声音，两个入口均可停麦，白板保留图片。进入后台后核对麦克风释放。
 
 1. iPhone 分别开启与关闭「请学生回应」，使用大字号输入多行文字。实时画面和输入区之间应无分组空白。检查语音转文字右侧的回应开关，字数下方清除反馈后等待两次轮询，旧反馈应保持隐藏。检查新回应、展开外观预览、点击消息右侧菜单及断网发送后恢复多行草稿。
@@ -19,7 +26,7 @@
 
 每次验证注明源码提交、产物 SHA-256、平台和版本。报告要区分编译成功、模拟测试、验包和实体设备联调。
 
-## v3.6.11 最新附件的验证记录
+## v3.6.11 历史附件的验证记录
 
 - [Actions 打包](https://github.com/morpheusyeh/ClassBoard/actions/runs/48726028550) 通过 Linux x86_64、Windows 教师端与白板端、iOS Xcode 构建。校验了四个 ZIP、两个 EXE 和 IPA，确认 IPA 的默认英文名称、简体中文显示名称和 Bundle Identifier，构建号为 25。
 - 使用该 Linux 产物通过本地 HTTPS 核对七个上传槽位。双教室测试覆盖窗口开关状态、旧白板、离线、租约拒绝、存入发件窗口及全屏展示回执。
@@ -31,7 +38,11 @@
 git diff --check
 make -C Linux/native
 node tests/web-preview.cjs
-bash -n Linux/deploy.sh iOS/sign-ios.sh
+node tests/inbox-poll.cjs
+python3 tests/classroom-transport.py
+cc -std=c11 -Wall -Wextra tests/file-chunk.c -o /tmp/cb-chunk && /tmp/cb-chunk
+cc -std=c11 -Wall -Wextra tests/media-upload-core.c -o /tmp/cb-media && /tmp/cb-media
+bash -n Linux/deploy.sh && bash -n iOS/sign-ios.sh
 ```
 
 `web-preview.cjs` 覆盖网页预览入口、横向布局、归一化拖动、二进制帧去重和旧帧接口回退。白板 Windows 交叉编译、WinForms 编译、Android APK 和 Xcode 构建命令见 [开发与构建](development.md)。
@@ -95,6 +106,8 @@ bash -n Linux/deploy.sh iOS/sign-ios.sh
 | 下载与升级 | 从下载中心下载已发布文件并校验，再在测试机器升级 | 下载与上传的 SHA-256 一致，升级保留本地配置和任务 |
 
 ## iOS IPA 检查
+
+从 Release 下载个人侧载包后，在对应版本的仓库根目录运行 `python3 tests/ios-ipa.py ClassBoardTeacher-ios.ipa`。Actions 产物需要先解开外层 ZIP，将命令末尾改为解出的 `ClassBoardTeacher.ipa`。该检查只依赖 Python 3 标准库，验证 ZIP CRC、版本和构建号、默认与中文名称、标识、真机平台和主程序及 WebRTC 的 arm64 架构。
 
 先用 `unzip -tq 文件名.ipa` 验证 ZIP，再检查 `Payload/ClassBoard.app/Info.plist`、设备二进制和 `Frameworks/WebRTC.framework`。确认：
 

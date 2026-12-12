@@ -645,6 +645,31 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    // nil means a legacy server. A failed request must not advance any cursors.
+    private var retryInboxHeads: [URL: Date] = [:]
+    func inboxHeads(for room: Connection) async throws -> [String: Int64]? {
+        guard let origin = room.serverOrigin, (retryInboxHeads[origin] ?? .distantPast) <= Date() else { return nil }
+        var request = URLRequest(url: origin.appendingPathComponent("account/inbox-heads"), timeoutInterval: 4)
+        request.httpMethod = "POST"
+        request.setValue("1", forHTTPHeaderField: "X-Board-Client")
+        request.setValue(room.token, forHTTPHeaderField: "X-Board-Key")
+        let (data, response) = try await network.data(for: request)
+        try Task.checkCancellation()
+        let code = (response as? HTTPURLResponse)?.statusCode
+        if code == 404 {
+            retryInboxHeads[origin] = Date().addingTimeInterval(300)
+            return nil
+        }
+        guard code == 200 else { throw BoardError(boardString("无法读取授权教室。")) }
+        var heads: [String: Int64] = [:]
+        for row in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            let fields = row.split(separator: "\t")
+            guard fields.count == 2, let seq = Int64(fields[1]), seq >= 0 else { return nil }
+            heads[String(fields[0])] = seq
+        }
+        return heads
+    }
+
     func inboxRooms(for room: Connection) async throws -> [Connection] {
         let origin = room.base.deletingLastPathComponent().deletingLastPathComponent()
         var req = URLRequest(url: origin.appendingPathComponent("account/rooms"))
@@ -5675,21 +5700,32 @@ private struct BoardAbout: View {
         let rooms = inboxRooms
         guard phase == .active, !rooms.isEmpty else { return }
         let defaults = UserDefaults.standard
+        let groups = Dictionary(grouping: rooms) { [$0.serverOrigin?.absoluteString ?? "", $0.token] }
         while !Task.isCancelled {
             var messages: [InboxEntry] = []
             var cursors: [String: Int64] = [:]
-            for room in rooms {
-                guard !Task.isCancelled else { return }
-                guard let entries = try? await board.inboxEntries(for: room) else { continue }
-                let key = "classboard.inbox.latest." + room.base.absoluteString
-                let latest = entries.map(\.id).max() ?? 0
-                guard let previous = defaults.string(forKey: key).flatMap({ Int64($0) }) else {
-                    defaults.set(String(latest), forKey: key)
-                    continue
-                }
-                if !entries.isEmpty && latest < previous {
-                    defaults.set(String(latest), forKey: key)
-                } else if latest > previous {
+            for group in groups.values {
+                guard !Task.isCancelled, let source = group.first else { return }
+                let heads: [String: Int64]?
+                do { heads = try await board.inboxHeads(for: source) }
+                catch { continue }
+                for room in group {
+                    guard !Task.isCancelled else { return }
+                    let key = "classboard.inbox.latest." + room.base.absoluteString
+                    let previous = defaults.string(forKey: key).flatMap { Int64($0) }
+                    if let heads {
+                        guard let id = room.roomId, let head = heads[id], head != previous else { continue }
+                        guard let previous, head > previous else {
+                            defaults.set(String(head), forKey: key)
+                            continue
+                        }
+                    }
+                    guard let entries = try? await board.inboxEntries(for: room), !Task.isCancelled else { continue }
+                    let latest = entries.map(\.id).max() ?? 0
+                    guard let previous, latest > previous else {
+                        if latest != previous { defaults.set(String(latest), forKey: key) }
+                        continue
+                    }
                     cursors[key] = latest
                     messages += entries.reversed().filter { $0.id > previous }
                 }

@@ -10,6 +10,8 @@
 /Windows-Teacher/launcher/payload.obj
 /Windows-Teacher/launcher/tag.h
 /Linux/native/classboard
+/Linux/native/downloads_html.h
+/Linux/native/package_version_command.h
 /Windows-Receiver/Voices/
 __pycache__/
 *.pyc

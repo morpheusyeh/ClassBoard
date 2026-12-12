@@ -1,4 +1,4 @@
-"""Integration check for the photo WebSocket and account-scoped LAN offers.
+"""Integration checks for classroom messaging, speech, photo movement and transfers.
 
 Build Linux/native/classboard first, then run this script with Python 3.
 The simulated device uses the normal HTTPS registration, poll and ack endpoints.
@@ -122,6 +122,14 @@ def test(root, directory):
             assert board("poll", b"photo|42")[0] == 204
             account = {"X-Board-Client": "1", "X-Board-Key": token}
             assert post("/b/c1/api/plan", b"lan1", **dict(account, **{"X-Board-Key": unrelated}))[0] == 403
+            # Multi-room notification checks return only visible IDs, never bodies.
+            assert form("/admin/create-user", user="both", password="teacher-fixture",
+                        rooms="c1,other", enabled="1")[0] == 200
+            both = {**account, "X-Board-Key": login("both")}
+            heads = "/account/inbox-heads"
+            assert post(heads)[0] == 403
+            assert post(heads, b"unexpected", **account)[0] == 400
+            assert post(heads, **both)[:2] == (200, b"c1\t0\nother\t0\n")
             # Keep classroom history independent from the teacher's view.
             def api(action, body=b""):
                 return post("/b/c1/api/" + action, body, **account)[:2]
@@ -142,6 +150,15 @@ def test(root, directory):
             assert board("chatclear", cursor) == (200, b"cleared")
             assert b"first" not in board("conversation")[1] and b"later" in board("conversation")[1]
             assert board("replies") == (200, b"")
+
+            latest = api("inbox")[1].split(b"\t")[0]
+            assert post(heads, **account)[1] == b"c1\t" + latest + b"\n"
+            assert api("inboxdelete", latest)[0] == 200
+            assert post(heads, **account)[1] == b"c1\t0\n"
+            assert post(heads, **both)[1] == b"c1\t" + latest + b"\nother\t0\n"
+            assert post(heads, **{**account, "X-Board-Key": unrelated})[1] == b"other\t0\n"
+            assert board("event", b"d" * 32 + b"\nnew")[0] == 200
+            assert post(heads, **account)[1] == b"c1\t" + api("inbox")[1].split(b"\t")[0] + b"\n"
 
             assert api("filebegin", b"536870913\nlarge.mp4")[0] == 400
             code, transfer = api("filebegin", b"536870912\nlarge.mp4")
@@ -179,6 +196,24 @@ def test(root, directory):
             reply_to_upload("scene", final, b"U2|6", kind=b"scene")
             reply_to_upload("scene", final, b"upload-expired", code=409, kind=b"scene")
 
+            # Simulate an in-flight job by delaying its acknowledgment. The other
+            # stream must stay queued in either order, without relaxing stale revisions.
+            move = struct.pack("<Bhh", ord("P"), 12, -34)
+            voice = b"C" + b"1" * 16 + bytes(640)
+            for first, second in [(move, voice), (voice, move), (b"+", b"E" + b"1" * 16)]:
+                with ThreadPoolExecutor() as pool:
+                    pending = []
+                    for packet in (first, second):
+                        rev = api("status")[1].split(b"|")[1].decode()
+                        future = pool.submit(post, "/b/c1/api/scene", packet,
+                                             **{**account, "X-Board-Revision": rev})
+                        code, job = board("poll", b"photo|42")
+                        assert code == 200 and job.split(b"\n", 1)[1] == packet
+                        pending.append((future, job.split(b"|")[0]))
+                    for future, job_id in pending:
+                        assert board("ack", job_id + b"|200|photo|42")[0] == 200
+                        assert future.result()[0] == 200
+
             for credential, browser in ((unrelated, False), (unrelated, True), (token, False), (token, True)):
                 status, secure, reader = upgrade(credential, browser)
                 with secure, reader:
@@ -210,4 +245,4 @@ def test(root, directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as scratch:
         test(Path(__file__).resolve().parents[1], Path(scratch))
-    print("PASS: conversation visibility, file limits, LAN grant room scope, resumable upload relay, native/browser WSS and photo movement")
+    print("PASS: inbox heads, simultaneous voice and photo, conversation visibility, file limits, LAN grant room scope, resumable upload relay, native/browser WSS and photo movement")

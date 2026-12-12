@@ -113,9 +113,9 @@ static char *listing(const char *query,const char *user,int cols){
     char *result=NULL;size_t size=0;FILE *stream=open_memstream(&result,&size);
     if(!stream)return NULL;
     pthread_mutex_lock(&lock);
-    sqlite3_stmt *s=statement(query);if(user)bindstr(s,1,user);
-    int rc;
-    while((rc=sqlite3_step(s))==SQLITE_ROW){
+    sqlite3_stmt *s=statement(query);if(s&&user)bindstr(s,1,user);
+    int rc=SQLITE_ERROR;
+    while(s&&(rc=sqlite3_step(s))==SQLITE_ROW){
         for(int i=0;i<cols;i++)fprintf(stream,"%s%s",i?"\t":"",value(s,i));
         fputc('\n',stream);
     }
@@ -495,15 +495,27 @@ Reply clear_conversation(const Request *r,const char *room,const char *user){
     return message(ok?200:503,ok?"cleared":"storage");
 }
 
+/* Use the same visibility predicate for the cheap poll and the full inbox.
+   The grants primary key and inbox_room index allow one reverse seek per room. */
+#define VISIBLE_INBOX(room_key) " AND i.seq>coalesce((SELECT received FROM chat_limits WHERE room=" room_key " AND uid=?1),0)" \
+                      " AND NOT EXISTS(SELECT 1 FROM inbox_hidden h WHERE h.uid=?1 AND h.seq=i.seq)"
+char *inbox_heads(const char *user){
+    return listing("SELECT g.room, coalesce((SELECT i.seq FROM inbox i WHERE i.room=g.room"
+                   VISIBLE_INBOX("g.room") " ORDER BY i.seq DESC LIMIT 1),0)"
+                   " FROM grants g WHERE g.uid=?1 ORDER BY g.room",user,2);
+}
+
 Reply room_inbox(const char *room,const char *user,int images){
     char *text=NULL;size_t n=0;
     FILE *out=open_memstream(&text,&n);
     if(!out)return message(503,"storage");
     pthread_mutex_lock(&lock);
-    sqlite3_stmt *s=statement("SELECT i.seq,i.created,i.body,a.seq IS NOT NULL FROM inbox i LEFT JOIN inbox_images a ON i.seq=a.seq WHERE i.room=?1 AND i.seq>coalesce((SELECT received FROM chat_limits WHERE room=?1 AND uid=?2),0) AND NOT EXISTS(SELECT 1 FROM inbox_hidden h WHERE h.uid=?2 AND h.seq=i.seq) ORDER BY i.seq DESC LIMIT 30");
+    sqlite3_stmt *s=statement("SELECT i.seq,i.created,i.body,a.seq IS NOT NULL FROM inbox i LEFT JOIN inbox_images a ON i.seq=a.seq WHERE i.room=?2"
+                             VISIBLE_INBOX("?2") " ORDER BY i.seq DESC LIMIT 30");
+#undef VISIBLE_INBOX
     int rc=SQLITE_ERROR;
     if(s){
-        bindstr(s,1,room);bindstr(s,2,user);
+        bindstr(s,1,user);bindstr(s,2,room);
         while((rc=sqlite3_step(s))==SQLITE_ROW)
             fprintf(out,"%s\t%s\t%s%s\n",value(s,0),value(s,1),value(s,2),images&&sqlite3_column_int(s,3)?"\timage":"");
         sqlite3_finalize(s);

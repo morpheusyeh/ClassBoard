@@ -15,11 +15,20 @@
 
 ---
 
+## 快速开始
+
+| 使用场景 | 第一步 | 详细说明 |
+| --- | --- | --- |
+| 学校首次部署 | 安装 Linux 服务，在管理后台建立教室并为教师账号分配教室 | [部署与备份](docs/deployment.md) |
+| 教室白板 | 首装选 `ClassBoard-Windows-Receiver.zip`，已有语音资源时可用 `ClassBoard-Windows-Receiver-Light.zip` 更新 | [白板安装](#2-windows-白板接收端安装) |
+| 教师上课 | 访问学校的 `/teacher`，或安装 [iPhone](iOS/安装说明.md)、[Windows](Windows-Teacher/使用说明.txt) 客户端。登录后先核对班级 | [教师端接入](#3-教师控制端安装与接入) |
+| 开发与联调 | 编译 Linux 服务，用临时教室验证权限、轮询、音频和文件分块 | [开发](docs/development.md) · [回归测试](docs/verification.md) · [当前进度](PROGRESS.md) |
+
+当前维护 Linux 服务与网页、Windows 白板和教师端、原生 iOS。Android 原生端暂停维护，Android 用户可使用学校网页。iPhone Scriptable 停留在 v3.6.10。本文描述当前源码，已发布包的功能以对应版本的[变更记录](CHANGELOG.md)为准。
+
 ## ✨ 核心功能
 
 - iOS「媒体 → 图片」右侧可直接讲话，拖动和缩放图片时保持讲话。语音页的麦克风图标位于录音按钮右边。本地语音最长 10 分钟。
-
-从下次 Release 起，白板首次安装选 `ClassBoard-Windows-Receiver.zip`，已安装更新可选 `ClassBoard-Windows-Receiver-Light.zip`，沿用已有语音包。
 
 - iOS「发送文字」在字数统计下方显示可清除的课堂反馈，「请学生回应」位于听写按钮右侧。Windows 教师端在「账号连接 → 外观 → 菜单字号」选择跟随界面或 12、14、16 磅。
 - 清空对话时，先进入目标班级。iOS 点右上角垃圾桶，Windows 教师端和网页教师端点「清空对话」。确认后，同一教师账号的设备刷新后生效。白板在「发给教师 → 教室对话」单独清空。其他账号、其他班级和已保存的文件不受影响。
@@ -47,8 +56,7 @@ flowchart LR
     subgraph Control["教师控制端（任选其一）"]
         W["Web 网页 / Android PWA"]
         WT["Windows 教师端<br/>（内置 WebView2 WebRTC）"]
-        AN["Android 原生端"]
-        IOS["iOS 原生 / Scriptable"]
+        IOS["iOS 原生"]
     end
 
     subgraph Server["Linux 中转服务端（原生 C11 + SQLite + TLS）"]
@@ -62,26 +70,27 @@ flowchart LR
         CALL["ClassBoardCall.py（按需拉起）<br/>WebRTC H.264+Opus & HTTPS 双通道通话"]
     end
 
-    W & WT & AN & IOS -- "HTTPS (教师账号 + 教室权限)" --> API
-    W & WT & AN & IOS -. "WebRTC P2P / TURN 中继" .-> CALL
+    W & WT & IOS -- "HTTPS (教师账号 + 教室权限)" --> API
+    W & WT & IOS -. "WebRTC P2P / TURN 中继" .-> CALL
     CALL -. "ICE / TURN" .-> TURN
     EXE -- "出站 HTTPS 长轮询 (BoardKey)" --> API
     EXE -- "按需拉起实时通话" --> CALL
     CALL -- "信令 / HTTPS 保底双通道" --> API
     DL -. "64 KB 流式下载 / 分块热更新" .-> EXE
     DL -. "64 KB 流式下载 / 分块自更新" .-> WT
-    DL -. "APK / IPA / Scriptable / ASR" .-> Control
+    WT & IOS -. "同网验证后直连" .-> EXE
+    DL -. "IPA" .-> IOS
 ```
 
 ### 仓库目录
 
 | 目录 / 文件 | 用途说明 |
 | --- | --- |
-| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.11`） |
+| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.12`） |
 | [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、教师工作台（`teacher.html`）、教室控制页（`phone.html`）、下载中心（`downloads.html`）、实时通话页（`call.html`，含嵌入式模式）、一键部署脚本（`deploy.sh`）、TURN 安装脚本（`setup-turn.sh`）、Nginx 反代脚本（`setup-nginx.sh`）及 `systemd` 单元 |
 | [`Windows-Receiver/`](Windows-Receiver/) | Windows x64 白板端源码（`source/`，含原生 WASAPI 音频监听 `audio_monitor.h`、远程键鼠 `remote_input.h`、离线语音识别 `asr.h`）、WebRTC/HTTPS 实时通话组件（`ClassBoardCall.py` / `StartCall.cmd`）及开机异常恢复脚本 |
 | [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`，含内置 WebView2 WebRTC 宿主 `WebRtcView.cs`、NAudio 实时监听播放与录音波形横幅）及自更新外层启动器（`launcher/`） |
-| [`Android/`](Android/) | Android 原生教师端 Gradle 工程（支持 WebRTC / HTTPS 实时通话、白板预览操控与录音音量提示） |
+| [`Android/`](Android/) | Android 原生教师端 Gradle 工程（暂停维护，历史版本支持 WebRTC / HTTPS 实时通话、白板预览操控与录音音量提示） |
 | [`iOS/`](iOS/) | iPhone 原生教师端 Xcode 工程（iOS 16+，SwiftUI） |
 | [`Scriptable/`](Scriptable/) | 历史 iPhone 脚本（最终版本 v3.6.10，已停止维护；独立停靠不遮挡工具栏的横屏白板预览、远程操控、双路音频监听、实时通话与 24 kHz WAV 录音） |
 | [`tests/`](tests/) | 网页预览与拖动交互自动化测试（`web-preview.cjs`） |
@@ -261,6 +270,8 @@ iOS、Windows 和网页教师端会在当前设备上自动记住操作偏好，
 
 ### 白板消息与定时反馈
 
+登录学校账号后，教师端在前台检查已授权班级的新消息，无需逐班切换。首次检查只记录各班已有消息，历史内容可在「白板消息」中查看。新版服务器一次返回各班最新可见序号，有新来信时才取对应班级的内容。旧服务器仍可逐班查询。iPhone 锁屏或应用在后台时，请在「设置 → Bark 通知」另行配置提醒。
+
 「白板消息」先显示授权班级，点班级进入历史对话。收到的消息、图片和定时反馈在左侧，教师发出的回复在右侧。对话按时间从旧到新排列，回复保留原消息编号和发送方式。更新学校服务器后，已有的窗口回复也能查阅。全屏回复从新版开始在白板确认后记入记录。
 
 在控制端「白板消息」点「查看图片」即可看原图细节。iOS 双指捏合或双击缩放。Windows 和网页使用滚轮或缩放按钮，网页也支持双指捏合。放大后可拖动查看，Windows 和网页可点「适应窗口」恢复全图。保存时仍保留原图。
@@ -324,7 +335,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
 | `/downloads/asr` | `asr` | `ClassBoard-ASR-Model.zip` | 320 MB | 离线 SenseVoice 语音转文字模型，白板主窗口可一键下载安装 |
 | `/downloads/server` | `server` | `ClassBoard-Linux-Server.zip` | 128 MB | 服务器 `classboard-auto-update.timer` **每 5 分钟**自动校验并热更新（失败自动回滚）；立即执行可运行 `sudo systemctl start classboard-auto-update.service` |
 
-[最新版 v3.6.11](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.11) 最新附件更新替换了 Windows 白板完整版，Release 提供四个完整程序包和校验清单。部署到学校服务器需另行更新，见[升级指引](docs/deployment.md#v3611-附件更新)。
+[下载 v3.6.12](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.12)。已安装白板且保留语音资源时可以选轻量包。发布附件和学校服务器升级是独立操作，见[升级指引](docs/deployment.md#v3612-升级步骤)。
 
 新版后台所有发布入口都只需选择文件。服务端从 Linux 和 Windows ZIP、iOS IPA、Android APK、Scriptable 及带版本文件的语音模型 ZIP 中读取版本。缺少可选版本时，下载中心显示「版本未知」。
 
@@ -332,7 +343,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
 > - **服务端 / 网页端**：访问 `GET /version`，或查看管理后台、教师工作台、通话页、下载中心（`/downloads` 逐项展示 7 个包的版本号）。
 > - **Windows 白板端**：主窗口右上角显示版本号，文件属性含 PE `VERSIONINFO`。
 > - **Windows 教师端**：窗口标题栏及文件属性中查看。
-> - **Android / iOS 原生 / iOS Scriptable**：主界面顶部或教室栏旁直接显示 `v3.x.x`。
+> - **iOS 原生**：打开「切换班级 → 设置 → 关于课堂白板」查看版本和构建号。
 
 ---
 
@@ -342,7 +353,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
 
 - **日常分支推送（`push`）**：**不会**自动触发构建。
 - **手动定向编译**：在 Actions → `Package ClassBoard Clients` → `Run workflow`，可在 `target` 中指定单个端（`linux` / `receiver` / `teacher` / `ios`）或 `all`（`publish_release` 默认 `false`，仅产出 Artifacts 不发 Release）。
-- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（如 `git tag -a v3.6.11 -m "ClassBoard v3.6.11" && git push origin v3.6.11`），或在 `Run workflow` 勾选 `publish_release: true`，即可构建受维护的组件。后续 Release 提供完整的 Linux 服务端与 Windows 两端 ZIP、iOS IPA 和 `SHA256SUMS.txt`。
+- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（使用尚未发布的新版本号），或在 `Run workflow` 勾选 `publish_release: true`，即可构建受维护的组件。后续 Release 提供 Linux 服务端、白板完整版、白板轻量版、Windows 教师端四个 ZIP 和 iOS IPA，另附 `SHA256SUMS.txt`。
 
 ---
 
@@ -431,7 +442,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
   sudo systemctl status classboard-auto-update.timer
   sudo journalctl -u classboard-auto-update.service -n 30 --no-pager
   ```
-- 上传完成只代表服务端 ZIP 已进入下载中心。即使 `/version` 仍显示 3.6.11，也可以通过自动更新日志和后台是否已移除移动端手填版本框，确认新附件已生效。
+- 上传完成只代表服务端 ZIP 已进入下载中心。若 `/version` 仍显示旧版本，也可以通过自动更新日志和后台是否已移除移动端手填版本框，确认新附件已生效。
 - 可运行 `sudo systemctl start classboard-auto-update.service` 立即检查。若旧部署缺少该定时器，解压新版服务端包后，用原公网 IP 重新运行包内 `Linux/deploy.sh`，以更新定时器与部署脚本。
 
 </details>

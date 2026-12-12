@@ -888,15 +888,41 @@ async function pollReplyReceipts(){
  }catch{}finally{checkingReplyReceipts=false}
 }
 setInterval(pollReplyReceipts,5000);
+let inboxHeadsRetryAt=0;
+async function fetchInboxHeads(){
+ if(Date.now()<inboxHeadsRetryAt)return null;
+ try{
+  const raw=await timedPost('/account/inbox-heads','',4000);
+  const heads=new Map();
+  for(const line of raw.split('\n')){
+   if(!line)continue;
+   const [id,seq]=line.split('\t');
+   if(!/^[a-z0-9][a-z0-9-]{0,30}$/.test(id)||!/^\d+$/.test(seq)||!Number.isSafeInteger(Number(seq)))return null;
+   heads.set(id,Number(seq));
+  }
+  return heads;
+ }catch(error){
+  if(error.code!==404)throw error;
+  inboxHeadsRetryAt=Date.now()+300000;
+  return null;
+ }
+}
 async function pollInbox(){
  if(checkingInbox||!owner||!token||document.hidden||inboxDialog.open)return;
  checkingInbox=true;const session=token,updates=[],pending=[];
  try{
+  let heads;
+  try{heads=await fetchInboxHeads()}catch{return}
   for(const room of rooms.slice()){
-   if(token!==session)return;
+   if(token!==session||document.hidden||inboxDialog.open)return;
    try{
-    const rows=await fetchInbox(room),latest=rows.reduce((v,r)=>Math.max(v,r.seq),0);
     const k='classboard.inbox.'+JSON.stringify([owner,room.id]),seen=localStorage.getItem(k);
+    if(heads){
+     const head=heads.get(room.id);
+     if(head===undefined||String(head)===seen)continue;
+     if(seen===null||head<Number(seen)){pending.push([k,head]);continue}
+    }
+    const rows=await fetchInbox(room),latest=rows.reduce((v,r)=>Math.max(v,r.seq),0);
     if(seen!==null)updates.push(...rows.filter(r=>r.seq>Number(seen)));
     pending.push([k,latest]);
    }catch{}

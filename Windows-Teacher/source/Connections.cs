@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -50,19 +51,57 @@ sealed partial class Teacher {
         tabs.SelectedIndexChanged+=(s,e)=>{if((streaming||rtcActive)&&tabs.SelectedTab!=null&&tabs.SelectedTab.Text!="实时通话")CancelStream();};
     }
     bool checkingInbox;
+    readonly Dictionary<string,long> inboxCursors=new Dictionary<string,long>();
+    string inboxSession="";
+    DateTime retryHeadsAt;
+    async Task<Dictionary<string,long>> InboxHeads(){
+        if(DateTime.UtcNow<retryHeadsAt)return null;
+        try{
+            var raw=await Post("/account/inbox-heads",new ByteArrayContent(EmptyRequest));
+            var heads=new Dictionary<string,long>();
+            foreach(var row in raw.Split('\n')){
+                if(row.Length==0)continue;
+                var fields=row.Split('\t');
+                if(fields.Length!=2||!long.TryParse(fields[1],out var id)||id<0)return null;
+                heads[fields[0]]=id;
+            }
+            return heads;
+        }catch(ApiException ex) when(ex.Code==404){
+            retryHeadsAt=DateTime.UtcNow.AddMinutes(5);
+            return null;
+        }
+    }
+    void SaveInboxCursor(string room,long latest){
+        Atomic(Entry(room,".inbox-latest"),Utf(latest.ToString()));
+        inboxCursors[room]=latest;
+    }
     async Task PollInbox(){
         if(checkingInbox||ActiveForm!=this||localRoom||key.Length==0||rooms.SelectedItem==null)return;
         checkingInbox=true;
         var session=key;
         try{
+            if(inboxSession!=session){
+                inboxCursors.Clear();inboxSession=session;retryHeadsAt=DateTime.MinValue;
+            }
+            Dictionary<string,long> heads;
+            try{heads=await InboxHeads();}
+            catch(Exception){return;} // Leave cursors intact on a failed poll.
+            if(IsDisposed||ActiveForm!=this||key!=session)return;
             foreach(var room in rooms.Items.Cast<Item>().ToArray()){
                 if(IsDisposed||ActiveForm!=this||key!=session)return;
                 try{
+                    if(!inboxCursors.TryGetValue(room.Id,out var previous)){
+                        string path=Entry(room.Id,".inbox-latest");
+                        if(!File.Exists(path)||!long.TryParse(File.ReadAllText(path),out previous))previous=-1;
+                        inboxCursors[room.Id]=previous;
+                    }
+                    if(heads!=null){
+                        if(!heads.TryGetValue(room.Id,out var head)||head==previous)continue;
+                        if(previous<0||head<previous){SaveInboxCursor(room.Id,head);continue;}
+                    }
                     string raw=await Api("inbox",room:room);
                     if(IsDisposed||ActiveForm!=this||key!=session||!rooms.Items.Contains(room))return;
-                    string path=Entry(room.Id,".inbox-latest");
-                    long previous=-1,latest=0;
-                    if(File.Exists(path)&&!long.TryParse(File.ReadAllText(path),out previous))previous=-1;
+                    long latest=0;
                     var messages=new System.Collections.Generic.List<InboxMessage>();
                     foreach(var row in raw.Split('\n').Reverse()){
                         var fields=row.Split(new[]{'\t'},3);
@@ -72,7 +111,7 @@ sealed partial class Teacher {
                         if(previous>=0&&seq>previous)messages.Add(new InboxMessage{Room=room,Seq=seq,Body=fields[2]});
                     }
                     if(messages.Count>0)ReplyPanel(room.Name+" · 新白板消息",messages);
-                    if(previous!=latest)Atomic(path,Utf(latest.ToString()));
+                    if(previous!=latest&&key==session)SaveInboxCursor(room.Id,latest);
                 }catch(Exception){/* Retry this room on the next poll. */}
             }
         }finally{checkingInbox=false;}
