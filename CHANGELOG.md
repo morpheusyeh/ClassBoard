@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 已核对 [v3.6.13 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.13)。[构建 49047400517](https://github.com/morpheusyeh/ClassBoard/actions/runs/49047400517) 对应提交 `661e42e`。五包 SHA-256 均匹配，白板两包主程序相同，IPA 3.6.13（27）名称、标识与 arm64 架构通过检查。尚未实机验收或部署到学校服务器。
+
 ## v3.6.13
 
 建议先备份并升级 Linux 服务端，再更新 Windows 白板与教师端和 iOS。旧版已自动淘汰的内容无法恢复。

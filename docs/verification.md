@@ -1,5 +1,7 @@
 # 本地测试与真机验收
 
+- 已核对 [v3.6.13 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.13)。[构建 49047400517](https://github.com/morpheusyeh/ClassBoard/actions/runs/49047400517) 对应提交 `661e42e`。五包 SHA-256 均匹配，白板两包主程序相同，IPA 3.6.13（27）名称、标识与 arm64 架构通过检查。尚未实机验收或部署到学校服务器。
+
 - 播放记录分批显示提交 `f17dc8c` 的[四端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49006036703)和 [macOS 26 补充构建](https://github.com/morpheusyeh/ClassBoard/actions/runs/49006449603)通过。五个程序包已校验，两个 IPA 均通过真机架构与名称检查。沿用 3.6.12（26），未替换 Release。
 
 播放列表使用 77 条记录验证 30 → 60 → 77，末尾隐藏「…」。点收起应回到 30 条，再次展开应为 60 条。刷新后检查最新记录在首位且无序号重复。
