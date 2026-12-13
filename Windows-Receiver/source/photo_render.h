@@ -1,5 +1,6 @@
 /* Decode each received photo once. Compose each view off-screen before presenting it. */
 extern int GdipCreateHBITMAPFromBitmap(H,H *,U);
+extern int GdipImageRotateFlip(H,int);
 extern H CreateCompatibleDC(H);
 extern H CreateCompatibleBitmap(H,int,int);
 extern int DeleteDC(H);

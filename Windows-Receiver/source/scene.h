@@ -45,6 +45,21 @@ static void set_zoom(int step){
     zoom=step?zoom+step*100:ZOOM_FIT;if(zoom<2500)zoom=2500;if(zoom>40000)zoom=40000;
     photo_motion();
 }
+static int rotate_photo(int clockwise){
+    if(showing!=A_PHOTO||!picture)return 409;
+    if(GdipImageRotateFlip(picture,clockwise?1:3))return 503;
+    U w=0,h=0;
+    if(!GdipGetImageWidth(picture,&w)&&!GdipGetImageHeight(picture,&h)&&w&&h){
+        imageWidth=w;imageHeight=h;
+    }else{
+        U t=imageWidth;imageWidth=imageHeight;imageHeight=t;
+    }
+    release_photo_cache();
+    panX=0;panY=0;
+    invalidate_photo();
+    UpdateWindow(overlay);
+    return 200;
+}
 static void stop_voice(int leave){
     live_close();release_playback();exitAfter=0;
     if(leave||showing==A_AUDIO||showing==A_READ)hide_message();
@@ -69,6 +84,7 @@ static int scene_command(Command *c){
         }
         if(*p=='S'||*p=='X'){stop_voice(*p=='X');revision++;return 200;}
         if(showing!=A_PHOTO||!picture)return 409;
+        if(*p=='L'||*p=='R')return rotate_photo(*p=='R');
         if(*p!='+'&&*p!='-'&&*p!='=')return 400;
         set_zoom(*p=='+'?25:*p=='-'?-25:0);return 200;
     }

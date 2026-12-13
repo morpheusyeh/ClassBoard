@@ -2,6 +2,11 @@
 
 ## 未发布
 
+- 支持待发图片本地旋转与远程控制白板旋转图片：
+  - 协议与服务端：[Linux/native/relay.c](Linux/native/relay.c) 将 `scene` 单字节 `L`（左旋 90°）、`R`（右旋 90°）纳入图片调整命令（支持与实时讲话并发排队）；Windows 白板接收端（`scene.h`、`photo_render.h`）调用 GDI+ 旋转当前展示图片并居中刷新，不递增展示版本。
+  - 控制端拍照/选图后发送前旋转：iOS 原生端「图片」预览区、Windows 教师端「图片展示」页、网页控制端（`Linux/phone.html` 与白板内置 `phone.html`）均新增「左旋 / 右旋」按钮，旋转后再发送或加入并排展示组。
+  - 远程控制白板旋转：iOS「调整白板图片」、Windows 教师端「左旋白板 / 右旋白板」、网页控制端「左旋白板图片 / 右旋白板图片」均接入 `L` / `R` 指令。
+  - 已通过 Linux 服务端编译、Windows 白板 x64 交叉编译、Windows 教师端 .NET 4.8 编译及网页脚本检查；待 macOS Xcode 构建及各端真机验收。
 - iOS 原生端新增「后台刷新与本地通知」（`BGAppRefreshTask` + `UNUserNotificationCenter`，**默认关闭**，可在「设置 → 通知」按需开启）：开启后进入后台由 iOS 定期拉取学校账号授权教室的 `/account/inbox-heads` 与白板消息并弹出本地系统通知（点击直达「白板消息」），同时将钥匙串教室令牌的访问级别调整为 `AfterFirstUnlockThisDeviceOnly` 以支持锁屏后台读取；「设置 → 通知」保留「Bark 通知」供秒级实时推送。已通过 Linux 端 `Info.plist` 与英文 `Localizable.strings` 校验，待 macOS Xcode 构建及 iPhone 实机验收。
 - 已核对 [v3.6.13 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.13)。[构建 49047400517](https://github.com/morpheusyeh/ClassBoard/actions/runs/49047400517) 对应提交 `661e42e`。五包 SHA-256 均匹配，白板两包主程序相同，IPA 3.6.13（27）名称、标识与 arm64 架构通过检查。尚未实机验收或部署到学校服务器。
 

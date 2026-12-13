@@ -1,5 +1,6 @@
 # 当前开发进度
 
+- 已实现控制端拍照/选图后本地旋转再发送，以及远程控制白板旋转图片（`scene` 单字节 `L`/`R`，覆盖 Linux 服务端、Windows 白板、Windows 教师端、iOS 原生端与网页控制端）。已完成 Linux 服务端、Windows 白板 x64、Windows 教师端 net48 编译及网页脚本校验，待 macOS Xcode 构建与真机验收。
 - iOS 原生端已实现后台刷新与本地通知（`BGAppRefreshTask` + `UNUserNotificationCenter`，默认关闭、可在「设置 → 通知」按需开启，与 Bark 通知并存，钥匙串令牌迁移至 `AfterFirstUnlockThisDeviceOnly`）。已完成 `Info.plist` 与 `en.lproj/Localizable.strings` 校验，待 macOS Xcode 构建、IPA 验包与 iPhone 实机验证锁屏后台唤醒及通知跳转。
 - 已核对 [v3.6.13 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.13)。[构建 49047400517](https://github.com/morpheusyeh/ClassBoard/actions/runs/49047400517) 对应提交 `661e42e`。五包 SHA-256 均匹配，白板两包主程序相同，IPA 3.6.13（27）名称、标识与 arm64 架构通过检查。尚未实机验收或部署到学校服务器。
 

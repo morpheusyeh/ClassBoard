@@ -144,9 +144,12 @@ sealed partial class Teacher : Form {
         var imageRow=Row();picCard.Controls.Add(imageRow);
         var pickBtn=ActionButton(imageRow,"选择图片",ChoosePhoto);StyleTint(pickBtn);
         ActionButton(imageRow,"摄像头拍照",()=>Camera(false));
+        ActionButton(imageRow,"左旋",()=>RotateLocalPhoto(false));
+        ActionButton(imageRow,"右旋",()=>RotateLocalPhoto(true));
         var sendPic=ActionButton(imageRow,"发送到白板",()=>Send("photo",Require(photo,"请先选图")));StylePrimary(sendPic);
         var zoomRow=Row();picCard.Controls.Add(zoomRow);
         ActionButton(zoomRow,"放大",()=>Scene("+"));ActionButton(zoomRow,"缩小",()=>Scene("-"));ActionButton(zoomRow,"适应屏幕",()=>Scene("="));
+        ActionButton(zoomRow,"左旋白板",()=>Scene("L"));ActionButton(zoomRow,"右旋白板",()=>Scene("R"));
         ActionButton(zoomRow,"退出图片保留声音",()=>Scene("D"));
         StyleDanger(ActionButton(zoomRow,"清空白板图片",()=>Scene("J")));
         AddDesktop(pic,true);
@@ -663,6 +666,17 @@ sealed partial class Teacher : Form {
     Task ChoosePhoto(){using(var dlg=new OpenFileDialog{Filter="图片|*.jpg;*.jpeg;*.png;*.bmp;*.gif"})if(dlg.ShowDialog(this)==DialogResult.OK){
         using(var img=Image.FromFile(dlg.FileName)){double ratio=Math.Min(1,3840.0/Math.Max(img.Width,img.Height));using(var bmp=new Bitmap(Math.Max(1,(int)(img.Width*ratio)),Math.Max(1,(int)(img.Height*ratio))))
         using(var g=Graphics.FromImage(bmp))using(var output=new MemoryStream()){g.Clear(Color.White);g.DrawImage(img,0,0,bmp.Width,bmp.Height);var codec=ImageCodecInfo.GetImageEncoders().First(k=>k.FormatID==ImageFormat.Jpeg.Guid);using(var quality=new EncoderParameters(1)){quality.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,92L);bmp.Save(output,codec,quality);}if(output.Length>6*1024*1024)throw new Exception("图片过大。");photo=output.ToArray();ResetImage();preview.Image=new Bitmap(bmp);}}}return Task.CompletedTask;}
+    Task RotateLocalPhoto(bool clockwise){
+        var data=Require(photo,"请先选图或拍照");
+        using(var input=new MemoryStream(data))using(var img=Image.FromStream(input))using(var bmp=new Bitmap(img))using(var output=new MemoryStream()){
+            bmp.RotateFlip(clockwise?RotateFlipType.Rotate90FlipNone:RotateFlipType.Rotate270FlipNone);
+            var codec=ImageCodecInfo.GetImageEncoders().First(k=>k.FormatID==ImageFormat.Jpeg.Guid);
+            using(var quality=new EncoderParameters(1)){quality.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,92L);bmp.Save(output,codec,quality);}
+            if(output.Length>6*1024*1024)throw new Exception("图片过大。");
+            photo=output.ToArray();ResetImage();preview.Image=new Bitmap(bmp);
+        }
+        return Task.CompletedTask;
+    }
     static byte[] Wave(byte[] pcm){
         const int maxPcm=64*1024*1024-44;
         if(pcm.Length<2||pcm.Length>maxPcm)throw new Exception("音频转换后超过 64 MB（约 23 分钟）上限。");

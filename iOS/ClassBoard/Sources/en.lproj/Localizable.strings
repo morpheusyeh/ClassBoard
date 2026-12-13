@@ -687,3 +687,5 @@
 "收到一条新白板消息" = "New whiteboard message";
 "收到 %d 条新消息：%@" = "%d new messages: %@";
 "无法读取白板消息。" = "Could not load whiteboard messages.";
+"左旋" = "Rotate Left";
+"右旋" = "Rotate Right";

@@ -1582,6 +1582,25 @@ private enum BoardNoticeTone {
             do { _ = try result.get(); note = boardString("录音已保存。") } catch { note = error.localizedDescription }
         }
     }
+    private func rotateLocalPhoto(clockwise: Bool) {
+        guard let data = photo, let image = UIImage(data: data) else { return }
+        let size = CGSize(width: image.size.height, height: image.size.width)
+        guard size.width > 0, size.height > 0 else { return }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let rotated = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            ctx.cgContext.translateBy(x: size.width / 2, y: size.height / 2)
+            ctx.cgContext.rotate(by: clockwise ? .pi / 2 : -.pi / 2)
+            image.draw(in: CGRect(x: -image.size.width / 2, y: -image.size.height / 2,
+                                  width: image.size.width, height: image.size.height))
+        }
+        if let jpeg = rotated.jpegData(compressionQuality: 0.90) {
+            photo = jpeg
+        }
+    }
     @ViewBuilder var pictureControls: some View {
         Section(boardString("图片")) {
             HStack(spacing: 8) {
@@ -1598,6 +1617,14 @@ private enum BoardNoticeTone {
             }.listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 12))
             if let photo, let image = UIImage(data: photo) {
                 Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
+                HStack(spacing: 10) {
+                    Button { rotateLocalPhoto(clockwise: false) } label: {
+                        Label(boardString("左旋"), systemImage: "rotate.left").frame(maxWidth: .infinity)
+                    }.buttonStyle(BoardPressStyle(.bordered))
+                    Button { rotateLocalPhoto(clockwise: true) } label: {
+                        Label(boardString("右旋"), systemImage: "rotate.right").frame(maxWidth: .infinity)
+                    }.buttonStyle(BoardPressStyle(.bordered))
+                }
                 BoardRowButton(boardString("加入并排展示组")) {
                     guard pictures.count<9 else { note=boardString("每组最多 9 张");return }
                     selected.insert(pictures.count);pictures.append(photo)
@@ -3667,6 +3694,8 @@ private enum BoardPhotoAdjustment {
 
     private func zoomControls(iconOnly: Bool) -> some View {
         HStack(spacing: 6) {
+            adjustmentButton(boardString("左旋"), icon: "rotate.left", action: .zoom("L"), iconOnly: iconOnly)
+            adjustmentButton(boardString("右旋"), icon: "rotate.right", action: .zoom("R"), iconOnly: iconOnly)
             adjustmentButton(boardString("缩小"), icon: "minus", action: .zoom("-"), iconOnly: iconOnly)
             adjustmentButton(boardString("适应并居中"), icon: "arrow.down.right.and.arrow.up.left", action: .zoom("="), iconOnly: iconOnly)
             adjustmentButton(boardString("放大"), icon: "plus", action: .zoom("+"), iconOnly: iconOnly)
