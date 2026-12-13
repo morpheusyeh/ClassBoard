@@ -1,6 +1,11 @@
 # 本地测试与真机验收
 
-- 已核对 [v3.6.13 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.13)。[构建 49047400517](https://github.com/morpheusyeh/ClassBoard/actions/runs/49047400517) 对应提交 `661e42e`。五包 SHA-256 均匹配，白板两包主程序相同，IPA 3.6.13（27）名称、标识与 arm64 架构通过检查。尚未实机验收或部署到学校服务器。
+- 2026-12-13，[构建 49131200741](https://github.com/morpheusyeh/ClassBoard/actions/runs/49131200741)（提交 `7102710`，`publish_release=false`）四端编译全部通过：Linux 服务端、Windows 白板（完整与轻量包）、Windows 教师端、iOS 个人 IPA `3.6.13 (27)`。`tests/ios-ipa.py` 及 `Info.plist` 扩展项校验通过；四个受维护包已上传至学校服务器下载中心且 SHA-256 匹配，学校服务端已自动热更新至 `3.6.13`。待实机验收项：
+  - **图片旋转**：在 iOS、Windows 教师端与网页端拍照/选图后先左旋/右旋再发送，检查方向与画质；白板展示后点远程左旋/右旋（含实时讲话期间），确认白板居中重绘且不中断讲话、不触发修订号冲突。
+  - **iOS 系统分享**：在「文件」、微信、照片中分享图片、音频与 PDF/文档到「课堂白板」，确认图片/音频自动导入对应页、文件进入「媒体 → 文件」且需手动确认当前教室后才发送。
+  - **iOS 后台刷新与本地通知**：确认默认关闭；手动开启并授权通知后，锁屏/后台等待系统唤醒（或 Xcode 模拟 `BGAppRefreshTask`），核对收到新白板消息弹出本地通知、点击通知直达「白板消息」，并与 Bark 并存时不干扰前台弹窗。
+
+- 已核对 [v3.6.13 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.13)。[构建 49047400517](https://github.com/morpheusyeh/ClassBoard/actions/runs/49047400517) 对应提交 `661e42e`。五包 SHA-256 均匹配，白板两包主程序相同，IPA 3.6.13（27）名称、标识与 arm64 架构通过检查。尚未实机验收。
 
 - 播放记录分批显示提交 `f17dc8c` 的[四端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49006036703)和 [macOS 26 补充构建](https://github.com/morpheusyeh/ClassBoard/actions/runs/49006449603)通过。五个程序包已校验，两个 IPA 均通过真机架构与名称检查。沿用 3.6.12（26），未替换 Release。
 

@@ -1,9 +1,10 @@
 # 当前开发进度
 
-- iOS 原生端已接入系统「分享 / 打开方式」接收照片、音频与文件（`CFBundleDocumentTypes` + `.onOpenURL`，兼容 SideStore/免费个人签名，不增加扩展 App ID），图片与音频自动导入对应媒体页，其他文件暂存到「媒体 → 文件」待确认教室后发送。已完成 `Info.plist` 与英文 `Localizable.strings` 校验，待 macOS Xcode 构建及 iPhone 实机验收。
-- 已实现控制端拍照/选图后本地旋转再发送，以及远程控制白板旋转图片（`scene` 单字节 `L`/`R`，覆盖 Linux 服务端、Windows 白板、Windows 教师端、iOS 原生端与网页控制端）。已完成 Linux 服务端、Windows 白板 x64、Windows 教师端 net48 编译及网页脚本校验，待 macOS Xcode 构建与真机验收。
-- iOS 原生端已实现后台刷新与本地通知（`BGAppRefreshTask` + `UNUserNotificationCenter`，默认关闭、可在「设置 → 通知」按需开启，与 Bark 通知并存，钥匙串令牌迁移至 `AfterFirstUnlockThisDeviceOnly`）。已完成 `Info.plist` 与 `en.lproj/Localizable.strings` 校验，待 macOS Xcode 构建、IPA 验包与 iPhone 实机验证锁屏后台唤醒及通知跳转。
-- 已核对 [v3.6.13 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.13)。[构建 49047400517](https://github.com/morpheusyeh/ClassBoard/actions/runs/49047400517) 对应提交 `661e42e`。五包 SHA-256 均匹配，白板两包主程序相同，IPA 3.6.13（27）名称、标识与 arm64 架构通过检查。尚未实机验收或部署到学校服务器。
+- [Actions 构建 49131200741](https://github.com/morpheusyeh/ClassBoard/actions/runs/49131200741)（提交 `7102710`，`publish_release=false`）四端编译全部通过，iOS IPA `3.6.13 (27)` 通过 `tests/ios-ipa.py` 及 `Info.plist`（后台刷新与系统分享字段）校验。Linux 服务端、Windows 白板轻量包、Windows 教师端与 iOS IPA 已上传学校服务器下载中心并完成 SHA-256 核对，学校服务端已自动热更新至 `3.6.13`（7/7 槽位就绪）。以下三项新功能仍待 iPhone、Windows 教师端与实体白板真机验收：
+  - **iOS 系统「分享 / 打开方式」**：`CFBundleDocumentTypes` + `.onOpenURL`（兼容 SideStore 免费签名），照片/音频导入对应媒体页，其他文件暂存「媒体 → 文件」确认后发送。
+  - **全端本地与白板图片旋转**：控制端拍照/选图后发送前可左旋/右旋 90°，白板展示时可远程发送 `scene` `L`/`R` 旋转（覆盖 Linux、Windows 白板、Windows 教师端、iOS、网页 `phone.html`）。
+  - **iOS 后台刷新与本地通知**：`BGAppRefreshTask` + `UNUserNotificationCenter`（默认关闭、与 Bark 并存，钥匙串迁移至 `AfterFirstUnlockThisDeviceOnly`）。
+- 已核对 [v3.6.13 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.13)。[构建 49047400517](https://github.com/morpheusyeh/ClassBoard/actions/runs/49047400517) 对应提交 `661e42e`。五包 SHA-256 均匹配，白板两包主程序相同，IPA 3.6.13（27）名称、标识与 arm64 架构通过检查。尚未实机验收。
 
 播放记录分批展示已实现，两个网页面板的边界测试和白板交叉编译通过。[四端构建](https://github.com/morpheusyeh/ClassBoard/actions/runs/49006036703)和五包校验通过，待实机验收。
 

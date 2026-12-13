@@ -1,5 +1,12 @@
 # ClassBoard 交接记录
 
+## 最新进展（2026-12-13 · 未发版提交 `7102710`）
+
+- **构建与学校服务器**：[Actions 构建 49131200741](https://github.com/morpheusyeh/ClassBoard/actions/runs/49131200741)（`publish_release=false`）四端全部通过，iOS IPA `3.6.13 (27)` 通过 `tests/ios-ipa.py` 及 `Info.plist` 扩展项校验。四个受维护包（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传至学校服务器下载中心且 SHA-256 全部匹配，学校服务端已自动热更新至 `3.6.13`。尚未在真机验收新功能，未发新 GitHub Release。
+- **待发图片旋转与远程白板旋转**：`scene` 新增单字节 `L`（逆时针 90°）与 `R`（顺时针 90°），`Linux/native/relay.c` 将其纳入图片调整命令支持与实时讲话并发排队；白板 `scene.h` 调用 GDI+ `GdipImageRotateFlip` 旋转并居中重绘，不递增展示修订号（旧版白板返回 `400`）。iOS、Windows 教师端与网页 `phone.html` 均支持发送前本地旋转和远程控制白板旋转。协议细节见[接口与兼容性](docs/protocol.md)。
+- **iOS 后台刷新与本地通知**：`BoardBackgroundRefresh` 注册 `BGAppRefreshTask`（`org.classboard.localremote.inbox-refresh`）并复用 `/account/inbox-heads` 与 `/b/{room}/api/inbox`，**默认关闭**（避免与 Bark 重复提醒），可在「设置 → 通知」按需开启。钥匙串令牌访问级别已改为 `AfterFirstUnlockThisDeviceOnly` 并在前台启动时自动迁移。
+- **iOS 系统分享 / 打开方式**：`Info.plist` 注册 `CFBundleDocumentTypes`（`public.image`、`public.audio`、`public.data`、`public.content`、`public.item`）与 `LSSupportsOpeningDocumentsInPlace = false`，主 App 通过 `.onOpenURL` 接管分享文件并按类型导入「媒体」对应页（不新增 Share Extension，不额外占用免费 Apple ID 的 App ID 配额）。
+
 播放列表每次展示最多 30 条，底层 H2 单页仍为 20 条。回归时测试 30、31、60、61 条，以及收起后再次追加。
 
 ## v3.6.13 · 历史记录
