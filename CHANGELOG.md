@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- iOS 原生端支持从系统「分享 / 打开方式」直接选择「课堂白板」接收照片、音频与任意文件（[Info.plist](iOS/ClassBoard/Sources/Info.plist) 注册 `CFBundleDocumentTypes` 与 `LSSupportsOpeningDocumentsInPlace=false`，不额外占用免费 Apple ID 的 App ID 配额）：图片自动导入「媒体 → 图片」（可旋转后发送），音频导入「媒体 → 语音」（可试听或发送），其他文件暂存到「媒体 → 文件」待确认教室后发送。已完成 `Info.plist` 与 `Localizable.strings` 校验，待 macOS Xcode 构建及 iPhone 实机验收。
 - 支持待发图片本地旋转与远程控制白板旋转图片：
   - 协议与服务端：[Linux/native/relay.c](Linux/native/relay.c) 将 `scene` 单字节 `L`（左旋 90°）、`R`（右旋 90°）纳入图片调整命令（支持与实时讲话并发排队）；Windows 白板接收端（`scene.h`、`photo_render.h`）调用 GDI+ 旋转当前展示图片并居中刷新，不递增展示版本。
   - 控制端拍照/选图后发送前旋转：iOS 原生端「图片」预览区、Windows 教师端「图片展示」页、网页控制端（`Linux/phone.html` 与白板内置 `phone.html`）均新增「左旋 / 右旋」按钮，旋转后再发送或加入并排展示组。

@@ -689,3 +689,9 @@
 "无法读取白板消息。" = "Could not load whiteboard messages.";
 "左旋" = "Rotate Left";
 "右旋" = "Rotate Right";
+"已接收的分享文件" = "Shared File Ready";
+"发送到当前教室白板" = "Send to Current Classroom Whiteboard";
+"取消分享文件" = "Discard Shared File";
+"已导入分享的图片，可旋转后发送。" = "Shared image imported. Rotate if needed, then send.";
+"已导入分享的音频，可试听或发送。" = "Shared audio imported. Preview or send.";
+"已接收分享文件，请确认教室后发送。" = "Shared file received. Confirm the classroom before sending.";

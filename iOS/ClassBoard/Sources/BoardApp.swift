@@ -1352,6 +1352,7 @@ private enum BoardNoticeTone {
 @MainActor private struct ClassroomFileDelivery: View {
     @ObservedObject var board: BoardControl
     let room: Connection
+    @ObservedObject private var sharedItem = SharedIncomingItem.shared
     @Environment(\.colorScheme) private var scheme
     @State private var importing = false
     @State private var picked: PhotosPickerItem?
@@ -1425,6 +1426,22 @@ private enum BoardNoticeTone {
     }
 
     var body: some View {
+        if let pendingURL = sharedItem.stagedFileURL {
+            Section(boardString("已接收的分享文件")) {
+                Label(pendingURL.lastPathComponent, systemImage: "doc.fill")
+                    .font(.headline)
+                BoardRowButton(boardString("发送到当前教室白板")) {
+                    let target = pendingURL
+                    sharedItem.stagedFileURL = nil
+                    send(target, temporary: true)
+                }
+                .disabled(upload != nil || preparing != nil)
+                BoardRowButton(boardString("取消分享文件"), role: .destructive) {
+                    sharedItem.replaceStagedFile(with: nil)
+                }
+                .disabled(upload != nil)
+            }
+        }
         Section(boardString("发送文件到白板")) {
             Text(boardString("文件会保存到当前教室白板的 Windows 下载文件夹。局域网直传最多 2048 MiB，学校服务器中转最多 512 MiB。"))
                 .font(.footnote).foregroundStyle(.secondary)
@@ -5358,12 +5375,51 @@ private extension View {
     }
 }
 
+@MainActor private final class SharedIncomingItem: ObservableObject {
+    static let shared = SharedIncomingItem()
+    enum Kind { case image, audio, file }
+    @Published var stagedFileURL: URL?
+
+    func replaceStagedFile(with url: URL?) {
+        if let old = stagedFileURL, old != url {
+            try? FileManager.default.removeItem(at: old.deletingLastPathComponent())
+        }
+        stagedFileURL = url
+    }
+
+    static func stageIncomingURL(_ url: URL) -> (url: URL, kind: Kind)? {
+        guard url.isFileURL else { return nil }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let name = url.lastPathComponent.isEmpty ? "shared-file" : url.lastPathComponent
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cb-share-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let dst = dir.appendingPathComponent(name)
+            try FileManager.default.copyItem(at: url, to: dst)
+            let type = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)
+                ?? UTType(filenameExtension: url.pathExtension)
+            let kind: Kind
+            if let type, type.conforms(to: .image) { kind = .image }
+            else if let type, type.conforms(to: .audio) { kind = .audio }
+            else { kind = .file }
+            return (dst, kind)
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            return nil
+        }
+    }
+}
+
 @MainActor private final class ShortcutNavigation: ObservableObject {
     static let shared = ShortcutNavigation()
     enum Destination: Equatable {
         case inbox, boardPreview
         case switchClass(String)
         case sendText(String)
+        case sharedImage(URL)
+        case sharedAudio(URL)
+        case sharedFile(URL)
     }
     @Published var destination: Destination?
 }
@@ -6121,12 +6177,11 @@ private struct BoardAbout: View {
         }
         .background { BoardBackdrop() }
         .task(id: shortcuts.destination) {
-            guard let destination = shortcuts.destination,
-                  destination == .inbox || destination == .boardPreview else { return }
-            shortcuts.destination = nil
-            noticeFocus = nil
+            guard let destination = shortcuts.destination else { return }
             switch destination {
             case .inbox:
+                shortcuts.destination = nil
+                noticeFocus = nil
                 guard room.roomId != nil else {
                     board.status = boardString("打开白板消息需要连接学校教室。")
                     return
@@ -6134,7 +6189,43 @@ private struct BoardAbout: View {
                 if !viewport && !showCallSheet && !group { showInbox = true }
                 else { board.status = boardString("请先关闭当前窗口，再打开白板消息。") }
             case .boardPreview:
+                shortcuts.destination = nil
+                noticeFocus = nil
                 tab = 1
+            case .sharedImage(let url):
+                shortcuts.destination = nil
+                noticeFocus = nil
+                UserDefaults.standard.set(0, forKey: "teacher.media.page")
+                tab = 2
+                defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+                do {
+                    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+                        throw BoardError(boardString("无法读取图片。"))
+                    }
+                    photo = try MediaFile.jpeg(src)
+                    board.status = boardString("已导入分享的图片，可旋转后发送。")
+                } catch {
+                    board.status = error.localizedDescription
+                }
+            case .sharedAudio(let url):
+                shortcuts.destination = nil
+                noticeFocus = nil
+                UserDefaults.standard.set(1, forKey: "teacher.media.page")
+                tab = 2
+                defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+                do {
+                    sound = try MediaFile.wave(url)
+                    board.status = boardString("已导入分享的音频，可试听或发送。")
+                } catch {
+                    board.status = error.localizedDescription
+                }
+            case .sharedFile(let url):
+                shortcuts.destination = nil
+                noticeFocus = nil
+                UserDefaults.standard.set(2, forKey: "teacher.media.page")
+                tab = 2
+                SharedIncomingItem.shared.replaceStagedFile(with: url)
+                board.status = boardString("已接收分享文件，请确认教室后发送。")
             default: break
             }
         }
@@ -6704,6 +6795,17 @@ private struct BoardAbout: View {
     }
 
     var body: some Scene {
-        WindowGroup { ControlView().modifier(BoardAppearance()) }
+        WindowGroup {
+            ControlView()
+                .modifier(BoardAppearance())
+                .onOpenURL { url in
+                    guard let staged = SharedIncomingItem.stageIncomingURL(url) else { return }
+                    switch staged.kind {
+                    case .image: ShortcutNavigation.shared.destination = .sharedImage(staged.url)
+                    case .audio: ShortcutNavigation.shared.destination = .sharedAudio(staged.url)
+                    case .file: ShortcutNavigation.shared.destination = .sharedFile(staged.url)
+                    }
+                }
+        }
     }
 }
