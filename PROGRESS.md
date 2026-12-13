@@ -1,5 +1,6 @@
 # 当前开发进度
 
+- iOS 原生端已实现后台刷新与本地通知（`BGAppRefreshTask` + `UNUserNotificationCenter`，与 Bark 通知并存，钥匙串令牌迁移至 `AfterFirstUnlockThisDeviceOnly`）。已完成 `Info.plist` 与 `en.lproj/Localizable.strings` 校验，待 macOS Xcode 构建、IPA 验包与 iPhone 实机验证锁屏后台唤醒及通知跳转。
 - 已核对 [v3.6.13 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.13)。[构建 49047400517](https://github.com/morpheusyeh/ClassBoard/actions/runs/49047400517) 对应提交 `661e42e`。五包 SHA-256 均匹配，白板两包主程序相同，IPA 3.6.13（27）名称、标识与 arm64 架构通过检查。尚未实机验收或部署到学校服务器。
 
 播放记录分批展示已实现，两个网页面板的边界测试和白板交叉编译通过。[四端构建](https://github.com/morpheusyeh/ClassBoard/actions/runs/49006036703)和五包校验通过，待实机验收。

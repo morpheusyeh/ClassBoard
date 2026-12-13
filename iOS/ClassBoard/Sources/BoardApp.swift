@@ -12,6 +12,8 @@ import UIKit
 import AVFoundation
 import Speech
 import WebRTC
+import BackgroundTasks
+import UserNotifications
 
 private enum BoardLanguage: String {
     case system, chinese, english
@@ -164,12 +166,16 @@ private enum StoredBoard {
     static func save(_ connection: [Connection], removed: Set<URL>, aliases: [String: String]) -> Bool {
         guard let data = try? JSONEncoder().encode(RoomList(rooms: connection, removed: removed, aliases: aliases)) else { return false }
         let values: [String: Any] = [kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         let result = SecItemUpdate(query as CFDictionary, values as CFDictionary)
         if result == errSecItemNotFound {
             return SecItemAdd(query.merging(values) { _, value in value } as CFDictionary, nil) == errSecSuccess
         }
         return result == errSecSuccess
+    }
+    static func migrateAccessibilityIfNeeded() {
+        let values: [String: Any] = [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        _ = SecItemUpdate(query as CFDictionary, values as CFDictionary)
     }
     static func clear() { SecItemDelete(query as CFDictionary) }
 }
@@ -258,6 +264,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let seconds = UserDefaults.standard.integer(forKey: Self.expiryKey)
         expiry = [0, 60, 600, 3600, 86400].contains(seconds) ? seconds : 0
         let saved = StoredBoard.load()
+        StoredBoard.migrateAccessibilityIfNeeded()
         aliases = saved.aliases
         removed = saved.removed
         let list = saved.rooms
@@ -5521,6 +5528,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                     }
                 }
                 Section(boardString("通知")) {
+                    BackgroundRefreshSettingsRow(hasSchoolRooms: board.rooms.contains { $0.roomId != nil && !$0.token.isEmpty })
                     if let room = board.connection, room.roomId != nil {
                         NavigationLink {
                             Form { Section { BarkSettingsFields(board: board, room: room) } }
@@ -5570,7 +5578,7 @@ private struct BoardHelp: View {
                 Text(boardString("在「图片与语音」发送图片后，点底部的「调整白板图片」。在独立预览内拖动，或用方向、缩放和居中按钮调整白板上的图片。"))
             }
             Section(boardString("通知与排查")) {
-                Text(boardString("后台消息提醒使用 Bark。先在 Bark 开启系统通知，再到「设置 → Bark 通知」粘贴地址。白板离线时，先检查接收端是否运行及学校连接是否正常。"))
+                Text(boardString("可在「设置 → 通知」开启后台刷新与本地通知，由 iOS 定期在后台拉取白板消息并弹出提醒（频率由系统调度，上滑强退 App 会暂停）。如需锁屏秒级到达，请同时配置「Bark 通知」。白板离线时，先检查接收端是否运行及学校连接是否正常。"))
             }
         }
         .boardForm().boardBar().navigationTitle(boardString("使用帮助"))
@@ -5750,6 +5758,18 @@ private struct BoardAbout: View {
             Text("\(notice.room.label)\n\n\(notice.text)")
         }
         .task(id: inboxPollingID) { await watchInbox() }
+        .task(id: inboxRooms.count) {
+            if phase == .active && !inboxRooms.isEmpty {
+                await BoardBackgroundRefresh.shared.requestAuthorizationIfNeeded(hasSchoolRooms: true)
+            }
+        }
+        .onChange(of: phase) { newPhase in
+            if newPhase == .background {
+                BoardBackgroundRefresh.shared.scheduleIfNeeded(hasSchoolRooms: !inboxRooms.isEmpty)
+            } else if newPhase == .active {
+                Task { await BoardBackgroundRefresh.shared.requestAuthorizationIfNeeded(hasSchoolRooms: !inboxRooms.isEmpty) }
+            }
+        }
     }
 
     private var inboxRooms: [Connection] {
@@ -6384,8 +6404,262 @@ private struct BoardAbout: View {
     }
 }
 
+@MainActor private final class BoardBackgroundRefresh: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    static let shared = BoardBackgroundRefresh()
+    static let taskIdentifier = "org.classboard.localremote.inbox-refresh"
+    static let enabledKey = "teacher.inbox.backgroundRefresh"
+
+    @Published var isEnabled: Bool {
+        didSet { UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey) }
+    }
+    @Published private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
+    private var registered = false
+
+    private override init() {
+        let saved = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool
+        self.isEnabled = saved ?? true
+        super.init()
+    }
+
+    func register() {
+        guard !registered else { return }
+        registered = true
+        UNUserNotificationCenter.current().delegate = self
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.taskIdentifier, using: nil) { task in
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            Task { await BoardBackgroundRefresh.shared.handleAppRefresh(refreshTask) }
+        }
+        Task { await refreshAuthorizationStatus() }
+    }
+
+    func refreshAuthorizationStatus() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        authorizationStatus = settings.authorizationStatus
+    }
+
+    @discardableResult
+    func requestAuthorization() async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        await refreshAuthorizationStatus()
+        return granted
+    }
+
+    func requestAuthorizationIfNeeded(hasSchoolRooms: Bool) async {
+        await refreshAuthorizationStatus()
+        guard isEnabled, hasSchoolRooms, authorizationStatus == .notDetermined else { return }
+        _ = await requestAuthorization()
+    }
+
+    func scheduleIfNeeded(hasSchoolRooms: Bool) {
+        guard isEnabled, hasSchoolRooms else {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskIdentifier)
+            return
+        }
+        let request = BGAppRefreshTaskRequest(identifier: Self.taskIdentifier)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    private func handleAppRefresh(_ task: BGAppRefreshTask) async {
+        let hasRooms = StoredBoard.load().rooms.contains { $0.roomId != nil && !$0.token.isEmpty }
+        scheduleIfNeeded(hasSchoolRooms: hasRooms)
+        let fetchTask = Task.detached(priority: .utility) {
+            await Self.pollAndNotify()
+        }
+        task.expirationHandler = { fetchTask.cancel() }
+        let ok = await fetchTask.value
+        task.setTaskCompleted(success: ok)
+    }
+
+    private nonisolated static func pollAndNotify() async -> Bool {
+        let defaults = UserDefaults.standard
+        guard (defaults.object(forKey: enabledKey) as? Bool) ?? true else { return true }
+        let rooms = StoredBoard.load().rooms.filter { $0.roomId != nil && !$0.token.isEmpty }
+        guard !rooms.isEmpty else { return true }
+
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+            return true
+        }
+
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        let groups = Dictionary(grouping: rooms) { [$0.serverOrigin?.absoluteString ?? "", $0.token] }
+        var hadError = false
+
+        for group in groups.values {
+            guard !Task.isCancelled, let source = group.first, let origin = source.serverOrigin else { return false }
+            let heads: [String: Int64]?
+            do {
+                heads = try await fetchInboxHeads(session: session, origin: origin, token: source.token)
+            } catch {
+                hadError = true
+                continue
+            }
+
+            for room in group {
+                guard !Task.isCancelled else { return false }
+                let key = "classboard.inbox.latest." + room.base.absoluteString
+                let previous = defaults.string(forKey: key).flatMap { Int64($0) }
+                if let heads {
+                    guard let id = room.roomId, let head = heads[id], head != previous else { continue }
+                    guard let previous, head > previous else {
+                        defaults.set(String(head), forKey: key)
+                        continue
+                    }
+                }
+                guard let entries = try? await fetchInboxEntries(session: session, room: room), !Task.isCancelled else {
+                    hadError = true
+                    continue
+                }
+                let latest = entries.map(\.id).max() ?? 0
+                guard let previous, latest > previous else {
+                    if latest != previous { defaults.set(String(latest), forKey: key) }
+                    continue
+                }
+                let fresh = entries.reversed().filter { $0.id > previous }
+                guard let newest = fresh.last else { continue }
+
+                let content = UNMutableNotificationContent()
+                content.title = room.label
+                let trimmed = newest.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let summary: String
+                if newest.hasImage && trimmed.isEmpty {
+                    summary = boardString("[图片]")
+                } else if newest.hasImage {
+                    summary = boardString("[图片] %@", trimmed)
+                } else {
+                    summary = trimmed.isEmpty ? boardString("收到一条新白板消息") : trimmed
+                }
+                content.body = fresh.count == 1 ? summary : boardString("收到 %d 条新消息：%@", fresh.count, summary)
+                content.sound = .default
+                content.userInfo = ["roomBase": room.base.absoluteString]
+
+                let identifier = "classboard.inbox.\(room.roomId ?? room.base.absoluteString).\(latest)"
+                let notification = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+                do {
+                    try await center.add(notification)
+                    defaults.set(String(latest), forKey: key)
+                } catch {
+                    hadError = true
+                }
+            }
+        }
+        return !hadError && !Task.isCancelled
+    }
+
+    private nonisolated static func fetchInboxHeads(session: URLSession, origin: URL, token: String) async throws -> [String: Int64]? {
+        var request = URLRequest(url: origin.appendingPathComponent("account/inbox-heads"), timeoutInterval: 8)
+        request.httpMethod = "POST"
+        request.setValue("1", forHTTPHeaderField: "X-Board-Client")
+        request.setValue(token, forHTTPHeaderField: "X-Board-Key")
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        let code = (response as? HTTPURLResponse)?.statusCode
+        if code == 404 { return nil }
+        guard code == 200 else { throw BoardError(boardString("无法读取授权教室。")) }
+        var heads: [String: Int64] = [:]
+        for row in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            let fields = row.split(separator: "\t")
+            guard fields.count == 2, let seq = Int64(fields[1]), seq >= 0 else { return nil }
+            heads[String(fields[0])] = seq
+        }
+        return heads
+    }
+
+    private nonisolated static func fetchInboxEntries(session: URLSession, room: Connection) async throws -> [InboxEntry] {
+        var request = URLRequest(url: room.base.appendingPathComponent("api/inbox"), timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("1", forHTTPHeaderField: "X-Board-Client")
+        request.setValue(room.token, forHTTPHeaderField: "X-Board-Key")
+        request.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("images".utf8)
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw BoardError(boardString("无法读取白板消息。"))
+        }
+        let raw = String(decoding: data, as: UTF8.self)
+        return raw.split(separator: "\n").compactMap { row in
+            let fields = row.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false)
+            guard fields.count >= 3, let id = Int64(fields[0]), id > 0,
+                  let time = Double(fields[1]), time.isFinite else { return nil }
+            return InboxEntry(id: id, source: room, date: Date(timeIntervalSince1970: time),
+                              text: String(fields[2]), hasImage: fields.count == 4 && fields[3] == "image")
+        }
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([])
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        Task { @MainActor in
+            ShortcutNavigation.shared.destination = .inbox
+        }
+        completionHandler()
+    }
+}
+
+@MainActor private struct BackgroundRefreshSettingsRow: View {
+    let hasSchoolRooms: Bool
+    @ObservedObject private var refresh = BoardBackgroundRefresh.shared
+
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { refresh.isEnabled },
+            set: { enabled in
+                refresh.isEnabled = enabled
+                if enabled {
+                    Task {
+                        if refresh.authorizationStatus == .notDetermined {
+                            _ = await refresh.requestAuthorization()
+                        } else {
+                            await refresh.refreshAuthorizationStatus()
+                        }
+                        refresh.scheduleIfNeeded(hasSchoolRooms: hasSchoolRooms)
+                    }
+                } else {
+                    refresh.scheduleIfNeeded(hasSchoolRooms: false)
+                }
+            }
+        )) {
+            Label(boardString("后台刷新与本地通知"), systemImage: "arrow.clockwise.circle")
+        }
+        if refresh.isEnabled && refresh.authorizationStatus == .denied {
+            BoardRowButton(boardString("前往系统设置开启通知")) {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            Text(boardString("系统通知权限已关闭，后台收到白板消息时无法弹窗提醒。"))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } else {
+            Text(boardString("开启后由 iOS 定期在后台拉取白板消息并弹出本地通知（约 15–30 分钟，划掉后台会暂停）。如需锁屏秒级到达，请同时配置下方 Bark 通知。"))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 @main struct ClassBoardApp: App {
     init() {
+        BoardBackgroundRefresh.shared.register()
         let appearance = UITabBarAppearance()
         appearance.configureWithOpaqueBackground()
         appearance.backgroundColor = .secondarySystemGroupedBackground

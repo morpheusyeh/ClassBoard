@@ -676,3 +676,14 @@
 "清空播放记录" = "Clear playback history";
 "清空此白板的全部播放记录？" = "Clear all playback history on this board for everyone?";
 "收起播放记录" = "Collapse playback history";
+
+"后台刷新与本地通知" = "Background Refresh & Local Alerts";
+"前往系统设置开启通知" = "Open System Settings to Allow Notifications";
+"系统通知权限已关闭，后台收到白板消息时无法弹窗提醒。" = "Notifications are disabled in System Settings, so background whiteboard messages cannot alert you.";
+"开启后由 iOS 定期在后台拉取白板消息并弹出本地通知（约 15–30 分钟，划掉后台会暂停）。如需锁屏秒级到达，请同时配置下方 Bark 通知。" = "iOS periodically checks for whiteboard messages in the background and shows local notifications (typically every 15–30 minutes; pauses if force-quit). For instant lock-screen delivery, also configure Bark below.";
+"可在「设置 → 通知」开启后台刷新与本地通知，由 iOS 定期在后台拉取白板消息并弹出提醒（频率由系统调度，上滑强退 App 会暂停）。如需锁屏秒级到达，请同时配置「Bark 通知」。白板离线时，先检查接收端是否运行及学校连接是否正常。" = "Enable Background Refresh & Local Alerts in Settings → Notifications so iOS periodically checks for whiteboard messages (system-scheduled; pauses if force-quit). For instant lock-screen alerts, also configure Bark Notifications. If a board is offline, check that the receiver is running and connected to the school server.";
+"[图片]" = "[Image]";
+"[图片] %@" = "[Image] %@";
+"收到一条新白板消息" = "New whiteboard message";
+"收到 %d 条新消息：%@" = "%d new messages: %@";
+"无法读取白板消息。" = "Could not load whiteboard messages.";

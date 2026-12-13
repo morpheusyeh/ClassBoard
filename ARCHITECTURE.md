@@ -20,6 +20,8 @@ sequenceDiagram
 
 本地序号用于控制新消息弹窗。教师打开班级对话时仍读取收件和回复历史，白板的已读回执独立更新。汇总查询与收件明细复用 `storage.c` 的可见性条件，依赖已有 `grants(uid, room)` 和 `inbox_room(room, seq DESC)` 索引，无需迁移数据库。一个学校会话下有 N 个班、K 个班新增来信时，若每班只需一页，检查提醒共需 1 + K 次请求，多页积压按实际页数追加请求。详见[消息协议](docs/protocol.md#前台收件序号)。
 
+iOS 原生端同时注册 `BGAppRefreshTask`（`org.classboard.localremote.inbox-refresh`），在应用进入后台后由系统定期唤醒并复用同一 `/account/inbox-heads` 与 `/b/{room}/api/inbox` 接口及 `classboard.inbox.latest.<base>` 游标；检测到新消息后通过 `UNUserNotificationCenter` 发送本地通知（点击打开「白板消息」），钥匙串令牌采用 `AfterFirstUnlockThisDeviceOnly` 以支持锁屏读取。需要秒级锁屏到达时可并存使用服务端 Bark 推送。
+
 ## 图片讲解与文件接收
 
 iOS 媒体页在调图面板展示期间仍持有单向讲话会话。Linux `relay.c` 对讲话数据和图片调整分别检查，允许同时等待白板确认。白板在独立文件线程中读取中转文件，按已写入的字节数请求下一块。只有全部写入且文件关闭成功，才会提交最终文件名并发送保存结果。
