@@ -1,3 +1,4 @@
+// 图片发送期间保留事件编号以便安全重试。用户更换图片后必须重新关联发件内容。
 /* Keep selected JPEG/PNG bytes as a draft. Network I/O runs off the window thread. */
 #define INBOX_IMAGE_LIMIT (8u*1024u*1024u)
 #define MSG_IMAGE_RESULT 0x8067

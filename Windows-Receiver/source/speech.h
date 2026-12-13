@@ -1,3 +1,4 @@
+// 系统语音对象通过自动化接口访问。音色列表和实际播报需使用相同的标识，不能仅保存列表位置。
 /* Synthesize speech to PCM before starting the same speaker path used for voice messages. */
 extern L VariantClear(Variant *);
 extern U SafeArrayGetDim(void *);

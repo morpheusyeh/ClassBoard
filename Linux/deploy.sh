@@ -1,4 +1,5 @@
 #!/bin/bash
+# 首次安装与已有学校升级共用入口。部署代码时保留数据库、网络配置和证书目录。
 set -euo pipefail
 umask 022
 

@@ -1,3 +1,4 @@
+// 教室密码用于换取设备凭据。保存与恢复设备身份时要保持服务器、教室和本机用户的对应关系。
 /* School account enrollment. Only a per-user DPAPI-protected device credential persists. */
 typedef struct {U size;unsigned char *data;} LoginBlob;
 extern int CryptProtectData(LoginBlob *,const W *,LoginBlob *,void *,void *,U,LoginBlob *);
@@ -125,6 +126,7 @@ static int board_login_exchange(BoardLoginJob *job){
     if(session)WinHttpCloseHandle(session);
     return (int)status;
 }
+// 在窗口线程之外完成学校请求，避免服务器不可达时阻塞输入。
 static U board_login_worker(void *value){
     BoardLoginJob *job=value;
     int status=board_login_exchange(job);

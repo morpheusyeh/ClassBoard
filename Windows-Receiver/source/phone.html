@@ -132,6 +132,7 @@ input,textarea,.inbox-bubble,#allInboxText{-webkit-user-select:text;user-select:
 <p class="notice" role="status" aria-live="polite" id="note"></p></main>
 <footer class="dock" hidden id="dock"><div class="dockin"><div><small>白板当前状态</small><strong id="screen">待机</strong></div><button class="exit" id="exit">退出全屏</button></div></footer>
 <script>
+// 白板内嵌控制页随接收端编译。修改学校网页后需同步核对这里的配对、媒体和播放记录行为。
 'use strict';
 const $=id=>document.getElementById(id);
 let activeDictation=null;
@@ -556,6 +557,7 @@ async function endMic(s,reason){
   $('liveMic').disabled=false;$('liveMic').textContent='开始实时讲话';
  }
 }
+// 录音回调与网络发送的节奏不同。按队列顺序提交，避免后一块音频越过前一块。
 async function flushMic(s){
  if(s.sending||s.closed)return;s.sending=true;
  try{
@@ -760,6 +762,7 @@ function showLogs(){
  });
  list.replaceChildren(...items);
 }
+// 一次展开最多增加 30 条。底层归档页最多 20 条，超出本轮显示范围的记录留到下一次展开。
 async function readReceipts(more=false){
  if(readingReceipts||!key||!$('planner').open)return;
  const session=key,limit=more?logLimit+30:30;

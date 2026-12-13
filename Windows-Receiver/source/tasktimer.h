@@ -1,3 +1,4 @@
+// 先持久化任务领取状态再执行展示，避免白板在播放途中重启后重复播报。
 /* Claim each item durably before displaying it, so a crash cannot replay a notice. */
 static U missedThrough;
 static void tick_queue(void){

@@ -1,3 +1,4 @@
+// ZIP 条目提供独立的压缩长度和解压长度。解码时同时限制输入和输出，截断数据不能视为正常结束。
 /* Bounded RFC 1951 decoder for stored, fixed, and dynamic ZIP entries. */
 typedef struct {const unsigned char *p,*end;unsigned bits,count;int bad;} Bits;
 static unsigned take(Bits *b,unsigned n){

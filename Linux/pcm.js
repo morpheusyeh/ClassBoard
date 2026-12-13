@@ -1,3 +1,4 @@
+// 浏览器每次交付的音频帧长与传输块长不同。跨回调保留不足一块的样本，填满后再交给主线程。
 class CallMicrophone extends AudioWorkletProcessor {
   constructor(){super();this.block=new Int16Array(1600);this.used=0}
   process(inputs){

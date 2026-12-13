@@ -1,3 +1,4 @@
+// 这里手工声明 Win32 接口。指针、句柄和消息参数的宽度必须与目标架构的 Windows ABI 一致。
 /* Win32 x64 ABI declarations used by the standalone build.
    Fixed-width declarations also support compilation by conventional MinGW-w64. */
 #include <stdint.h>

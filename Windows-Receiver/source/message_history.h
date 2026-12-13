@@ -1,3 +1,4 @@
+// 当前窗口只绘制一页。翻页不会确认整页已读，只有前台实际露出的教师回复才进入回执队列。
 /* The lower part of the message window renders the classroom's shared conversation. */
 typedef struct {U size,mask;int min,max;U page;int pos,track;} ChatScroll;
 typedef struct {unsigned short year,month,weekday,day,hour,minute,second,millisecond;} ChatTime;
@@ -38,6 +39,7 @@ static void chat_timestamp(const char *field,W *stamp){
     _snwprintf(stamp,28,L"%04u-%02u-%02u %02u:%02u",local.year,local.month,local.day,local.hour,local.minute);
 }
 
+// 切换设备连接时重置滚动位置。相同内容直接复用现有布局，避免轮询打断阅读。
 static void composer_show_replies(const char *feed,int legacy){
     if(!composerReplies)return;
     if(feed&&replyFeedGeneration==cloudGeneration&&chatReady&&chatLegacy==legacy&&!strcmp(lastChatFeed,feed))return;
@@ -95,6 +97,7 @@ static void chat_note_seen(const ChatRow *row){
     if(chatSeenCount<24)memcpy(chatSeen[chatSeenCount++],row->id,sizeof row->id);
 }
 
+// 先将可见回复编号复制给网络线程，服务器确认后才从待发队列移除对应批次。
 static void composer_receipts(ChatReceipts *receipt){
     if(!receipt->count){
         if(chatSeenGeneration!=cloudGeneration)return;

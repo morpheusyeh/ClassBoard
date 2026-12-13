@@ -1,3 +1,4 @@
+// 内嵌视频铺满播放区域并保留工作台导航。通话连接状态与视频窗口布局分别维护。
 using System;
 using System.IO;
 using System.Linq;
@@ -222,6 +223,7 @@ sealed partial class Teacher {
             }
         }
     }
+    // 采集、接收与窗口生命周期共享本次通话的取消信号。重新接通后旧任务不能清掉新画面。
     async Task Live(int type){
         EnsureRoom();if(type!=0&&localRoom)throw new Exception("双向通话需要登录学校服务器。");
         if(type==0&&!callMic.Checked)throw new Exception("单向实时讲话需要勾选“开启教师端麦克风”。");

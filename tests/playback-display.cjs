@@ -1,3 +1,4 @@
+// 两个页面共用边界用例。分别覆盖磁盘页长 20 和显示批次 30 的前后相邻值。
 // Run both shipped playback panels against 20-row H2 archive blocks.
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 async function check(file,total){

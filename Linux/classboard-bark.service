@@ -1,3 +1,4 @@
+# 工作目录决定相对数据库路径，需与中转服务使用同一份消息队列。
 [Unit]
 Description=Deliver ClassBoard notifications through Bark
 After=network-online.target classboard-relay.service

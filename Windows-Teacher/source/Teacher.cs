@@ -1,3 +1,4 @@
+// 工作台主窗体由多个 partial 文件组成。异步操作返回时应核对当前会话、教室以及控件是否已释放。
 using System;
 using System.IO;
 using System.Linq;
@@ -386,6 +387,7 @@ sealed partial class Teacher : Form {
         SaveCurrentTeacherRoom();
         try{File.WriteAllText(saved,origin.AbsoluteUri);}catch(IOException){}
     }
+    // 在这里统一构造教室路径。批量操作和弹窗回复可指定目标，不应始终读取当前下拉框。
     Task<byte[]> ApiBytes(string action,byte[] body=null,string rev=null,Item room=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
         EnsureRoom();
         string path=localRoom?"/api/":"/b/"+(room??Selected(rooms)).Id+"/api/";
@@ -394,6 +396,7 @@ sealed partial class Teacher : Form {
     async Task<string> Api(string action,byte[] body=null,string rev=null,Item room=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
         return Encoding.UTF8.GetString(await ApiBytes(action,body,rev,room,cancellation));
     }
+    // 分块重试必须复用本次发送的媒体编号。服务端确认的字节偏移决定下一块起点。
     async Task<bool> SendResumableMedia(string action,byte[] body,Item room){
         if(body==null||body.Length==0||body.Length>64*1024*1024)return false;
         byte type=action=="photo"?(byte)'P':action=="audio"?(byte)'A':
@@ -857,6 +860,7 @@ sealed partial class Teacher : Form {
         moreLogs.Visible=olderLog>0||shownLogs<logRecords.Count;
         foldLogs.Visible=shownLogs>30;
     }
+    // 显示批次与归档页边界可能交错。保留本次多读的记录，避免下次点击省略号时跨过它们。
     async Task ReadLogs(bool more){
         if(loadingLogs)return;
         var room=Selected(rooms);var session=key;

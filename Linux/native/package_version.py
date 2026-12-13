@@ -1,3 +1,4 @@
+# 从安装包内部读取版本，外层文件名可能被浏览器改写。不同平台的元数据格式不能混用。
 """Read version metadata from a staged package. The relay embeds this script."""
 
 import json
@@ -12,6 +13,7 @@ ANDROID_NS = "http://schemas.android.com/apk/res/android"
 METADATA_LIMIT = 1024 * 1024
 
 
+# 版本读取只需要小型元数据，先检查条目长度再解压，避免整包展开到内存。
 def zip_member(archive, entry, limit=METADATA_LIMIT):
     if not 0 < entry.file_size <= limit:
         raise ValueError("metadata size")

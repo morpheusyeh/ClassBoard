@@ -1,3 +1,4 @@
+# 公网地址写入访问链接，本地监听地址用于绑定网卡。经过地址转换时两者可以不同。
 """Parse the public address separately from the local address used for bind()."""
 import ipaddress
 import re

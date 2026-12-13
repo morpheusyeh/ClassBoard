@@ -1,3 +1,4 @@
+# 测试仅使用临时数据库和本地 TLS 服务。模拟白板延迟确认，可重现讲话与拖图交错到达的情况。
 """Integration checks for classroom messaging, speech, photo movement and transfers.
 
 Build Linux/native/classboard first, then run this script with Python 3.

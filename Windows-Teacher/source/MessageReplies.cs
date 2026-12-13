@@ -1,3 +1,4 @@
+// 弹窗回复绑定收到消息的教室和序号。教师后来切换工作台班级时，不能改变这条回复的目标。
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -99,6 +100,7 @@ sealed partial class Teacher {
         return new string(draft.Select(ch=>char.IsControl(ch)?' ':ch).ToArray()).Trim();
     }
 
+    // 重试要沿用原请求的编号。普通窗口回复与全屏展示回复的确认含义不同。
     async Task SendReply(string session,Item room,long source,string nonce,string body,bool display){
         if(key!=session||localRoom)throw new InvalidOperationException("连接已更改，请重新打开消息。");
         var payload=Utf(source.ToString(CultureInfo.InvariantCulture)+"\n"+nonce+"\n"+body);

@@ -1,3 +1,4 @@
+// 启动入口负责查找并运行教师端负载，业务界面和账号会话由内部程序维护。
 #include "../../Windows-Receiver/source/win.h"
 #include "tag.h"
 typedef struct {U cb;W *reserved,*desktop,*title;U x,y,width,height,xchars,ychars,fill,flags;unsigned short show,count;void *bytes;H in,out,err;} Startup;

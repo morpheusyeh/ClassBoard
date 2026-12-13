@@ -1,3 +1,4 @@
+// 后台按软件槽位分开暂存更新。先核对上传摘要及包内元数据，再替换下载中心当前可见的包。
 /* Serialized publishing; the live ZIP and its digest are one atomically replaced file. */
 #include <openssl/evp.h>
 #include <unistd.h>
@@ -110,6 +111,7 @@ static int match_admin_slot(const char *action,const char **op_out){
     }
     return -1;
 }
+// 会话编号区分并行打开的上传页面，偏移用于核对分块顺序。发布阶段才校验整包。
 static Reply upload_release(Request *r,const char *op,int slot){
     if(slot<0||slot>=RELEASE_SLOT_COUNT)return message(404,"route");
     ReleaseUpload *upload=&slot_uploads[slot];
@@ -161,6 +163,7 @@ static Reply read_release(Request *r,int meta,int slot_idx){
     if(!b||fread(b,1,n,f)!=n){free(b);fclose(f);return message(500,"storage");}
     fclose(f);return (Reply){.code=200,.type="application/octet-stream",.data=b,.length=n};
 }
+// 下载卡片显示槽位中的安装包版本，服务进程实际版本另由 /version 报告。
 static Reply downloads_list_json(void){
     char out[4096];int pos=0;
     pos+=snprintf(out+pos,sizeof out-pos,"{\"items\":[");
@@ -189,6 +192,7 @@ static Reply downloads_list_json(void){
     pos+=snprintf(out+pos,sizeof out-pos,"]}");
     return bytes(200,"application/json; charset=utf-8",out,(size_t)pos);
 }
+// 按块发送已打开的文件，控制并发下载时的内存占用。
 static Reply stream_download(const char *id){
     for(int i=0;i<RELEASE_SLOT_COUNT;i++){
         const ReleaseSlot *s=&release_slots[i];

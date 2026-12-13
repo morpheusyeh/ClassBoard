@@ -1,4 +1,5 @@
 #!/bin/sh
+# 续期和后台维护共用文件锁，避免两个进程同时更新证书材料。
 set -eu
 cd /opt/classboard-relay
 exec 9>state/native-admin.lock

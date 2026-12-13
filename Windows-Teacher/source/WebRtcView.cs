@@ -1,3 +1,4 @@
+// WebView2 承载通话页面，初始化异步完成。切换页面或关闭窗口时需要同时处理尚未完成的初始化。
 using System;
 using System.Drawing;
 using System.IO;
@@ -79,6 +80,7 @@ sealed partial class Teacher {
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    // 控件创建与浏览器内核就绪是两个阶段，导航和脚本调用需要等待后者。
     async Task EnsureWebRtcViewAsync() {
         EnsureWebView2Loader();
         if (rtcHost == null || rtcHost.IsDisposed) {

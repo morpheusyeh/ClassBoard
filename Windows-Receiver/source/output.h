@@ -1,3 +1,4 @@
+// 一次播放可能包含多遍音频。单遍缓冲完成不等于整条任务结束，需由重复播放逻辑结算。
 /* waveOut sets WHDR_DONE when it returns the submitted PCM buffer. Check
    before any reset, because reset also returns unfinished buffers. */
 typedef struct {unsigned char *data;U size,recorded;UP user;volatile U flags;U loops;void *next;UP reserved;} OutputHeader;

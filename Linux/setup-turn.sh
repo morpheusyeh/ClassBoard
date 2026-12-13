@@ -1,4 +1,5 @@
 #!/bin/bash
+# 中继服务与学校信令端需要一致的共享密钥，用于签发和校验临时凭据。
 set -euo pipefail
 
 # One-click coturn (TURN/STUN) installer for ClassBoard WebRTC relay.

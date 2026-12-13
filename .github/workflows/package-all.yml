@@ -1,3 +1,4 @@
+# 定向构建只生成所选组件。标签或显式发布需要四个构建目标全部成功，再校验五个程序包。
 name: Package ClassBoard Clients
 
 on:

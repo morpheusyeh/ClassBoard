@@ -1,4 +1,5 @@
 #!/usr/bin/python3 -I
+# 手动安装使用管理员暂存的包。操作前核对摘要，避免把暂存后又被替换的文件当成已确认版本。
 """Install an administrator-staged ClassBoard bundle approved by the SSH operator."""
 import fcntl
 import hashlib

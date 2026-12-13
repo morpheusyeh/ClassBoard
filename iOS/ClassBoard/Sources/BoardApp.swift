@@ -1,3 +1,4 @@
+// 原生教师端将学校会话、白板直连和用户界面分开管理。异步回调需保留发起操作时的教室身份。
 import SwiftUI
 import AppIntents
 import Combine
@@ -351,6 +352,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }()
 
+    // 同网探测只提供候选地址。校验临时授权后才能复用连接，学校令牌不应直接交给候选地址。
     private func localRoute(for room: Connection) async -> LocalBoardRoute? {
         guard room.base.scheme == "https", !room.token.isEmpty,
               rooms.contains(where: { $0.base == room.base && $0.token == room.token }) else { return nil }
@@ -655,6 +657,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
     // nil means a legacy server. A failed request must not advance any cursors.
     private var retryInboxHeads: [URL: Date] = [:]
+    // 旧服务返回 404 时暂时跳过汇总接口。其他网络错误不能当作空收件箱，否则会丢失补读位置。
     func inboxHeads(for room: Connection) async throws -> [String: Int64]? {
         guard let origin = room.serverOrigin, (retryInboxHeads[origin] ?? .distantPast) <= Date() else { return nil }
         var request = URLRequest(url: origin.appendingPathComponent("account/inbox-heads"), timeoutInterval: 4)
@@ -761,6 +764,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    // 上传编号标识同一次投递。切换传输路径后按白板确认的位置续传，避免重复展示。
     private func uploadMedia(_ room: Connection, type: UInt8, payload: Data) async throws {
         guard !payload.isEmpty, payload.count <= 64 * 1024 * 1024 else {
             throw BoardError(boardString("白板未能完成操作，请重试。"))
@@ -878,6 +882,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
     }
 
+    // 群发的目标集合在发起时确定。各班的在线状态和展示版本独立，不能复用第一个班的确认。
     func sendGroup(to selected: Set<URL>, stop: Bool, message: String, count: Int = 0) {
         let targets = rooms.filter { selected.contains($0.base) }
         let content = message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2070,6 +2075,7 @@ private struct PlannedItem: Identifiable {
         let options = rows.dropFirst().filter { $0.count == 2 }
         voiceIDs = options.map { $0[0] }; labels = options.map { $0[1] }; voice = h[2]
     }
+    // 归档页与界面批次长度不同。保留跨页多取的记录，下次展开先消费缓存再向白板请求。
     func readHistory(more: Bool = false) async throws {
         let limit = more ? historyLimit + 30 : 30
         var items: [PlaybackHistoryEntry] = more ? receipts : []
@@ -2845,6 +2851,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         }
     }
 
+    // 信令交换成功不代表首帧已经到达，界面和回退逻辑还需跟踪实际媒体状态。
     private func connectRTC(_ room: Connection, id: String, video: Bool) async throws -> RTCPeerConnection {
         let config = RTCConfiguration()
         config.sdpSemantics = .unifiedPlan
@@ -3610,6 +3617,8 @@ private enum RemoteDeckKey: String, CaseIterable, Identifiable {
         }
         onRemoteSend?(RemotePacket.mouse(clickMode, end.0, end.1))
     }
+    // 手势给出的是当前预览中的位移，先按画面尺寸换算，再交给白板调整已展示的图片。
+    // 这里只调整白板已展示图片的位置，不重新编码或上传媒体。
     private func sendPhotoMovement(_ translation: CGSize, size: CGSize) {
         guard let onPhotoDrag, let image, !recovering else { return }
         let fitted = fittedSize(image, in: size, zoom: 1)
@@ -4262,6 +4271,7 @@ private extension BoardControl {
         }
     }
 
+    // 回复关联到原来信及其教室。全屏展示和普通窗口回复通过不同路径确认成功。
     func sendInboxReply(_ reply: InboxReplyAttempt, to room: Connection) async throws {
         guard rooms.contains(where: {
             $0.base.host == room.base.host && $0.base.port == room.base.port && $0.token == room.token
@@ -4275,6 +4285,7 @@ private extension BoardControl {
         }
     }
 
+    // 服务端按序号倒序返回。重复首页表示旧服务器忽略了游标，继续请求会造成死循环。
     private func historyPages(_ room: Connection, _ action: String, _ body: String, after: Int64 = 0) async throws -> String {
         var before: Int?
         var result = ""
@@ -4564,6 +4575,7 @@ private extension BoardControl {
             }
         }
 
+        // 发件窗口状态和回复回执独立变化。只有回复摘要变化后才需要重新读取多页历史。
         private func pollWindow() async {
             guard let source = classroom?.source, phase == .active else { return }
             windowStatus = boardString("正在读取白板窗口状态…")
@@ -5111,6 +5123,7 @@ private extension View {
     @Published private(set) var status = ""
     private static weak var active: TeacherDictation?
     private static var audioOwners = Set<UUID>()
+    // 听写和播放可能先后占用同一个系统音频会话。释放时只移除调用方自己的持有标记。
     static func claimAudio(_ owner: UUID) {
         active?.cancel(boardString("已结束听写，麦克风或通话正在使用。"))
         audioOwners.insert(owner)
@@ -5383,6 +5396,7 @@ private extension View {
     enum Kind { case image, audio, file }
     @Published var stagedFileURL: URL?
 
+    // 共享入口持有临时副本。替换草稿时只能清理应用创建的文件，不能删除来源文件。
     func replaceStagedFile(with url: URL?) {
         if let old = stagedFileURL, old != url {
             try? FileManager.default.removeItem(at: old.deletingLastPathComponent())
@@ -5398,6 +5412,7 @@ private extension View {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cb-share-\(UUID().uuidString)", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            // 先保留应用自己的副本，后续切换页面或等待选班不再依赖系统分享入口的临时访问权限。
             let dst = dir.appendingPathComponent(name)
             try FileManager.default.copyItem(at: url, to: dst)
             let type = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)
@@ -5868,6 +5883,7 @@ private struct BoardAbout: View {
         phase == .active ? inboxRooms.flatMap { [$0.base.absoluteString, $0.token, $0.label] } : []
     }
 
+    // 前台按学校会话汇总最新序号，再按班级补取。弹窗未显示时保留旧进度，下一轮仍可提示。
     private func watchInbox() async {
         let rooms = inboxRooms
         guard phase == .active, !rooms.isEmpty else { return }
@@ -5910,6 +5926,7 @@ private struct BoardAbout: View {
         }
     }
 
+    // 多个班级可以共用一次弹窗。具体回复目标来自消息本身，不能使用当前首页教室。
     private func presentInboxPopup(_ messages: [InboxEntry]) -> Bool {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }
@@ -6578,6 +6595,7 @@ private struct BoardAbout: View {
         _ = await requestAuthorization()
     }
 
+    // 系统只接受最早执行时间，实际唤醒由 iOS 决定。关闭开关或移除学校账号后取消待执行请求。
     func scheduleIfNeeded(hasSchoolRooms: Bool) {
         guard isEnabled, hasSchoolRooms else {
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskIdentifier)
@@ -6588,6 +6606,7 @@ private struct BoardAbout: View {
         try? BGTaskScheduler.shared.submit(request)
     }
 
+    // 每次唤醒先安排下一轮，再把系统到期信号转交给本轮任务，最终只报告一次完成状态。
     private func handleAppRefresh(_ task: BGAppRefreshTask) async {
         let hasRooms = StoredBoard.load().rooms.contains { $0.roomId != nil && !$0.token.isEmpty }
         scheduleIfNeeded(hasSchoolRooms: hasRooms)
@@ -6599,6 +6618,7 @@ private struct BoardAbout: View {
         task.setTaskCompleted(success: ok)
     }
 
+    // 后台任务与前台弹窗共用按教室地址保存的提示位置。它不代表白板已读回执，也不影响 Bark 投递。
     private nonisolated static func pollAndNotify() async -> Bool {
         let defaults = UserDefaults.standard
         guard (defaults.object(forKey: enabledKey) as? Bool) ?? false else { return true }
@@ -6647,6 +6667,7 @@ private struct BoardAbout: View {
                     if latest != previous { defaults.set(String(latest), forKey: key) }
                     continue
                 }
+                // 后台按班级合并本次读到的新来信，用最新一条生成摘要。这里的数量只覆盖本次返回的明细。
                 let fresh = entries.reversed().filter { $0.id > previous }
                 guard let newest = fresh.last else { continue }
 

@@ -1,3 +1,4 @@
+// 共用绘制函数接收客户区坐标。调用方先完成 DPI 换算，避免同一个尺寸重复缩放。
 #ifndef CLASSBOARD_APPEARANCE_H
 #define CLASSBOARD_APPEARANCE_H
 

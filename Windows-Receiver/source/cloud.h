@@ -1,3 +1,4 @@
+// 每轮学校连接绑定一个 generation。旧线程退出或网络回调延迟时，不能把旧教室的结果交给新窗口。
 /* Authenticated HTTPS calls to one configured classroom. No incoming public port. */
 extern H WinHttpOpen(const W *,U,const W *,const W *,U);
 extern H WinHttpConnect(H,const W *,unsigned short,U);
@@ -71,6 +72,7 @@ static int config(CloudClient *c){
     if(!port||port>65535)return 0;
     c->port=(unsigned short)port;wide(c->host,c->whost,40);return 1;
 }
+// bodyLen 是实际字节数，图片和音频允许内含零字节。响应缓冲由调用方释放。
 static int cloud_call_n(CloudClient *c,const char *action,const void *body,int bodyLen,int limit,unsigned char **out,int *size){
     *out=0;*size=0;
     char path[92],headers[280];W wh[280],wp[92];
@@ -125,6 +127,7 @@ static int cloud_call(CloudClient *c,const char *action,const char *body,int lim
 }
 #include "cloud_files.h"
 
+// 先拆分指令头，再按剩余长度交付二进制内容。回执携带同一任务编号以匹配等待中的教师请求。
 static int cloud_apply(CloudClient *c,unsigned char *buf,int size,uint64_t began,char *ack){
     int line=0;while(line<size&&line<80&&buf[line]!='\n')line++;
     if(line>=size||line>=80)return 0;
@@ -166,6 +169,7 @@ static int cloud_apply(CloudClient *c,unsigned char *buf,int size,uint64_t began
     memcpy(ack+hlen,res,(size_t)rlen);
     free(cmd.details);return hlen+rlen;
 }
+// 设备轮询、发件与已读回执共用租约。历史页请求带上当前翻页位置，避免延迟响应覆盖新页。
 static U cloud_thread(void *arg){
     CloudClient *c=arg;int last=-1;
     while(c->generation==__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)){

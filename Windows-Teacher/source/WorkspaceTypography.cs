@@ -1,3 +1,4 @@
+// 私有字体依赖加载它的字体集合。控件仍在绘制时不能提前释放字体资源。
 using System;
 using System.Collections.Generic;
 using System.Drawing;

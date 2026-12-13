@@ -1,3 +1,4 @@
+# 打包阶段借助 LLVM 生成启动器链接所需的目标文件，目标架构需要与最终启动器一致。
 import sys,re,ctypes as c
 from pathlib import Path
 lib=c.CDLL('libLLVM.so.19.1')

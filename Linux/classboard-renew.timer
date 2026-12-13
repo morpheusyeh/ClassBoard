@@ -1,3 +1,4 @@
+# 每天安排四次检查，实际是否需要换证由续期脚本判断。
 [Unit]
 Description=Check the ClassBoard certificate four times a day
 

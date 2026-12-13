@@ -1,3 +1,4 @@
+// 向下载目录投递文件与在白板展示媒体是不同操作。上传结束后还需区分待领取和已保存。
 using System;
 using System.Globalization;
 using System.Net.Http;
@@ -65,6 +66,7 @@ sealed partial class Teacher {
         };
     }
 
+    // 仅发现同网地址还不足以发送文件，需要确认白板实现直传协议。
     async Task<bool> SupportsLocalFiles(Item room){
         if(localRoom)return true;
         try{return await ClassroomFile(room,true,"filefeatures",EmptyRequest)=="file1";}
@@ -87,6 +89,7 @@ sealed partial class Teacher {
         }
     }
 
+    // 先按选定路径核对大小。正在发送的文件属于该次传输，不能把局域网编号直接用于学校中转。
     async Task<string> UploadClassroomFile(Item room,string path,bool direct,Action<string> report){
         using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,ClassroomFileChunk,true)){
             var length=file.Length;

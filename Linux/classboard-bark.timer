@@ -1,3 +1,4 @@
+# 下一轮从上次投递结束后计时，网络响应慢时不会按固定间隔叠加投递进程。
 [Unit]
 Description=Check pending ClassBoard Bark notifications
 

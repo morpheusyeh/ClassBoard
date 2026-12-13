@@ -1,3 +1,4 @@
+// 教室中转把教师请求与白板长轮询配对。任务被取走后仍需等待对应回执，不能把取走当成执行成功。
 #include "board.h"
 #include <ctype.h>
 #include <stdlib.h>
@@ -9,6 +10,7 @@ typedef struct Job {
     size_t frame_len;
     const unsigned char *body;
     size_t length;
+    // taken 只说明设备取走了任务。code 非零才表示已完成、已取消或发生错误。
     int revision, taken, code;
     double expires;
     struct Job *next;
@@ -56,6 +58,7 @@ int active_board_session(const char *room,const char *epoch){
     return active;
 }
 static void bump(Classroom *c){c->revision=c->revision>=999999999?1:c->revision+1;}
+// 完成状态须在唤醒等待者前写入。等待者返回时会移除其持有的任务。
 static void complete(Job *j,int code,const char *result){j->code=code;snprintf(j->result,sizeof j->result,"%s",result);}
 static void clear(Classroom *c){
     c->epoch[0]=c->kind[0]=0;
@@ -75,6 +78,7 @@ void revoke_board_session(const char *room){
     pthread_mutex_unlock(&c->lock);
     if(sid[0])call_abort(room,sid);
 }
+// 区分设备报告的本地展示版本和教师看到的中转版本，重连后不能直接沿用旧操作。
 static int set_state(Classroom *c,const char *input){
     char kind[8],revision[12],extra;
     if(sscanf(input,"%7[a-z]|%9[0-9]%c",kind,revision,&extra)!=2||revision[0]=='0')return 0;
@@ -121,6 +125,7 @@ static int photo_adjustment(unsigned char op,size_t length){
     return (op=='P'&&length==5)||(length==1&&(op=='+'||op=='-'||op=='='||op=='L'||op=='R'));
 }
 
+// 预览帧可让位给交互或讲话包，普通展示指令仍须维持顺序。
 static Job *next_device_job(Classroom *c){
     Job *first=NULL;
     double current=now();
@@ -135,6 +140,7 @@ static Job *next_device_job(Classroom *c){
     return first;
 }
 
+// 设备租约标识一次连接。重连后抵达的旧轮询和回执不能改变新连接状态。
 static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33]){
     char *body=(char*)r->body;
     int is_ack=!strcmp(action,"ack");
@@ -283,6 +289,7 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
     }
     return message(404,"route");
 }
+// 任务对象位于发起请求的线程栈上。等待结束后必须在锁内摘链，再将响应交还 HTTP 层。
 static Reply phone(Request *r,Classroom *c,const char *action){
     char status[64];state(c,status);
     if(!strcmp(action,"status"))return message(200,status);
@@ -331,6 +338,7 @@ static Reply phone(Request *r,Classroom *c,const char *action){
     Reply answer=(j.frame&&j.frame_len)?bytes(j.code,"application/octet-stream",j.frame,j.frame_len):message(j.code,j.frame?j.frame:j.result);
     free(j.frame);return answer;
 }
+// 教师和设备从不同路径进入同一教室，先区分调用方，再解释版本字段和任务正文。
 Reply room_request(Request *r,const char *id,const char *channel,const char *action){
     int board=!strcmp(channel,"board");
     int later=!strcmp(channel,"later");

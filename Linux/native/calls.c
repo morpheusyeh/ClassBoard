@@ -1,3 +1,4 @@
+// 每个教室的实时通话独立管理信令、音频和视频。结束旧会话时要让阻塞中的交换请求一同退出。
 #include "board.h"
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -126,6 +127,7 @@ static Reply exchange_video(Call *c,Request *r,const char *room,int station){
     if(res.code==200)m->image_size=0;
     return res;
 }
+// 信令负责协商连接，音视频数据走各自的交换路径，不能把信令成功视为媒体已接通。
 static Reply exchange_signal(Call *c,Request *r,const char *room,int station){
     MediaBuf *m=c->media;
     SigBuf *dst=station?&m->sig_to_teacher:&m->sig_to_board;
@@ -155,6 +157,7 @@ static Reply exchange_signal(Call *c,Request *r,const char *room,int station){
     if(res.code==200)src->n=0;
     return res;
 }
+// 生成当前会话可用的 ICE 配置。临时中继凭据不能当作长期账号配置保存。
 static Reply build_ice_reply(void){
     char host[64]="",secret[128]="";int port=3478,tls_port=0;
     FILE *f=fopen("state/turn.conf","r");

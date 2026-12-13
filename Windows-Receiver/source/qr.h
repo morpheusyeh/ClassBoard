@@ -1,3 +1,4 @@
+// 二维码矩阵同时包含定位图形、格式位和数据位。写入数据时要跳过预留位置。
 /* QR Model 2, version 4-L, byte mode, mask 0. 33x33, one RS block. */
 #define QRSIDE 33
 static unsigned char qr[QRSIDE][QRSIDE], qrfunc[QRSIDE][QRSIDE];

@@ -1,3 +1,4 @@
+# 直接读取打包后的应用与 WebRTC 二进制，避免只检查源码而遗漏构建设置覆盖。
 """Check the personal device IPA produced by package-all.yml without macOS tools."""
 import argparse
 import plistlib

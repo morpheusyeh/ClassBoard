@@ -1,3 +1,4 @@
+// 独立发件窗口不依赖管理面板。输入权限、图片发送和语音草稿均按当前教室状态更新。
 /* The compose window shares the receiver's durable outbox and desktop session. */
 extern H SetFocus(H);
 extern int SetForegroundWindow(H);
@@ -185,6 +186,7 @@ static IP composer_proc(H hwnd,U msg,UP wp,IP lp){
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
+// 按目标显示器的工作区定位，给任务栏和屏幕边缘留出空间。
 static void position_message_window(void){
     Point cursor;
     H monitor=GetCursorPos(&cursor)?MonitorFromPoint(cursor,2):MonitorFromWindow(home,2);

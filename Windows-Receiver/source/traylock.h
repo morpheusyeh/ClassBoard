@@ -1,3 +1,4 @@
+// 管理面板和托盘管理共用教师密码。学生发件入口保持独立，不在此处处理学校登录。
 /* Optional classroom lock. Only the receiver's management window uses this state. */
 extern L BCryptOpenAlgorithmProvider(H *,const W *,const W *,U);
 extern L BCryptDeriveKeyPBKDF2(H,unsigned char *,U,unsigned char *,U,uint64_t,unsigned char *,U,U);

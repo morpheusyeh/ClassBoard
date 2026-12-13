@@ -1,3 +1,4 @@
+// 倒计时显示由时钟状态驱动。窗口重绘只更新画面，不能重新开始计时。
 extern int MessageBeep(U);
 static uint64_t clockEnd,clockLeft;
 static U clockShown,clockBell;

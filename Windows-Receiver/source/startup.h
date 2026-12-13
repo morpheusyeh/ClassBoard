@@ -1,3 +1,4 @@
+// 登录自启与桌面发件入口是两种快捷方式。切换自启状态时不要一并移除发件入口。
 /* Per-user shortcuts in the Startup folder and on the desktop. */
 extern L SHGetFolderPathW(H,int,H,U,W *);
 extern U GetFileAttributesW(const W *);

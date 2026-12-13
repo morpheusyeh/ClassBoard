@@ -1,3 +1,4 @@
+# 按墙上时钟每五分钟检查一次，关机错过的检查由 Persistent 在恢复后补触发。
 [Unit]
 Description=Check ClassBoard uploads every five minutes
 

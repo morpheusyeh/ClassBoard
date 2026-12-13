@@ -1,3 +1,4 @@
+// 请求缓冲区与响应对象跨越解析、分派和发送三个阶段。二进制内容按 length 传递，不能依赖字符串结束符。
 #ifndef CLASSBOARD_H
 #define CLASSBOARD_H
 #include <pthread.h>

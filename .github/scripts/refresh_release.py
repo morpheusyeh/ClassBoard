@@ -1,3 +1,4 @@
+# 替换现有发行附件时同步维护校验清单。白板完整版和轻量版需要来自同一构建。
 from pathlib import Path
 import zipfile
 import hashlib

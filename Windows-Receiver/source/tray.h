@@ -1,3 +1,4 @@
+// 托盘图标与管理面板分别控制显示状态。恢复图标不应顺带打开主窗口。
 /* Legacy callback format also supports the keyboard context menu. */
 typedef struct {
     U size;H window;U id,flags,message;H icon;W tip[128];U state,mask;

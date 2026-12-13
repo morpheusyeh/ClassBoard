@@ -1,3 +1,4 @@
+# 临时 HTTP 服务只用于域名控制验证，应用页面仍由正式 HTTPS 服务提供。
 """Serve only HTTP-01 tokens while the bundled ACME client is running."""
 import os
 from pathlib import Path

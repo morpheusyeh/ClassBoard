@@ -82,6 +82,7 @@ h1{font-size:28px;font-weight:700;letter-spacing:-.02em;margin:0 0 6px}
   <section class="grid" id="list"><div class="card"><p class="desc">正在读取服务器上的可用安装包…</p></div></section>
 </main>
 <script>
+// 下载卡片按槽位编号匹配后台清单。卡片中的版本属于可下载文件，可能与当前服务进程不同。
 'use strict';
 const CATALOG={
   teacher:{name:'Windows 教师端',tag:'Windows x64',color:'#007aff',icon:'师',desc:'完整桌面教师工作台，支持看白板画面、远程桌面操控、实时通话、通知/图片/语音播报与多班群发。'},

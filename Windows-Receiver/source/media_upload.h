@@ -1,3 +1,4 @@
+// 上传编号贯穿开始、分块和提交。重复确认只返回进度，不能再次执行已提交的展示命令。
 /* GUI thread only. One transfer ID survives a switch between relay and LAN. */
 #define MEDIA_UPLOAD_HEADER 27
 #define MEDIA_UPLOAD_CHUNK (256*1024)
@@ -20,6 +21,7 @@ static void expire_uploads(uint64_t tick){
     }
 }
 static int handle_request(Command *);
+// 固定头依次包含三字节操作与类型、16 字节上传编号、两个小端 32 位数值（总长度和偏移）。
 static int media_upload(Command *command){
     const unsigned char *p=command->data;
     if(command->size<MEDIA_UPLOAD_HEADER||command->size>MEDIA_UPLOAD_HEADER+MEDIA_UPLOAD_CHUNK||
@@ -48,6 +50,7 @@ static int media_upload(Command *command){
     }
     if(u->total!=total||u->type!=p[2])return 400;
     if(!u->result)u->expires=tick+MEDIA_UPLOAD_TTL;
+    // 只接受连续的新数据。重复块或跳过中间块时返回已有长度，由发送方从该位置恢复。
     if(p[1]=='D'&&!u->result&&offset==u->stored){
         memcpy(u->data+offset,p+MEDIA_UPLOAD_HEADER,bytes);
         u->stored+=bytes;
@@ -58,11 +61,13 @@ static int media_upload(Command *command){
             media.data=u->data;media.size=(int)total;media.revision=u->displayRevision;
             int valid=media.action==A_PHOTO?jpeg_size(media.data,media.size,&w,&h):
                 media.action==A_AUDIO?valid_audio(media.data,media.size):media.size>=2&&media.data[0]==u->type;
+            // 传输期间用户可能已换图。完整性检查通过也不能覆盖后来发布的画面。
             if(u->displayRevision!=revision){
                 u->result=409;
             }else{
                 u->result=valid?handle_request(&media):415;
             }
+            // 内容已处理即可释放大块内存，保留编号和结果供确认丢失后的重试查询。
             free(u->data);u->data=0;
         }
     }

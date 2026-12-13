@@ -204,6 +204,7 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 <p class="notice" role="status" aria-live="polite" id="note"></p></main>
 <footer class="dock" hidden id="dock"><div class="dockin"><div><small>白板当前状态</small><strong id="screen">待机</strong></div><button class="exit" id="exit">退出全屏</button></div></footer>
 <script>
+// 学校单班页面通过当前教室访问白板。播放记录的显示批次要与白板内嵌页面保持一致。
 'use strict';
 const $=id=>document.getElementById(id);
 let activeDictation=null;
@@ -670,6 +671,7 @@ async function endMic(s,reason){
   $('liveMic').disabled=false;$('liveMic').textContent='开始实时讲话';
  }
 }
+// 录音回调与网络发送的节奏不同。按队列顺序提交，避免后一块音频越过前一块。
 async function flushMic(s){
  if(s.sending||s.closed)return;s.sending=true;
  try{
@@ -843,6 +845,7 @@ function showLogs(){
  });
  list.replaceChildren(...items);
 }
+// 展开时从已缓存记录继续拼接。只有刷新才从最新页重新读取，防止历史浏览位置发生跳动。
 async function readReceipts(more=false){
  if(readingReceipts||!key||!$('planner').open)return;
  const session=key,limit=more?logLimit+30:30;

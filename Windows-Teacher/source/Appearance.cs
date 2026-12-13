@@ -1,3 +1,4 @@
+// 主题切换需要保留按钮的原有用途色。反复切换时以初始样式为基准，避免颜色逐次偏移。
 using System;
 using System.Collections.Generic;
 using System.Drawing;

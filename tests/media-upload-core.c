@@ -1,3 +1,4 @@
+// 通过模拟接收端检查重复数据块和最终提交，确保丢失确认后重试不会重复应用媒体。
 /* Run with cc -std=c11 -Wall -Wextra tests/media-upload-core.c -o /tmp/cb-upload-test */
 #include <assert.h>
 #include <stdint.h>

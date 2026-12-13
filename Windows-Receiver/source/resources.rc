@@ -1,3 +1,4 @@
+// 资源编号与主程序加载字体和图标时使用的编号保持一致。
 1 ICON "ClassBoard.ico"
 1 24 "ClassBoard.manifest"
 201 RCDATA "fonts/ClassBoardSans-Regular.ttf"

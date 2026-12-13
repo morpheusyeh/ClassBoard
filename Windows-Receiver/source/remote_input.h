@@ -1,3 +1,4 @@
+// 教师端传递归一化画面坐标。接收端按实际桌面范围换算，不能套用手机或预览窗口的尺寸。
 /* Authenticated remote desktop mouse & keyboard input controlled by authorized classroom controllers. */
 typedef struct {
     U type;

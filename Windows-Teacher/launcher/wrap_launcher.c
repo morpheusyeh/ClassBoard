@@ -1,3 +1,4 @@
+// 原生外壳与内部程序使用不同的文件路径，释放负载时不能覆盖当前正在运行的启动器。
 #include "../../Windows-Receiver/source/win.h"
 #include "tag.h"
 

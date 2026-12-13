@@ -1,3 +1,4 @@
+// 网页快捷入口复用教师工作台。涉及会话、消息和媒体的请求必须从当前网络获取。
 'use strict';
 // Keep commands, recordings and account data off the offline path.
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# 学校签名使用与描述文件匹配的证书和标识。个人侧载构建由独立流程生成。
 set -euo pipefail
 : "${P12:?Missing IOS_P12_BASE64}" "${PROFILE:?Missing IOS_PROFILE_BASE64}" "${P12_PASSWORD:?Missing IOS_P12_PASSWORD}"
 umask 077

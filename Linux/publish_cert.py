@@ -1,3 +1,4 @@
+# 发布前先验证证书链和私钥能一起加载，避免服务重新加载到不配对的文件。
 """Validate and atomically publish the current Certbot chain and private key."""
 import os
 import ssl

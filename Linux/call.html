@@ -182,6 +182,7 @@ button:disabled{opacity:.45;cursor:not-allowed;transform:none;filter:none}
   </div>
 </main>
 <script>
+// 通话信令与媒体传输分别建立。切换音视频来源时要释放不再使用的采集和播放资源。
 'use strict';
 const el=id=>document.getElementById(id);
 const [room,source,bootTok,embedFlag]=location.hash.slice(1).split('/');
@@ -317,6 +318,7 @@ function closeRtc(s){
   if(s.pc){try{s.pc.close()}catch{}s.pc=null}
   const v=el('rtcVideo');v.hidden=true;v.srcObject=null;
 }
+// 降级只切换媒体路径，保持当前课堂通话的会话编号，避免重复发起通话。
 function fallbackFromRtc(s,reason){
   if(current!==s)return;
   closeRtc(s);
@@ -331,6 +333,7 @@ function fallbackFromRtc(s,reason){
 function nativeCallState(open){
   if(embedded&&window.chrome?.webview)window.chrome.webview.postMessage(open?'classboard-call-connected':'classboard-call-ended');
 }
+// 同一通话的多个异步任务可能同时结束，清理资源时先核对当前会话。
 function stop(s,message){
   if(current!==s)return;
   current=null;

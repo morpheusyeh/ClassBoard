@@ -1,9 +1,11 @@
+// 学校中转按传输编号隔离临时文件。上传完成只表示可供白板领取，最终保存结果由设备回执决定。
 #include "board.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define FILE_LIMIT (512u*1024u*1024u)
+// 暂存预算由全部教室共享，与单个文件的大小限制分别核算。
 #define FILE_TOTAL (1024u*1024u*1024u)
 #define FILE_SLOTS 16
 
@@ -20,6 +22,7 @@ static Transfer transfers[FILE_SLOTS];
 static size_t reserved;
 static pthread_mutex_t transfer_lock=PTHREAD_MUTEX_INITIALIZER;
 
+// 临时文件和总容量预留一起释放，避免失败的传输永久占用中转配额。
 static void drop_data(Transfer *t){
     if(!t->data)return;
     fclose(t->data);
@@ -64,6 +67,7 @@ static int valid_filename(const char *name,size_t len){
     return 1;
 }
 
+// 先核对文件名、单文件上限及全局剩余容量，再创建临时文件和传输编号。
 static Reply begin_file(Request *r,const char *room,const char *owner){
     const char *body=(const char *)r->body;
     const char *line=memchr(body,'\n',r->length);
@@ -109,6 +113,7 @@ static Reply receive_file(Request *r,const char *room){
     return message(204,"");
 }
 
+// 同一版本头在文件接口表示绝对字节偏移。设备重复读取同一块时不能依赖上次文件指针位置。
 static Reply transfer_chunk(Request *r,Transfer *t,int board){
     size_t offset;
     if(!decimal_size(r->rev,strlen(r->rev),&offset)||offset>=t->size||!t->data)

@@ -1,3 +1,4 @@
+// 触摸事件使用屏幕坐标，缩放锚点和拖动距离必须换算到图片所在窗口的坐标系。
 /* Win32 GESTUREINFO on x64. The coordinates are in screen pixels. */
 typedef struct {
     U size,flags,id;

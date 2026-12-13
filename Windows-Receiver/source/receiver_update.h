@@ -1,3 +1,4 @@
+// 更新包可能不带语音模型。先验证程序和更新内容，再替换对应文件，避免轻量包清空已有资源。
 /* Updates run from a GUI-mode copy of the receiver, so Windows can replace its image. */
 #include "inflate.h"
 extern int CopyFileW(const W *,const W *,int);
@@ -224,6 +225,7 @@ static const W *run_native_update(U pid,int automatic){
     }
     free(package);CloseHandle(parent);CloseHandle(event);return result;
 }
+// 替换时需要区分更新辅助进程和正常程序，避免目标文件仍由旧进程占用。
 static void update_mode(void){
     int argc=0;W **args=CommandLineToArgvW(GetCommandLineW(),&argc);
     int automatic=args&&argc==3&&!wcscmp(args[1],L"--receiver-auto-update");

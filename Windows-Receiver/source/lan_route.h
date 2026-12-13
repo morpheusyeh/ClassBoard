@@ -1,3 +1,4 @@
+// 局域网地址只用于寻找候选白板。学校会话取得的临时凭据用于确认教室及签名，重连时重置旧状态。
 /* Short-lived school-authorized LAN sessions. The school bearer stays on HTTPS. */
 extern L BCryptOpenAlgorithmProvider(H *,const W *,const W *,U);
 extern L BCryptCloseAlgorithmProvider(H,U);
@@ -76,6 +77,7 @@ static void lan_reset(U generation){
         if(lanGrants[i].generation==generation)memset(lanGrants+i,0,sizeof *lanGrants);
     ReleaseSRWLockExclusive(&lanLock);
 }
+// 新凭据绑定本次学校连接，过期后由教师端重新向学校请求授权。
 static int lan_issue(char *out,U generation){
     char hosts[192]="",hostname[256];size_t used=0;
     HostEntry *he=gethostname(hostname,sizeof hostname)==0?gethostbyname(hostname):0;

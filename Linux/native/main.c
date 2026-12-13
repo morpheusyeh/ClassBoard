@@ -1,3 +1,4 @@
+// HTTPS 入口同时承载普通请求和拖图长连接。升级连接后，读写边界由 WebSocket 帧决定。
 #include "board.h"
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -57,6 +58,7 @@ static int open_socket(const Network *cfg){
     }
     return fd;
 }
+// 更换监听地址时先验证新套接字可用，避免配置失败后学校后台也无法连接。
 int change_listener(const char *ip,const char *port,char *why,size_t size){
     if(!ipv4(ip)||!port_value(port)){snprintf(why,size,"invalid-network");return 400;}
     pthread_mutex_lock(&settings_lock);
@@ -91,6 +93,7 @@ static int ready(Client *c,int ret,double deadline){
     }
     return 0;
 }
+// TLS 一次读取可能只得到部分正文。调用方按协议声明的长度累计，不能把短读当成消息结束。
 static int receive(Client *c,void *buf,int n,double deadline){
     while(now()<deadline){int got=SSL_read(c->ssl,buf,n);if(got>0)return got;if(!ready(c,got,deadline))break;}
     return -1;
@@ -137,6 +140,7 @@ static int capture(char *to,size_t capacity,const char *v){
 }
 typedef struct {char upgrade[24], key[40], version[8], protocol[100];int connection;} WebSocketHeaders;
 #define HEADER(name,member) if(!strcasecmp(key,name)){if(!capture(r->member,sizeof r->member,v))return 400;continue;}
+// 先解析请求头再为正文分配空间，上传接口和普通指令使用不同的大小限制。
 static int headers(Request *r,WebSocketHeaders *ws,char *buf){
     char *line=strstr(buf,"\r\n");if(!line)return 400;*line=0;
     char version[12],extra;
@@ -197,6 +201,7 @@ static int ws_send(Client *c,unsigned char opcode,const void *body,size_t count)
     double deadline=now()+3;
     return count<=125&&send_data(c,head,sizeof head,deadline)&&send_data(c,body,count,deadline);
 }
+// 长连接只传图片位置变化，不能把建立连接时的展示版本当作后续帧始终有效的版本。
 static void photo_socket(Client *c,Request *r,const char *room,const char *key,int browser){
     char source[64],accept[32],head[200];
     unsigned char digest[SHA_DIGEST_LENGTH];

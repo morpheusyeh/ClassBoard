@@ -1,3 +1,4 @@
+// 学校管理员、教师会话和白板设备使用不同凭据。新增路由时同时检查身份、教室范围和允许的正文长度。
 #include "board.h"
 #include <ctype.h>
 #include <openssl/crypto.h>
@@ -68,6 +69,7 @@ static int parts(const char *path,char room[32],char channel[10],char action[20]
     char end;
     return sscanf(path,"/b/%31[a-z0-9-]/%9[a-z]/%19[a-z]%c",room,channel,action,&end)==3&&room_id(room);
 }
+// 这里只决定是否接受大请求体，实际操作仍须在对应路由内完成鉴权。
 int allowed_large(Request *r){
     const char *op=NULL;
     if(!strncmp(r->path,"/admin/",7)&&match_admin_slot(r->path+7,&op)>=0&&!strcmp(op,"chunk"))return r->length<=UPDATE_CHUNK&&release_admin(r);
@@ -86,6 +88,7 @@ int allowed_large(Request *r){
     return parts(r->path,room,channel,action)&&!strcmp(channel,"api")&&
         (!strcmp(action,"scene")||!strcmp(action,"photo")||!strcmp(action,"audio")||!strcmp(action,"addtask"))&&!strcmp(r->client,"1")&&permitted(r->token,room,0,NULL);
 }
+// 管理接口要求专用请求头。浏览器提供 Origin 时还要与当前 HTTPS 站点匹配。
 static int safe_admin_request(Request *r){
     if(strcmp(r->admin_header,"1"))return 0;
     if(!*r->origin)return 1;
@@ -104,6 +107,7 @@ static int release_admin(Request *r){
     char token[33]="",cookies[sizeof r->cookie];memcpy(cookies,r->cookie,sizeof cookies);admin_cookie(cookies,token);
     return safe_admin_request(r)&&permitted(token,"",1,NULL);
 }
+// 管理会话从 Cookie 读取，避免把管理权限和教师的 X-Board-Key 混用。
 static Reply admin_api(Request *r,const char *action){
     if(!safe_admin_request(r))return message(403,"origin");
     if(!strcmp(action,"asr-info")){
@@ -162,6 +166,7 @@ static Reply admin_api(Request *r,const char *action){
     }
     return message(404,"route");
 }
+// 分派顺序决定同一教室路径由哪个模块处理。专用文件、会话和消息接口须先于普通中转。
 Reply dispatch(Request *r){
     int post=!strcmp(r->method,"POST");
     if(!post){

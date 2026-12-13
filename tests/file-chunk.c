@@ -1,3 +1,4 @@
+// 用可控的状态码和短读替代真实网络，断言重试次数、偏移和会话失效后的停止行为。
 /* Test the receiver retry loop without WinHTTP or a Windows desktop. */
 #include <assert.h>
 #include <stdlib.h>

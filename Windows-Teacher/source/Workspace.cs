@@ -1,3 +1,4 @@
+// 工作台导航与教室选择各自保存状态。重绘侧栏时只更新悬停和选中区域，避免整列闪烁。
 using System;
 using System.IO;
 using System.Linq;
@@ -66,6 +67,7 @@ sealed partial class Teacher {
     }
     static void Atomic(string path,byte[] bytes){string tmp=path+"."+Guid.NewGuid().ToString("N");try{File.WriteAllBytes(tmp,bytes);if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);}finally{if(File.Exists(tmp))File.Delete(tmp);}}
     void ForgetSession(){if(File.Exists(SessionFile))File.Delete(SessionFile);}
+    // 恢复登录后重新读取学校授权列表，本机上次选中的教室不一定还可访问。
     async Task ResumeLogin(){
         if(!File.Exists(SessionFile))return;
         busy=true;

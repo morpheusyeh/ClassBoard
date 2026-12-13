@@ -1,3 +1,4 @@
+// 本地 HTTP 服务把配对控制和授权直连转换成白板命令。解析正文前按操作类型限制允许的长度。
 /* Shared transport: serialized display commands are handled on the GUI thread. */
 #define LIMIT_DATA (64*1024*1024)
 #define HEADER_LIMIT 8192

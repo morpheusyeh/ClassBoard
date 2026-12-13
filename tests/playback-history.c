@@ -1,3 +1,4 @@
+// 以临时目录替代真实白板配置，重启时清空内存状态以验证磁盘页可以独立恢复。
 /* Exercise the receiver's real paging code against an isolated temporary directory. */
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>

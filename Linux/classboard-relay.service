@@ -1,3 +1,4 @@
+# 服务从工作目录读取学校状态和 TLS 材料。证书更新后用 HUP 通知进程重新加载。
 [Unit]
 Description=ClassBoard HTTPS classroom relay
 After=network.target

@@ -1,3 +1,4 @@
+# 两个 macOS 运行环境使用相同的真机目标。切换构建机不改变个人侧载的签名方式。
 name: Build personal iPhone IPA
 on:
   workflow_dispatch:

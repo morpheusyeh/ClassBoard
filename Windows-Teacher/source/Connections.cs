@@ -1,3 +1,4 @@
+// 前台轮询按账号维护各班的提示进度。切换登录后，旧请求不能推进新账号的游标。
 using System;
 using System.IO;
 using System.Collections.Generic;
@@ -75,6 +76,7 @@ sealed partial class Teacher {
         Atomic(Entry(room,".inbox-latest"),Utf(latest.ToString()));
         inboxCursors[room]=latest;
     }
+    // 下一页使用当前最小序号作为排他上界。旧服务忽略游标时，遇到重复首页立即停止。
     async Task<string> HistoryPages(Item room,string action,byte[] body,long after=0){
         var result=new System.Text.StringBuilder();
         long before=long.MaxValue;
@@ -90,6 +92,7 @@ sealed partial class Teacher {
         }
         return result.ToString();
     }
+    // 首次读取建立基线，历史消息仍可在对话里查看。汇总接口失败时保留进度供下轮补取。
     async Task PollInbox(){
         if(checkingInbox||ActiveForm!=this||localRoom||key.Length==0||rooms.SelectedItem==null)return;
         checkingInbox=true;

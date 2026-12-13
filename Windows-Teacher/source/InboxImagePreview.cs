@@ -1,3 +1,4 @@
+// 预览缩放只改变绘制区域。保存时沿用下载的原始图片，避免把屏幕尺寸写回文件。
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;

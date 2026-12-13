@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 为 Linux 服务端、网页端、Windows 白板与教师端、iOS 原生端及构建和测试脚本补充注释，增加跨端源码索引。原有代码行保持不变。Linux 编译、白板交叉编译及消息、播放历史、媒体和传输回归通过。
+
 - 已通过 [Actions 四端构建 49131200741](https://github.com/morpheusyeh/ClassBoard/actions/runs/49131200741)（提交 `7102710`，`publish_release=false`）及 `tests/ios-ipa.py` 验包，四项受维护产物已上传学校服务器下载中心并完成 SHA-256 校验，学校服务端已自动热更新至 `3.6.13`（仍待各端真机验收）。
 - iOS 原生端支持从系统「分享 / 打开方式」直接选择「课堂白板」接收照片、音频与任意文件（[Info.plist](iOS/ClassBoard/Sources/Info.plist) 注册 `CFBundleDocumentTypes` 与 `LSSupportsOpeningDocumentsInPlace=false`，不额外占用免费 Apple ID 的 App ID 配额）：图片自动导入「媒体 → 图片」（可旋转后发送），音频导入「媒体 → 语音」（可试听或发送），其他文件暂存到「媒体 → 文件」待确认教室后发送。
 - 支持待发图片本地旋转与远程控制白板旋转图片：

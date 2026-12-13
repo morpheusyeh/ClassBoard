@@ -1,3 +1,4 @@
+# 两个生成头文件分别嵌入下载页面和版本读取命令。修改原文件后由依赖规则重新生成。
 CC ?= cc
 CB_VERSION := $(shell tr -d ' \r\n' < ../../VERSION 2>/dev/null || echo 3.3.0)
 CPPFLAGS += -D_GNU_SOURCE -DCB_VERSION=\"$(CB_VERSION)\"

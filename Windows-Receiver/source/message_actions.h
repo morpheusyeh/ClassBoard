@@ -1,3 +1,4 @@
+// 复制操作保留消息原文，打开网页则需要单独识别网址，不能直接执行整段消息。
 /* Clipboard and web actions are available only through a user's click. */
 extern int OpenClipboard(H);
 extern int EmptyClipboard(void);

@@ -1,3 +1,4 @@
+// 插播通知有自己的播放设备和记录编号，结算时不能把普通播放标记为已结束。
 /* Keep the prior presentation intact. Only its waveOut stream is paused. */
 extern U waveOutPause(H);
 extern U waveOutRestart(H);

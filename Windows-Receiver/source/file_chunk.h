@@ -1,3 +1,4 @@
+// 同一绝对偏移可以安全重读。短读或暂时断网最多重试两次，租约变化时放弃旧请求。
 /* fileget reads by absolute offset. Only retry reads, never writes or receipts. */
 static unsigned char *read_file_chunk(CloudClient *c,const char *id,int offset,int wanted){
     c->updateOffset=offset;

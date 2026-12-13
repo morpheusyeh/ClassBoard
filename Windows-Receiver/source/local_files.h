@@ -1,3 +1,4 @@
+// 直传文件按偏移写入临时文件。2 GiB 的结束偏移超出有符号 32 位范围，比较时须保留完整数值。
 /* LAN uploads use the same Downloads finalization as cloud delivery. */
 typedef struct {
     char id[33];

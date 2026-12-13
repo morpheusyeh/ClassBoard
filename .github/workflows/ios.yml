@@ -1,3 +1,4 @@
+# 模拟器构建只验证模拟器目标。学校签名流程另需描述文件和对应证书。
 name: Build iPhone app
 on:
   workflow_dispatch:

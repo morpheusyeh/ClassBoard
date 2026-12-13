@@ -1,3 +1,4 @@
+# 从仓库 VERSION 生成程序集版本，工作台标题和启动器包内版本需指向同一次构建。
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $csc = Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'

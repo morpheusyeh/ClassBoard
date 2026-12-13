@@ -1,5 +1,19 @@
 # 开发与构建
 
+## 按功能查找源码注释
+
+以下路径从仓库根目录起算。排查跨端问题时，先确定最后一次成功的操作，再沿表中顺序查找下一步。
+
+| 问题 | 阅读顺序与判断依据 | 回归入口 |
+| --- | --- | --- |
+| 教师端已发送，白板是否执行？ | 从 `Linux/native/routes.c` 进入 `relay.c`，再看 `Windows-Receiver/source/cloud.h` 与 `board.c`。核对任务编号和设备租约，区分领取任务与执行回执。 | `tests/classroom-transport.py` |
+| 切换班级后未读数或已读状态有误 | 先查 `Linux/native/storage.c` 的去重和摘要，再查 `Windows-Teacher/source/Connections.cs`、`Linux/teacher.html` 或 `iOS/ClassBoard/Sources/BoardApp.swift` 的刷新条件。没有新消息时，回执也可能变化。 | `tests/inbox-poll.cjs` |
+| 播放记录展开后跳条 | `Windows-Receiver/source/receipts.h` 每页归档 20 条。对照 iOS 的 `NativePlanner`、Windows 的 `Teacher.cs` 和两份 `phone.html`，检查每次展开 30 条后剩余记录的衔接。 | `tests/playback-history.c`、`tests/playback-display.cjs` |
+| 网络切换后上传停滞 | 对照 `Linux/native/files.c` 与 `Windows-Receiver/source/media_upload.h`，分别检查中转文件是否可领取、白板已确认的偏移和最终保存结果。 | `tests/file-chunk.c`、`tests/media-upload-core.c`、`tests/classroom-transport.py` |
+| 更新包上传后未生效 | 对照 `Linux/classboard-auto-update` 的摘要与 `Linux/classboard-update` 的安装步骤。首次启用会登记已有包的摘要，避免重复安装。 | 见[验收说明](verification.md) |
+
+## 开发检查
+
 播放记录界面改动后运行 `node tests/playback-display.cjs`。同时核对 NativePlanner、Teacher.cs、Linux/phone.html 和 Windows-Receiver/source/phone.html。
 
 ## 从改动定位测试

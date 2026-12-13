@@ -1,3 +1,4 @@
+// 白板主线程维护窗口、展示和播放状态。网络线程通过消息交付指令，不能直接操作这些窗口资源。
 #include "win.h"
 extern int _snwprintf(W *,size_t,const W *,...);
 extern int WideCharToMultiByte(U,U,const W *,int,char *,int,const char *,int *);
@@ -131,6 +132,7 @@ static int speech_rate(void);
 #include "asr.h"
 #include "playlist.h"
 static int save_outbox(const Outbox *box){return planReady&&write_atomic("outbox.dat",box,sizeof *box);}
+// 启动时恢复未确认的发件，沿用原事件编号让学校服务识别重复投递。
 static void load_outbox(void){
     if(!planReady||read_file("outbox.dat",&outbox,sizeof outbox)!=1||outbox.count>32){
         outbox.count=0;return;
@@ -156,6 +158,7 @@ static void stop_media(void){
     if(stream){release_stream(stream);stream=0;}
 }
 static void finish_notice(void);
+// 退出展示涉及画面、声音和任务状态。只结束单向讲话时不能复用完整退出流程。
 static void hide_message(void){
     finish_notice();
     stop_media();showing=A_HIDE;message[0]=0;revision++;
@@ -312,6 +315,7 @@ static int handle(Command *c){
     handlingCommand++;int code=handle_request(c);handlingCommand--;return code;
 }
 #include "tasktimer.h"
+// 请求线程需要等主线程处理完命令才能释放正文并向调用方返回结果。
 static int dispatch(Command *c){return (int)SendMessageW(home,APP_CMD,0,(IP)c);}
 #include "cloud.h"
 #include "local_files.h"

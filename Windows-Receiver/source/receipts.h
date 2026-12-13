@@ -1,3 +1,4 @@
+// 磁盘页长固定为 20 条以兼容旧文件。教师端每次展示 30 条，跨页拼接由客户端完成。
 /* The whiteboard records its display and playback actions on the message thread. */
 enum {R_PLAYING=1,R_DONE,R_STOPPED,R_UNKNOWN,R_FAILED};
 enum {R_NORMAL,R_KEEP_FRAME,R_ON_PICTURE,R_INTERRUPT};
@@ -61,6 +62,7 @@ static void load_history(void){
     }
     if(historyDirty)save_history();
 }
+// 当前页写满后先归档再复用缓冲，归档失败时保留原页，避免覆盖尚未保存的记录。
 static U receipt_start(const Command *c,U state,U style,U plays,const unsigned char *wav,U error){
     load_history();if(historyLoaded!=1)return 0;
     U serial=history.rows[0].serial+1;
@@ -85,6 +87,7 @@ static U receipt_start(const Command *c,U state,U style,U plays,const unsigned c
     save_history();
     return serial;
 }
+// 长语音结束前可能已有其他展示写满当前页。按开始时的序号定位原页，不能默认结算最新一条。
 static void receipt_finish(U *active,U state,U error){
     U serial=*active;*active=0;
     if(!serial||historyLoaded!=1)return;
@@ -129,6 +132,7 @@ static int receipt_base64(char *out,const char *text){
     }
     return used;
 }
+// 清理以教师确认时的最新序号为条件，期间新增播放时返回冲突，要求重新读取。
 static int receipt_clear(Command *c,U latest){
     load_history();
     if(historyLoaded!=1)return 503;

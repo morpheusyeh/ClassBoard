@@ -1,3 +1,4 @@
+# 通话进程独立于管理面板。设备身份用于连接学校服务，每一次通话再由自己的会话编号区分。
 """Windows classroom call worker. Streams microphone and camera via WebRTC (H.264/Opus) with automatic HTTPS fallback."""
 import argparse
 import asyncio
@@ -297,6 +298,7 @@ def open_audio(stack, captured, speaker, lock):
         pass
 
 
+# 媒体通道建立和音频可用是两个状态，不能只根据视频已连接就停止备用音频。
 def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, lock, stop_event, webrtc_active, webrtc_audio_active):
     import requests
 
@@ -620,6 +622,7 @@ def call_signal(name):
             kernel.CloseHandle(handle)
 
 
+# 通话结束、配置重载和临时网络失败需要分别处理，避免旧会话继续占用采集设备。
 def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=None, ready=None, connected=None):
     import requests
 

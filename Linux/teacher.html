@@ -451,6 +451,7 @@ input,textarea,.inbox-bubble,#allInboxText{-webkit-user-select:text;user-select:
 <p id="msg" role="status"></p>
 </main>
 <script>
+// 工作台允许跨班收件。异步操作应绑定发起时的会话和教室，不能在返回时重新读取当前选择。
 'use strict';
 const el=id=>document.getElementById(id),slot='classboard.teacher.session';
 const android=location.pathname.replace(/\/$/,'')==='/android',mobileSlot='classboard.android.session';
@@ -520,6 +521,7 @@ function bindDictation(button,editor,status){
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopDictation()});
 bindDictation(el('wordsDictate'),el('words'),el('wordsSpeechStatus'));
 bindDictation(el('inboxReplyDictate'),el('inboxReplyDraft'),el('inboxReplyStatus'));
+// 翻页以最小序号为边界，达到上次已提示的位置即可结束补读。旧服务器重复返回首页时停止。
 async function historyPages(room,action,body,after=0){
  const pages=[],session=token,limit=action==='inbox'?30:50;
  let before=null;
@@ -635,6 +637,7 @@ function renderConversation(group,scrollToLatest=false){
  }
  list.scrollTop=scrollToLatest?list.scrollHeight:previous;
 }
+// 收件和回复独立读取。保留成功的一侧，并用加载代次阻止早先的请求覆盖当前列表。
 async function loadConversation(group,session,view,scrollToLatest=false){
  const generation=++group.generation;
  group.loading=true;
@@ -888,6 +891,7 @@ async function openAllInbox(){
 }
 el('allInbox').onclick=openAllInbox;
 let checkingReplyReceipts=false;
+// 摘要包含回执变化和清空位置，即使没有新增回复，也可能需要刷新旧消息的状态。
 async function pollReplyReceipts(){
  const group=activeConversation,session=token,view=inboxView;
  if(checkingReplyReceipts||!group||group.clearing||group.loading||!session||!inboxDialog.open||document.hidden)return;
@@ -928,6 +932,7 @@ async function fetchInboxHeads(){
   return null;
  }
 }
+// 首轮只建立各班基线。展示新消息前再检查页面可见性和登录状态，避免提前消费提醒。
 async function pollInbox(){
  if(checkingInbox||!owner||!token||document.hidden||inboxDialog.open)return;
  checkingInbox=true;const session=token,updates=[],pending=[];
@@ -1623,6 +1628,7 @@ async function encodeCbad(wavBlob){
  }
  return new Blob([out],{type:'application/octet-stream'});
 }
+// 图片和语音通过同一分块协议传输，重试依据接收端已确认的偏移，不能直接跳到下一块。
 async function uploadMedia(room,kind,data){
  const session=token,capability=endpoint(room.id,'uploadfeatures'),scene=endpoint(room.id,'scene');
  try{

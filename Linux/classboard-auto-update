@@ -1,4 +1,5 @@
 #!/usr/bin/python3 -I
+# 定时任务检查已发布服务包的摘要。同版本可以替换附件，因此不能只比较版本字符串。
 import fcntl
 import hashlib
 import http.client
@@ -46,6 +47,7 @@ def record(digest):
     temp.write_bytes(digest)
     os.replace(str(temp), str(STAMP))
 
+# 更新后的服务还需通过探测。更新标记用于区分已经处理过的包和新上传的内容。
 def check(initial=False):
     try:
         fd = os.open(str(PACKAGE), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -57,6 +59,7 @@ def check(initial=False):
             raise ValueError('更新文件格式不正确')
         digest = src.read(64)
         if initial:
+            # 首次启用只登记现有摘要，避免把安装前遗留的包再次应用到当前服务。
             if not STAMP.exists():
                 record(digest)
             return

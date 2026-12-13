@@ -1,3 +1,4 @@
+// 只恢复用户选择和操作偏好，恢复界面时不能触发发送、录音或通话。
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -32,6 +33,7 @@ sealed partial class Teacher {
         try{Atomic(teacherOptionsPath,Utf(string.Join("\n",teacherOptions.Select(p=>p.Key+"\t"+Convert.ToBase64String(Utf(p.Value))))));}
         catch(IOException){}catch(UnauthorizedAccessException){}
     }
+    // 旧版本可能没有新增选项。未保存的字段应保留当前控件的默认选择。
     void RestoreTeacherOptions(){
         teacherOptions=null;
         var options=ReadTeacherOptions();

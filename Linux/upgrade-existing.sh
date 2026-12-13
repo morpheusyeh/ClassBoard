@@ -1,4 +1,5 @@
 #!/bin/bash
+# 从已有安装读取网络配置，升级时不要用首次部署的默认地址覆盖学校现有入口。
 set -euo pipefail
 source_dir=$(cd "$(dirname "$0")" && pwd)
 cd /opt/classboard-relay

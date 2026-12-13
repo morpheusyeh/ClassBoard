@@ -1,3 +1,4 @@
+// 编辑预览按窗口比例显示。裁剪框和笔迹要映射回原图像素，避免保存时受显示缩放影响。
 /* Edit a private raster copy, and replace the draft only when applied. */
 extern H CreatePen(int,int,U);
 extern int MoveToEx(H,int,int,Point *);
@@ -86,6 +87,7 @@ static Rect editor_picture_rect(H window){
     return rect(left,y,left+w,y+h);
 }
 
+// 窗口中的预览可能留有空白边缘，计算原图位置时要先扣除绘制区域的偏移。
 static Point editor_point(Rect canvas,Point point,int boundary){
     Rect crop=imageEditor.crop;
     int x=point.x-canvas.left,y=point.y-canvas.top;

@@ -1,4 +1,5 @@
 @echo off
+rem Resolve dependencies relative to this script even when started from a shortcut.
 setlocal
 set "quiet="
 if /i "%~1"=="--quiet" set "quiet=1"

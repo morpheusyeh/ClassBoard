@@ -1,3 +1,4 @@
+// 文件接收使用独立线程，避免大文件下载阻塞白板轮询。只有落盘完成后才能向教师报告保存成功。
 /* Authenticated file delivery runs off the playback and UI threads. */
 extern L SHGetKnownFolderPath(const Guid *,U,H,W **);
 extern void CoTaskMemFree(void *);
@@ -61,6 +62,7 @@ static int save_download_name(const W *temporary,const W *directory,const W *nam
 #include "file_chunk.h"
 
 /* -1 means the transport can retry, 0 means the file could not be saved, 1 means saved. */
+// 分块先写临时文件，完整写入并关闭后再确定最终文件名，避免半成品出现在下载目录。
 static int fetch_download(CloudClient *c,const char *id,int size,const W *name){
     W *directory=0,temporary[1024],wideId[33];
     if(!file_name_valid(name)||SHGetKnownFolderPath(&downloadsFolder,0x8000,0,&directory)<0||!directory)return 0;

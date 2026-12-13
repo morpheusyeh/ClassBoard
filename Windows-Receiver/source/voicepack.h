@@ -1,3 +1,4 @@
+// 离线合成需要模型、词表和运行库配套。卸载时先释放引擎对象，再卸载其依赖的动态库。
 /* Optional offline Mandarin engine. All files are resolved beside the board exe. */
 #include "sherpa-c-api.h"
 extern U GetModuleFileNameW(H,W *,U);

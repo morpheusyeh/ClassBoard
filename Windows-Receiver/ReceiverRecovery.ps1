@@ -1,3 +1,4 @@
+# 恢复任务名称包含当前用户的 SID，安装和移除操作必须指向同一个用户。
 param([ValidateSet('Install','Remove','Status')][string]$Mode='Install')
 $ErrorActionPreference='Stop'
 $identity=[System.Security.Principal.WindowsIdentity]::GetCurrent()

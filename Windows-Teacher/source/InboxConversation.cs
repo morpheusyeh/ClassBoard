@@ -1,3 +1,4 @@
+// 对话按授权教室分组。来信与回复各有序号，引用、删除和已读状态都必须保留所属班级。
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -469,6 +470,7 @@ sealed partial class Teacher {
         return groups;
     }
 
+    // 读取期间可能发送新回复或清空对话。应用结果之前检查会话和本地版本，避免旧请求覆盖新状态。
     async Task<bool> RefreshConversationHistory(ClassroomInbox group,string session){
         try{
             string raw;

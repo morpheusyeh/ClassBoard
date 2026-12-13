@@ -1,3 +1,4 @@
+# 定时器启动本服务检查暂存包，上传请求本身不负责重启中转进程。
 [Unit]
 Description=Check uploaded ClassBoard server update
 After=classboard-relay.service

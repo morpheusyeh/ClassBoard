@@ -1,3 +1,4 @@
+// 过渡动画只改变视觉状态。相邻页面快速切换时应以最后一次选中的页面为准。
 using System;
 using System.Diagnostics;
 using System.Drawing;

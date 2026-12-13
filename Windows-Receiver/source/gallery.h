@@ -1,3 +1,4 @@
+// 本次展示缓存与持久化播放记录分开。切换图片使用原始压缩数据，避免连续缩放损失画质。
 /* Keep compressed originals for the most recent nine pictures in this session. */
 static struct {unsigned char *bytes;U size;} slides[9];
 static int slideCount,currentSlide=-1;

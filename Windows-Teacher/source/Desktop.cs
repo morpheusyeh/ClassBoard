@@ -1,3 +1,4 @@
+// 预览、桌面输入和双路声音监听分别控制。停止其中一项时要保留其他仍在使用的通道。
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -52,6 +53,7 @@ sealed partial class Teacher {
         if((code>=0x20&&code<=0x28)||code==0x08||code==0x09||code==0x0d||code==0x2e||code==0x74||code==0x7a){vk=(byte)code;return true;}
         return false;
     }
+    // 先扣除等比缩放产生的留白，再换算桌面坐标，避免点击位置随窗口比例偏移。
     static bool MapPictureBoxPoint(PictureBox box,Point pt,out ushort ax,out ushort ay){
         ax=0;ay=0;
         if(box.Image==null||box.ClientSize.Width<1||box.ClientSize.Height<1)return false;
@@ -327,6 +329,7 @@ sealed partial class Teacher {
         public bool CheckPresence=true;
         public void ResetAfterDisconnect(){Hash=EmptyHash;CheckPresence=true;}
     }
+    // 打开预览前异步确认白板状态。取消令牌与当前窗口绑定，离线时不能让界面线程同步等待。
     async Task CheckDesktopPresence(Item room,CancellationToken cancellation){
         using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancellation)){
             timeout.CancelAfter(3000);
@@ -370,6 +373,7 @@ sealed partial class Teacher {
             return await ReadDesktopFrame(room,frames,timeout.Token);
         }
     }
+    // 未变化的帧依赖本次会话的上一张画面。换班后不能把另一个教室的图像当作基准。
     async Task<Bitmap> ReadDesktopFrame(Item room,DesktopFrames frames,CancellationToken cancellation){
         if(frames.Protocol==0){
             bool original=false;
@@ -420,6 +424,7 @@ sealed partial class Teacher {
         box.MouseUp+=(s,e)=>{moving=false;box.Capture=false;};
         box.MouseCaptureChanged+=(s,e)=>{if(!box.Capture)moving=false;};box.Disposed+=(s,e)=>{tick.Dispose();photoSocket.Dispose();};
     }
+    // 工作台本身是正在运行的进程，检查更新与最终替换文件分开进行。
     async Task UpdateTeacher(){
         if(localRoom||origin==null||origin.Scheme!="https"||key.Length==0)throw new IOException("请先登录学校服务器。");
         if(streaming||rtcActive||mic!=null)throw new IOException("请先结束录音或通话。");

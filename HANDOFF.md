@@ -1,5 +1,9 @@
 # ClassBoard 交接记录
 
+## 2026-12-13 源码注释复核
+
+基于 `c39396d` 补充模块职责、重试条件、回执和分页边界。此次只改注释和文档，未重新打包或部署。下列构建和实机验收状态沿用原记录。
+
 ## 最新进展（2026-12-13 · 未发版提交 `7102710`）
 
 - **构建与学校服务器**：[Actions 构建 49131200741](https://github.com/morpheusyeh/ClassBoard/actions/runs/49131200741)（`publish_release=false`）四端全部通过，iOS IPA `3.6.13 (27)` 通过 `tests/ios-ipa.py` 及 `Info.plist` 扩展项校验。四个受维护包（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传至学校服务器下载中心且 SHA-256 全部匹配，学校服务端已自动热更新至 `3.6.13`。尚未在真机验收新功能，未发新 GitHub Release。

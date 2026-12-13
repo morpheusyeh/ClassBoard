@@ -1,3 +1,4 @@
+// 从实际网页截取轮询逻辑，用模拟时钟跨过旧服务器回退期，避免依赖真实等待。
 // Exercise the actual web poller with a deterministic clock and two granted rooms.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

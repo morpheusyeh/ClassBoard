@@ -1,3 +1,4 @@
+// 离线识别模型按需加载。录音解析和模型推理放到工作线程，结果返回发件窗口后再写入草稿。
 /* Optional offline Mandarin ASR on the Windows whiteboard using sherpa-onnx-c-api.dll. */
 extern int PostMessageW(H,U,UP,IP);
 static int asr_tag_eq(const unsigned char *p,const char *t){return p[0]==(unsigned char)t[0]&&p[1]==(unsigned char)t[1]&&p[2]==(unsigned char)t[2]&&p[3]==(unsigned char)t[3];}
@@ -102,6 +103,7 @@ static void asr_reload(void){
     asrModelUtf8[0]=0;asrTokensUtf8[0]=0;
     asr_find_model();
 }
+// 音频文件可能包含附加区块，取样前须核对格式和实际数据范围。
 static float *asr_parse_wav(const unsigned char *wav,int size,int *outRate,int *outSamples){
     if(size<44||!asr_tag_eq(wav,"RIFF")||!asr_tag_eq(wav+8,"WAVE"))return 0;
     int fmt=0,ch=0,rate=0,bits=0;

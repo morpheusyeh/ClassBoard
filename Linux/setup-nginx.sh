@@ -1,4 +1,5 @@
 #!/bin/bash
+# 外部 HTTPS 端口与本机后端端口分开配置，避免代理回到自身。
 set -euo pipefail
 
 # One-click Nginx HTTP/2 reverse proxy + BBR kernel tuning for ClassBoard on a non-standard HTTPS port.

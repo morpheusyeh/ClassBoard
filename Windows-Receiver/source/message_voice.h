@@ -1,3 +1,4 @@
+// 录音与语音识别分阶段执行。识别完成后更新输入框，最终发件仍由用户确认。
 /* WinMM capture is restricted to the student's explicit recording session. */
 typedef struct {
     uint16_t format,channels;

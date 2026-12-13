@@ -1,3 +1,4 @@
+// 区分同网和虚拟组网地址，地址选择只决定连接路径，教室身份仍由配对或学校会话确定。
 /* IPv4 on the active Tailscale adapter. The listener also serves ordinary LAN clients. */
 typedef struct UniAddress UniAddress;
 struct UniAddress {

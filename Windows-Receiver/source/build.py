@@ -1,3 +1,4 @@
+# 将本地控制页和版本资源打入接收端。只更新 Linux 上的网页不会改变已安装白板的直连页面。
 """Rebuild the Windows x64 receiver with Python 3 and a MinGW-w64 x64 toolchain."""
 import argparse
 import pathlib

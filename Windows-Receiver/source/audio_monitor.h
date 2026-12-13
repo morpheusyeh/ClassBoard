@@ -1,3 +1,4 @@
+// 电脑回放与教室麦克风是两个独立采集源。环形缓冲解耦设备采样节奏与网络拉取节奏。
 /* Native Windows WASAPI audio monitor for remote whiteboard viewing.
    Captures system playback (WASAPI loopback) and/or microphone, mixes to 16 kHz mono int16 PCM. */
 extern void CoTaskMemFree(void *);
@@ -120,6 +121,7 @@ static void audmon_ring_clear(void) {
     audmon_unlock();
 }
 
+// 关闭采集时释放对应设备接口，切换音源后不能继续消费上一设备的缓冲。
 static void wasapi_close(WasapiStream *s) {
     if (s->cli) s->cli->vt->stop(s->cli);
     if (s->cap) { s->cap->vt->release(s->cap); s->cap = 0; }

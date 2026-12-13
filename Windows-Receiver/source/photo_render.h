@@ -1,3 +1,4 @@
+// 拖动和缩放复用解码后的图像。更换图片或旋转后需要重新检查缓存尺寸及绘制位置。
 /* Decode each received photo once. Compose each view off-screen before presenting it. */
 extern int GdipCreateHBITMAPFromBitmap(H,H *,U);
 extern int GdipImageRotateFlip(H,int);

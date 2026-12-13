@@ -1,3 +1,4 @@
+// 列表顺序可能随语音包或系统音色变化。远端选择需对应当前设备返回的音色键。
 /* Share the same persisted selection between the local UI and authenticated controllers. */
 static int store_voice(int index){
     W id[512]={0};

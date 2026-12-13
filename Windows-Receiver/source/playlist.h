@@ -1,3 +1,4 @@
+// 任务队列、媒体槽和重复日期分别存储。修改任务时先准备候选状态，持久化成功才能替换当前计划。
 /* All queue operations and timer ticks run on the Windows message thread. */
 #define TASK_LIMIT 24
 #define PLAN_REPLY 4096
@@ -37,6 +38,7 @@ static void task_path(W path[455],const char *file){
 }
 static void slot_name(char name[20],U slot){sprintf(name,"media-%u.bin",slot);}
 static void discard_slot(U slot){W path[455];char name[20];slot_name(name,slot);task_path(path,name);DeleteFileW(path);}
+// 临时文件与目标文件位于同一配置目录。先刷盘再更名，避免崩溃后留下半份配置。
 static int write_atomic(const char *name,const void *data,U size){
     W path[455],temp[455];task_path(path,name);task_path(temp,"pending.tmp");
     H f=CreateFileW(temp,0x40000000,0,0,2,0x80,0);if(f==(H)(IP)-1)return 0;
@@ -225,6 +227,7 @@ static int add_task(Command *c){
 #include "receipts.h"
 #include "output.h"
 #include "voicecontrol.h"
+// 同一入口同时处理读取和变更。任务版本、播放记录序号和文件偏移属于不同命令，不能混作同一游标。
 static int plan_command(Command *c){
     if(!planReady)return plan_error(c,503,"storage");
     if(c->action==A_ADDTASK)return add_task(c);

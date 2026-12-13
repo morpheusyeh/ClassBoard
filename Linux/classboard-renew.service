@@ -1,3 +1,4 @@
+# 调用续期脚本统一处理文件锁和证书发布，定时器只负责安排执行时间。
 [Unit]
 Description=Renew and publish the ClassBoard IP certificate
 After=network-online.target

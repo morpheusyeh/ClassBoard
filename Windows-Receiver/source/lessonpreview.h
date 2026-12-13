@@ -1,3 +1,4 @@
+// 预览帧按当前画面生成。相同帧标记允许教师端复用上一张图，不能把它当作空白图像解码。
 /* Separate the presentation renderer from authenticated primary-display snapshots. */
 extern int CreateStreamOnHGlobal(H,int,H *);
 extern int GetHGlobalFromStream(H,H *);
@@ -24,6 +25,7 @@ static int encode_preview(H bitmap,const Guid *jpeg,U quality,H *output,H *memor
         GetHGlobalFromStream(*output,memory)>=0;
 }
 
+// 采集尺寸与实际编码尺寸可能不同，缓存判断需要与当前质量档位一起使用。
 static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     Rect r={0};
     H owner=desktop?0:overlay;

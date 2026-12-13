@@ -105,6 +105,7 @@ a:hover{text-decoration:underline}
 <section id="net" class="card" hidden><h2>服务器监听设置</h2><form id="netForm"><div class="grid"><label>监听 IPv4<input name="ip" required></label><label>HTTPS 端口<input name="port" type="number" min="1" max="65535" required></label></div><p>填 0.0.0.0 可监听所有本机网卡。公网访问 IP 为 <b id="publicIp"></b>。请先在防火墙和云安全组放行新端口。TCP 80 留给证书验证。</p><p>保存成功后，用新地址登录，重新下载各白板配置，并在手机上使用新地址登录。</p><button class="primary">保存并切换监听</button></form><p><a id="newUrl" hidden>打开新的管理地址</a></p></section>
 </section></main>
 <script>
+// 管理页面使用同源会话。上传进度只表示分块写入，最终发布仍需后台确认整包摘要和元数据。
 'use strict';
 const $=id=>document.getElementById(id);
 let rooms=[],users=[],roomEdit=false,userEdit=false;
@@ -238,6 +239,7 @@ async function serverUploadFile(file,maxBytes){
  if(length!==size||((crc^0xffffffff)>>>0)!==checksum)throw Error(damaged);
  return new File(parts,serverPackageName,{type:'application/zip'});
 }
+// 先从外层产物中取得实际部署包，再计算摘要。每个偏移按原始字节计数。
 async function uploadPackage(fileId,prefix,success,maxMb=128){
  const selected=$(fileId).files[0],maxBytes=maxMb*1024*1024;
  if(!selected||!selected.size||selected.size>maxBytes)throw Error('请选择 '+maxMb+' MB 以内的有效安装包');

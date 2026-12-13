@@ -1,3 +1,4 @@
+# 同一时间只允许一轮替换操作，避免两个任务用不同的附件集合重写同一份摘要清单。
 name: Replace Verified Release Assets
 
 on:

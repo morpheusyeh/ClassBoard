@@ -1,3 +1,4 @@
+// 场景指令以首字节区分操作。实时讲话与图片展示各有生命周期，结束讲话时保留现有画面。
 /* One-way teacher microphone output, bounded to four short PCM buffers. */
 static H liveDevice;
 static char liveId[17];
@@ -17,6 +18,7 @@ static void live_close(void){
     }
     waveOutClose(liveDevice);liveDevice=0;
 }
+// 讲话数据属于指定会话，迟到的旧音频包不能接到下一次讲话中。
 static int live_pcm(unsigned char *data,int bytes){
     if(bytes<=0||bytes>32000||(bytes&1))return 400;
     for(int i=0;i<4;i++){
@@ -65,6 +67,7 @@ static void stop_voice(int leave){
     live_close();release_playback();exitAfter=0;
     if(leave||showing==A_AUDIO||showing==A_READ)hide_message();
 }
+// 解析具体指令前核对正文长度。图片位移使用二进制参数，不能按字符串计算长度。
 static int scene_command(Command *c){
     unsigned char *p=c->data;int n=c->size;
     if(!n)return 400;

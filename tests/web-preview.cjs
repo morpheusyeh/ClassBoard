@@ -1,3 +1,4 @@
+// 直接运行页面中的预览逻辑，兼顾新版帧复用和旧接口回退，避免测试与实际实现分叉。
 const vm=require('vm'),fs=require('fs'),assert=require('assert');
 const html=fs.readFileSync(require('node:path').join(__dirname,'../Linux/phone.html'),'utf8'),start=html.lastIndexOf("if(location.protocol==='https:')"),js=html.slice(start,html.indexOf('</script>',start));
 class El{

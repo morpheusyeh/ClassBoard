@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# 推送队列与教师前台收件游标相互独立。通知发送失败不能删除原始来信。
 """Send a Bark alert for each queued classroom event."""
 import json
 import re
@@ -17,6 +18,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+# 设备键属于通知投递凭据。错误记录不要包含完整请求地址或班级消息正文。
 def send_bark(opener, device_key, room, body):
     data = json.dumps({
         'device_key': device_key,

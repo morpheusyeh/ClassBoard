@@ -1,3 +1,4 @@
+# 独立验证 Windows 接收端和教师端。正式发行的双包与校验清单由 package-all.yml 生成。
 name: Build ClassBoard for Windows
 
 on:

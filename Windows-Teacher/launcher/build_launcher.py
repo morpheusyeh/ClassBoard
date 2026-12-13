@@ -1,3 +1,4 @@
+# 先编译内部 WinForms 程序，再生成带负载的外层启动器。发布包应装入最终启动器。
 """Wrap a compiled WinForms ClassBoardTeacher.exe into the native x64 self-updating launcher."""
 import argparse
 import hashlib

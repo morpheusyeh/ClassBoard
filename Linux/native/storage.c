@@ -1,3 +1,4 @@
+// SQLite 连接由多个请求线程共享。带 locked 后缀的内部操作复用外层锁，事务内不要等待白板网络回执。
 #include "board.h"
 #include <sqlite3.h>
 #include <openssl/crypto.h>
@@ -44,6 +45,7 @@ static void bindstr(sqlite3_stmt *s,int i,const char *v){sqlite3_bind_text(s,i,v
 static const char *value(sqlite3_stmt *s,int i){const unsigned char *v=sqlite3_column_text(s,i);return v?(const char *)v:"";}
 static int done(sqlite3_stmt *s){int rc=sqlite3_step(s);sqlite3_finalize(s);return rc==SQLITE_DONE;}
 static int sql(const char *q){return sqlite3_exec(db,q,NULL,NULL,NULL)==SQLITE_OK;}
+// 新装与原地升级共用入口。依赖新增列的索引和触发器必须在旧表补列之后创建。
 int storage_open(void){
     if(sqlite3_open(dbpath,&db)!=SQLITE_OK)return 0;
     sqlite3_busy_timeout(db,5000);
@@ -368,6 +370,7 @@ static Reply message_policy_failure(int blocked){
     return blocked<0?message(503,"storage"):message(423,"message-blocked");
 }
 
+// 白板断网后会用同一事件编号重投。唯一键让重复请求不会额外生成消息或推送。
 static int inbox_insert(const char *room,const char *id,const char *text){
     sqlite3_stmt *s=statement("INSERT OR IGNORE INTO inbox(room,event,body,created) VALUES(?,?,?,CAST(strftime('%s','now') AS INTEGER))");
     if(!s)return 0;
@@ -396,6 +399,7 @@ Reply board_event(Request *r,const char *room,int feedback){
     return message(ok?200:503,ok?"ok":"storage");
 }
 
+// 文字说明与附件在同一事务中落库，只有新插入的消息才能使用本连接最近一次插入的行号。
 Reply board_image_event(Request *r,const char *room){
     if(r->length<42||r->length>INBOX_IMAGE_LIMIT+1234||r->body[32]!='\n')return message(400,"image");
     char id[33];memcpy(id,r->body,32);id[32]=0;
@@ -468,6 +472,7 @@ Reply delete_inbox_entry(Request *r,const char *room,const char *user){
 
 /* The empty uid represents the classroom display, never a teacher account.
    Cap both cursors independently so retries and stale dialogs cannot hide future rows. */
+// 两个方向的序号各自增长。分别推进清空位置，不能拿一个方向的最大值覆盖另一方向。
 Reply clear_conversation(const Request *r,const char *room,const char *user){
     if(!r->length||r->length>39)return message(400,"cursor");
     char input[40];
@@ -510,12 +515,14 @@ Reply clear_conversation(const Request *r,const char *room,const char *user){
    The grants primary key and inbox_room index allow one reverse seek per room. */
 #define VISIBLE_INBOX(room_key) " AND i.seq>coalesce((SELECT received FROM chat_limits WHERE room=" room_key " AND uid=?1),0)" \
                       " AND NOT EXISTS(SELECT 1 FROM inbox_hidden h WHERE h.uid=?1 AND h.seq=i.seq)"
+// 以授权教室为查询起点，保留没有消息的班级。返回零表示本账号当前没有可见来信。
 char *inbox_heads(const char *user){
     return listing("SELECT g.room, coalesce((SELECT i.seq FROM inbox i WHERE i.room=g.room"
                    VISIBLE_INBOX("g.room") " ORDER BY i.seq DESC LIMIT 1),0)"
                    " FROM grants g WHERE g.uid=?1 ORDER BY g.room",user,2);
 }
 
+// before 是不含端点的上界。先按账号过滤再限制页长，避免隐藏消息挤占可见名额。
 Reply room_inbox(const char *room,const char *user,int images,long long before){
     char *text=NULL;size_t n=0;
     FILE *out=open_memstream(&text,&n);
@@ -545,6 +552,7 @@ typedef struct ReplyInFlight {
 } ReplyInFlight;
 static ReplyInFlight *replies_in_flight;
 
+// 教师重发请求可能源于确认丢失。同一 nonce 只有在原消息和内容匹配时才能复用结果。
 Reply save_teacher_reply(Request *r,const char *room,int display){
     // Original message sequence, stable retry ID, then one line of UTF-8.
     if(r->length<36||r->length>1253||memchr(r->body,0,r->length))return message(400,"reply");
@@ -639,6 +647,7 @@ Reply reply_stamp(const char *room,const char *user){
     return *stamp?message(200,stamp):message(503,"storage");
 }
 
+// read 格式在正文前增加已读时间。旧客户端仍按原列数解析，不能直接替换旧格式。
 Reply teacher_reply_history(const char *room,const char *user,int receipts,long long before){
     char *text=NULL;size_t n=0;
     FILE *out=open_memstream(&text,&n);
@@ -684,6 +693,7 @@ Reply board_replies(const char *room){
     return res;
 }
 
+// 同一秒内可能双向发言。时间、方向和方向内序号共同确定翻页边界。
 Reply board_conversation(const char *room,const Request *r){
     /* Empty requests retain the original feed. P asks for the clear cursors too. */
     long long stamp=INT64_MAX,seq=INT64_MAX;
@@ -731,6 +741,7 @@ Reply board_conversation(const char *room,const Request *r){
     return res;
 }
 
+// 只确认本次实际显示过的窗口回复，重复回执不应改变首次阅读时间或触发新的刷新。
 Reply mark_board_replies_read(const Request *r,const char *room){
     sqlite3_int64 ids[24];size_t count=0;
     const unsigned char *p=r->body,*end=p+r->length;

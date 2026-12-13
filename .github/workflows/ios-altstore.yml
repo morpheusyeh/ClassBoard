@@ -1,3 +1,4 @@
+# 真机目标使用未签名构建，用户在安装时通过侧载工具签名。
 name: Build ClassBoard IPA for AltStore
 on:
   workflow_dispatch:

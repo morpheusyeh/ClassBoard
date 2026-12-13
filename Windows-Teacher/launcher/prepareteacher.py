@@ -1,3 +1,4 @@
+# 负载与标识文件必须从同一份教师端二进制生成，避免启动器误用上次构建的缓存。
 from pathlib import Path
 import hashlib
 from asm import assemble

@@ -1,3 +1,4 @@
+// 学校会话只负责获取当前班级的临时直连凭据。直连失败时，先区分可重试读取和可能已经执行的写入。
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -122,6 +123,7 @@ sealed partial class Teacher {
         }finally{lanProbes.Remove(identity);}
     }
 
+    // 请求中的版本也可能是收件翻页序号。只有展示操作才能把它解释成局域网修订号。
     async Task<byte[]> RoomTransport(string path,string action,byte[] body,string revision,CancellationToken cancellation){
         int rev;
         bool localRevision=Int32.TryParse(revision,out rev)&&rev>=LanRevisionBase&&action!="inbox"&&action!="replyhistory";
@@ -213,6 +215,7 @@ sealed partial class Teacher {
         }
     }
 
+    // 图片移动只传位置变化。切换教室或断线后不能复用旧教室的 WebSocket。
     async Task MoveBoardPhoto(PhotoSocket channel,byte[] movement,Item room){
         var state=(await Api("status",room:room)).Split('|');
         int rev;
