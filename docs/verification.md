@@ -6,7 +6,7 @@
 
 发版前检查白板两个 ZIP 的 ClassBoard.exe 和 ClassBoard.VERSION 完全一致，完整版包含 Voices/model.onnx，轻量包不带 Voices 目录。核对五个程序包及校验清单。
 
-## 记录保留验收（未发布）
+## 记录保留验收（v3.6.13）
 
 1. `make -C Linux/native && python3 tests/classroom-transport.py` 在临时数据库验证旧表升级、438 条白板对话翻页、211 条未读回复、14 个图片附件、清空隔离及共同范围回收。
 2. `node tests/inbox-poll.cjs` 验证跨页补取和旧服务器重复返回首页时的停止条件。

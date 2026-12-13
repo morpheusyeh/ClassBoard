@@ -86,7 +86,7 @@ flowchart LR
 
 | 目录 / 文件 | 用途说明 |
 | --- | --- |
-| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.12`） |
+| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.13`） |
 | [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、教师工作台（`teacher.html`）、教室控制页（`phone.html`）、下载中心（`downloads.html`）、实时通话页（`call.html`，含嵌入式模式）、一键部署脚本（`deploy.sh`）、TURN 安装脚本（`setup-turn.sh`）、Nginx 反代脚本（`setup-nginx.sh`）及 `systemd` 单元 |
 | [`Windows-Receiver/`](Windows-Receiver/) | Windows x64 白板端源码（`source/`，含原生 WASAPI 音频监听 `audio_monitor.h`、远程键鼠 `remote_input.h`、离线语音识别 `asr.h`）、WebRTC/HTTPS 实时通话组件（`ClassBoardCall.py` / `StartCall.cmd`）及开机异常恢复脚本 |
 | [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`，含内置 WebView2 WebRTC 宿主 `WebRtcView.cs`、NAudio 实时监听播放与录音波形横幅）及自更新外层启动器（`launcher/`） |
@@ -292,7 +292,7 @@ Windows 教师端的白板预览可在学校 HTTPS 模式下请求原分辨率�
 
 iOS 开发版可在「文字」页展开「白板实时画面」，保留当前文字草稿。底部栏目切换有短过渡，可用系统「减少动态效果」关闭。
 
-未发布的文字页调整把「退出展示」放在发送键旁，并提供「清空文字」以清除当前草稿。教师可按教室关闭白板发件。关闭后，已同步的白板显示「禁止发信息」，重新允许后可继续使用发件窗口。
+文字页将「退出展示」放在发送键旁，并提供「清空文字」以清除当前草稿。教师可按教室关闭白板发件。关闭后，已同步的白板显示「禁止发信息」，重新允许后可继续使用发件窗口。
 
 iOS 全屏白板预览收起工具栏后，从横屏画面右上角点「显示工具栏」恢复。
 
@@ -304,7 +304,7 @@ Android 源码中的未发行版本支持长按桌面图标打开白板消息、
 
 iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器和白板端都更新后，iOS 与 Android 的主屏预览可按原始像素传输至 4K，超限时回退到高清。浏览模式可双指缩放或拖动画面，使用「适应」复位。点「操控白板」后，才向白板发送点击和拖拽。开发版监听会先缓冲一小段声音再播放；观看实时视频时，关闭手机麦克风即可使用系统媒体音量。App 在前台时，新白板消息和定时反馈会弹窗显示。Windows 教师工作台和 Android 主界面也会弹出各授权班级的新消息，首次读取仅建立基线。后台提醒可从「白板消息」配置 Bark。[Bark 配置说明](iOS/安装说明.md#bark-通知)
 
-### 记录保留和手动清理（未发布）
+### 记录保留和手动清理（v3.6.13）
 
 对话、原图、未读回复及播放记录不按条数淘汰。断网后教师端按上次已提示的位置补读来信。白板的「教室对话」可点「更早」和「最新」翻页。记录受实际可用存储空间限制，旧版已经淘汰的内容无法恢复。
 
@@ -344,7 +344,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
 | `/downloads/asr` | `asr` | `ClassBoard-ASR-Model.zip` | 320 MB | 离线 SenseVoice 语音转文字模型，白板主窗口可一键下载安装 |
 | `/downloads/server` | `server` | `ClassBoard-Linux-Server.zip` | 128 MB | 服务器 `classboard-auto-update.timer` **每 5 分钟**自动校验并热更新（失败自动回滚）；立即执行可运行 `sudo systemctl start classboard-auto-update.service` |
 
-[下载 v3.6.12](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.12)。已安装白板且保留语音资源时可以选轻量包。发布附件和学校服务器升级是独立操作，见[升级指引](docs/deployment.md#v3612-升级步骤)。
+[下载 v3.6.13](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.13)。已安装白板且保留语音资源时可以选轻量包。发布附件和学校服务器升级是独立操作，见[升级指引](docs/deployment.md#v3613-升级步骤)。
 
 新版后台所有发布入口都只需选择文件。服务端从 Linux 和 Windows ZIP、iOS IPA、Android APK、Scriptable 及带版本文件的语音模型 ZIP 中读取版本。缺少可选版本时，下载中心显示「版本未知」。
 
