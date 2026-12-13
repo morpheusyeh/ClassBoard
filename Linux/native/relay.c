@@ -116,6 +116,7 @@ static int preview_job(const Job *j){
 
 static int speech_packet(unsigned char op){return op=='C'||op=='E';}
 static int stream_packet(unsigned char op){return speech_packet(op)||op=='M'||op=='U';}
+/* Photo adjustments that may queue alongside live speech: 5-byte pan (P) or 1-byte zoom/reset/rotate (+/-/=/L/R). */
 static int photo_adjustment(unsigned char op,size_t length){
     return (op=='P'&&length==5)||(length==1&&(op=='+'||op=='-'||op=='='||op=='L'||op=='R'));
 }

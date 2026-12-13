@@ -173,6 +173,7 @@ private enum StoredBoard {
         }
         return result == errSecSuccess
     }
+    // 升级旧版钥匙串条目的访问级别，使锁屏状态下后台刷新也能读取学校令牌。
     static func migrateAccessibilityIfNeeded() {
         let values: [String: Any] = [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         _ = SecItemUpdate(query as CFDictionary, values as CFDictionary)
@@ -1599,6 +1600,7 @@ private enum BoardNoticeTone {
             do { _ = try result.get(); note = boardString("录音已保存。") } catch { note = error.localizedDescription }
         }
     }
+    // 发送前将本机待发照片/图片旋转 90° 并重新编码为 JPEG。
     private func rotateLocalPhoto(clockwise: Bool) {
         guard let data = photo, let image = UIImage(data: data) else { return }
         let size = CGSize(width: image.size.height, height: image.size.width)
@@ -5375,6 +5377,7 @@ private extension View {
     }
 }
 
+// 接收系统「分享 / 打开方式」传入的图片、音频或文件，复制到临时目录并按 UTType 分流到对应媒体页。
 @MainActor private final class SharedIncomingItem: ObservableObject {
     static let shared = SharedIncomingItem()
     enum Kind { case image, audio, file }
@@ -6524,6 +6527,7 @@ private struct BoardAbout: View {
     }
 }
 
+// 可选的 iOS 后台刷新与本地通知（默认关闭，可在「设置 → 通知」开启，与 Bark 实时推送并存）。
 @MainActor private final class BoardBackgroundRefresh: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     static let shared = BoardBackgroundRefresh()
     static let taskIdentifier = "org.classboard.localremote.inbox-refresh"

@@ -45,6 +45,7 @@ static void set_zoom(int step){
     zoom=step?zoom+step*100:ZOOM_FIT;if(zoom<2500)zoom=2500;if(zoom>40000)zoom=40000;
     photo_motion();
 }
+/* Rotate active whiteboard photo 90 deg via GDI+ (1=CW, 3=CCW), reset pan/cache, keep revision unchanged. */
 static int rotate_photo(int clockwise){
     if(showing!=A_PHOTO||!picture)return 409;
     if(GdipImageRotateFlip(picture,clockwise?1:3))return 503;

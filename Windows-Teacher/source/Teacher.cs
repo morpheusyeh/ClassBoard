@@ -666,6 +666,7 @@ sealed partial class Teacher : Form {
     Task ChoosePhoto(){using(var dlg=new OpenFileDialog{Filter="图片|*.jpg;*.jpeg;*.png;*.bmp;*.gif"})if(dlg.ShowDialog(this)==DialogResult.OK){
         using(var img=Image.FromFile(dlg.FileName)){double ratio=Math.Min(1,3840.0/Math.Max(img.Width,img.Height));using(var bmp=new Bitmap(Math.Max(1,(int)(img.Width*ratio)),Math.Max(1,(int)(img.Height*ratio))))
         using(var g=Graphics.FromImage(bmp))using(var output=new MemoryStream()){g.Clear(Color.White);g.DrawImage(img,0,0,bmp.Width,bmp.Height);var codec=ImageCodecInfo.GetImageEncoders().First(k=>k.FormatID==ImageFormat.Jpeg.Guid);using(var quality=new EncoderParameters(1)){quality.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,92L);bmp.Save(output,codec,quality);}if(output.Length>6*1024*1024)throw new Exception("图片过大。");photo=output.ToArray();ResetImage();preview.Image=new Bitmap(bmp);}}}return Task.CompletedTask;}
+    // 发送前将本机待发图片顺/逆时针旋转 90° 并刷新预览。
     Task RotateLocalPhoto(bool clockwise){
         var data=Require(photo,"请先选图或拍照");
         using(var input=new MemoryStream(data))using(var img=Image.FromStream(input))using(var bmp=new Bitmap(img))using(var output=new MemoryStream()){

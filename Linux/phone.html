@@ -357,6 +357,7 @@ document.querySelector('.tabs').onclick=e=>{
 };
 $('message').oninput=()=>$('count').textContent=$('message').value.length+' / 600';
 let chosenPicture=null;
+// 发送前将选定/拍摄的本地图片旋转 90° 并重新编码为 JPEG。
 async function rotateChosenPicture(cw){
  if(!chosenPicture)return;
  const srcUrl=URL.createObjectURL(chosenPicture);
