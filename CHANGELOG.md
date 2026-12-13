@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- iOS 原生端新增「后台刷新与本地通知」（`BGAppRefreshTask` + `UNUserNotificationCenter`），进入后台后由 iOS 定期拉取学校账号授权教室的 `/account/inbox-heads` 与白板消息并弹出本地系统通知（点击直达「白板消息」），同时将钥匙串教室令牌的访问级别调整为 `AfterFirstUnlockThisDeviceOnly` 以支持锁屏后台读取；「设置 → 通知」保留「Bark 通知」供秒级实时推送。已通过 Linux 端 `Info.plist` 与英文 `Localizable.strings` 校验，待 macOS Xcode 构建及 iPhone 实机验收。
+- iOS 原生端新增「后台刷新与本地通知」（`BGAppRefreshTask` + `UNUserNotificationCenter`，**默认关闭**，可在「设置 → 通知」按需开启）：开启后进入后台由 iOS 定期拉取学校账号授权教室的 `/account/inbox-heads` 与白板消息并弹出本地系统通知（点击直达「白板消息」），同时将钥匙串教室令牌的访问级别调整为 `AfterFirstUnlockThisDeviceOnly` 以支持锁屏后台读取；「设置 → 通知」保留「Bark 通知」供秒级实时推送。已通过 Linux 端 `Info.plist` 与英文 `Localizable.strings` 校验，待 macOS Xcode 构建及 iPhone 实机验收。
 - 已核对 [v3.6.13 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.13)。[构建 49047400517](https://github.com/morpheusyeh/ClassBoard/actions/runs/49047400517) 对应提交 `661e42e`。五包 SHA-256 均匹配，白板两包主程序相同，IPA 3.6.13（27）名称、标识与 arm64 架构通过检查。尚未实机验收或部署到学校服务器。
 
 ## v3.6.13

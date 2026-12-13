@@ -6417,7 +6417,7 @@ private struct BoardAbout: View {
 
     private override init() {
         let saved = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool
-        self.isEnabled = saved ?? true
+        self.isEnabled = saved ?? false
         super.init()
     }
 
@@ -6477,7 +6477,7 @@ private struct BoardAbout: View {
 
     private nonisolated static func pollAndNotify() async -> Bool {
         let defaults = UserDefaults.standard
-        guard (defaults.object(forKey: enabledKey) as? Bool) ?? true else { return true }
+        guard (defaults.object(forKey: enabledKey) as? Bool) ?? false else { return true }
         let rooms = StoredBoard.load().rooms.filter { $0.roomId != nil && !$0.token.isEmpty }
         guard !rooms.isEmpty else { return true }
 
