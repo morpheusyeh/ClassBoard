@@ -705,13 +705,15 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     // 自动增量追加学校账号新授权的教室，不切换当前班级、不恢复本机已手动移除的班级。
     func syncNewAuthorizedRooms(for source: Connection) async {
         guard source.roomId != nil, !source.token.isEmpty else { return }
-        guard let allowed = try? await inboxRooms(for: source), !Task.isCancelled else { return }
+        // 请求期间可能已退出或切换账号。只允许仍在本机的同一学校会话写回，不能恢复旧凭据。
+        guard let allowed = try? await inboxRooms(for: source), !Task.isCancelled,
+              rooms.contains(where: { $0.serverOrigin == source.serverOrigin && $0.token == source.token }) else { return }
         let existing = Set(rooms.map(\.base))
         let additions = allowed.filter { !existing.contains($0.base) && !removed.contains($0.base) }
         guard !additions.isEmpty else { return }
-        rooms.append(contentsOf: additions)
-        if active == nil { choose(additions.first) }
-        _ = StoredBoard.save(rooms, removed: removed, aliases: aliases)
+        let updated = rooms + additions
+        guard StoredBoard.save(updated, removed: removed, aliases: aliases) else { return }
+        rooms = updated
     }
 
     // 回到前台时按学校会话逐一检查并增量同步新增授权教室。

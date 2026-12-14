@@ -1,5 +1,7 @@
 # 当前开发进度
 
+- 2026-12-14 已修复班级同步的会话竞态、白板更新摘要锁竞争和预览像素读取时序。待 iOS、Windows 教师端原生构建与实机切换账号、白板动态画面验收。
+
 - 已完成白板端推送自动更新与状态保留重启：Linux 服务端（[release.h](Linux/native/release.h)、[relay.c](Linux/native/relay.c)）在 `/b/{room}/board/poll` 响应头推送 `X-Board-Release` 哈希；Windows 白板端（[cloud.h](Windows-Receiver/source/cloud.h)、[receiver_update.h](Windows-Receiver/source/receiver_update.h)、[board.c](Windows-Receiver/source/board.c)）收到新哈希后在空闲时自动静默下载安装并重启，保留全部本地设置与更新前主窗口显示/托盘状态。已完成 Linux 编译与 Windows 白板 x64 交叉编译（均 0 警告），待实机联调验收。
 - 已完成跨端网络传输效率与非必要资源占用优化：Linux 服务端（[main.c](Linux/native/main.c)）合并小响应单次 TLS 写出并按负载延长 Keep-Alive 至 30s；Windows 白板端（[lessonpreview.h](Windows-Receiver/source/lessonpreview.h)、[cloud.h](Windows-Receiver/source/cloud.h)）静止帧跳过 GDI+ JPEG 编码、复用 2 MiB 回执缓冲、断线指数退避；Windows 教师端（[Desktop.cs](Windows-Teacher/source/Desktop.cs)）、网页（[teacher.html](Linux/teacher.html)）与 iOS（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）看白板画面静止帧自适应降频且 Windows 最小化自动停帧。已完成 Linux 编译、Windows 白板交叉编译、Windows 教师端 net48 编译（均 0 警告）及 `tests/inbox-poll.cjs`、`tests/web-preview.cjs` 回归，待 macOS Xcode 构建与真机验收。
 - 控制端已支持自动同步网页后台新添加并授权的班级（iOS [BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)、Windows 教师端 [Teacher.cs](Windows-Teacher/source/Teacher.cs) / [Connections.cs](Windows-Teacher/source/Connections.cs)、网页 [teacher.html](Linux/teacher.html)）：复用 `/account/inbox-heads` 轮询并在检测到新教室时增量拉取 `/account/rooms`，不打断当前预览/监听、不恢复本机手动隐藏的班级。已通过 Windows 教师端 net48 编译（0 警告）与 `tests/inbox-poll.cjs` 新增教室回归，待 macOS Xcode 构建与三端真机验收。

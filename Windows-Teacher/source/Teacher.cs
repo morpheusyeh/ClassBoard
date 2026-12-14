@@ -390,7 +390,11 @@ sealed partial class Teacher : Form {
     // 增量追加网页端新授权的教室，不清空下拉框也不触发 SelectedIndexChanged，避免打断预览或监听。
     async Task SyncNewRooms(){
         if(key.Length==0||localRoom)return;
+        var session=key;
+        var server=origin;
         string list=await Post("/account/rooms",new ByteArrayContent(new byte[0]));
+        // 调用方恢复执行时列表已写入，必须在此处先排除旧会话和已关闭的窗口。
+        if(IsDisposed||Disposing||localRoom||key!=session||origin!=server)return;
         var existing=new HashSet<string>(rooms.Items.Cast<Item>().Select(i=>i.Id),StringComparer.Ordinal);
         bool added=false;
         foreach(var f in list.Split('\n').Select(row=>row.TrimEnd('\r').Split('\t')).Where(f=>f.Length==2&&Regex.IsMatch(f[0],"^[a-z0-9][a-z0-9-]{0,30}$"))){

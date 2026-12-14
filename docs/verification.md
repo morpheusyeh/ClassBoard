@@ -1,5 +1,26 @@
 # 本地测试与真机验收
 
+## 2026-12-14 同步与轮询回归
+
+- 已通过 Linux 服务端构建、Windows 白板 x64 MinGW 交叉编译和下列回归。Swift、C# 仅通过语法解析。
+- 网页测试在身份查询、班级请求、数据库打开与键列表读取期间模拟切换账号。锁测试在持有发布锁时读取缓存，超过三秒即失败。
+
+在安装 SQLite 和 OpenSSL 开发包的 Linux 环境中，从仓库根目录运行以下命令。
+
+```sh
+make -C Linux/native
+cc -D_GNU_SOURCE -ffunction-sections -fdata-sections -Wl,--gc-sections tests/release-poll.c Linux/native/storage.c -pthread -lcrypto -lsqlite3 -o /tmp/release-poll
+/tmp/release-poll
+node tests/inbox-poll.cjs
+node tests/web-preview.cjs
+node tests/playback-display.cjs
+python3 tests/classroom-transport.py
+```
+
+待实机验证：在账号 A 同步期间退出并登录 B，延迟返回 A 的列表，确认 B 不显示 A 独有班级。重启后再次核对。另用同一账号新增授权班级，确认保留当前选择。白板交替显示静态桌面和移动窗口，检查预览能及时恢复刷新。
+
+## 既往验证
+
 - 2026-12-13 注释复核以 `c39396d` 为基线。逐行核对 122 个文件，新增 241 行均为独立注释。Linux 服务端本地编译、Windows 白板 MinGW 交叉编译，以及网页预览、收件轮询、播放归档与展开、分块传输、媒体上传和课堂中转回归通过。Swift、C# 仅做语法解析，未运行 Xcode 或 Windows 教师端原生构建。
 
 - 2026-12-13，[构建 49131200741](https://github.com/morpheusyeh/ClassBoard/actions/runs/49131200741)（提交 `7102710`，`publish_release=false`）四端编译全部通过：Linux 服务端、Windows 白板（完整与轻量包）、Windows 教师端、iOS 个人 IPA `3.6.13 (27)`。`tests/ios-ipa.py` 及 `Info.plist` 扩展项校验通过；四个受维护包已上传至学校服务器下载中心且 SHA-256 匹配，学校服务端已自动热更新至 `3.6.13`。待实机验收项：

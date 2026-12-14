@@ -1407,10 +1407,16 @@ document.addEventListener('keydown',e=>{
 function fmtRoom(id,name){return name&&name!==id?name+'（'+id+'）':(name||id);}
 fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v&&el('teacherVer'))el('teacherVer').textContent='v'+v.trim()}).catch(()=>{});
 async function load(){
+ // 自动刷新不锁定页面，每次等待后都要阻止旧会话继续访问新账号或重建列表。
+ const session=token;
+ if(!session)return;
  const identity=await post('/account/who');
+ if(session!==token)return;
  const data=await post('/account/rooms'),list=el('rooms');
+ if(session!==token)return;
  const changed=owner!==identity;owner=identity;
  await Promise.all([options('Group','groups'),options('Template','templates')]);
+ if(session!==token)return;
  const selected=changed||!rooms.length?restoreDeskOptions():new Set(rooms.filter(r=>r.check.checked).map(r=>r.id));
  list.textContent='';rooms=[];
  for(const line of data.split('\n').filter(Boolean)){
@@ -1449,7 +1455,7 @@ async function load(){
   topRow.append(label,status);actions.append(view,call,open,messaging);li.append(topRow,actions);list.append(li);rooms.push(roomObj);
  }
  el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;signed(true);if(location.hash==='#inbox'){history.replaceState(null,'',location.pathname);openAllInbox()}
- updateFileRooms();updateResumeRoom();syncSelection();saveDeskOptions();for(const room of rooms){try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
+ updateFileRooms();updateResumeRoom();syncSelection();saveDeskOptions();for(const room of rooms){if(session!==token)return;try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
 }
 async function run(fn){if(busy)return;busy=true;deskStatus('');for(const b of document.querySelectorAll('main button'))b.disabled=true;
  try{await fn()}catch(e){deskStatus(e.message,'error')}finally{busy=false;for(const b of document.querySelectorAll('main button'))b.disabled=false;updateFileButtons()}}
@@ -1562,8 +1568,11 @@ async function storeItem(type,name,value,operation){
  });
 }
 async function options(type,id){
+ const session=token,account=owner;
  const db=await (shelf||(shelf=openShelf()));
+ if(session!==token||owner!==account)return;
  const keys=await new Promise((resolve,reject)=>{const r=db.transaction('items').objectStore('items').getAllKeys(IDBKeyRange.bound([owner,type,''],[owner,type,[]]));r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+ if(session!==token||owner!==account)return;
  const select=el(id),previous=select.value;select.options.length=1;
  for(const key of keys)select.add(new Option(key[2],key[2]));select.value=keys.some(k=>k[2]===previous)?previous:'';
 }

@@ -7,6 +7,7 @@ extern int GlobalUnlock(H);
 extern UP GlobalSize(H);
 extern int GdipCreateBitmapFromHBITMAP(H,H,H *);
 extern int GdipSaveImageToStream(H,H,const Guid *,void *);
+extern int GdiFlush(void);
 extern H CreateDIBSection(H,const void *,U,void **,H,U);
 typedef struct {
     U size;L width,height;unsigned short planes,bitCount;
@@ -79,6 +80,8 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     }
     SetStretchBltMode(dst,4);SetBrushOrgEx(dst,0,0,0);
     if(!StretchBlt(dst,0,0,w,h,desktop?target:src,0,0,r.right,r.bottom,desktop?0x40cc0020:0xcc0020))goto done;
+    // CPU 读取 DIB 前提交当前线程的批量绘图。失败帧不能写入哈希缓存。
+    if(bits&&!GdiFlush())goto done;
     DeleteDC(dst);dst=0;
     uint64_t rawHash=0;
     if(prevHex&&bits){

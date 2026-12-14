@@ -104,3 +104,37 @@ async function checkHistory() {
   console.log('PASS: 235 rows, offline catch-up and legacy cursor fallback');
 }
 checkHistory().catch(error=>{console.error(error);process.exitCode=1;});
+
+// 在不同等待点切换账号。旧刷新既不能继续发请求，也不能重建新账号的教室和模板列表。
+async function checkStaleLoad(){
+  const loadSource=html.slice(html.indexOf('async function load(){'),html.indexOf('async function run(fn)'));
+  const optionsSource=html.slice(html.indexOf('async function options(type,id)'),html.indexOf('function bindShelf('));
+  for(const pause of ['who','rooms','shelf','keys']){
+    const calls=[],current=[{id:'new'}];
+    const change=()=>{ctx.token='new';ctx.owner='new';ctx.rooms=current};
+    const ctx=vm.createContext({
+      token:'old',owner:'old',rooms:[],el:id=>{assert.equal(id,'rooms');return {}},
+      post:async path=>{
+        calls.push(path);
+        if(path==='/account/'+pause)change();
+        return 'old';
+      },
+      shelf:null,IDBKeyRange:{bound:()=>null},
+      openShelf:async()=>{
+        if(pause==='shelf')queueMicrotask(change);
+        return {transaction:()=>({objectStore:()=>({getAllKeys:()=>{
+          assert.equal(pause,'keys');
+          const req={result:[]};
+          queueMicrotask(()=>{change();req.onsuccess()});
+          return req;
+        }})})};
+      }
+    });
+    await vm.runInContext(loadSource+optionsSource+';load()',ctx);
+    assert.equal(ctx.owner,'new');
+    assert.equal(ctx.rooms,current);
+    assert.equal(calls.length,pause==='who'?1:2);
+  }
+  console.log('PASS: stale classroom refresh discarded at identity, rooms, shelf and keys');
+}
+checkStaleLoad().catch(error=>{console.error(error);process.exitCode=1;});

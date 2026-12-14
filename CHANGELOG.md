@@ -2,8 +2,10 @@
 
 ## 未发布
 
+- 修复 iOS、Windows 教师端和网页端自动同步时旧会话回写班级的问题，移除 iOS 同步中未定义的 `active` 引用。Linux 白板更新摘要独立加锁，Windows 白板读取预览像素前刷新 GDI。会话切换、摘要锁及传输回归通过，原生设备验收见[验证记录](docs/verification.md)。
+
 - 白板端支持服务端推送新更新后自动静默更新并重启，完整保留原有设置与窗口状态：
-  - **Linux 服务端**（[board.h](Linux/native/board.h)、[release.h](Linux/native/release.h)、[relay.c](Linux/native/relay.c)）：内存缓存当前白板更新包 SHA-256（管理员上传发布新白板包时立即刷新），并在 `/b/{room}/board/poll` 的 200/204 响应头附带 `X-Board-Release: <64-hex>`（零额外磁盘 I/O，旧版白板自动忽略）。
+  - **Linux 服务端**（[board.h](Linux/native/board.h)、[release.h](Linux/native/release.h)、[relay.c](Linux/native/relay.c)）：内存缓存当前白板更新包 SHA-256（管理员上传发布新白板包时立即刷新），并在 `/b/{room}/board/poll` 的 200/204 响应头附带 `X-Board-Release: <64-hex>`（首次加载后从内存读取，旧版白板自动忽略）。
   - **Windows 白板接收端**（[cloud.h](Windows-Receiver/source/cloud.h)、[receiver_update.h](Windows-Receiver/source/receiver_update.h)、[board.c](Windows-Receiver/source/board.c)）：收到与本地 `ClassBoard-update.sha256` 不同的 `X-Board-Release` 后无需等待 24 小时，白板一进入空闲状态（无展示、无播报、无通话、无下载）即自动静默下载校验、仅替换变更文件并重启，完整保留服务器账号、教师管理密码、音色/语速、定时任务、待发消息、语音与 ASR 模型；重启时按更新前主窗口可见状态自动选择 `--reconnect`（恢复主窗）或 `--autostart`（保持托盘/隐藏锁定）。
   - 已通过 Linux 服务端编译与 Windows 白板 x64 交叉编译（均 0 警告）；待服务器升级与 Windows 白板实机联调验收。
 - 跨端优化网络传输效率与非必要资源占用（保持协议 100% 兼容）：
