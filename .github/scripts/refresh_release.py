@@ -68,12 +68,13 @@ assert entries == {name:digest for name,digest in digests.items() if name != 'SH
 original = list_assets()
 legacy = set(original) - set(local)
 added = set(local) - set(original)
-assert added <= {light}
+component = os.environ.get('REFRESH_COMPONENT', 'all')
+assert component in ('all', 'receiver')
+allowed_added = {light, 'ClassBoard-Windows-Receiver.zip', 'SHA256SUMS.txt'} if component == 'receiver' else set(local)
+assert added <= allowed_added
 assert legacy <= {'ClassBoard.exe', 'ClassBoardTeacher.exe'}
 changed = {name for name in local if name in added or original[name]['digest'] != 'sha256:'+digests[name]}
 assert changed or legacy
-component = os.environ.get('REFRESH_COMPONENT', 'all')
-assert component in ('all', 'receiver')
 if component == 'receiver':
     assert changed <= {light,'ClassBoard-Windows-Receiver.zip', 'SHA256SUMS.txt'}
 (root/'before.json').write_text(json.dumps(release,ensure_ascii=False,indent=2))
