@@ -201,6 +201,10 @@ def test(root, directory):
                     assert board("ack", ack)[0] == 200
                     assert pending.result()[:2] == (code, result)
 
+            # 模拟白板暂时不轮询，旧输入必须先过期，恢复后只取新的预览请求。
+            start = time.monotonic()
+            assert api("scene", b"M-test")[:2] == (503, b"expired")
+            assert time.monotonic() - start < 5
             # 两种清晰度的局部帧必须按二进制转发，坐标中的零字节不能截断响应。
             for level in (b"4", b"5"):
                 reply_to_upload("plan", b"hdframe"+level+b"|01234567",

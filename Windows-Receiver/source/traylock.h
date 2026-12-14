@@ -14,13 +14,13 @@ extern int AttachThreadInput(U,U,int);
 
 typedef struct {unsigned char salt[16],digest[32];} LockRecord;
 static LockRecord lockRecord;
-enum { SET_PASSWORD, HIDE_ICON, RESTORE_WINDOW, EXIT_RECEIVER };
-static int classroomLocked,lockPrompt,hasPassword,lockAction;
+enum { SET_PASSWORD, RESTORE_WINDOW, EXIT_RECEIVER };
+static int hiddenSaved, classroomLocked,lockPrompt,hasPassword,lockAction;
 static void load_management(void){
     if(!planReady)return;
     LockRecord old;
     int hidden=read_file("tray-lock.dat",&old,sizeof old);
-    classroomLocked=hidden!=0;
+    hiddenSaved=classroomLocked=hidden!=0;
     hasPassword=read_file("teacher-pass.dat",&lockRecord,sizeof lockRecord);
     if(hasPassword==0&&hidden==1){
         lockRecord=old;
@@ -88,8 +88,8 @@ static IP lock_dialog(H dlg,U msg,UP wp,IP lp){
     if(msg==0x110){
         background=CreateSolidBrush(UI_CANVAS);
         lockWindow=dlg;
-        SetWindowTextW(dlg,!hasPassword||lockAction==SET_PASSWORD?L"设置教师管理密码":lockAction==EXIT_RECEIVER?L"退出白板接收端":lockAction==HIDE_ICON?L"隐藏托盘图标":L"恢复白板管理窗口");
-        lock_control(dlg,L"STATIC",hasPassword?L"请输入本机教师管理密码。":L"设置教师管理密码，用于退出接收端、隐藏图标和恢复管理窗口。",0,9,7,200,28,0);
+        SetWindowTextW(dlg,!hasPassword||lockAction==SET_PASSWORD?L"设置教师管理密码":lockAction==EXIT_RECEIVER?L"退出白板接收端":L"恢复白板管理窗口");
+        lock_control(dlg,L"STATIC",hasPassword?L"请输入本机教师管理密码。":L"设置教师管理密码，用于退出接收端和恢复管理窗口。",0,9,7,200,28,0);
         H first=lock_control(dlg,L"EDIT",L"",0x8100a0,9,37,200,15,301);
         SendMessageW(first,0xc5,64,0);
         if(!hasPassword){
@@ -121,6 +121,15 @@ static IP lock_dialog(H dlg,U msg,UP wp,IP lp){
     }
     return 0;
 }
+// 只隐藏图标，不授权管理操作。没有有效密码或保存失败时仅本次隐藏，避免写入空密码记录。
+static void hide_tray_icon(void){
+    if(lockPrompt||classroomLocked)return;
+    hiddenSaved=hasPassword==1&&write_atomic("tray-lock.dat",&lockRecord,sizeof lockRecord);
+    classroomLocked=1;
+    Shell_NotifyIconW(2,&tray);
+    trayHidden=1;
+    ShowWindow(home,0);
+}
 static void management(int action){
     if(lockPrompt){if(lockWindow)focus_lock_dialog(lockWindow,GetDlgItem(lockWindow,301));return;}
     if(action==SET_PASSWORD&&hasPassword==1){
@@ -139,19 +148,14 @@ static void management(int action){
     lockWindow=0;lockPrompt=0;
     if(rc!=1)return;
     if(action==EXIT_RECEIVER){DestroyWindow(home);return;}
-    if(action==HIDE_ICON){
-        if(!write_atomic("tray-lock.dat",&lockRecord,sizeof lockRecord)){
-            MessageBoxW(home,L"无法保存隐藏状态。",L"课堂白板",0x30);return;
-        }
-        classroomLocked=1;Shell_NotifyIconW(2,&tray);trayHidden=1;ShowWindow(home,0);
-    }else if(action==SET_PASSWORD){
+    if(action==SET_PASSWORD){
         /* 初始教师管理密码设置完成后立即弹出并置前主程序窗口。 */
         tray_restore();
     }else if(action==RESTORE_WINDOW){
-        if(classroomLocked){
+        if(hiddenSaved){
             W path[455];task_path(path,"tray-lock.dat");
             if(!DeleteFileW(path)){MessageBoxW(0,L"无法保存恢复状态。",L"课堂白板",0x30);return;}
         }
-        classroomLocked=0;tray_restore();
+        hiddenSaved=classroomLocked=0;tray_restore();
     }
 }

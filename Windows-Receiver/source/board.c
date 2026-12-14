@@ -5,6 +5,15 @@ extern int WideCharToMultiByte(U,U,const W *,int,char *,int,const char *,int *);
 typedef UP Socket;
 static int net_send(Socket s,const char *p,int n){return send(s,p,n,0);}
 static int net_recv(Socket s,char *p,int n){return recv(s,p,n,0);}
+// 空闲连接只短暂等待下一条请求。首批字节到达后恢复正常超时，慢速上传仍有原有接收时间。
+static int next_request(Socket s,char *p,int n){
+    int timeout=2000;
+    if(setsockopt(s,0xffff,0x1006,(char *)&timeout,4))return -1;
+    int got=net_recv(s,p,n);
+    timeout=12000;
+    if(setsockopt(s,0xffff,0x1006,(char *)&timeout,4))return -1;
+    return got;
+}
 #include "remote.h"
 static volatile U cloudGeneration;
 #include "server.h"
@@ -332,6 +341,8 @@ static U server_loop(void *unused){
         Address addr={0};int len=sizeof(addr);Socket s=accept(listener,&addr,&len);
         if(s==INVALID_SOCKET_VALUE)break;
 
+        // 低延迟发送操控确认，不等待前一个 TCP 小包的 ACK。
+        int noDelay=1;setsockopt(s,6,1,(char *)&noDelay,4);
         int timeout=12000;setsockopt(s,0xffff,0x1006,(char *)&timeout,4);setsockopt(s,0xffff,0x1005,(char *)&timeout,4);
         if(__atomic_add_fetch(&workers,1,__ATOMIC_SEQ_CST)>12){__atomic_sub_fetch(&workers,1,__ATOMIC_SEQ_CST);closesocket(s);continue;}
         H thread=CreateThread(0,0,worker,(void *)s,0,0);

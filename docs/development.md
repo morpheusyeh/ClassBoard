@@ -1,5 +1,9 @@
 # 开发与构建
 
+操控延迟先检查 iOS 的 `BoardApp.swift` 路由与 `BoardPreview.swift` 取帧任务、Windows 教师端的 `ClassroomTransport.cs` 与 `Desktop.cs`、中转的 `relay.c` 和白板的 `lan_route.h`。运行 `python3 tests/preview-browser.py` 验证网页断线后整帧恢复及拒绝授权后停止。
+
+白板本地传输使用 `python3 tests/lan-http.py` 运行 TCP 回环，托盘用 `python3 tests/tray-visibility.py` 编译并模拟菜单动作。两者均需要 C 编译器。另用 Windows 构建验证 WinSock 与 Shell API 的调用。
+
 新增数据库表时同步更新 `Linux/native/database_backup.c` 的快照检查和 `tests/database-backup.py`。运行 `bash tests/regression.sh`，确保临时数据库测试与真实 TLS 服务进程测试均通过。
 
 白板更新器的进程检查与回滚位于 `Windows-Receiver/source/receiver_health.h`。修改时运行 `tests/receiver-health.c` 和白板交叉编译。手动检查不受摘要跳过规则限制，仍需通过完整性、空间及安装条件检查。

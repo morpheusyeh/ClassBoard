@@ -116,6 +116,12 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
     var onRemoteSend: ((Data) -> Void)? = nil
     @State private var image: UIImage?
     @State private var note = boardString("正在连接教室…")
+    // 操控模式变化时重新计算取帧节奏，避免任务一直使用打开页面时的静止降频参数。
+    private struct PreviewMode: Equatable {
+        let phase: ScenePhase
+        let control: Bool
+        let room: URL
+    }
     @State private var recovering = false
     @State private var frameMillis = 0
     @State private var meanMillis = 0
@@ -219,7 +225,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                 }
             }
         }
-        .task(id: phase) {
+        .task(id: PreviewMode(phase: phase, control: remoteControl, room: room.base)) {
             guard phase == .active else { image = nil; recovering = false; return }
             var hash: String? = room.base.scheme == "https" ? "00000000" : nil
             var original = false
@@ -264,7 +270,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                     // 画面连续静止时逐步放宽轮询间隔（450ms -> 750ms -> 1200ms），画面变化或操控时立即恢复。
                     let viewingDelay: UInt64 = unchangedFrames >= 5 ? 1_200_000_000 : unchangedFrames >= 2 ? 750_000_000 : 450_000_000
                     let editingDelay: UInt64 = unchangedFrames >= 3 ? 480_000_000 : 220_000_000
-                    let target: UInt64 = onPhotoDrag != nil ? editingDelay : remoteControl ? 220_000_000 : viewingDelay
+                    let target: UInt64 = remoteControl ? 150_000_000 : onPhotoDrag != nil ? editingDelay : viewingDelay
                     // 先比较再减，避免慢请求触发无符号下溢。保留最短间隔防止重试过密。
                     try await Task.sleep(nanoseconds: max(80_000_000, target > elapsed ? target - elapsed : 0))
                 } catch PreviewFailure.unsupported {
@@ -282,7 +288,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                     failures = min(failures + 1, 3)
                     recovering = true
                     note = error is PreviewFailure ? boardString("画面数据异常，正在重试") : error.localizedDescription
-                    let retry = [600_000_000, 1_200_000_000, 2_400_000_000][failures - 1]
+                    let retry = (remoteControl ? [200_000_000, 450_000_000, 900_000_000] : [600_000_000, 1_200_000_000, 2_400_000_000])[failures - 1]
                     do { try await Task.sleep(nanoseconds: UInt64(retry)) } catch { return }
                 }
             }

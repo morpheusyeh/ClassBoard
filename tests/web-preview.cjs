@@ -53,6 +53,7 @@ vm.runInNewContext(js,{performance,location:{protocol:'https:'},document:{create
  assert.equal(wait(false,0,100),550);
  assert.equal(wait(false,2,100),900);
  assert.equal(wait(false,4,100),1300);
- assert.equal(wait(true,4,100),180);
+ assert.equal(wait(true,4,100),80);
+ assert.equal(wait(true,0,20),140);
  assert.equal(wait(true,0,1200),80);
 }

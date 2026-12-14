@@ -103,10 +103,12 @@ sealed partial class Teacher {
         }
         return null;
     }
-    async Task<LanRoute> BoardLan(string path){
+    async Task<LanRoute> BoardLan(string path,bool cachedOnly=false){
         string identity=origin.AbsoluteUri+"|"+key+"|"+path;
         LanRoute route;
         if(lanRoutes.TryGetValue(identity,out route)&&route.Expires>DateTime.UtcNow)return route;
+        // 点击不能排在多地址探测之后。未命中缓存时由学校连接处理，取帧继续负责探测。
+        if(cachedOnly)return null;
         Task<LanRoute> pending;
         if(lanProbes.TryGetValue(identity,out pending))return await pending;
         DateTime deadline;
@@ -132,7 +134,8 @@ sealed partial class Teacher {
         if(direct){
             var server=origin;
             string account=key;
-            var route=await BoardLan(path);
+            bool input=action=="scene"&&body.Length>0&&body[0]=='M';
+            var route=await BoardLan(path,input);
             cancellation.ThrowIfCancellationRequested();
             if(origin!=server||key!=account)throw new OperationCanceledException();
             if(route!=null){
@@ -141,7 +144,12 @@ sealed partial class Teacher {
                 bool read=action=="status"||action=="receiptdetails"||
                     action=="plan"&&(Encoding.ASCII.GetString(body).StartsWith("hdframe",StringComparison.Ordinal));
                 LanResponse response=null;
-                try{response=await route.Exchange(lanHttp,localAction,payload,localRevision?(int?)(rev-LanRevisionBase):null,cancellation);}
+                try{
+                    using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellation)){
+                        if(input)deadline.CancelAfter(2000);
+                        response=await route.Exchange(lanHttp,localAction,payload,localRevision?(int?)(rev-LanRevisionBase):null,deadline.Token);
+                    }
+                }
                 catch(Exception ex) when(ex is HttpRequestException||ex is IOException||ex is OperationCanceledException){
                     cancellation.ThrowIfCancellationRequested();
                     route.Expires=DateTime.MinValue;
@@ -150,6 +158,8 @@ sealed partial class Teacher {
                         throw new IOException("局域网连接已失效。请重试。",ex);
                 }
                 if(response!=null){
+                    // 预览 JPEG 无需按 UTF-8 解码，尤其避免在 UI 线程分配整帧字符串。
+                    if(response.Code==200&&action!="status"&&action!="scene")return response.Body;
                     var result=Encoding.UTF8.GetString(response.Body);
                     if(response.Code!=200)
                         throw new ApiException(response.Code,result,result=="remote-stopped"?"白板端已停止远程桌面操控。":result=="upload-expired"?"续传已过期，请重新发送。":result=="upload-changed"?"白板展示已改变，请重新发送。":response.Code==409?"画面刚刚改变，请再点一次。":"白板操作失败（"+response.Code+"）。");

@@ -35,15 +35,36 @@ with sync_playwright() as driver:
         try{await paintBoard(patch,2)}catch{rejected=true}
         if(!rejected)throw Error('canvas bounds');
     }''')
+    # 教师页网络恢复后重新请求整帧，收到拒绝后立即停止，不能继续轮询。
+    modal = html[html.index('async function openBoardModal('):html.index('let boardPhotoSocket=')]
+    page.evaluate('''async () => {
+        let boardRoom, boardRotated, boardSeq=0, boardCtrl=true,boardWake;
+        const nodes={},el=id=>nodes[id]??={},layoutBoardModal=()=>{},closeBoardModal=()=>{},stopPhotoSocket=()=>{};
+        const endpoint=()=>'',previewWait=()=>1,paintBoard=async()=>true;
+        const requests=[];
+        async function timedPost(path,body){
+            requests.push(body);
+            if(requests.length===1)return new TextEncoder().encode('F3|1234abcd|image');
+            if(requests.length===2)throw new TypeError('offline');
+            if(requests.length>3)throw Error('请更新');
+            throw Object.assign(Error('denied'),{code:403});
+        }
+        '''+modal+'''
+        await openBoardModal({id:'1',name:'test'});
+        if(requests.join()!=='hdframe4|00000000,hdframe4|1234abcd,hdframe4|00000000')throw Error(requests);
+    }''')
     # 手机网页编辑页也有独立预览实现，两处都使用真实解码器和 DOM。
     mobile = (Path(__file__).resolve().parents[1]/'Linux/phone.html').read_text()
     panel = mobile[mobile.index(' function screenPanel('):mobile.index(" for(const id of ['textbox','photobox','audiobox'])screenPanel")]
     page.evaluate('''async () => {
-        let closeCurrent=()=>{}, step=0;
+        let closeCurrent=()=>{}, step=0, disconnected=false;
         const root=document.createElement('div');
         document.body.append(root);
         async function apiRaw(action, request){
-            const tile=step++>0;
+            // 第一帧后模拟断网，恢复时必须先要整帧，再接收局部帧。
+            if(step===1&&!disconnected){disconnected=true;throw new TypeError('offline')}
+            if(step===1&&request!=='hdframe4|00000000')throw Error('stale base');
+            const tile=step++>1;
             if(!request.startsWith('hdframe4|'))throw Error(request);
             const canvas=document.createElement('canvas');
             canvas.width=canvas.height=tile?32:128;
@@ -57,7 +78,9 @@ with sync_playwright() as driver:
         '''+panel+'''
         screenPanel(root,true);
         root.querySelector('details').open=true;
-        await new Promise(resolve=>setTimeout(resolve,1600));
+        for(let i=0;step<3&&i<40;i++)await new Promise(resolve=>setTimeout(resolve,100));
+        if(step<3||!disconnected)throw Error('no recovery');
+        await new Promise(resolve=>setTimeout(resolve,100));
         const ctx=root.querySelector('canvas').getContext('2d');
         if(ctx.getImageData(32,64,1,1).data[2]<240||ctx.getImageData(20,20,1,1).data[0]<240)throw Error('mobile patch');
         closeCurrent();

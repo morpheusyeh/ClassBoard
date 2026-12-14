@@ -320,7 +320,10 @@ function showState(raw){const [kind,rev]=raw.split('|');const r=Number(rev);if(!
 async function api(path,body='',rev=null,signal=null,raw=false){
  const ctrl=new AbortController(), stop=()=>ctrl.abort();
  if(signal){if(signal.aborted)throw new DOMException('aborted','AbortError');signal.addEventListener('abort',stop,{once:true})}
- const timer=setTimeout(stop,(path==='audio'||path==='scene'||path==='addtask'||path.startsWith('../later/'))?120000:30000);
+ // 操控不沿用大文件的 120 秒超时，避免网络恢复后迟到的反馈覆盖新状态。
+ const input=path==='scene'&&body instanceof Uint8Array&&body[0]===77;
+ const preview=path==='plan'&&typeof body==='string'&&body.startsWith('hdframe');
+ const timer=setTimeout(stop,input?4000:preview?4500:(path==='audio'||path==='scene'||path==='addtask'||path.startsWith('../later/'))?120000:30000);
  try{
   const headers={'X-Board-Client':'1'};if(key)headers['X-Board-Key']=key;if(rev!==null)headers['X-Board-Revision']=String(rev);
   const payload=body instanceof Blob?new Uint8Array(await readBlobBytes(body)):body;
@@ -1214,7 +1217,7 @@ if(location.protocol==='https:'){
   function stop(){seq++;dx=dy=0;wide=false;ctrl=false;downPt=null;styleCtrl();layout();clearFrame();box.open=false}
   box.ontoggle=async()=>{
    if(!box.open){stop();return}if(closeCurrent!==stop)closeCurrent();closeCurrent=stop;
-   const id=++seq;let meanMs;lastHash='00000000';
+   const id=++seq;let meanMs,failures=0;lastHash='00000000';
    while(seq===id&&box.open&&!document.hidden){
     if(!wide&&!box.offsetWidth){stop();break}
     const started=performance.now();
@@ -1248,12 +1251,21 @@ if(location.protocol==='https:'){
       }else img.src='data:image/jpeg;base64,'+r.slice(3);
       msg.textContent=ctrl?'桌面操控中 · 点击画面操作白板':drag?'拖动预览可移动白板图片':'';
      }
-    }catch(e){if(seq===id){clearFrame();msg.textContent=e.message}break}
+    }catch(e){
+     if(seq!==id||!box.open)break;
+     clearFrame();msg.textContent=e.message;
+     // 清除失效底图后重取完整画面，不重放点击或其他控制命令。
+     if((e.status&&e.status<500&&e.status!==409)||/已停止|请更新|权限|配对/.test(e.message))break;
+     msg.textContent='画面中断，正在重连…';
+     await new Promise(resolve=>setTimeout(resolve,Math.min(2000,250*2**Math.min(failures++,3))));
+     continue;
+    }
+    failures=0;
     // 不统计休眠时间，关闭再打开时重新计算平滑耗时。
     const elapsed=performance.now()-started;
     meanMs=(meanMs??elapsed)*0.8+elapsed*0.2;
     msg.textContent+=(msg.textContent?' · ':'')+Math.round(elapsed)+' ms · 均值 '+Math.round(meanMs)+' ms';
-    await new Promise(r=>{wake=r;setTimeout(()=>{if(wake===r)wake=null;r()},ctrl?280:650)});
+    await new Promise(r=>{wake=r;setTimeout(()=>{if(wake===r)wake=null;r()},ctrl?Math.max(80,160-elapsed):650)});
    }
   };
   async function flush(){

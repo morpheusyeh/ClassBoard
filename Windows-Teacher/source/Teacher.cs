@@ -26,6 +26,10 @@ static class Program {
     }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static void Launch() {
+        // .NET Framework 同主机默认连接数较低，给预览、监听、收件和操控留出并行通道。
+        ServicePointManager.DefaultConnectionLimit=Math.Max(12,ServicePointManager.DefaultConnectionLimit);
+        ServicePointManager.Expect100Continue=false;
+        ServicePointManager.UseNagleAlgorithm=false;
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
         using(var typography=new WorkspaceTypography())Application.Run(new Teacher());

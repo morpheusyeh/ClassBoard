@@ -102,24 +102,38 @@ static unsigned char *decode_audio_wav(const unsigned char *p,int n,int *outLen)
     if(outLen)*outLen=wavLen;
     return w;
 }
-static void send_all(Socket s,const char *p,int n){
-    while(n>0){int k=net_send(s,p,n);if(k<=0)return;p+=k;n-=k;}
+static int send_all(Socket s,const char *p,int n){
+    while(n>0){int k=net_send(s,p,n);if(k<=0)return 0;p+=k;n-=k;}
+    return 1;
 }
-static void reply_extra(Socket s,int code,const char *type,const char *body,int len,const char *extra){
-    char h[720];
+static int reply_extra(Socket s,int code,const char *type,const char *body,int len,const char *extra,int keep){
+    char h[1536];
     const char *reason=code==200?"OK":code==400?"Bad Request":code==403?"Forbidden":code==404?"Not Found":code==409?"Conflict":code==413?"Payload Too Large":code==429?"Too Many Requests":code==415?"Unsupported Media Type":"Service Unavailable";
-    int k=sprintf(h,"HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\n%s\r\n",code,reason,type,len,extra);
-    send_all(s,h,k);send_all(s,body,len);
+    int k=sprintf(h,"HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: %s\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\n%s\r\n",code,reason,type,len,keep?"keep-alive":"close",extra);
+    // 分块回执、状态等短消息一次写出，避免第二次小包等待 TCP 确认。
+    if(len<=(int)sizeof(h)-k){
+        if(len)memcpy(h+k,body,(size_t)len);
+        return send_all(s,h,k+len);
+    }
+    return send_all(s,h,k)&&send_all(s,body,len);
 }
 static void reply(Socket s,int code,const char *type,const char *body,int len){
-    reply_extra(s,code,type,body,len,"");
+    reply_extra(s,code,type,body,len,"",0);
 }
 static void error_reply(Socket s,int code,const char *why){reply(s,code,"text/plain; charset=utf-8",why,(int)strlen(why));}
-static void serve(Socket s){
+// 上限为 12 个工作线程，最多 6 个保留给后续请求。连接只复用传输层，逐条检查来源与签名。
+static volatile int idleSlots;
+static void serve_one(Socket s,int index,int *again){
+    char h[HEADER_LIMIT+1];int got=0;char *end=0;
+    if(index){
+        got=next_request(s,h,HEADER_LIMIT);
+        __atomic_sub_fetch(&idleSlots,1,__ATOMIC_SEQ_CST);
+        if(got<=0)return;
+        h[got]=0;end=strstr(h,"\r\n\r\n");
+    }
     uint64_t lease=0;
     if(!connection_route(s,&lease))return;
-    char h[HEADER_LIMIT+1];int got=0;char *end=0;
-    while(got<HEADER_LIMIT){
+    while(!end&&got<HEADER_LIMIT){
         int k=net_recv(s,h+got,HEADER_LIMIT-got);if(k<=0)return;
         got+=k;h[got]=0;end=strstr(h,"\r\n\r\n");if(end)break;
     }
@@ -132,6 +146,7 @@ static void serve(Socket s){
     }
     if(strncmp(h,"POST /api/",10)){error_reply(s,404,"path");return;}
     char *route=h+10,*sp=strchr(route,' ');if(!sp||strncmp(sp," HTTP/1.",8)){error_reply(s,400,"request");return;}*sp=0;
+    int keep=index<63&&!lease&&!strcmp(sp+1,"HTTP/1.1"),expect=0;
     Command cmd={0};cmd.remoteLease=lease;
     int uploadFeatures=!strcmp(route,"uploadfeatures");
     int fileChunk=!strcmp(route,"filechunk");
@@ -152,6 +167,8 @@ static void serve(Socket s){
         *next=0;char *sep=strchr(p,':');if(!sep){error_reply(s,400,"headers");return;}
         *sep++=0;while(*sep==' '||*sep=='\t')sep++;
         if(match_ci(p,"Content-Length")){if(len>=0||!decimal(sep,&len)){error_reply(s,400,"length");return;}}
+        else if(match_ci(p,"Connection")&&!match_ci(sep,"keep-alive"))keep=0;
+        else if(match_ci(p,"Expect"))expect=match_ci(sep,"100-continue");
         else if(match_ci(p,"Transfer-Encoding")){error_reply(s,400,"encoding");return;}
         else if(match_ci(p,"X-Board-Client"))client=!strcmp(sep,"1");
         else if(match_ci(p,"X-Board-Key"))key=sep;
@@ -177,6 +194,8 @@ static void serve(Socket s){
     if((cmd.action==A_PAIR&&len!=8)||(cmd.action>=A_TEXT&&cmd.action<=A_AUDIO&&(rev<0||len==0))){error_reply(s,400,"input");return;}
     int initial=got-headerSize;
     if(initial>len){error_reply(s,400,"length");return;}
+    // Windows HTTP 客户端可能先等待 100 Continue，再发送分块正文。
+    if(expect&&len>0&&!initial&&!send_all(s,"HTTP/1.1 100 Continue\r\n\r\n",25))return;
     unsigned char *body=malloc((size_t)len+1);if(!body){error_reply(s,503,"memory");return;}
     memcpy(body,h+headerSize,(size_t)initial);
     for(int at=initial;at<len;){int k=net_recv(s,(char *)body+at,len-at);if(k<=0){free(body);return;}at+=k;}
@@ -189,7 +208,8 @@ static void serve(Socket s){
             free(body);error_reply(s,403,"grant");return;
         }
         cmd.cloudLease=generation;
-        cmd.deadline=GetTickCount64()+5000;
+        // 短时交互过期即丢弃，避免窗口繁忙后执行老点击。
+        cmd.deadline=GetTickCount64()+((cmd.action==A_SCENE&&len&&body[0]=='M')?1800:5000);
         if(cmd.action==A_PLAN&&len>=5&&bytes_eq(body,"call|",5)){
             free(body);error_reply(s,403,"route");return;
         }
@@ -208,7 +228,24 @@ static void serve(Socket s){
         if(lan_sign(responseKey,(unsigned char*)result,(U)rlen,prefix,signature))
             sprintf(extra,"X-Lan-Mac: %s\r\n",signature);
     }
-    reply_extra(s,code,cmd.detailsLen>0?"application/octet-stream":"text/plain; charset=utf-8",result,rlen,extra);
+    keep=keep&&code==200&&cmd.action!=A_PAIR;
+    if(keep&&__atomic_add_fetch(&idleSlots,1,__ATOMIC_SEQ_CST)>6){
+        __atomic_sub_fetch(&idleSlots,1,__ATOMIC_SEQ_CST);
+        keep=0;
+    }
+    int sent=reply_extra(s,code,cmd.detailsLen>0?"application/octet-stream":"text/plain; charset=utf-8",result,rlen,extra,keep);
+    if(keep&&!sent)__atomic_sub_fetch(&idleSlots,1,__ATOMIC_SEQ_CST);
+    *again=keep&&sent;
     free(cmd.details);
     free(body);
+}
+
+// 错误、短读、显式关闭和达到请求上限均不再读取下一条，避免残留正文污染新请求。
+static void serve(Socket s){
+    int again;
+    for(int index=0;;index++){
+        again=0;
+        serve_one(s,index,&again);
+        if(!again)return;
+    }
 }

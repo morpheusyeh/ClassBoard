@@ -330,7 +330,9 @@ static Reply phone(Request *r,Classroom *c,const char *action){
         if(!hide)return message(409,"changed");
         if(!prev->taken)complete(prev,409,"cancelled");
     }
-    Job j={.body=r->body,.length=r->length,.revision=c->local_revision,.expires=now()+(r->length>1048576?90:8)};
+    // 交互输入只保留短时间，防止恢复连接时集中执行积压点击。其他任务保持原期限。
+    double lifetime=op=='M'?3:(r->length>1048576?90:8);
+    Job j={.body=r->body,.length=r->length,.revision=c->local_revision,.expires=now()+lifetime};
     strcpy(j.action,action);strcpy(j.token,r->token);random_hex(j.id,8);*tail=&j;
     if(!planning&&!packet)bump(c);
     pthread_cond_broadcast(&c->changed);

@@ -51,15 +51,29 @@ static int lan_signature(const char *id,int sequence,const char *route,int revis
     if(strlen(id)!=32||sequence<1)return 0;
     char prefix[120],expected[65];
     sprintf(prefix,"request|%s|%d|%s|%d|",id,sequence,route,revision);
+    // 在锁内只取授权快照。大文件摘要不能阻塞同班的操控，验签后须再次检查授权和重放窗口。
     uint64_t tick=GetTickCount64(),seq=(uint64_t)sequence;
-    int ok=0;
+    unsigned char key[32];int found=0;
     AcquireSRWLockExclusive(&lanLock);
     for(size_t i=0;i<sizeof lanGrants/sizeof *lanGrants;i++){
         LanGrant *g=lanGrants+i;
+        if(g->generation==generation&&g->expires>tick&&!strcmp(g->id,id)){
+            memcpy(key,g->key,sizeof key);found=1;break;
+        }
+    }
+    ReleaseSRWLockExclusive(&lanLock);
+    if(!found||!lan_sign(key,body,(U)size,prefix,expected)||!lan_match(expected,mac))return 0;
+    int ok=0;
+    AcquireSRWLockExclusive(&lanLock);
+    tick=GetTickCount64();
+    for(size_t i=0;i<sizeof lanGrants/sizeof *lanGrants;i++){
+        LanGrant *g=lanGrants+i;
         if(g->generation!=generation||g->expires<=tick||strcmp(g->id,id))continue;
+        unsigned changed=0;
+        for(size_t j=0;j<sizeof key;j++)changed|=key[j]^g->key[j];
+        if(changed)break;
         uint64_t delta=seq>g->highest?seq-g->highest:g->highest-seq;
         if(seq<=g->highest&&(delta>=64||(g->received&(UINT64_C(1)<<delta))))break;
-        if(!lan_sign(g->key,body,(U)size,prefix,expected)||!lan_match(expected,mac))break;
         if(seq>g->highest){
             g->received=delta>=64?0:g->received<<delta;
             g->highest=seq;delta=0;

@@ -213,11 +213,13 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }()
 
     // 同网探测只提供候选地址。校验临时授权后才能复用连接，学校令牌不应直接交给候选地址。
-    private func localRoute(for room: Connection) async -> LocalBoardRoute? {
+    private func localRoute(for room: Connection, cachedOnly: Bool = false) async -> LocalBoardRoute? {
         guard room.base.scheme == "https", !room.token.isEmpty,
               rooms.contains(where: { $0.base == room.base && $0.token == room.token }) else { return nil }
         let tick = ProcessInfo.processInfo.systemUptime
         if let cached = localRoutes[room.base], cached.account == room.token, cached.expires > tick { return cached }
+        // 输入不能等待四个候选地址依次探测，预览会继续刷新直连授权。
+        if cachedOnly { return nil }
         if let running = localProbes[room.base] {
             let result = await running.value
             return result?.account == room.token ? result : nil
@@ -409,6 +411,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private func exchange(_ board: Connection, _ action: String, _ text: String, revision: Int? = nil,
                           payload: Data? = nil, channel: String = "api", observing: Bool,
                           preview: Bool = false, allowLocal: Bool = true) async throws -> Data {
+        let interactive = action == "scene" && payload?.first == 77
         if allowLocal, channel == "api", board.base.scheme == "https" {
             let localRevision = revision.map { $0 >= LocalBoardRoute.revisionBase } ?? false
             let body = payload ?? Data(text.utf8)
@@ -417,17 +420,18 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 "status", "plan", "scene", "addtask", "hide", "receiptdetails"
             ].contains(action))
             if eligible {
-                if let grant = await localRoute(for: board), let address = grant.address {
+                if let grant = await localRoute(for: board, cachedOnly: interactive), let address = grant.address {
                     let route = action == "receiptdetails" ? "plan" : action
                     let localBody = action == "receiptdetails" ? Data("receipts2".utf8) : body
                     let localRev = revision.map { $0 - LocalBoardRoute.revisionBase }
                     let result: (Data, Int)?
                     do {
                         result = try await grant.exchange(using: localNetwork, address: address, action: route,
-                                                          body: localBody, revision: localRev, timeout: observing ? 3 : 10)
+                                                          body: localBody, revision: localRev, timeout: interactive ? 2 : (observing ? 3 : 10))
                     } catch {
                         try Task.checkCancellation()
-                        invalidateLocalRoute(board)
+                        // 过期请求的失败不能清除后来建立的直连。
+                        if localRoutes[board.base] === grant { invalidateLocalRoute(board) }
                         if action != "status" && !preview && !isUpload {
                             throw BoardError(boardString("局域网连接已失效。请重试。"))
                         }
@@ -451,7 +455,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             }
         }
         let url = board.base.appendingPathComponent(channel).appendingPathComponent(action)
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: action == "inboximage" ? 60 : action.hasPrefix("file") ? 30 : observing ? (action == "scene" ? 10 : 4) : 20)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: interactive ? 4 : action == "inboximage" ? 60 : action.hasPrefix("file") ? 30 : observing ? (action == "scene" ? 10 : 4) : 20)
         req.httpMethod = "POST"
         req.httpBody = payload ?? Data(text.utf8)
         req.setValue("1", forHTTPHeaderField: "X-Board-Client")
@@ -3197,9 +3201,11 @@ private struct BoardAbout: View {
         }
         remoteQueue.append((data, ProcessInfo.processInfo.systemUptime))
         guard remoteWorker == nil else { return }
+        // 重新开启后立即使用新队列，旧任务取消时不得清除新任务或回放之前的点击。
+        let owner = remoteGeneration
         remoteWorker = Task {
-            defer { remoteWorker = nil }
-            while remoteControl && !remoteQueue.isEmpty {
+            defer { if owner == remoteGeneration { remoteWorker = nil } }
+            while !Task.isCancelled && owner == remoteGeneration && remoteControl && !remoteQueue.isEmpty {
                 let next = remoteQueue.removeFirst()
                 let generation = remoteGeneration
                 if ProcessInfo.processInfo.systemUptime - next.queuedAt > 3 { continue }
@@ -3406,7 +3412,12 @@ private struct BoardAbout: View {
             if activeTab != 1 { resetPreview() }
         }
         .onChange(of: remoteControl) { enabled in
-            if !enabled { remoteGeneration += 1; remoteQueue.removeAll() }
+            if !enabled {
+                remoteGeneration += 1
+                remoteWorker?.cancel()
+                remoteWorker = nil
+                remoteQueue.removeAll()
+            }
         }
         .onChange(of: phase) { if $0 == .background { remoteControl = false; listening.stop() } }
         .onDisappear {

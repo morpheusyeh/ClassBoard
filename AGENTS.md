@@ -1,5 +1,7 @@
 # ClassBoard 开发说明
 
+- 修改白板托盘或局域网接收逻辑时，分别核对隐藏、恢复与退出的权限，以及复用连接中每条请求的身份验证。相关回归已纳入 `tests/regression.sh`。
+
 - 拆分 iOS 文件时同步维护 Xcode 的 Sources 构建阶段。用 `python3 tests/ios-source-membership.py` 核对每份 Swift 源码只编入一次，另用 Xcode 验证类型和链接。
 
 - 白板端必须保留主窗口与托盘右键菜单的手动升级入口。限制自动重试时须单独测试手动重试路径。

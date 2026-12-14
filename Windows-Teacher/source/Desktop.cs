@@ -71,8 +71,12 @@ sealed partial class Teacher {
     async void SendRemoteInput(Item room,byte[] payload,Action onSent,Action<string> onError){
         if(payload==null||room==null||localRoom)return;
         try{
-            await Api("scene",payload,room:room);
+            // 超时不重放点击，避免白板已执行但回执丢失时重复操作。
+            using(var deadline=new CancellationTokenSource(4000))
+                await Api("scene",payload,room:room,cancellation:deadline.Token);
             if(onSent!=null)onSent();
+        }catch(OperationCanceledException){
+            if(onError!=null)onError("操控确认超时，请核对白板画面。");
         }catch(Exception ex){
             if(onError!=null)onError(ex.GetBaseException().Message);
         }
@@ -219,6 +223,8 @@ sealed partial class Teacher {
         var timer=new Timer{Interval=650};CancellationTokenSource preview=null;bool fetching=false;int generation=0,unchanged=0;bool active=false,remoteCtrl=false,waitingForFrame=false;
         var frames=new DesktopFrames();
         FlowLayoutPanel deck=null;TextBox typeBox=null;Func<byte> getMode=null;
+        // 记住用户意图，断线期间先禁用输入，取得同一教室的新帧后再恢复。
+        bool resumeControl=false;
         Action<bool> setCtrl=on=>{
             remoteCtrl=on&&!localRoom&&active&&!waitingForFrame;
             ctrlBtn.Text=remoteCtrl?"桌面操控：开":"桌面操控：关";
@@ -226,7 +232,7 @@ sealed partial class Teacher {
             if(deck!=null)deck.Visible=remoteCtrl;
             image.Cursor=remoteCtrl?Cursors.Cross:Cursors.Default;
             unchanged=0;
-            timer.Interval=remoteCtrl?280:650;
+            timer.Interval=remoteCtrl?160:650;
         };
         // 只保留当前会话的平滑耗时，避免长课累积样本。
         double meanMs=-1;
@@ -251,18 +257,20 @@ sealed partial class Teacher {
                 if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();unchanged=0;}
                 else unchanged=Math.Min(unchanged+1,6);
                 waitingForFrame=false;
+                if(resumeControl&&bitmap!=null){resumeControl=false;setCtrl(true);}
                 /* 画面静止且未操控时逐步放宽拉帧间隔，减少无效请求与白板端编码开销。 */
-                timer.Interval=remoteCtrl?280:unchanged>=4?1400:unchanged>=2?1000:650;
+                timer.Interval=remoteCtrl?160:unchanged>=4?1400:unchanged>=2?1000:650;
                 double sample=frameTime.Elapsed.TotalMilliseconds;
                 meanMs=meanMs<0?sample:meanMs*0.8+sample*0.2;
                 hint.Text=(localRoom?"课堂展示实时画面（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板（左键/双击/右键/拖拽/滚轮）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片；点击「桌面操控」可操作桌面")+" · "+Math.Round(sample)+" ms · 均值 "+Math.Round(meanMs)+" ms";
             }catch(Exception ex){
                 if(seq==generation){
                     if(RetryDesktop(ex)){
+                        resumeControl=resumeControl||remoteCtrl;
                         waitingForFrame=true;
                         setCtrl(false);
                         frames.ResetAfterDisconnect();
-                        timer.Interval=2500;
+                        timer.Interval=resumeControl?650:2500;
                         hint.Text=DesktopError(ex)+(image.Image==null?"":" · 保留上一帧")+" · 正在重连";
                     }else{
                         close();
@@ -273,13 +281,13 @@ sealed partial class Teacher {
         };
         Action<string> onCtrlErr=err=>{
             hint.Text=err;status.Text=err;
-            if(err.Contains("已停止远程桌面操控"))setCtrl(false);
+            if(err.Contains("已停止远程桌面操控")){resumeControl=false;setCtrl(false);}
         };
         deck=BuildRemoteDeck(()=>rooms.SelectedItem as Item,()=>{var _=fetchFrame();},onCtrlErr,out typeBox,out getMode,false);
         deck.Dock=DockStyle.Top;deck.Visible=false;
         tab.Controls.Add(stageHost);tab.Controls.Add(deck);tab.Controls.Add(bar);tab.Controls.Add(hint);
         close=()=>{
-            generation++;meanMs=-1;active=false;fetching=false;
+            generation++;resumeControl=false;meanMs=-1;active=false;fetching=false;
             if(preview!=null){preview.Cancel();preview.Dispose();preview=null;}
             waitingForFrame=false;frames=new DesktopFrames();setCtrl(false);timer.Stop();var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="开始查看实时画面";StylePrimary(live);hint.Text=idlePreview;};
         Action open=()=>{
@@ -290,7 +298,10 @@ sealed partial class Teacher {
         ctrlBtn.Click+=(s,e)=>{
             if(localRoom){status.Text="远程桌面操控需要通过学校 HTTPS 服务器登录。";return;}
             if(!active)open();
-            if(active)setCtrl(!remoteCtrl);
+            if(waitingForFrame){
+                resumeControl=!resumeControl;
+                hint.Text=resumeControl?"画面恢复后启用操控":"已取消恢复操控";
+            }else if(active)setCtrl(!remoteCtrl);
         };
         rooms.SelectedIndexChanged+=(s,e)=>{close();stopHomeAud(true);};
         tabs.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab!=tab){if(active)close();stopHomeAud(true);}};
@@ -379,7 +390,8 @@ sealed partial class Teacher {
     async Task<Bitmap> ReadDesktop(Item room,DesktopFrames frames,CancellationToken cancellation,Image previous){
         await CheckPreviewPresence(room,frames,cancellation);
         using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancellation)){
-            timeout.CancelAfter(10000);
+            // 单帧超时后尽快重取，仍由外层取消令牌终止整个预览。
+            timeout.CancelAfter(4500);
             return await ReadDesktopFrame(room,frames,timeout.Token,previous);
         }
     }

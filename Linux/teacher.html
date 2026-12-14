@@ -476,9 +476,9 @@ async function post(path,body='',rev=null,raw=false,signal=null){
  const s=await r.text();
  if(!r.ok){const e=Error(s==='remote-stopped'?'白板端已停止远程桌面操控。':r.status===403?'账号、密码或教室权限无效。':s==='offline'?'白板离线':s==='quiet'?'正处于免打扰时段，可选择有效期或插播。':s==='upload-expired'?'续传已过期，请重新发送。':s==='upload-changed'?'白板展示已改变，请重新发送。':r.status===409?'白板状态已改变，请重试。':s==='unconfirmed'?'未收到白板确认。':'请求失败，请检查服务器或白板。');e.code=r.status;e.raw=s;throw e}return s;
 }
-async function timedPost(path,body,timeout){
+async function timedPost(path,body,timeout,raw=false){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
- try{return await post(path,body,null,false,controller.signal);}
+ try{return await post(path,body,null,raw,controller.signal);}
  finally{clearTimeout(timer);}
 }
 let activeDictation=null;
@@ -1193,11 +1193,12 @@ async function sendRemoteInput(payload){
  if(!boardRoom)return;
  const seq=boardSeq,room=boardRoom;
  try{
-  await post(endpoint(room.id,'scene'),payload);
+  // 限制单次操控等待时间，不自动重发无法确认的点击。
+  await timedPost(endpoint(room.id,'scene'),payload,4000);
   if(seq===boardSeq)wakeBoard();
  }catch(e){
   if(seq===boardSeq){
-   el('boardStatus').textContent=e.message;
+   el('boardStatus').textContent=e.name==='AbortError'?'操控确认超时，请核对白板画面。':e.message;
    if(e.raw==='remote-stopped')setBoardCtrl(false);
   }
  }
@@ -1215,7 +1216,7 @@ function packDrag(x1,y1,x2,y2){
 }
 // 每次仅允许一个取帧请求。扣除本次取帧时间，慢网下保留 80 ms 间隔，静止画面继续降频。
 function previewWait(control,unchanged,elapsed){
- const target=control?280:unchanged>=4?1400:unchanged>=2?1000:650;
+ const target=control?160:unchanged>=4?1400:unchanged>=2?1000:650;
  return Math.max(80,target-elapsed);
 }
 // 位图异步解码期间可能已经关窗或换班，只能向当前预览的画布提交。
@@ -1248,13 +1249,13 @@ async function openBoardModal(room){
  const seq=++boardSeq;
  // 当前预览独立统计，保留平滑耗时即可。
  let meanMs;
- let hd2Ok=true,lastHash='00000000',unchanged=0;
+ let hd2Ok=true,lastHash='00000000',unchanged=0,failures=0;
  while(seq===boardSeq&&!el('boardModal').hidden&&!document.hidden){
   const started=performance.now();
   try{
    if(hd2Ok){
     let b;
-    try{b=await post(endpoint(room.id,'plan'),'hdframe4|'+lastHash,null,true)}
+    try{b=await timedPost(endpoint(room.id,'plan'),'hdframe4|'+lastHash,4500,true)}
     catch(e){if(e.code===400||e.code===404){hd2Ok=false;continue}throw e}
     if(seq!==boardSeq||el('boardModal').hidden)break;
     if(b.length>=7&&b[0]===70&&b[1]===51&&b[2]===124){
@@ -1270,15 +1271,22 @@ async function openBoardModal(room){
     }else{hd2Ok=false;continue}
    }else{
     unchanged=0;
-    const r=await post(endpoint(room.id,'plan'),'hdframe');
+    const r=await timedPost(endpoint(room.id,'plan'),'hdframe',4500);
     if(seq!==boardSeq||el('boardModal').hidden)break;
     if(!r.startsWith('F2|/9j/'))throw Error(r==='F2|stopped'?'白板端已停止预览':'请更新白板端和服务端');
     if(!await paintBoard(Uint8Array.from(atob(r.slice(3)),c=>c.charCodeAt(0)),seq))break;
    }
   }catch(e){
-   if(seq===boardSeq){el('boardImg').width=0;el('boardStatus').textContent=e.message;el('boardHint').textContent='';}
-   break;
+   if(seq!==boardSeq)break;
+   el('boardImg').width=0;el('boardStatus').textContent=e.message;el('boardHint').textContent='';
+   // 短暂超时或局部帧损坏后从整帧恢复，拒绝授权和主动停止不能自动重连。
+   if((e.code&&e.code<500&&e.raw!=='expired')||e.raw==='upgrade-board'||/已停止|请更新/.test(e.message))break;
+   lastHash='00000000';unchanged=0;
+   el('boardStatus').textContent='画面中断，正在重连…';
+   await new Promise(resolve=>setTimeout(resolve,Math.min(2000,250*2**Math.min(failures++,3))));
+   continue;
   }
+  failures=0;
   const elapsed=performance.now()-started;
   meanMs=(meanMs??elapsed)*0.8+elapsed*0.2;
   el('boardStatus').textContent=(boardCtrl?'远程操控中':'高清实时画面')+' · '+Math.round(elapsed)+' ms · 均值 '+Math.round(meanMs)+' ms';
