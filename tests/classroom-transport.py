@@ -114,7 +114,7 @@ def test(root, directory):
             assert form("/admin/runtime")[0] == 401
             admin["Cookie"] = cookie.split(";", 1)[0]
             code, metrics, _ = form("/admin/runtime")
-            assert code == 200 and len(metrics.split()) == 6 and min(map(int, metrics.split())) >= 0
+            assert code == 200 and len(metrics.split()) == 10 and min(map(int, metrics.split())) >= 0
             for room in ("c1", "other"):
                 assert form("/admin/create-room", id=room, label=room)[0] == 200
             for name, room in (("teacher", "c1"), ("otherteacher", "other")):

@@ -1000,7 +1000,10 @@ void entry(void){
     else if(mode==LAUNCH_HOME)management(RESTORE_WINDOW);
     /* 白板账号登录完成后重启重连，在未隐藏锁定托盘时直接弹出主程序窗口。 */
     else if(mode==LAUNCH_RECONNECT&&!classroomLocked)tray_restore();
+    // 排队一条空消息，不依赖网络在线或用户输入。首次实际取到消息后才向更新器报告就绪。
+    int announced=0;PostMessageW(home,0,0,0);
     Msg msg;while(GetMessageW(&msg,0,0,0)>0){
+        if(!announced){announce_receiver_ready();announced=1;}
         if(login_keyboard(&msg)||composer_keyboard(&msg))continue;
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }

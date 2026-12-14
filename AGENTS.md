@@ -1,5 +1,7 @@
 # ClassBoard 开发说明
 
+- 白板端必须保留主窗口与托盘右键菜单的手动升级入口。限制自动重试时须单独测试手动重试路径。
+
 - 修改实现时在同一提交中补充或订正中文注释，写明关键约束、异步失效条件和失败恢复方式。涉及跨端逻辑时运行 `bash tests/regression.sh`，记录未覆盖的平台与测试。
 
 - 开始前阅读 [README](README.md) 和 [交接记录](HANDOFF.md)。构建参考 [开发与构建](docs/development.md)。修改能跨端生效的功能时，按 [接口与兼容性](docs/protocol.md) 核对 Linux、Windows 接收端及各控制端。

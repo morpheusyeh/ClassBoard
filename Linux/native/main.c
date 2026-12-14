@@ -24,6 +24,7 @@ Network network;
 pthread_mutex_t settings_lock=PTHREAD_MUTEX_INITIALIZER;
 static int listener=-1;
 static SSL_CTX *tls;
+static double service_started;
 static const char *pem="tls/server.pem";
 static volatile sig_atomic_t reload_cert;
 static pthread_mutex_t budget_lock=PTHREAD_MUTEX_INITIALIZER;
@@ -37,8 +38,22 @@ Reply runtime_summary(void){
     struct stat data;
     long long available=statvfs("state/db",&disk)?-1:(long long)disk.f_bavail*(long long)disk.f_frsize;
     long long size=stat("state/db/classboard.db",&data)?-1:(long long)data.st_size;
-    char line[240];
-    snprintf(line,sizeof line,"%zu %zu %zu %lld %lld %d",active,photos,bytes,available,size,bark_backlog());
+    // CLOCK_PROCESS_CPUTIME_ID 汇总全部线程。以单核为 100%，启动以来的平均值允许超过 100%。
+    struct timespec cpu;
+    double uptime=now()-service_started;
+    long long tenths=-1,rss=-1,total=-1;
+    if(uptime>0&&!clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&cpu))
+        tenths=(long long)(1000.0*(cpu.tv_sec+cpu.tv_nsec/1e9)/uptime);
+    FILE *stats=fopen("/proc/self/statm","r");
+    if(stats){
+        long pages=0,pageSize=sysconf(_SC_PAGESIZE);
+        if(pageSize>0&&fscanf(stats,"%*u %ld",&pages)==1)rss=(long long)pages*pageSize;
+        fclose(stats);
+    }
+    if(available>=0)total=(long long)disk.f_blocks*(long long)disk.f_frsize;
+    char line[320];
+    snprintf(line,sizeof line,"%zu %zu %zu %lld %lld %d %lld %lld %lld %lld",
+        active,photos,bytes,available,size,bark_backlog(),(long long)uptime,tenths,rss,total);
     return message(200,line);
 }
 typedef struct {int fd;SSL *ssl;char peer[48];} Client;
@@ -396,6 +411,7 @@ static int run(void){
     }
 }
 int main(int argc,char **argv){
+    service_started=now();
     umask(0077);
     if(!storage_open()){fprintf(stderr,"Cannot open state/db/classboard.db\n");return 1;}
     if(argc==2&&!strcmp(argv[1],"serve"))return run();

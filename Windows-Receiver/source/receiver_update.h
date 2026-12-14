@@ -2,6 +2,7 @@
 /* Updates run from a GUI-mode copy of the receiver, so Windows can replace its image. */
 #include "inflate.h"
 extern int CopyFileW(const W *,const W *,int);
+extern U GetProcessId(H);
 extern H OpenProcess(U,int,U);
 extern int QueryFullProcessImageNameW(H,U,W *,U *);
 extern H OpenEventW(U,int,const W *);
@@ -139,6 +140,23 @@ static const W *unpack(const unsigned char *zip,U size){
     return pos==size-22&&partsList[PARTS-1].seen?0:bad;
 }
 extern int GetDiskFreeSpaceExW(const W *,uint64_t *,uint64_t *,uint64_t *);
+// 启动失败的摘要只阻止自动安装。主窗口和托盘的手动检查仍会下载、校验并尝试修复。
+static int blocked_release(const char *hash){
+    W path[1024];
+    _snwprintf(path,1024,L"%lsClassBoard-failed.sha256",installDir);
+    return same_file(path,(const unsigned char *)hash,64);
+}
+static int record_release(const W *file,const char *hash){
+    W stamp[1024],fresh[1024];
+    _snwprintf(stamp,1024,L"%ls%ls",installDir,file);
+    _snwprintf(fresh,1024,L"%lsClassBoard-update-%u.tmp",installDir,GetCurrentProcessId());
+    int ok=write_new(fresh,(const unsigned char *)hash,64)&&MoveFileExW(fresh,stamp,1|8);
+    DeleteFileW(fresh);return ok;
+}
+static int updateRestoreWindow;
+static char pushedReleaseHash[65];
+static uint64_t pushedRetryAt;
+#include "receiver_health.h"
 static const W *fetch_package(CloudClient *c,unsigned char **package,U *size,char hash[65],int automatic){
     unsigned char *meta=0;int n=0,code=cloud_call(c,"release","",99,&meta,&n);
     if(code==404)return L"服务器尚未发布白板更新包。";
@@ -148,9 +166,7 @@ static const W *fetch_package(CloudClient *c,unsigned char **package,U *size,cha
     if(n<66||meta[64]!='|'||!decimal((char*)meta+65,&len)||len<22||len>134217728){free(meta);return L"服务器返回的更新信息无效。";}
     meta[64]=0;memcpy(hash,meta,65);free(meta);
     if(!ishexstr(hash,64))return L"服务器返回的版本标识无效。";
-    W installedHash[1024];
-    _snwprintf(installedHash,1024,L"%lsClassBoard-update.sha256",installDir);
-    if(automatic&&same_file(installedHash,(const unsigned char *)hash,64))return 0;
+    if(skip_release(hash,automatic))return 0;
     // 预留暂存与回滚空间。实际解包仍逐文件检查写入结果。
     uint64_t available=0;
     if(GetDiskFreeSpaceExW(installDir,&available,0,0)&&available<2ull*(U)len+8388608ull)
@@ -167,34 +183,7 @@ static const W *fetch_package(CloudClient *c,unsigned char **package,U *size,cha
     char got[65];if(!sha_bytes(*package,*size,got)||strcmp(hash,got))return L"下载内容未通过完整性校验。";
     return 0;
 }
-static int updateRestoreWindow;
-static char pushedReleaseHash[65];
-static uint64_t pushedRetryAt;
-/* 更新重启时按更新前的主窗口状态选择 --reconnect（恢复主窗）或 --autostart（保持托盘/隐藏锁定）。 */
-static int restart_main(void){
-    if(updateRestoreWindow)AllowSetForegroundWindow((U)-1);
-    return (IP)ShellExecuteW(0,L"open",mainExe,updateRestoreWindow?L"--reconnect":L"--autostart",installDir,1)>32;
-}
-static const W *apply_update(H parent,H event,int *applied){
-    int count=0;for(U i=0;i<PARTS;i++)count+=partsList[i].changed;
-    if(!count){*applied=1;return L"当前白板程序和资源已是服务器发布的版本。";}
-    update_status(L"正在安装，请稍候…");
-    if(!SetEvent(event)||WaitForSingleObject(parent,15000)!=0){ResetEvent(event);return L"白板程序尚未退出，未替换任何文件。";}
-    for(U i=0;i<PARTS;i++){
-        UpdatePart *p=partsList+i;if(!p->changed)continue;
-        if(p->exists&&!CopyFileW(p->dest,p->old,1))goto rollback;
-        if(!MoveFileExW(p->fresh,p->dest,1|8))goto rollback;
-        p->installed=1;
-    }
-    if(restart_main()){*applied=1;return L"更新完成，白板程序已重新启动。";}
-rollback:
-    for(int i=PARTS-1;i>=0;i--){UpdatePart *p=partsList+i;if(!p->installed)continue;
-        if(!(p->exists?MoveFileExW(p->old,p->dest,1|8):DeleteFileW(p->dest)))keepBackup=1;
-    }
-    if(keepBackup)return L"恢复未完全成功，备份保留在安装目录的 ClassBoard-stage 文件夹中。";
-    if(!restart_main())return L"已还原文件。请从安装目录重新打开 ClassBoard.exe。";
-    return L"安装失败，已恢复先前文件并重新启动。请检查目录权限或被占用的文件。";
-}
+
 static const W *run_native_update(U pid,int automatic){
     if(!base_dir())return L"无法定位白板安装目录。";
     H parent=OpenProcess(0x101000,0,pid);
@@ -220,7 +209,7 @@ static const W *run_native_update(U pid,int automatic){
                 if(!safe_directory(voices)||!safe_directory(licenses))result=L"语音资源目录不可写或含重定向路径。";
                 else result=unpack(package,size);
                 free(package);package=0;
-                if(!result)result=apply_update(parent,event,&applied);
+                if(!result)result=apply_update(parent,event,&applied,hash);
                 if(!keepBackup){
                     for(U i=0;i<PARTS;i++){if(partsList[i].fresh[0])DeleteFileW(partsList[i].fresh);if(partsList[i].old[0])DeleteFileW(partsList[i].old);}
                     RemoveDirectoryW(workDir);
@@ -229,11 +218,11 @@ static const W *run_native_update(U pid,int automatic){
         }
     }
     if(applied){
-        W stamp[1024],fresh[1024];
-        _snwprintf(stamp,1024,L"%lsClassBoard-update.sha256",installDir);
-        _snwprintf(fresh,1024,L"%lsClassBoard-update-%u.tmp",installDir,GetCurrentProcessId());
-        if(write_new(fresh,(const unsigned char *)hash,64))MoveFileExW(fresh,stamp,1|8);
-        DeleteFileW(fresh);
+        if(!record_release(L"ClassBoard-update.sha256",hash))result=L"程序已核对，但更新标记保存失败，请检查目录权限。";
+        else if(blocked_release(hash)){
+            W path[1024];_snwprintf(path,1024,L"%lsClassBoard-failed.sha256",installDir);
+            DeleteFileW(path);
+        }
     }
     free(package);CloseHandle(parent);CloseHandle(event);return result;
 }
@@ -249,7 +238,11 @@ static void update_mode(void){
         updateRestoreWindow=autoOpen||manualOpen;
         U pid=0;for(W *s=args[2];*s;s++){if(*s<'0'||*s>'9'||pid>429496728)ExitProcess(1);pid=pid*10+*s-'0';}
         H mutex=CreateMutexW(0,0,L"Local\\ClassBoardNativeUpdater");
-        if(!mutex||GetLastError()==183)ExitProcess(0);
+        // 自动任务占用安装器时，手动入口仍需明确反馈，不能静默退出。
+        if(!mutex||GetLastError()==183){
+            if(!automatic)MessageBoxW(0,L"暂时无法启动更新，请等待其他更新完成后再试。",L"白板更新",0x40);
+            ExitProcess(0);
+        }
         if(automatic){run_native_update(pid,1);ExitProcess(0);}
         SetProcessDPIAware();
         H dc=GetDC(0);
@@ -318,18 +311,16 @@ static int update_idle(void){
         (!messageWindow||!IsWindowVisible(messageWindow))&&!call_is_live();
 }
 
-/* 核对本地 ClassBoard-update.sha256 是否已匹配目标哈希，避免重复下载安装同一更新包。 */
-static int release_already_installed(const char *hash){
+/* 跳过已安装或启动失败的同一摘要。新的服务端摘要仍可正常触发自动更新。 */
+static int skip_automatic_release(const char *hash){
     if(!hash||!ishexstr(hash,64)||!base_dir())return 0;
-    W installedHash[1024];
-    _snwprintf(installedHash,1024,L"%lsClassBoard-update.sha256",installDir);
-    return same_file(installedHash,(const unsigned char *)hash,64);
+    return skip_release(hash,1);
 }
 
 /* 收到服务端 poll 响应头推送的新版本哈希后，记录待更新目标并在白板空闲时自动静默安装重启。 */
 static void on_pushed_release(const char *hash){
     if(!hash||!ishexstr(hash,64))return;
-    if(release_already_installed(hash)){pushedReleaseHash[0]=0;return;}
+    if(skip_automatic_release(hash)){pushedReleaseHash[0]=0;return;}
     if(strcmp(pushedReleaseHash,hash)){
         memcpy(pushedReleaseHash,hash,65);
         pushedRetryAt=0;
@@ -345,7 +336,7 @@ static void check_daily_update(void){
     uint64_t tick=GetTickCount64();
     if(cloudStatus!=1||!planReady)return;
     if(pushedReleaseHash[0]&&tick>=pushedRetryAt&&update_idle()){
-        if(release_already_installed(pushedReleaseHash)){pushedReleaseHash[0]=0;}
+        if(skip_automatic_release(pushedReleaseHash)){pushedReleaseHash[0]=0;}
         else{
             pushedRetryAt=tick+600000;
             if(launch_update(1)){

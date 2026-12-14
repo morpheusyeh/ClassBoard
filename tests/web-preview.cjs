@@ -34,3 +34,14 @@ vm.runInNewContext(js,{location:{protocol:'https:'},document:{createElement:t=>n
  box2.open=false;box2.ontoggle();assert(!img2.src);assert.deepEqual(revoked,['blob:f1']);
  console.log('PASS web UI logic: 3 inline entries, portrait rotation, normalized drag, hdframe2 + F3|same + fallback, stop');
 })();
+
+// 校验管理员磁盘告警边界，子 GiB 和比例阈值独立判断。
+{
+ const admin=require('node:fs').readFileSync(require.resolve('../Linux/admin.html'),'utf8');
+ const warning=vm.runInNewContext(admin.slice(admin.indexOf('function diskWarning('),admin.indexOf('async function sampleRuntime('))+';diskWarning');
+ const gib=1024**3;
+ assert.equal(warning(gib,10*gib),'');
+ assert(warning(gib-1,2*gib));
+ assert(warning(2*gib,30*gib));
+ assert(warning(-1,-1).includes('无法读取'));
+}

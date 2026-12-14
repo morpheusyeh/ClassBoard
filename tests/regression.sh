@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 make -C Linux/native
 for check in tests/*.cjs; do node "$check"; done
-for check in file-chunk media-upload-core playback-history; do
+for check in receiver-health file-chunk media-upload-core playback-history; do
   cc -std=c11 -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all "tests/$check.c" -o "$scratch/$check"
   "$scratch/$check"
 done

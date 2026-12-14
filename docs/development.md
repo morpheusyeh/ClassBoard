@@ -1,5 +1,7 @@
 # 开发与构建
 
+白板更新器的进程检查与回滚位于 `Windows-Receiver/source/receiver_health.h`。修改时运行 `tests/receiver-health.c` 和白板交叉编译。手动检查不受摘要跳过规则限制，仍需通过完整性、空间及安装条件检查。
+
 Linux 开发环境安装 C 编译器、Make、SQLite 和 OpenSSL 开发库、Node.js 与 Python 3 后执行 `bash tests/regression.sh`。主打包工作流在组件选择前执行同一套检查。Xcode 的 Sources 阶段必须同时包含 BoardApp.swift 和 BoardSession.swift。
 
 更新白板发布流程时，只有发布线程可以先持有 `release_lock` 再获取 `receiver_hash_lock`。轮询读取摘要只取后者。修改 Windows 截屏路径时，直接访问 DIB 像素前须由绘图线程调用 `GdiFlush()`，失败帧不得写入哈希缓存。
