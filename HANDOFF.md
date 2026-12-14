@@ -1,6 +1,6 @@
 # ClassBoard 交接记录
 
-- **白板远程点击无响应修复（未发版）**：针对 iOS 操控显示「白板已确认」但 Windows 桌面/触摸一体机未触发点击的问题，[remote_input.h](Windows-Receiver/source/remote_input.h) 改为 `SetCursorPos` + 分步延时 `SendInput`（带 `MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE` 与光标落点校验）。现场若仍被管理员窗口（如希沃管家/高权限浮窗）拦截，需核对 Windows UIPI 权限级别或安全软件键鼠保护设置。
+- **白板远程点击无响应修复（v3.6.15 附件更新）**：针对 iOS 操控显示「白板已确认」但 Windows 桌面/触摸一体机未触发点击的问题，[remote_input.h](Windows-Receiver/source/remote_input.h) 改为 `SetCursorPos` + 分步延时 `SendInput`（带 `MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE` 与光标落点校验）。已通过 [Actions 白板构建 49322286865](https://github.com/morpheusyeh/ClassBoard/actions/runs/49322286865) 与 [附件替换 49323431003](https://github.com/morpheusyeh/ClassBoard/actions/runs/49323431003) 替换 `v3.6.15` 白板完整/轻量包和 `SHA256SUMS.txt`，并已上传学校服务器下载中心核对 `MATCH`。现场若仍被管理员窗口（如希沃管家/高权限浮窗）拦截，需核对 Windows UIPI 权限级别或安全软件键鼠保护设置。
 
 [GitHub Actions](https://github.com/morpheusyeh/ClassBoard/actions/runs/49292141619) 回归、四端构建和验包全部通过。[v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15) 已发布，源码 `2f09e2f`，iOS 构建号 29。已核对五个包的 GitHub SHA-256 摘要与发行清单一致，四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传学校服务器下载中心且 SHA-256 全部匹配（7/7 槽位就绪，四槽位 `ver=3.6.15`；上传后即时查询 `/version` 为 `3.6.14`，待服务端自动更新切换）。
 
