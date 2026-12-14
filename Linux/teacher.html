@@ -956,6 +956,14 @@ async function pollInbox(){
  try{
   let heads;
   try{heads=await fetchInboxHeads()}catch{return}
+  /* 汇总接口返回当前列表之外的新授权教室时，自动刷新教室列表并保留现有勾选状态。 */
+  if(heads&&typeof load==='function'&&!(typeof busy!=='undefined'&&busy)){
+   const known=new Set(rooms.map(r=>r.id));
+   if(Array.from(heads.keys()).some(id=>!known.has(id))){
+    try{await load()}catch{}
+    if(token!==session||document.hidden||inboxDialog.open)return;
+   }
+  }
   for(const room of rooms.slice()){
    if(token!==session||document.hidden||inboxDialog.open)return;
    try{

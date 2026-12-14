@@ -692,6 +692,37 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         return parseRooms(String(decoding: data, as: UTF8.self), origin: origin, token: room.token)
     }
 
+    // 判断汇总结果中是否出现本机尚未收录且未被手动移除的新授权教室。
+    func hasNewAuthorizedRooms(in heads: [String: Int64], for source: Connection) -> Bool {
+        guard let origin = source.serverOrigin else { return false }
+        let existing = Set(rooms.map(\.base))
+        return heads.keys.contains { id in
+            let url = origin.appendingPathComponent("b").appendingPathComponent(id)
+            return !existing.contains(url) && !removed.contains(url)
+        }
+    }
+
+    // 自动增量追加学校账号新授权的教室，不切换当前班级、不恢复本机已手动移除的班级。
+    func syncNewAuthorizedRooms(for source: Connection) async {
+        guard source.roomId != nil, !source.token.isEmpty else { return }
+        guard let allowed = try? await inboxRooms(for: source), !Task.isCancelled else { return }
+        let existing = Set(rooms.map(\.base))
+        let additions = allowed.filter { !existing.contains($0.base) && !removed.contains($0.base) }
+        guard !additions.isEmpty else { return }
+        rooms.append(contentsOf: additions)
+        if active == nil { choose(additions.first) }
+        _ = StoredBoard.save(rooms, removed: removed, aliases: aliases)
+    }
+
+    func syncAllAuthorizedRooms() async {
+        let schoolRooms = rooms.filter { $0.roomId != nil && !$0.token.isEmpty }
+        let groups = Dictionary(grouping: schoolRooms) { [$0.serverOrigin?.absoluteString ?? "", $0.token] }
+        for group in groups.values {
+            guard !Task.isCancelled, let source = group.first else { return }
+            await syncNewAuthorizedRooms(for: source)
+        }
+    }
+
     private func loginToServer(_ entered: Connection) async throws -> String {
         guard var components = URLComponents(url: entered.base, resolvingAgainstBaseURL: false) else { throw BoardError(boardString("地址无效。")) }
         components.path = ""
@@ -5907,7 +5938,10 @@ private struct BoardAbout: View {
             if newPhase == .background {
                 BoardBackgroundRefresh.shared.scheduleIfNeeded(hasSchoolRooms: !inboxRooms.isEmpty)
             } else if newPhase == .active {
-                Task { await BoardBackgroundRefresh.shared.requestAuthorizationIfNeeded(hasSchoolRooms: !inboxRooms.isEmpty) }
+                Task {
+                    await board.syncAllAuthorizedRooms()
+                    await BoardBackgroundRefresh.shared.requestAuthorizationIfNeeded(hasSchoolRooms: !inboxRooms.isEmpty)
+                }
             }
         }
     }
@@ -5934,6 +5968,9 @@ private struct BoardAbout: View {
                 let heads: [String: Int64]?
                 do { heads = try await board.inboxHeads(for: source) }
                 catch { continue }
+                if let heads, board.hasNewAuthorizedRooms(in: heads, for: source) {
+                    await board.syncNewAuthorizedRooms(for: source)
+                }
                 for room in group {
                     guard !Task.isCancelled else { return }
                     let key = "classboard.inbox.latest." + room.base.absoluteString

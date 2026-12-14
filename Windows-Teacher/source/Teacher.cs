@@ -387,6 +387,20 @@ sealed partial class Teacher : Form {
         SaveCurrentTeacherRoom();
         try{File.WriteAllText(saved,origin.AbsoluteUri);}catch(IOException){}
     }
+    // 增量追加网页端新授权的教室，不清空下拉框也不触发 SelectedIndexChanged，避免打断预览或监听。
+    async Task SyncNewRooms(){
+        if(key.Length==0||localRoom)return;
+        string list=await Post("/account/rooms",new ByteArrayContent(new byte[0]));
+        var existing=new HashSet<string>(rooms.Items.Cast<Item>().Select(i=>i.Id),StringComparer.Ordinal);
+        bool added=false;
+        foreach(var f in list.Split('\n').Select(row=>row.TrimEnd('\r').Split('\t')).Where(f=>f.Length==2&&Regex.IsMatch(f[0],"^[a-z0-9][a-z0-9-]{0,30}$"))){
+            if(existing.Contains(f[0])||File.Exists(Entry(f[0],".hidden")))continue;
+            rooms.Items.Add(new Item{Id=f[0],Name=FormatRoomName(f[0],f[1])});
+            existing.Add(f[0]);
+            added=true;
+        }
+        if(added){ApplyAliases();RefreshTargets();}
+    }
     // 在这里统一构造教室路径。批量操作和弹窗回复可指定目标，不应始终读取当前下拉框。
     Task<byte[]> ApiBytes(string action,byte[] body=null,string rev=null,Item room=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
         EnsureRoom();

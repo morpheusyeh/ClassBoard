@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- 控制端自动同步网页后台新添加并授权的班级（无需退出重新登录或手动刷新）：
+  - 复用前台已有 `/account/inbox-heads` 轮询（无变化时不增加额外请求），一旦检测到当前账号新增授权教室，自动调用 `/account/rooms` 增量拉取并加入可控班级列表：
+    - **iOS 原生端**（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）：`BoardController` 新增 `hasNewAuthorizedRooms` / `syncNewAuthorizedRooms` / `syncAllAuthorizedRooms`，回到前台及前台轮询时自动增量追加新班级并持久化（保留本地已手动移除的班级与当前选中班级）。
+    - **Windows 教师端**（[Teacher.cs](Windows-Teacher/source/Teacher.cs)、[Connections.cs](Windows-Teacher/source/Connections.cs)）：`PollInbox()` 检测到新教室后调用 `SyncNewRooms()` 增量追加到下拉框与群发列表，不清空当前选项、不中断画面预览或声音监听。
+    - **网页教师端**（[teacher.html](Linux/teacher.html)）：`pollInbox()` 检测到新教室且非忙碌状态时自动调用 `load()` 刷新教室列表、文件发送下拉框与在线状态，并保留现有勾选状态。
+  - 已通过 Windows 教师端 `.NET 4.8` 编译（0 警告）与 [inbox-poll.cjs](tests/inbox-poll.cjs) 新增教室自动同步回归测试；待 macOS Xcode 构建及三端真机验收。
 - 修复与调整 Windows 白板端七项使用问题：
   - **点击任务栏/状态栏图标不关闭窗口、点击托盘图标直接输入密码**：[board.c](Windows-Receiver/source/board.c) 改为仅 `WM_CLOSE`（点击关闭按钮）才收起到托盘，点击状态栏/任务栏图标或最小化不再关闭到托盘；[traylock.h](Windows-Receiver/source/traylock.h) 新增 `focus_lock_dialog()`（结合 `AttachThreadInput`、`DS_SETFOREGROUND` 与置前激活），点击托盘图标弹出密码框后直接将光标聚焦到密码输入框，无需再手动点击弹窗即可输入。
   - **输入初始密码后弹出主程序窗口**：在 [traylock.h](Windows-Receiver/source/traylock.h)、[tray.h](Windows-Receiver/source/tray.h)、[board_login.h](Windows-Receiver/source/board_login.h) 与 [board.c](Windows-Receiver/source/board.c) 修复首次设置初始教师管理密码（及 `SET_PASSWORD`）与白板账号登录（`--reconnect` 重启）后的窗口恢复与前台置顶逻辑，模态框关闭前先显示主窗并通过短置顶/取消置顶与 `BringWindowToTop` 确保主程序窗口稳定弹出到最前（不绕过已隐藏锁定的托盘状态）。

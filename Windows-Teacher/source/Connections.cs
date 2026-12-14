@@ -105,6 +105,13 @@ sealed partial class Teacher {
             try{heads=await InboxHeads();}
             catch(Exception){return;} // Leave cursors intact on a failed poll.
             if(IsDisposed||ActiveForm!=this||key!=session)return;
+            if(heads!=null){
+                var existingIds=new HashSet<string>(rooms.Items.Cast<Item>().Select(i=>i.Id),StringComparer.Ordinal);
+                if(heads.Keys.Any(id=>!existingIds.Contains(id)&&!File.Exists(Entry(id,".hidden")))){
+                    try{await SyncNewRooms();}catch(Exception){}
+                    if(IsDisposed||ActiveForm!=this||key!=session)return;
+                }
+            }
             foreach(var room in rooms.Items.Cast<Item>().ToArray()){
                 if(IsDisposed||ActiveForm!=this||key!=session)return;
                 try{

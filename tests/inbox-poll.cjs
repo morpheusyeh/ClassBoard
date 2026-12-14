@@ -61,10 +61,19 @@ async function check() {
   await poll();
   assert.equal(heads,count+1);
   assert.equal(reads.length,7);
+  let loads = 0;
+  context.load = async () => { loads++; context.rooms.push({id:'c'}); };
+  context.document.hidden = false;
+  latest.c = 0;
+  await poll();
+  assert.equal(loads, 1);
+  assert.deepEqual(context.rooms.map(r => r.id), ['a', 'b', 'c']);
+  await poll();
+  assert.equal(loads, 1);
   context.document.hidden=true;
   await poll();
-  assert.equal(heads,count+1);
-  console.log('PASS: idle, per-room changes, 503, clear/delete, legacy fallback and recovery');
+  assert.equal(heads,count+3);
+  console.log('PASS: idle, per-room changes, 503, clear/delete, legacy fallback, recovery and new-room auto-sync');
 }
 check().catch(error=>{console.error(error);process.exitCode=1;});
 

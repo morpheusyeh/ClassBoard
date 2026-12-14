@@ -6,6 +6,7 @@
 
 ## 最新进展（2026-12-13 · 未发版提交 `7102710`）
 
+- **控制端自动同步新增授权班级**：iOS（`BoardController.syncNewAuthorizedRooms` / `syncAllAuthorizedRooms`）、Windows 教师端（`Teacher.SyncNewRooms` + `Connections.PollInbox`）与网页 `Linux/teacher.html`（`pollInbox` 触发 `load`）复用前台 `/account/inbox-heads` 轮询，在网页后台新添加并授权教室给当前账号后约 5 秒内（或 iOS 回到前台时）自动增量拉取 `/account/rooms` 加入可控班级列表，不增加空闲请求、不中断当前画面预览或声音监听，且尊重本机手动移除/隐藏设置。
 - **白板窗口/托盘交互、音色过滤与滚动、登录 Tab 导航与通话启动修复**：`board.c` 改为仅 `WM_CLOSE` 才隐藏到托盘（点击任务栏/状态栏图标或最小化不关闭窗口）；`traylock.h` 通过 `focus_lock_dialog()`（`AttachThreadInput` + `DS_SETFOREGROUND`）让点击托盘图标后密码框直接获焦可输入；`traylock.h` / `tray.h` / `board_login.h` / `board.c` 修复首次设置初始教师管理密码（及 `SET_PASSWORD`）与白板账号登录（`--reconnect` 重启）后主程序窗口稳定弹出置前（不绕过已隐藏锁定的托盘）；`speech.h` 过滤系统 Microsoft 音色仅保留 `Huihui Desktop`（自带语音包与非微软音色不变）；`board.c` 为播报音色下拉框补齐 `WS_VSCROLL`（`0x50210003`）恢复滚轮与滚动条滑动；`board_login.h` / `board.c` 接入 `IsDialogMessageW` 修复登录窗口 `Tab` 切换输入框；`StartCall.cmd` 改为探测 Python 3.9–3.13、修复残缺虚拟环境、pip 回退国内镜像、可选 `aiortc` 预编译包并输出 `call-start.log`。
 - **白板消息班级置顶排序**：iOS `NativeInbox`、Windows 教师端 `InboxConversation.cs` 与网页 `Linux/teacher.html` 在加载/刷新「白板消息」时，将最新收到白板来信的班级排到最上方（按来信时间降序、同秒按序号降序，无来信班级保持原序）。
 - **视频通话麦克风修复**：修复 iOS 视频通话切开麦克风时 `AVAudioEngine` 已启动导致 `inputNode` 0 Hz 格式失败并支持 8 kHz HFP；Windows 教师端通过 `SyncEmbeddedWebRtcMic` / `window.setNativeMic` 将外层「开启教师端麦克风」复选框同步到内嵌 WebRTC；修复 `Linux/call.html` 在 WebRTC 回退 HTTPS 时复用已有 `s.stream` 却跳过挂载 `AudioWorkletNode` 的缺陷。
