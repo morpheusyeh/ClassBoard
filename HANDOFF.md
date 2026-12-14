@@ -6,7 +6,7 @@
 
 ## 最新进展（2026-12-13 · 未发版提交 `7102710`）
 
-- **白板登录 Tab 导航与通话启动修复**：`board_login.h` / `board.c` 接入 `IsDialogMessageW` 修复登录窗口 `Tab` 切换输入框；`StartCall.cmd` 改为探测 Python 3.9–3.13、修复残缺虚拟环境、pip 回退国内镜像、可选 `aiortc` 预编译包并输出 `call-start.log`。
+- **白板音色滚动、登录 Tab 导航与通话启动修复**：`board.c` 为播报音色下拉框补齐 `WS_VSCROLL`（`0x50210003`）恢复滚轮与滚动条滑动；`board_login.h` / `board.c` 接入 `IsDialogMessageW` 修复登录窗口 `Tab` 切换输入框；`StartCall.cmd` 改为探测 Python 3.9–3.13、修复残缺虚拟环境、pip 回退国内镜像、可选 `aiortc` 预编译包并输出 `call-start.log`。
 - **白板消息班级置顶排序**：iOS `NativeInbox`、Windows 教师端 `InboxConversation.cs` 与网页 `Linux/teacher.html` 在加载/刷新「白板消息」时，将最新收到白板来信的班级排到最上方（按来信时间降序、同秒按序号降序，无来信班级保持原序）。
 - **视频通话麦克风修复**：修复 iOS 视频通话切开麦克风时 `AVAudioEngine` 已启动导致 `inputNode` 0 Hz 格式失败并支持 8 kHz HFP；Windows 教师端通过 `SyncEmbeddedWebRtcMic` / `window.setNativeMic` 将外层「开启教师端麦克风」复选框同步到内嵌 WebRTC；修复 `Linux/call.html` 在 WebRTC 回退 HTTPS 时复用已有 `s.stream` 却跳过挂载 `AudioWorkletNode` 的缺陷。
 - **构建与学校服务器**：[Actions 构建 49131200741](https://github.com/morpheusyeh/ClassBoard/actions/runs/49131200741)（`publish_release=false`）四端全部通过，iOS IPA `3.6.13 (27)` 通过 `tests/ios-ipa.py` 及 `Info.plist` 扩展项校验。四个受维护包（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传至学校服务器下载中心且 SHA-256 全部匹配，学校服务端已自动热更新至 `3.6.13`。尚未在真机验收新功能，未发新 GitHub Release。

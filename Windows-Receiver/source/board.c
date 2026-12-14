@@ -950,14 +950,15 @@ void entry(void){
     H updater=CreateWindowExW(0,L"BUTTON",L"检查并安装更新",0x5001000b,dp(419),dp(435),dp(185),dp(40),home,(H)(UP)110,instance,0);
     SendMessageW(updater,0x30,(UP)displayFont,1);
     callButton=CreateWindowExW(0,L"BUTTON",L"启动实时通话服务",0x5001000b,dp(25),dp(435),dp(210),dp(40),home,(H)(UP)107,instance,0);
-    rateBox=CreateWindowExW(0,L"COMBOBOX",L"",0x50010003,dp(249),dp(438),dp(200),dp(190),home,(H)(UP)108,instance,0);
+    /* 下拉框启用 WS_VSCROLL (0x00200000)，确保音色条目较多时显示滚动条并支持鼠标滚轮滑动。 */
+    rateBox=CreateWindowExW(0,L"COMBOBOX",L"",0x50210003,dp(249),dp(438),dp(200),dp(190),home,(H)(UP)108,instance,0);
     const W *rates[]={L"朗读速度 · 很慢",L"朗读速度 · 较慢",L"朗读速度 · 标准",L"朗读速度 · 较快",L"朗读速度 · 很快"};
     SendMessageW(rateBox,0x30,(UP)displayFont,1);
     for(U i=0;i<5;i++)SendMessageW(rateBox,0x143,0,(IP)rates[i]);
     SendMessageW(rateBox,0x14e,plan.rateIndex,0);
     H voiceLabel=CreateWindowExW(0,L"STATIC",L"中文播报音色",0x50000000,dp(25),dp(492),dp(135),dp(36),home,0,instance,0);
     SendMessageW(voiceLabel,0x30,(UP)displayFont,1);
-    voiceBox=CreateWindowExW(0,L"COMBOBOX",L"",0x50010003,dp(160),dp(485),dp(444),dp(220),home,(H)(UP)109,instance,0);
+    voiceBox=CreateWindowExW(0,L"COMBOBOX",L"",0x50210003,dp(160),dp(485),dp(444),dp(280),home,(H)(UP)109,instance,0);
     SendMessageW(voiceBox,0x30,(UP)displayFont,1);
     SendMessageW(voiceBox,0x143,0,(IP)L"自动选择");
     load_voice_choices();
