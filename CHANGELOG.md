@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 控制端「白板消息」班级列表按最新收到的白板来信时间降序置顶（覆盖 iOS 原生端 `NativeInbox`、Windows 教师端 `InboxConversation.cs` 与网页教师端 `Linux/teacher.html`），无来信班级保持原有授权顺序排在后面。已通过 Windows 教师端 `.NET 4.8` 编译、`tests/inbox-poll.cjs` 及双班级排序模拟测试；待 macOS Xcode 构建及真机验收。
 - 修复视频通话多个场景下麦克风不可用的问题：
   - **iOS 视频通话**：修复从媒体播放模式切换开启麦克风时 `AVAudioEngine` 已先启动导致 `inputNode` 返回 `0 Hz` / 无法采集的问题（改为先停止/延迟启动引擎、挂载输入 tap 后再启动），同时支持 8 kHz 蓝牙 HFP 麦克风重采样。
   - **Windows 教师端内置 WebRTC 视频通话**：将外层工具栏「开启教师端麦克风」复选框通过 `window.setNativeMic` 实时同步到内嵌 WebView2 通话页，解决全屏铺满画面时勾选外层麦克风无效的问题。

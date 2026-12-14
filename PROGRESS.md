@@ -1,5 +1,6 @@
 # 当前开发进度
 
+- 控制端「白板消息」页面已支持按最新收到白板来信时间将对应班级置顶（iOS、Windows 教师端、网页教师端），无来信班级保持原序。已完成 Windows 教师端 net48 编译、`tests/inbox-poll.cjs` 及网页双班级排序模拟验证，待 macOS Xcode 构建与真机验收。
 - 已修复视频通话麦克风不可用问题：iOS 延迟/暂停 `AVAudioEngine` 后再挂载 `inputNode` tap 并兼容 8 kHz 蓝牙 HFP；Windows 教师端外层 `callMic` 同步至内嵌 WebView2 WebRTC；网页 `Linux/call.html` 修复 WebRTC 回退 HTTPS 时复用麦克风流未挂载 `AudioWorkletNode` 的缺陷。已完成 Windows 教师端 net48 编译与网页脚本校验，待 macOS Xcode 构建及真机验收。
 - 已按 `c39396d` 核对受维护模块的关键路径并补充注释。可从[源码索引](docs/development.md#按功能查找源码注释)按功能定位实现和回归测试。版本仍为 `3.6.13`。
 - [Actions 构建 49131200741](https://github.com/morpheusyeh/ClassBoard/actions/runs/49131200741)（提交 `7102710`，`publish_release=false`）四端编译全部通过，iOS IPA `3.6.13 (27)` 通过 `tests/ios-ipa.py` 及 `Info.plist`（后台刷新与系统分享字段）校验。Linux 服务端、Windows 白板轻量包、Windows 教师端与 iOS IPA 已上传学校服务器下载中心并完成 SHA-256 核对，学校服务端已自动热更新至 `3.6.13`（7/7 槽位就绪）。以下三项新功能仍待 iPhone、Windows 教师端与实体白板真机验收：

@@ -4369,6 +4369,12 @@ private extension BoardControl {
         var replies: [InboxReplyRecord]?
         var id: URL { source.base }
 
+        // 最近一条白板来信的时间与序号，用于将最新收到消息的班级排到列表最上方。
+        var latestReceived: (date: Date, id: Int64)? {
+            entries?.max { a, b in a.date != b.date ? a.date < b.date : a.id < b.id }
+                .map { ($0.date, $0.id) }
+        }
+
         var conversation: [ConversationMessage] {
             let incoming = (entries ?? []).map(ConversationMessage.received)
             let outgoing = (replies ?? []).map(ConversationMessage.sent)
@@ -4808,7 +4814,7 @@ private extension BoardControl {
                 groups[index].entries?.removeAll { hiddenEntries.contains($0.id) }
             }
             guard version == historyVersion else { return }
-            classrooms = groups
+            classrooms = Self.sortClassrooms(groups)
             error = ""
         } catch {
             if !Task.isCancelled {
@@ -4816,6 +4822,21 @@ private extension BoardControl {
                 self.error = boardString("无法读取消息，请检查学校服务器和教室权限。")
             }
         }
+    }
+
+    // 按最新收到白板来信时间降序置顶班级，无来信班级保持原有顺序。
+    private static func sortClassrooms(_ groups: [ClassroomInbox]) -> [ClassroomInbox] {
+        groups.enumerated().sorted { a, b in
+            switch (a.element.latestReceived, b.element.latestReceived) {
+            case let (la?, lb?):
+                if la.date != lb.date { return la.date > lb.date }
+                if la.id != lb.id { return la.id > lb.id }
+                return a.offset < b.offset
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.offset < b.offset
+            }
+        }.map(\.element)
     }
 }
 

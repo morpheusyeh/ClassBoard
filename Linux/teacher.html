@@ -637,6 +637,21 @@ function renderConversation(group,scrollToLatest=false){
  }
  list.scrollTop=scrollToLatest?list.scrollHeight:previous;
 }
+// 按最新收到的白板来信时间降序排列班级，无来信班级保持原顺序排在后面。
+function latestReceived(group){
+ if(!group.entries||!group.entries.length)return null;
+ return group.entries.reduce((best,row)=>!best||row.time>best.time||(row.time===best.time&&row.seq>best.seq)?row:best,null);
+}
+function sortedClassInboxes(){
+ return Array.from(classroomInboxes.values()).map((group,index)=>({group,index,latest:latestReceived(group)})).sort((a,b)=>{
+  if(!!a.latest!==!!b.latest)return a.latest?-1:1;
+  if(a.latest&&b.latest){
+   if(a.latest.time!==b.latest.time)return b.latest.time-a.latest.time;
+   if(a.latest.seq!==b.latest.seq)return b.latest.seq-a.latest.seq;
+  }
+  return a.index-b.index;
+ }).map(item=>item.group);
+}
 // 收件和回复独立读取。保留成功的一侧，并用加载代次阻止早先的请求覆盖当前列表。
 async function loadConversation(group,session,view,scrollToLatest=false){
  const generation=++group.generation;
@@ -654,6 +669,8 @@ async function loadConversation(group,session,view,scrollToLatest=false){
   const list=el('allInboxText');
   const canScroll=list.scrollHeight-list.scrollTop-list.clientHeight<36;
   renderConversation(group,scrollToLatest||canScroll);
+ }else if(!activeConversation&&inboxDialog.open){
+  el('allInboxText').replaceChildren(...sortedClassInboxes().map(item=>item.button));
  }
 }
 function showConversation(group){
@@ -669,7 +686,7 @@ function showClassroomList(){
  inboxTitle.textContent='白板消息';
  el('inboxConversationTools').hidden=true;
  const list=el('allInboxText');
- list.replaceChildren(...Array.from(classroomInboxes.values(),group=>group.button));
+ list.replaceChildren(...sortedClassInboxes().map(group=>group.button));
  if(!classroomInboxes.size)list.textContent='暂无授权班级。';
  list.scrollTop=0;
 }

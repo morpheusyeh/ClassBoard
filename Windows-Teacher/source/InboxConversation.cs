@@ -18,6 +18,9 @@ sealed partial class Teacher {
         public int Version;
         public InboxMessage LatestMessage=>Entries.Where(entry=>!entry.Outgoing)
             .OrderByDescending(entry=>entry.Sequence).FirstOrDefault()?.Message;
+        // 最近一条白板来信条目，用于将最新收到消息的班级排到列表最上方。
+        public ConversationEntry LatestReceived=>Entries.Where(entry=>!entry.Outgoing)
+            .OrderByDescending(entry=>entry.Date).ThenByDescending(entry=>entry.Sequence).FirstOrDefault();
         public override string ToString(){return Room.Name;}
     }
 
@@ -123,6 +126,13 @@ sealed partial class Teacher {
                 var groups=await ReadInbox(session);
                 if(version!=historyGeneration){summary.Text="白板消息";return;}
                 if(IsDisposed||key!=session)return;
+                // 按最新收到白板来信的时间降序排列班级，无来信班级保持原授权顺序排在后面。
+                groups=groups.Select((group,index)=>new{group,index,latest=group.LatestReceived})
+                    .OrderByDescending(item=>item.latest!=null)
+                    .ThenByDescending(item=>item.latest?.Date??DateTimeOffset.MinValue)
+                    .ThenByDescending(item=>item.latest?.Sequence??0)
+                    .ThenBy(item=>item.index)
+                    .Select(item=>item.group).ToList();
                 string previous=(list.SelectedItem as ClassroomInbox)?.Room.Id;
                 refilling=true;
                 try{
