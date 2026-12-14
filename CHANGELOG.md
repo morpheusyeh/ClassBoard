@@ -2,13 +2,19 @@
 
 ## 未发布
 
+## v3.6.14
+
+### 同版本附件更新
+
+[全端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49250889627)和[附件替换](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251597393)通过。五个程序包的 SHA-256 与清单一致。版本仍为 v3.6.14，iOS 构建号 28。Git 标签保留首次发布的源码，本次只更新 GitHub 附件，未部署到学校服务器。
+
 - iOS 和 Windows 教师端操控时优先使用有效直连，缺少缓存时直接使用学校通道。缩短交互超时，白板移出授权锁内的大块摘要计算。Windows 教师端重新取得画面后恢复同班级的操控选择，iOS 取消旧输入队列，网页端短时断线后重新获取整帧。
 
 - Windows 白板局域网 HTTP/1.1 支持短时连接复用、合并短响应及上传前的 `100 Continue` 应答。点击「隐藏托盘图标」立即隐藏，恢复管理窗口与退出仍受教师密码保护。
 
-- 已核对 [v3.6.14 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.14)（5 包 SHA-256 全部匹配，iOS IPA `3.6.14 (28)` 通过 `tests/ios-ipa.py` 校验），并将四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）上传至学校服务器下载中心且 SHA-256 全部匹配，学校服务端已自动热更新至 `3.6.14`（仍待各端真机验收）。
+### 首次发布记录
 
-## v3.6.14
+- 已核对 [v3.6.14 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.14)（5 包 SHA-256 全部匹配，iOS IPA `3.6.14 (28)` 通过 `tests/ios-ipa.py` 校验），并将四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）上传至学校服务器下载中心且 SHA-256 全部匹配，学校服务端已自动热更新至 `3.6.14`（仍待各端真机验收）。
 
 ### 本版重点
 

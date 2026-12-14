@@ -1,8 +1,8 @@
 # 当前开发进度
 
-## 2026-12-14 白板端后续改动（未发布）
+## 2026-12-14 跨端操控与白板更新（v3.6.14 附件）
 
-已实现局域网连接复用、托盘直接隐藏及跨端操控恢复。Windows 教师端交叉编译、Chromium 断线重试、Linux 回归与 Swift 语法检查通过。iOS 新代码仍待 Xcode 编译。Windows x64 交叉编译、本机 TCP 测试和模拟托盘操作通过。待 Windows 实机验证图标恢复、重启状态和多设备无线传输。
+已实现局域网连接复用、托盘直接隐藏及跨端操控恢复。Windows 教师端交叉编译、Chromium 断线重试、Linux 回归与 Swift 语法检查通过。[全端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49250889627)和[附件替换](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251597393)通过。五个程序包的 SHA-256 与清单一致。版本仍为 v3.6.14，iOS 构建号 28。Git 标签保留首次发布的源码，本次只更新 GitHub 附件，未部署到学校服务器。Windows x64 交叉编译、本机 TCP 测试和模拟托盘操作通过。待 Windows 实机验证图标恢复、重启状态和多设备无线传输。
 
 ## 2026-12-14 五阶段优化（v3.6.14）
 

@@ -1,6 +1,8 @@
 # 部署、升级与发布
 
-## 白板开发版更新范围
+## v3.6.14 同版本附件更新范围
+
+[全端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49250889627)和[附件替换](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251597393)通过。五个程序包的 SHA-256 与清单一致。版本仍为 v3.6.14，iOS 构建号 28。Git 标签保留首次发布的源码，本次只更新 GitHub 附件，未部署到学校服务器。
 
 连接复用和托盘直接隐藏由 Windows 白板提供。要同时启用操控超时和恢复改动，先更新 Linux 中转与网页，再更新白板、Windows 教师端和 iOS。已有教师管理密码仍有效。未设置管理密码或本机无法写入时仅本次运行隐藏图标。正常保存后重启仍会隐藏，再次打开白板主程序可验证密码并恢复。
 
