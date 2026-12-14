@@ -194,6 +194,8 @@ jobs:
               (Path("Windows-Receiver/EnableRecovery.cmd"), "EnableRecovery.cmd"),
               (Path("Windows-Receiver/DisableRecovery.cmd"), "DisableRecovery.cmd"),
               (Path("Windows-Receiver/ReceiverRecovery.ps1"), "ReceiverRecovery.ps1"),
+              (Path("Windows-Receiver/EnableSystemMode.cmd"), "EnableSystemMode.cmd"),
+              (Path("Windows-Receiver/DisableSystemMode.cmd"), "DisableSystemMode.cmd"),
               (dll_root / "sherpa-onnx-c-api.dll", "Voices/sherpa-onnx-c-api.dll"),
               (dll_root / "onnxruntime.dll", "Voices/onnxruntime.dll"),
               (dll_root / "onnxruntime_providers_shared.dll", "Voices/onnxruntime_providers_shared.dll"),

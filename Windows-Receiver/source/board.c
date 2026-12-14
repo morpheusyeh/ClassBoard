@@ -505,6 +505,7 @@ extern int GetExitCodeProcess(H,U *);
 static int call_is_live(void);
 static H updateExit;
 #include "receiver_update.h"
+#include "system_service.h"
 static int launch_call(char mode,const char *sid,Command *cmd){
     if((mode!='A'&&mode!='V')||!ishexstr(sid,32))return 400;
     W dir[1024],pyw[1024],script[1024],args[128],wsid[33];
@@ -915,6 +916,7 @@ static void activate_running_receiver(enum LaunchMode mode){
 }
 static void fail(const W *s){if(!unattendedStartup)MessageBoxW(0,s,L"课堂白板",0x10);ExitProcess(1);}
 void entry(void){
+    system_service_mode();
     update_mode();
     enum LaunchMode mode=launch_mode();
     unattendedStartup=mode==LAUNCH_LOGIN||mode==LAUNCH_RECONNECT;

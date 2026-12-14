@@ -69,7 +69,8 @@ static int safe_vk(unsigned char vk,unsigned char mods){
     return 0;
 }
 static unsigned short read_u16le(const unsigned char *p){return (unsigned short)(p[0]|((unsigned short)p[1]<<8));}
-static int remote_input_command(Command *c){
+static int system_pipe_input(const unsigned char *,int);
+static int remote_input_local(Command *c){
     if(!c->cloudLease)return 403;
     const unsigned char *p=c->data;int n=c->size;
     if(n<2||p[0]!='M')return 400;
@@ -157,4 +158,15 @@ static int remote_input_command(Command *c){
         return 200;
     }
     return 400;
+}
+/* 若已启用 LocalSystem 服务，优先转发到系统助手执行（支持锁屏与管理员窗口）；否则回退本进程直接注入。 */
+static int remote_input_command(Command *c){
+    if(!c->cloudLease)return 403;
+    if(c->size<2||c->data[0]!='M')return 400;
+    int sysRc=system_pipe_input(c->data,c->size);
+    if(sysRc){
+        if(sysRc==503)memcpy(c->result,"input-blocked",14);
+        return sysRc;
+    }
+    return remote_input_local(c);
 }

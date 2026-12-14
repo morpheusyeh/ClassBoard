@@ -32,6 +32,7 @@ extern int memcmp(const void *,const void *,size_t);
 extern int wcscmp(const W *,const W *);
 static const char *const allowedFiles[]={
     "ClassBoardCall.py","StartCall.cmd","EnableRecovery.cmd","DisableRecovery.cmd","ReceiverRecovery.ps1",
+    "EnableSystemMode.cmd","DisableSystemMode.cmd",
     "Voices/lexicon.txt","Voices/number.fst","Voices/model.onnx","Voices/sherpa-onnx-c-api.dll","Voices/date.fst",
     "Voices/speakers.txt","Voices/onnxruntime_providers_shared.dll","Voices/tokens.txt","Voices/phone.fst","Voices/onnxruntime.dll",
     "Voices/来源与许可.txt","Voices/Licenses/ONNXRuntime-ThirdPartyNotices.txt","Voices/Licenses/Apache-2.0.txt",

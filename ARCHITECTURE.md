@@ -22,6 +22,10 @@ iOS 和 Windows 教师端取帧时探测同网路由。操控只读已验证且�
 
 实时通话由 `ClassBoardCall.py` 按发送器协商编码。PyAV 硬编码器不可用时回到软件编码。常规白板预览独立走 JPEG，通话编码器的选择不会改变预览格式。
 
+## 白板 LocalSystem 模式（锁屏与管理员窗口操控）
+
+主程序 `ClassBoard.exe` 始终保持在教室登录用户会话中运行，确保 DPAPI 凭据、下载目录、托盘与音频正常。可选运行 `EnableSystemMode.cmd`（管理员权限）将同目录副本 `ClassBoardSystem.exe` 注册为 `LocalSystem` 服务（`ClassBoardInputService`）：Session 0 服务按活动控制台会话拉起 `SYSTEM` 助手进程（`--input-helper`），仅允许同目录 `ClassBoard.exe` 通过本机命名管道 `\\.\pipe\ClassBoardSystemInput` 转发已鉴权的 `M` 输入指令和锁屏/UAC 安全桌面画面采集请求（助手通过 `OpenInputDesktop` + `SetThreadDesktop` 切换至 `Winlogon`/`Default` 执行）。未安装服务时自动回退普通用户模式，且 `ClassBoardSystem.exe` 与 `ClassBoard.exe` 分离，不阻塞白板常规自动更新。
+
 ## 数据库维护
 
 服务、管理命令、在线快照与 Bark 工作线程使用共享维护锁。恢复先取得独占维护锁，再确认服务锁空闲。快照固定 SQLite 读事务，按 256 页分批复制。恢复在独立临时库执行一致性检查、表列比对及临时状态清理，保存救援快照后才通过 SQLite 写事务更新目标库。

@@ -46,6 +46,9 @@ static int encode_preview(H bitmap,const Guid *jpeg,U quality,H *output,H *memor
 // 采集尺寸与实际编码尺寸可能不同，缓存判断需要与当前质量档位一起使用。
 #include "preview_delta.h"
 extern int GdipCloneBitmapAreaI(int,int,int,int,int,H,H *);
+extern H OpenInputDesktop(U,int,U);
+extern int CloseDesktop(H);
+static int system_pipe_capture(int,unsigned char **,U *);
 static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex,int delta){
     static TileGrid grids[2];
     static int slot,cacheDelta,patches;
@@ -56,6 +59,36 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex,int delt
     Rect r={0};
     H owner=desktop?0:overlay;
     if(desktop){
+        /* 处于 Windows 锁屏或 UAC 安全桌面时 OpenInputDesktop 返回空，交由 LocalSystem 助手采集真实画面。 */
+        H inDesk=OpenInputDesktop(0,0,0x0001u);
+        if(inDesk){CloseDesktop(inDesk);}
+        else{
+            unsigned char *sysJpeg=0;U sysLen=0;
+            if(system_pipe_capture(desktop,&sysJpeg,&sysLen)){
+                cacheValid=0;
+                int sr=503;
+                if(prevHex){
+                    char hex[9];sprintf(hex,"%08x",fnv1a32(sysJpeg,sysLen));
+                    if(bytes_eq((const unsigned char*)prevHex,hex,8)){
+                        memcpy(cmd->result,"F3|same",8);sr=200;
+                    }else if((cmd->details=malloc(12+sysLen))){
+                        sprintf(cmd->details,"F3|%s|",hex);
+                        memcpy(cmd->details+12,sysJpeg,sysLen);
+                        cmd->detailsLen=(int)(12+sysLen);sr=200;
+                    }
+                }else if((cmd->details=malloc(4*((sysLen+2)/3)+4))){
+                    static const char abc[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                    char *out=cmd->details;*out++='F';*out++='2';*out++='|';
+                    for(size_t i=0;i<sysLen;i+=3){
+                        U v=((U)sysJpeg[i]<<16)|(i+1<sysLen?(U)sysJpeg[i+1]<<8:0)|(i+2<sysLen?sysJpeg[i+2]:0);
+                        *out++=abc[v>>18];*out++=abc[(v>>12)&63];*out++=i+1<sysLen?abc[(v>>6)&63]:'=';*out++=i+2<sysLen?abc[v&63]:'=';
+                    }
+                    *out=0;sr=200;
+                }
+                free(sysJpeg);
+                return sr;
+            }
+        }
         r.right=GetSystemMetrics(0);r.bottom=GetSystemMetrics(1);
     }else{
         if(showing==A_HIDE){memcpy(cmd->result,"F1|idle",8);return 200;}
