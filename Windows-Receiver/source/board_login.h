@@ -141,9 +141,19 @@ static void login_field(H field,char *out,int capacity){
     if(length<255&&!WideCharToMultiByte(65001,0,value,-1,out,capacity,0,0))out[0]=0;
     wipe_login(value,sizeof value);
 }
+extern int IsChild(H,H);
+extern int IsWindowVisible(H);
+extern int IsDialogMessageW(H,Msg *);
+/* 拦截白板登录窗口的 Tab / Shift+Tab / 回车 / Esc 键盘导航，使键盘可直接切换输入框并提交。 */
+static int login_keyboard(Msg *msg){
+    if(!loginWindow||!IsWindowVisible(loginWindow))return 0;
+    if(msg->hwnd!=loginWindow&&!IsChild(loginWindow,msg->hwnd))return 0;
+    return IsDialogMessageW(loginWindow,msg);
+}
 static IP board_login_window(H hwnd,U message,UP wp,IP lp){
     if(message==0x10){if(!loginBusy)DestroyWindow(hwnd);return 0;}
     if(message==2){loginWindow=0;return 0;}
+    if(message==0x111&&(wp&65535)==2){if(!loginBusy)DestroyWindow(hwnd);return 0;}
     if(message==0x111&&(wp&65535)==1&&!loginBusy){
         BoardLoginJob *job=malloc(sizeof *job);if(!job)return 0;
         memset(job,0,sizeof *job);char address[80];

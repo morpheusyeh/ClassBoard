@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- 修复 Windows 白板端两项使用问题：
+  - **登录窗口键盘 Tab 切换**：在 [board_login.h](Windows-Receiver/source/board_login.h) 与 [board.c](Windows-Receiver/source/board.c) 接入 `IsDialogMessageW`（`login_keyboard`），支持 `Tab` / `Shift+Tab` 切换输入框、`Enter` 提交与 `Esc` 关闭。
+  - **实时通话服务启动失败**：改进 [StartCall.cmd](Windows-Receiver/StartCall.cmd)，改为自动探测本机 Python 3.9–3.13（不再写死 `py -3.12`）、自动清理重建损坏的 `.call-env`、pip 安装失败自动回退清华镜像、`aiortc` 改为仅装预编译 wheel 且失败不阻断（`ClassBoardCall.py` 自动回退 HTTPS 双通道），并将排障日志写入同目录 `call-start.log`。
+  - 已通过 Windows 白板 x64 交叉编译（0 警告）；待 Windows 实机验收。
 - 控制端「白板消息」班级列表按最新收到的白板来信时间降序置顶（覆盖 iOS 原生端 `NativeInbox`、Windows 教师端 `InboxConversation.cs` 与网页教师端 `Linux/teacher.html`），无来信班级保持原有授权顺序排在后面。已通过 Windows 教师端 `.NET 4.8` 编译、`tests/inbox-poll.cjs` 及双班级排序模拟测试；待 macOS Xcode 构建及真机验收。
 - 修复视频通话多个场景下麦克风不可用的问题：
   - **iOS 视频通话**：修复从媒体播放模式切换开启麦克风时 `AVAudioEngine` 已先启动导致 `inputNode` 返回 `0 Hz` / 无法采集的问题（改为先停止/延迟启动引擎、挂载输入 tap 后再启动），同时支持 8 kHz 蓝牙 HFP 麦克风重采样。

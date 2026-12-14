@@ -993,7 +993,7 @@ void entry(void){
     if(mode==LAUNCH_MESSAGE)open_message_window();
     else if(mode==LAUNCH_HOME)management(RESTORE_WINDOW);
     Msg msg;while(GetMessageW(&msg,0,0,0)>0){
-        if(composer_keyboard(&msg))continue;
+        if(login_keyboard(&msg)||composer_keyboard(&msg))continue;
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     closesocket(listener);stop_media();audmon_stop();
