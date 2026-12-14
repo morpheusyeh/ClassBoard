@@ -2,7 +2,8 @@
 
 ## 未发布
 
-- 修复 Windows 白板端三项使用问题：
+- 修复与调整 Windows 白板端四项使用问题：
+  - **精简系统 Microsoft 音色**：在 [speech.h](Windows-Receiver/source/speech.h) 过滤系统 SAPI/OneCore 音色，Microsoft 系列仅保留 `Huihui Desktop`（自带离线语音包与其他非微软音色保持不变，本机下拉框与各控制端远端音色列表同步生效）。
   - **播报音色下拉框鼠标滚轮/滚动条失效**：为 [board.c](Windows-Receiver/source/board.c) 中 `voiceBox`（及 `rateBox`）`COMBOBOX` 补齐 `WS_VSCROLL`（`0x50210003`）并加高下拉区至 `280 dp`，支持滚动条拖动与鼠标滚轮滑动选择音色。
   - **登录窗口键盘 Tab 切换**：在 [board_login.h](Windows-Receiver/source/board_login.h) 与 [board.c](Windows-Receiver/source/board.c) 接入 `IsDialogMessageW`（`login_keyboard`），支持 `Tab` / `Shift+Tab` 切换输入框、`Enter` 提交与 `Esc` 关闭。
   - **实时通话服务启动失败**：改进 [StartCall.cmd](Windows-Receiver/StartCall.cmd)，改为自动探测本机 Python 3.9–3.13（不再写死 `py -3.12`）、自动清理重建损坏的 `.call-env`、pip 安装失败自动回退清华镜像、`aiortc` 改为仅装预编译 wheel 且失败不阻断（`ClassBoardCall.py` 自动回退 HTTPS 双通道），并将排障日志写入同目录 `call-start.log`。

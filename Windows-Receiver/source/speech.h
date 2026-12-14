@@ -83,6 +83,22 @@ static int copy_text(W *dest,int capacity,const W *src){
 }
 static void write32(unsigned char *,U);
 #include "voicepack.h"
+static int has_text_ci(const W *haystack,const W *needle){
+    if(!haystack||!needle||!*needle)return 0;
+    for(;*haystack;haystack++){
+        const W *a=haystack,*b=needle;
+        while(*a&&*b){
+            W ca=*a,cb=*b;
+            if(ca>=L'A'&&ca<=L'Z')ca+=32;
+            if(cb>=L'A'&&cb<=L'Z')cb+=32;
+            if(ca!=cb)break;
+            a++;b++;
+        }
+        if(!*b)return 1;
+    }
+    return 0;
+}
+/* 枚举系统中文音色；Microsoft 系列仅保留 Huihui Desktop，其余自带语音包与非微软音色保持不变。 */
 static void enumerate_chinese(Dispatch *speaker,Dispatch *category,const W *language){
     Dispatch *items=voice_items(speaker,category,language);
     Variant count={0};
@@ -95,7 +111,10 @@ static void enumerate_chinese(Dispatch *speaker,Dispatch *category,const W *lang
                 int duplicate=0;
                 for(int j=0;j<voiceCount;j++)if(!lstrcmpiW(next->id,chineseVoices[j].id))duplicate=1;
                 if(!duplicate&&member(token,L"GetDescription",METHOD,0,0,&desc)&&desc.vt==V_BSTR&&desc.u.str&&*desc.u.str){
-                    copy_text(next->title,128,desc.u.str);next->token=token;token=0;voiceCount++;
+                    int allowed=!has_text_ci(desc.u.str,L"microsoft")||has_text_ci(desc.u.str,L"huihui desktop");
+                    if(allowed){
+                        copy_text(next->title,128,desc.u.str);next->token=token;token=0;voiceCount++;
+                    }
                 }
             }
             release_object(token);VariantClear(&desc);VariantClear(&id);
