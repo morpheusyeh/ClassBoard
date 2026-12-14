@@ -31,7 +31,7 @@ iOS 对话默认显示最近 30 条，点顶部省略号继续展开。学校管
 
 ## 快速开始
 
-**未发布改动**　iOS 视频通话保留自动选择，可手动指定 HTTPS 或 WebRTC。通话和白板消息从左边缘右滑返回，底栏左右滑动切页。发送文件前确认文件名、大小和目标教室。白板摄像头的帧率目标与降档条件见[网络性能](docs/network-performance.md)。
+**v3.6.15**　iOS 视频通话保留自动选择，可手动指定 HTTPS 或 WebRTC。通话和白板消息从左边缘右滑返回，底栏左右滑动切页。发送文件前确认文件名、大小和目标教室。白板摄像头的帧率目标与降档条件见[网络性能](docs/network-performance.md)。
 
 | 使用场景 | 第一步 | 详细说明 |
 | --- | --- | --- |
@@ -104,7 +104,7 @@ flowchart LR
 
 | 目录 / 文件 | 用途说明 |
 | --- | --- |
-| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.14`） |
+| [`VERSION`](VERSION) | 全端统一版本号源（当前 `3.6.15`） |
 | [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、教师工作台（`teacher.html`）、教室控制页（`phone.html`）、下载中心（`downloads.html`）、实时通话页（`call.html`，含嵌入式模式）、一键部署脚本（`deploy.sh`）、TURN 安装脚本（`setup-turn.sh`）、Nginx 反代脚本（`setup-nginx.sh`）及 `systemd` 单元 |
 | [`Windows-Receiver/`](Windows-Receiver/) | Windows x64 白板端源码（`source/`，含原生 WASAPI 音频监听 `audio_monitor.h`、远程键鼠 `remote_input.h`、离线语音识别 `asr.h`）、WebRTC/HTTPS 实时通话组件（`ClassBoardCall.py` / `StartCall.cmd`）及开机异常恢复脚本 |
 | [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`，含内置 WebView2 WebRTC 宿主 `WebRtcView.cs`、NAudio 实时监听播放与录音波形横幅）及自更新外层启动器（`launcher/`） |
@@ -362,7 +362,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
 | `/downloads/asr` | `asr` | `ClassBoard-ASR-Model.zip` | 320 MB | 离线 SenseVoice 语音转文字模型，白板主窗口可一键下载安装 |
 | `/downloads/server` | `server` | `ClassBoard-Linux-Server.zip` | 128 MB | 服务器 `classboard-auto-update.timer` **每 5 分钟**自动校验并热更新（失败自动回滚）；立即执行可运行 `sudo systemctl start classboard-auto-update.service` |
 
-[下载 v3.6.14](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.14)。已安装白板且保留语音资源时可以选轻量包。发布附件和学校服务器升级是独立操作，见[升级指引](docs/deployment.md#v3613-升级步骤)。
+[下载 v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15)。已安装白板且保留语音资源时可以选轻量包。发布附件和学校服务器升级是独立操作，见[升级指引](docs/deployment.md#v3613-升级步骤)。
 
 新版后台所有发布入口都只需选择文件。服务端从 Linux 和 Windows ZIP、iOS IPA、Android APK、Scriptable 及带版本文件的语音模型 ZIP 中读取版本。缺少可选版本时，下载中心显示「版本未知」。
 
