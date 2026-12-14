@@ -1,5 +1,9 @@
 # 本地测试与真机验收
 
+## iOS 操控手势与回执（未发布）
+
+Linux Swift 6.0.3 解析 iOS 源文件并执行模拟手势和队列测试。中转测试使用含零字节的点击坐标，分别模拟 Windows 拒绝与白板确认。实机需在内嵌、全屏横屏、折叠工具栏与开启监听时验证。放大后双指平移，先后松手不得触发点击。再单击目标并对照蓝圈、回执和 Windows 前台应用实际变化。
+
 ## 操控恢复与速率对照（v3.6.14 附件更新）
 
 [全端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49250889627)、[独立验包](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251506513)和[附件替换](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251597393)通过。五个程序包的 SHA-256 与清单一致。版本仍为 v3.6.14，iOS 构建号 28。Git 标签保留首次发布的源码；替换后的四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传学校服务器下载中心，`/downloads/list` 核对四槽位 SHA-256 全部 `MATCH` 且 `/version` 为 `3.6.14`（历史 `asr`、`android`、`scriptable` 槽位保留）。IPA 内名称、本地化、Bundle Identifier 和 WebRTC 框架通过检查。课堂现场体验仍需实机验证。

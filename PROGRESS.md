@@ -1,5 +1,9 @@
 # 当前开发进度
 
+## iOS 操控与双指手势（未发布）
+
+实现操控时双指平移缩放、单指映射及独立回执。已用 Linux Swift 工具链模拟触点和无回调请求，并用临时中转测试二进制点击和拒绝回执。尚未复现用户设备上有蓝圈但白板无响应的现场条件，待 Xcode 编译和 iPhone、Windows 真机验证。
+
 ## 2026-12-14 跨端操控与白板更新（v3.6.14 附件）
 
 已实现局域网连接复用、托盘直接隐藏及跨端操控恢复。Windows 教师端交叉编译、Chromium 断线重试、Linux 回归与 Swift 语法检查通过。[全端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49250889627)和[附件替换](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251597393)通过。五个程序包的 SHA-256 与清单一致。版本仍为 v3.6.14，iOS 构建号 28。Git 标签保留首次发布的源码；替换后的四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传学校服务器下载中心并核对 SHA-256 全部匹配，学校服务端运行版本为 `3.6.14`（7/7 槽位就绪）。Windows x64 交叉编译、本机 TCP 测试和模拟托盘操作通过。待 Windows 实机验证图标恢复、重启状态和多设备无线传输。

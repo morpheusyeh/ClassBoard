@@ -202,6 +202,17 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private var generation = 0
     private let network = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
 
+    // 操控与长轮询、高清取帧分开建池。资源超时包含排队和响应正文，避免慢帧一直占住输入。
+    private static func inputSession(local: Bool) -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.allowsCellularAccess = !local
+        config.timeoutIntervalForResource = local ? 2 : 4
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }
+    private let inputNetwork = BoardControl.inputSession(local: false)
+    private let localInputNetwork = BoardControl.inputSession(local: true)
+
     private var localRoutes: [URL: LocalBoardRoute] = [:]
     private var nextLocalProbe: [URL: TimeInterval] = [:]
     private var localProbes: [URL: Task<LocalBoardRoute?, Never>] = [:]
@@ -426,7 +437,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                     let localRev = revision.map { $0 - LocalBoardRoute.revisionBase }
                     let result: (Data, Int)?
                     do {
-                        result = try await grant.exchange(using: localNetwork, address: address, action: route,
+                        result = try await grant.exchange(using: interactive ? localInputNetwork : localNetwork, address: address, action: route,
                                                           body: localBody, revision: localRev, timeout: interactive ? 2 : (observing ? 3 : 10))
                     } catch {
                         try Task.checkCancellation()
@@ -439,6 +450,15 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                     }
                     if let (data, code) = result {
                         if code == 200 { return action == "status" || action == "scene" ? advanceLocalRevision(data) : data }
+                        if interactive {
+                            // LAN 和学校通道必须保留相同的拒绝原因，不要把系统拒绝一律显示成网络异常。
+                            if code == 503 && data == Data("input-blocked".utf8) {
+                                throw BoardError(boardString("Windows 拒绝了这次操作。请检查白板是否处于锁屏或管理员窗口。"))
+                            }
+                            if data == Data("expired".utf8) {
+                                throw BoardError(boardString("操作已过期，请核对画面后重试。"))
+                            }
+                        }
                         if isUpload { throw TransferReplyError(code: code, reply: String(decoding: data, as: UTF8.self)) }
                         if preview && code == 403 { throw PreviewFailure.denied }
                         if code == 403 && data == Data("remote-stopped".utf8) {
@@ -463,7 +483,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         if !board.token.isEmpty { req.setValue(board.token, forHTTPHeaderField: "X-Board-Key") }
         if let revision { req.setValue(String(revision), forHTTPHeaderField: "X-Board-Revision") }
         try Task.checkCancellation()
-        let (data, response) = try await network.data(for: req)
+        let (data, response) = try await (interactive ? inputNetwork : network).data(for: req)
         try Task.checkCancellation()
         let code = (response as? HTTPURLResponse)?.statusCode
         if code == 200 { return data }
@@ -472,6 +492,9 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             throw PreviewFailure.unsupported
         }
         let reply = String(decoding: data, as: UTF8.self)
+        if interactive && reply == "expired" {
+            throw BoardError(boardString("操作已过期，请核对画面后重试。"))
+        }
         if action == "scene", payload?.first == 85, let code {
             throw TransferReplyError(code: code, reply: reply)
         }
@@ -2824,6 +2847,7 @@ private struct BoardHelp: View {
             }
             Section(boardString("看白板与收件")) {
                 Text(boardString("在首页点「看白板」，可全屏查看白板。按需开启声音监听或桌面操控。"))
+                Text(boardString("操控时单指点击或拖拽白板，双指平移或缩放手机画面。"))
                 Text(boardString("从「白板消息」按班级查看消息、图片和回复。点图片后可双指缩放。"))
             }
             Section(boardString("发送和调整图片")) {
@@ -3179,7 +3203,7 @@ private struct BoardAbout: View {
     @State private var selectedRecording: UUID?
     @State private var remoteControl = false
     @State private var clickMode: UInt8 = 76
-    @State private var remoteStatus = ""
+    @StateObject private var inputChannel = BoardInputChannel()
     @State private var showRemoteText = false
     @State private var remoteTextDraft = ""
     @State private var showCallSheet = false
@@ -3189,40 +3213,9 @@ private struct BoardAbout: View {
     private enum NoticeField: Hashable { case message, firstChoice, secondChoice }
     @FocusState private var noticeFocus: NoticeField?
 
-    @State private var remoteQueue: [(data: Data, queuedAt: TimeInterval)] = []
-    @State private var remoteGeneration = 0
-    @State private var remoteWorker: Task<Void, Never>?
-
     private func sendBoardRemote(_ data: Data) {
         guard remoteControl else { return }
-        guard remoteQueue.count < 4 else {
-            remoteStatus = boardString("操作较多，请稍候。")
-            return
-        }
-        remoteQueue.append((data, ProcessInfo.processInfo.systemUptime))
-        guard remoteWorker == nil else { return }
-        // 重新开启后立即使用新队列，旧任务取消时不得清除新任务或回放之前的点击。
-        let owner = remoteGeneration
-        remoteWorker = Task {
-            defer { if owner == remoteGeneration { remoteWorker = nil } }
-            while !Task.isCancelled && owner == remoteGeneration && remoteControl && !remoteQueue.isEmpty {
-                let next = remoteQueue.removeFirst()
-                let generation = remoteGeneration
-                if ProcessInfo.processInfo.systemUptime - next.queuedAt > 3 { continue }
-                do {
-                    _ = try await board.call(room, "scene", payload: next.data, observing: true)
-                    if generation == remoteGeneration { remoteStatus = "" }
-                } catch {
-                    guard generation == remoteGeneration, remoteControl else { continue }
-                    remoteQueue.removeAll()
-                    remoteStatus = error.localizedDescription
-                    if remoteStatus == boardString("白板端已停止远程桌面操控。")
-                        || remoteStatus == boardString("登录失效或教室授权已撤销，请重新登录。") {
-                        remoteControl = false
-                    }
-                }
-            }
-        }
+        inputChannel.send(data, board: board, room: room) { remoteControl = false }
     }
 
     private var roomHeading: some View {
@@ -3412,16 +3405,11 @@ private struct BoardAbout: View {
             if activeTab != 1 { resetPreview() }
         }
         .onChange(of: remoteControl) { enabled in
-            if !enabled {
-                remoteGeneration += 1
-                remoteWorker?.cancel()
-                remoteWorker = nil
-                remoteQueue.removeAll()
-            }
+            if !enabled { inputChannel.stop() }
         }
         .onChange(of: phase) { if $0 == .background { remoteControl = false; listening.stop() } }
         .onDisappear {
-            if !viewport { remoteControl = false; listening.stop() }
+            if !viewport { inputChannel.stop(); remoteControl = false; listening.stop() }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
             if notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
@@ -3432,7 +3420,7 @@ private struct BoardAbout: View {
             if tab != 1 { resetPreview() }
         }) {
             BoardViewport(board: board, listening: listening, room: room, remoteControl: $remoteControl,
-                          clickMode: $clickMode, remoteStatus: $remoteStatus, sendRemote: sendBoardRemote)
+                          clickMode: $clickMode, remoteStatus: $inputChannel.status, sendRemote: sendBoardRemote)
         }
         .fullScreenCover(isPresented:$showCallSheet) { NativeCallSheet(room:room) }
         .sheet(isPresented:$group) { GroupPanel(board:board) }
@@ -3453,7 +3441,7 @@ private struct BoardAbout: View {
                 Color.black
                 if tab == 1 && !viewport && !showCallSheet {
                     HDCanvas(board: board, room: room, localViewport: true, remoteControl: remoteControl,
-                             clickMode: clickMode, onRemoteSend: sendBoardRemote)
+                             clickMode: clickMode, onRemoteSend: sendBoardRemote, inputStatus: inputChannel.status)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3467,15 +3455,14 @@ private struct BoardAbout: View {
                 if room.base.scheme == "https" {
                     BoardListeningControls(listening: listening, board: board, room: room)
                 }
-                let status = listening.status.isEmpty ? remoteStatus : listening.status
-                if !status.isEmpty {
-                    Text(status).font(.footnote).foregroundStyle(.secondary)
+                if !listening.status.isEmpty {
+                    Text(listening.status).font(.footnote).foregroundStyle(.secondary)
                 }
                 HStack(spacing: 6) {
                     if room.base.scheme == "https" {
                         Button {
                             remoteControl.toggle()
-                            remoteStatus = ""
+                            inputChannel.status = ""
                             if remoteControl { inlineTools = true }
                         } label: {
                             Label(remoteControl ? boardString("切回浏览") : boardString("操控白板"), systemImage: "cursorarrow")
@@ -3648,9 +3635,10 @@ private struct BoardAbout: View {
     }
 
     private func resetPreview() {
+        inputChannel.stop()
         remoteControl = false
         clickMode = 76
-        remoteStatus = ""
+        inputChannel.status = ""
         listening.stop()
     }
     private var textTools: some View {

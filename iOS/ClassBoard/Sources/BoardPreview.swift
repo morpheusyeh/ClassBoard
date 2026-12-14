@@ -5,6 +5,89 @@ import UIKit
 import AVFoundation
 import CryptoKit
 
+// 每间教室拥有独立的串行输入通道。状态不依赖 SwiftUI 每次刷新时创建的视图副本。
+@MainActor final class BoardInputChannel: ObservableObject {
+    @Published var status = ""
+    private var pending: [(Data, TimeInterval)] = []
+    private var worker: Task<Void, Never>?
+    private var watchdog: Task<Void, Never>?
+    private var clearNotice: Task<Void, Never>?
+    private var generation = 0
+
+    func stop() {
+        generation += 1
+        worker?.cancel()
+        worker = nil
+        watchdog?.cancel()
+        watchdog = nil
+        pending.removeAll()
+    }
+
+    private func notice(_ message: String, duration: UInt64) {
+        clearNotice?.cancel()
+        status = message
+        clearNotice = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: duration) } catch { return }
+            self?.status = ""
+        }
+    }
+
+    func send(_ packet: Data, board: BoardControl, room: Connection, disable: @escaping () -> Void) {
+        guard pending.count < 4 else {
+            notice(boardString("操作较多，请稍候。"), duration: 1_500_000_000)
+            return
+        }
+        pending.append((packet, ProcessInfo.processInfo.systemUptime))
+        guard worker == nil else { return }
+        let owner = generation
+        worker = Task { @MainActor in
+            defer {
+                if generation == owner {
+                    worker = nil
+                    watchdog?.cancel()
+                    watchdog = nil
+                }
+            }
+            while owner == generation && !pending.isEmpty {
+                let (data, time) = pending.removeFirst()
+                guard ProcessInfo.processInfo.systemUptime - time < 2 else {
+                    notice(boardString("操作已过期，请核对画面后重试。"), duration: 3_000_000_000)
+                    continue
+                }
+                clearNotice?.cancel()
+                status = ""
+                // 即使网络栈未完成回调也释放队列。旧请求的结果不能覆盖重连后新操作的提示。
+                watchdog = Task { [weak self] in
+                    do { try await Task.sleep(nanoseconds: 4_500_000_000) } catch { return }
+                    guard let self, self.generation == owner, !Task.isCancelled else { return }
+                    self.stop()
+                    self.notice(boardString("未收到白板确认，请先查看状态。"), duration: 4_000_000_000)
+                }
+                do {
+                    let reply = try await board.call(room, "scene", payload: data, observing: true)
+                    guard owner == generation else { return }
+                    watchdog?.cancel()
+                    // 只有有效的白板状态回执才能标记成功，HTTP 200 或本地触点圆圈都不足以证明执行。
+                    let parts = reply.split(separator: "|", omittingEmptySubsequences: false)
+                    guard parts.count == 2, ["idle","text","read","photo","audio"].contains(String(parts[0])),
+                          let revision = Int(parts[1]), revision > 0 else {
+                        throw BoardError(boardString("未收到白板确认，请先查看状态。"))
+                    }
+                    notice(boardString("白板已确认"), duration: 800_000_000)
+                } catch {
+                    guard owner == generation else { return }
+                    pending.removeAll()
+                    let message = error.localizedDescription
+                    notice(message, duration: 5_000_000_000)
+                    if message == boardString("白板端已停止远程桌面操控。") ||
+                        message == boardString("登录失效或教室授权已撤销，请重新登录。") { disable() }
+                    return
+                }
+            }
+        }
+    }
+}
+
 enum RemotePacket {
     static func mouse(_ op: UInt8, _ x: UInt16, _ y: UInt16) -> Data {
         Data([77, op, UInt8(x & 255), UInt8(x >> 8), UInt8(y & 255), UInt8(y >> 8)])
@@ -104,6 +187,81 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
     }
 }
 
+// 控屏只使用这一层收集触点。第二指加入后整轮触摸只改变本机视口，
+// 包括双指先后抬起时剩下的一指。画面换帧不重建触摸状态。
+@MainActor private struct ControlSurface: UIViewRepresentable {
+    let ready: Bool
+    let single: (CGPoint, CGPoint) -> Void
+    let transform: (CGPoint, CGPoint, CGFloat) -> Void
+
+    func makeUIView(context: Context) -> TouchView {
+        let view = TouchView()
+        view.isMultipleTouchEnabled = true
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ view: TouchView, context: Context) {
+        view.single = single
+        view.transformView = transform
+        view.ready = ready
+        if !ready { view.cancelStroke() }
+    }
+
+    final class TouchView: UIView {
+        var single: ((CGPoint, CGPoint) -> Void)?
+        var transformView: ((CGPoint, CGPoint, CGFloat) -> Void)?
+        var ready = false
+        private var points: [ObjectIdentifier: CGPoint] = [:]
+        private var start: CGPoint?
+        private var initialSize = CGSize.zero
+
+        func cancelStroke() {
+            start = nil
+            points.removeAll()
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard ready else { return }
+            if points.isEmpty { initialSize = bounds.size }
+            for touch in touches { points[ObjectIdentifier(touch)] = touch.location(in: self) }
+            start = points.count == 1 ? points.values.first : nil
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard ready, bounds.size == initialSize else { cancelStroke(); return }
+            let before = Array(points.values)
+            for touch in touches where points[ObjectIdentifier(touch)] != nil {
+                points[ObjectIdentifier(touch)] = touch.location(in: self)
+            }
+            guard before.count == 2 else { return }
+            let after = Array(points.values)
+            func center(_ p: [CGPoint]) -> CGPoint {
+                CGPoint(x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2)
+            }
+            func span(_ p: [CGPoint]) -> CGFloat {
+                max(1, hypot(p[1].x - p[0].x, p[1].y - p[0].y))
+            }
+            transformView?(center(before), center(after), span(after) / span(before))
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            let origin = start
+            start = nil
+            for touch in touches {
+                let tracked = points.removeValue(forKey: ObjectIdentifier(touch)) != nil
+                if tracked, ready, bounds.size == initialSize, let origin, points.isEmpty {
+                    single?(origin, touch.location(in: self))
+                }
+            }
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            cancelStroke()
+        }
+    }
+}
+
 @MainActor struct HDCanvas: View {
     @ObservedObject var board: BoardControl
     let room: Connection
@@ -114,6 +272,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
     var remoteControl = false
     var clickMode: UInt8 = 76
     var onRemoteSend: ((Data) -> Void)? = nil
+    var inputStatus = ""
     @State private var image: UIImage?
     @State private var note = boardString("正在连接教室…")
     // 操控模式变化时重新计算取帧节奏，避免任务一直使用打开页面时的静止降频参数。
@@ -173,7 +332,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
             }
             .clipped()
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: remoteControl ? 0 : onPhotoDrag == nil ? 3 : 7)
+            .gesture(DragGesture(minimumDistance: onPhotoDrag == nil ? 3 : 7)
                 .updating($translation) { value, current, _ in
                     if localViewport && !remoteControl { current = value.translation }
                 }
@@ -181,9 +340,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                     sendPhotoMovement(value.translation, size: geo.size)
                 }
                 .onEnded { value in
-                    if remoteControl {
-                        if !recovering { handleRemoteGesture(value, size: geo.size) }
-                    } else if localViewport, let image {
+                    if localViewport, let image {
                         pan = clampedPan(CGSize(width: pan.width + value.translation.width,
                                                height: pan.height + value.translation.height),
                                          image: image, size: geo.size, scale: zoom)
@@ -191,13 +348,21 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                         sendPhotoMovement(value.translation, size: geo.size)
                     }
                     lastPhotoTranslation = .zero
-                }, including: localViewport || remoteControl || onPhotoDrag != nil ? .all : .none)
+                }, including: !remoteControl && (localViewport || onPhotoDrag != nil) ? .all : .none)
             .simultaneousGesture(MagnificationGesture()
                 .updating($pinch) { value, current, _ in current = value }
                 .onEnded {
                     zoom = min(4, max(1, zoom * $0))
                     if let image { pan = clampedPan(pan, image: image, size: geo.size, scale: zoom) }
                 }, including: localViewport && !remoteControl ? .all : .none)
+            .overlay {
+                if remoteControl {
+                    ControlSurface(ready: image != nil && !recovering && phase == .active,
+                                   single: { handleRemoteGesture($0, $1, size: geo.size) },
+                                   transform: { adjustViewport($0, $1, $2, size: geo.size) })
+                        .frame(width: geo.size.width, height: geo.size.height)
+                }
+            }
             .overlay(alignment: .topLeading) {
                 if localViewport && showZoomControls && !recovering, let pixels = image?.cgImage {
                     Text("\(pixels.width) × \(pixels.height) · \(frameMillis) ms · ≈\(meanMillis) ms")
@@ -205,6 +370,16 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(.black.opacity(0.74), in: Capsule()).padding(8)
                         .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .top) {
+                // 内嵌与全屏共用提示层。回执不改变画布尺寸，也不截获下一次点击。
+                if !inputStatus.isEmpty {
+                    Text(inputStatus).font(.caption.weight(.semibold))
+                        .foregroundStyle(inputStatus == boardString("白板已确认") ? Color.green : Color.orange)
+                        .multilineTextAlignment(.center).padding(8)
+                        .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.top, 38).allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .bottomLeading) {
@@ -339,11 +514,23 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
             if ripplePos == pt { ripplePos = nil }
         }
     }
-    private func handleRemoteGesture(_ v: DragGesture.Value, size: CGSize) {
-        guard let start = mapPoint(v.startLocation, size: size) else { return }
-        let end = mapPoint(v.location, size: size, clamp: true) ?? start
-        showRipple(v.location)
-        let dist = hypot(v.translation.width, v.translation.height)
+    // 指尖中点下方的白板像素随中点移动。显示和触控统一使用 pictureRect，横屏也按本地坐标计算。
+    private func adjustViewport(_ from: CGPoint, _ to: CGPoint, _ ratio: CGFloat, size: CGSize) {
+        guard let image, !recovering, ratio.isFinite, ratio > 0 else { return }
+        let rect = pictureRect(image, in: size)
+        let next = min(4, max(1, zoom * ratio))
+        let factor = next / zoom
+        let shift = CGSize(width: to.x - (from.x - rect.midX) * factor - size.width / 2,
+                           height: to.y - (from.y - rect.midY) * factor - size.height / 2)
+        pan = clampedPan(shift, image: image, size: size, scale: next)
+        zoom = next
+    }
+
+    private func handleRemoteGesture(_ origin: CGPoint, _ location: CGPoint, size: CGSize) {
+        guard !recovering, let start = mapPoint(origin, size: size) else { return }
+        let end = mapPoint(location, size: size, clamp: true) ?? start
+        showRipple(location)
+        let dist = hypot(location.x - origin.x, location.y - origin.y)
         if clickMode == 71 || (clickMode == 76 && dist > 12) {
             onRemoteSend?(RemotePacket.drag(start.0, start.1, end.0, end.1))
             return
@@ -620,7 +807,7 @@ enum BoardPhotoAdjustment {
         GeometryReader { g in
             let portrait=g.size.height>g.size.width
             VStack(spacing: 0) {
-                HDCanvas(board:board,room:room,localViewport:true,showZoomControls:showBar,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendRemote)
+                HDCanvas(board:board,room:room,localViewport:true,showZoomControls:showBar,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendRemote,inputStatus:remoteStatus)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottom) {
                         if showBar && remoteControl && keyboardExpanded { keyboardPanel }
@@ -631,8 +818,8 @@ enum BoardPhotoAdjustment {
                             RemoteDeckBar(clickMode: $clickMode, send: sendRemote, onText: { showTextAlert = true },
                                           onKeyboard: { keyboardExpanded.toggle() }, keyboardExpanded: keyboardExpanded)
                         }
-                        if !listening.status.isEmpty || !remoteStatus.isEmpty {
-                            Text(listening.status.isEmpty ? remoteStatus : listening.status)
+                        if !listening.status.isEmpty {
+                            Text(listening.status)
                                 .font(.caption).foregroundStyle(.white).lineLimit(1)
                         }
                         HStack(spacing: 8) {

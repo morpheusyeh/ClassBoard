@@ -1,5 +1,7 @@
 # 部署、升级与发布
 
+本轮操控手势和回执提示改动只需更新 iOS 原生端。现有 v3.6.14 白板和中转已支持所用输入及回执格式。
+
 ## v3.6.14 同版本附件更新范围
 
 [全端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49250889627)和[附件替换](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251597393)通过。五个程序包的 SHA-256 与清单一致。版本仍为 v3.6.14，iOS 构建号 28。Git 标签保留首次发布的源码，本次只更新 GitHub 附件，未部署到学校服务器。

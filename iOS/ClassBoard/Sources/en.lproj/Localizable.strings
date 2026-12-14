@@ -698,3 +698,8 @@
 
 "加载更早的消息" = "Load earlier messages";
 "无法读取历史记录" = "Could not load message history.";
+
+"操作已过期，请核对画面后重试。" = "Input expired. Check the screen before trying again.";
+
+"白板已确认" = "Board confirmed";
+"操控时单指点击或拖拽白板，双指平移或缩放手机画面。" = "Use one finger to click or drag on the board and two fingers to pan or zoom the preview.";

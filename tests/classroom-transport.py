@@ -205,6 +205,17 @@ def test(root, directory):
             start = time.monotonic()
             assert api("scene", b"M-test")[:2] == (503, b"expired")
             assert time.monotonic() - start < 5
+            # 模拟白板拒绝一次点击，再成功确认。坐标含零字节，回执必须与预览请求分开。
+            click = b"ML" + struct.pack("<HH", 32768, 32768)
+            reply_to_upload("scene", click, b"input-blocked", code=503, kind=b"scene")
+            with ThreadPoolExecutor() as pool:
+                sent = pool.submit(post, "/b/c1/api/scene", click, **account)
+                status, job = board("poll", b"photo|42")
+                header, body = job.split(b"\n", 1)
+                assert status == 200 and body == click and header.split(b"|")[1] == b"scene"
+                assert board("ack", header.split(b"|")[0] + b"|200|photo|42")[0] == 200
+                code, state = sent.result()[:2]
+                assert code == 200 and state.startswith(b"photo|") and state[6:].isdigit()
             # 两种清晰度的局部帧必须按二进制转发，坐标中的零字节不能截断响应。
             for level in (b"4", b"5"):
                 reply_to_upload("plan", b"hdframe"+level+b"|01234567",
