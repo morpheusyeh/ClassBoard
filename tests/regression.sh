@@ -12,9 +12,13 @@ for check in preview-delta receiver-health file-chunk media-upload-core playback
 done
 cc -D_GNU_SOURCE -ffunction-sections -fdata-sections -Wl,--gc-sections tests/release-poll.c Linux/native/storage.c -pthread -lcrypto -lsqlite3 -o "$scratch/release"
 "$scratch/release"
+python3 tests/camera-feed.py
 python3 tests/ios-source-membership.py
 # 有 Swift 工具链时运行真实坐标与输入队列代码，纯 C 环境保留其他测试。
-if command -v swiftc >/dev/null; then python3 tests/ios-control.py; fi
+if command -v swiftc >/dev/null; then
+  python3 tests/ios-control.py
+  python3 tests/ios-navigation.py
+fi
 python3 tests/lan-http.py
 python3 tests/lan-signature.py
 python3 tests/tray-visibility.py

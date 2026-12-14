@@ -703,3 +703,13 @@
 
 "白板已确认" = "Board confirmed";
 "操控时单指点击或拖拽白板，双指平移或缩放手机画面。" = "Use one finger to click or drag on the board and two fingers to pan or zoom the preview.";
+"选择文件" = "Choose File";
+"确认发送文件？" = "Send this file?";
+"发送到 %@" = "Send to %@";
+"教室或文件已更改，请重新选择。" = "The classroom or file has changed. Please select again.";
+"画面通道" = "Video transport";
+"正在连接 WebRTC…" = "Connecting to WebRTC…";
+"WebRTC 画面不可用，音频仍在通话。可切换为自动或 HTTPS。" = "WebRTC video is unavailable. Audio is still active. Switch to Auto or HTTPS.";
+"画面通道切换失败，请重新连接。" = "Could not switch video transport. Please reconnect.";
+"在底栏左右滑动切换页面。通话和白板消息页从左边缘右滑返回。" = "Swipe the tab bar to switch pages. In calls and board messages, swipe from the left edge to go back.";
+"视频默认自动选择画面通道。也可在通话前或通话中指定 HTTPS 或 WebRTC。" = "Video uses Auto by default. You can choose HTTPS or WebRTC before or during a call.";

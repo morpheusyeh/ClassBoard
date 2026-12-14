@@ -1805,6 +1805,7 @@ private extension BoardControl {
         }
     }
 
+    @State private var inboxPath: [URL] = []
     @State private var classrooms: [ClassroomInbox] = []
     @State private var refreshing = false
     @State private var error = ""
@@ -1847,7 +1848,7 @@ private extension BoardControl {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $inboxPath) {
             List {
                 Section(boardString("当前控制教室 · 白板发件")) {
                     Text(room.label).font(.subheadline).foregroundStyle(.secondary)
@@ -1878,6 +1879,8 @@ private extension BoardControl {
             }
             .boardForm()
             .boardBar()
+            // 对话页保留系统返回手势，只在班级列表根页关闭收件箱。
+            .boardSwipeBack { if inboxPath.isEmpty { dismiss() } }
             .navigationTitle(boardString("白板消息"))
             .navigationDestination(for: URL.self) { id in
                 ConversationView(board: board, id: id, classrooms: $classrooms, historyVersion: $historyVersion, refresh: refresh,
@@ -2848,6 +2851,8 @@ private struct BoardHelp: View {
             Section(boardString("看白板与收件")) {
                 Text(boardString("在首页点「看白板」，可全屏查看白板。按需开启声音监听或桌面操控。"))
                 Text(boardString("操控时单指点击或拖拽白板，双指平移或缩放手机画面。"))
+                Text(boardString("在底栏左右滑动切换页面。通话和白板消息页从左边缘右滑返回。"))
+                Text(boardString("视频默认自动选择画面通道。也可在通话前或通话中指定 HTTPS 或 WebRTC。"))
                 Text(boardString("从「白板消息」按班级查看消息、图片和回复。点图片后可双指缩放。"))
             }
             Section(boardString("发送和调整图片")) {
@@ -3332,17 +3337,17 @@ private struct BoardAbout: View {
                     .background(Color(uiColor:.systemGroupedBackground))
             }
             TabView(selection:$tab) {
-                notice.modifier(ClassroomTabEntrance(isSelected: tab == 0))
+                notice.modifier(ClassroomTabEntrance(selection: $tab, index: 0))
                     .tabItem { Label(boardString("文字"),systemImage:"text.bubble.fill") }.tag(0)
-                boardScreen.modifier(ClassroomTabEntrance(isSelected: tab == 1))
+                boardScreen.modifier(ClassroomTabEntrance(selection: $tab, index: 1))
                     .tabItem { Label(boardString("白板画面"),systemImage:"display") }.tag(1)
                 MediaPanel(board:board,room:room,photo:$photo,sound:$sound,recordings:$recordings,
                            selectedRecording:$selectedRecording)
-                    .modifier(ClassroomTabEntrance(isSelected: tab == 2))
+                    .modifier(ClassroomTabEntrance(selection: $tab, index: 2))
                     .tabItem { Label(boardString("媒体"),systemImage:"photo.on.rectangle") }.tag(2)
                 Form { NativePlanner(board:board,room:room,photo:photo,sound:sound,pane:$pane,message:$taskDraft) }
                     .boardForm()
-                    .modifier(ClassroomTabEntrance(isSelected: tab == 3))
+                    .modifier(ClassroomTabEntrance(selection: $tab, index: 3))
                     .tabItem { Label(boardString("课堂"),systemImage:"slider.horizontal.3") }.tag(3)
             }
         }

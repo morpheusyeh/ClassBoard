@@ -286,24 +286,120 @@ struct BoardBar: ViewModifier {
     }
 }
 
-struct ClassroomTabEntrance: ViewModifier {
-    let isSelected: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var revealed = false
-
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(reduceMotion || revealed ? 1 : 0.986, anchor: .top)
-            .opacity(reduceMotion || revealed ? 1 : 0.88)
-            .onAppear { updateEntrance() }
-            .onChange(of: isSelected) { _ in updateEntrance() }
-            .onDisappear { revealed = false }
+// 把返回限制在左边缘。列表纵向滚动和普通水平控件不参与页面切换。
+enum BoardNavigation {
+    static func back(start: CGFloat, dx: CGFloat, dy: CGFloat) -> Bool {
+        start >= 0 && start <= 40 && dx >= 64 && dx > abs(dy) * 1.6
     }
 
-    private func updateEntrance() {
-        withAnimation(isSelected && !reduceMotion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.20) : nil) {
-            revealed = isSelected
+    static func destination(_ current: Int, dx: CGFloat, dy: CGFloat) -> Int {
+        guard abs(dx) >= 44, abs(dx) > abs(dy) * 1.5 else { return current }
+        return min(3, max(0, current + (dx < 0 ? 1 : -1)))
+    }
+}
+
+extension View {
+    func boardSwipeBack(_ back: @escaping () -> Void) -> some View {
+        contentShape(Rectangle()).simultaneousGesture(
+            DragGesture(minimumDistance: 18).onEnded { value in
+                if BoardNavigation.back(start: value.startLocation.x, dx: value.translation.width,
+                                        dy: value.translation.height) { back() }
+            }
+        )
+    }
+}
+
+// 只在系统底栏上识别单指滑动，保留原来的点击、VoiceOver 和各标签页的状态。
+private struct TabBarSwipe: UIViewControllerRepresentable {
+    @Binding var selection: Int
+    let active: Bool
+
+    final class Host: UIViewController, UIGestureRecognizerDelegate {
+        var selected: Binding<Int>?
+        var active = false
+        private lazy var pan: UIPanGestureRecognizer = {
+            let gesture = UIPanGestureRecognizer(target: self, action: #selector(swiped(_:)))
+            gesture.maximumNumberOfTouches = 1
+            gesture.delegate = self
+            return gesture
+        }()
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            connect()
         }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            detach()
+        }
+
+        func connect() {
+            guard active, viewIfLoaded?.window != nil, let bar = tabBarController?.tabBar else {
+                detach()
+                return
+            }
+            if pan.view !== bar { bar.addGestureRecognizer(pan) }
+        }
+
+        func detach() { pan.view?.removeGestureRecognizer(pan) }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            let v = pan.velocity(in: pan.view)
+            return active && abs(v.x) > abs(v.y) * 1.5
+        }
+
+        @objc private func swiped(_ gesture: UIPanGestureRecognizer) {
+            guard active, gesture.state == .ended, let selected else { return }
+            let offset = gesture.translation(in: gesture.view)
+            let next = BoardNavigation.destination(selected.wrappedValue, dx: offset.x, dy: offset.y)
+            guard next != selected.wrappedValue else { return }
+            UISelectionFeedbackGenerator().selectionChanged()
+            selected.wrappedValue = next
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Host {
+        let host = Host()
+        host.view.isUserInteractionEnabled = false
+        host.view.backgroundColor = .clear
+        return host
+    }
+
+    func updateUIViewController(_ host: Host, context: Context) {
+        host.active = active
+        host.selected = $selection
+        host.connect()
+    }
+
+    static func dismantleUIViewController(_ host: Host, coordinator: ()) { host.detach() }
+}
+
+struct ClassroomTabEntrance: ViewModifier {
+    @Binding var selection: Int
+    let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var revealed = false
+    @State private var settled = false
+
+    func body(content: Content) -> some View {
+        let active = selection == index
+        return content
+            .background { TabBarSwipe(selection: $selection, active: active) }
+            .scaleEffect(reduceMotion || settled ? 1 : 0.976, anchor: .bottom)
+            .opacity(reduceMotion || revealed ? 1 : 0)
+            .task(id: active) {
+                // 旧内容先退场，新内容独立淡入。连续滑动时取消过时的入场任务。
+                guard active else { revealed = false; settled = false; return }
+                guard !reduceMotion else { revealed = true; settled = true; return }
+                guard !revealed else { return }
+                withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.20)) { settled = true }
+                do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+                guard !Task.isCancelled else { return }
+                withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.10)) {
+                    revealed = true
+                }
+            }
     }
 }
 

@@ -1,5 +1,7 @@
 # 开发与构建
 
+页面设计统一使用 [App Craft Pro](../AGENTS.md)。运行 `python3 tests/ios-navigation.py` 编译并测试抽取的 Swift 逻辑。运行 `python3 tests/camera-feed.py` 模拟摄像头，安装 aiortc、PyAV 和 NumPy 后另跑 `python3 tests/rtc-encoder.py`，使用白板实际视频轨道做本地协商和解码。
+
 使用 Swift 5.9 或更新工具链运行 `python3 tests/ios-control.py`。测试编译 `BoardPreview.swift` 中的输入通道、触点处理和坐标函数，用替身提供 UIKit 和网络对象。回归脚本检测到 swiftc 时自动运行。
 
 操控延迟先检查 iOS 的 `BoardApp.swift` 路由与 `BoardPreview.swift` 取帧任务、Windows 教师端的 `ClassroomTransport.cs` 与 `Desktop.cs`、中转的 `relay.c` 和白板的 `lan_route.h`。运行 `python3 tests/preview-browser.py` 验证网页断线后整帧恢复及拒绝授权后停止。

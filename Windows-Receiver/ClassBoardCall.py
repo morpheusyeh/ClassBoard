@@ -18,6 +18,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 
+CAMERA_FPS = 30
 STUN_URLS = (
     'stun:stun.miwifi.com:3478',
     'stun:stun.chat.bilibili.com:3478',
@@ -25,7 +26,7 @@ STUN_URLS = (
 )
 
 
-def call_h264_encoder():
+def call_h264_encoder(fps=CAMERA_FPS):
     """仅对当前通话启用低延迟硬编，保留 aiortc 的 RTP 分包、时钟和码率控制。"""
     import av
     from aiortc.codecs.h264 import H264Encoder
@@ -50,7 +51,7 @@ def call_h264_encoder():
                         codec.bit_rate = self.target_bitrate
                         codec.time_base = frame.time_base
                         # RTP 时钟可能是 90 kHz，不能直接把时间基的倒数当作帧率。
-                        codec.framerate = Fraction(15, 1)
+                        codec.framerate = Fraction(fps, 1)
                         codec.pix_fmt = 'nv12'
                         codec.gop_size = 60
                         codec.max_b_frames = 0
@@ -93,12 +94,12 @@ def prefer_call_video(pc, track):
     return None
 
 
-def configure_call_encoder(video):
+def configure_call_encoder(video, fps=CAMERA_FPS):
     # 仅在最终协商结果确认为 H.264 时注入。VP8 对端继续使用原编码器。
     codecs = getattr(video, '_codecs', None)
     if codecs and codecs[0].mimeType.lower() == 'video/h264':
         try:
-            encoder = call_h264_encoder()
+            encoder = call_h264_encoder(fps)
             if encoder.backends:
                 video.sender._RTCRtpSender__encoder = encoder
         except (AttributeError, ImportError, TypeError):
@@ -187,6 +188,8 @@ def load_config(root=ROOT):
     return f"https://{host}:{port}/b/{room}/station/", key
 
 
+# 摄像头独立限速。桌面共享仍保留原先的截图频率和字节上限。
+CAMERA_GAPS = (1 / 15, 1 / 20, 1 / 12, 1 / 8)
 VIDEO_TIERS = (
     (1920, 80, 220000, 0.16),
     (1280, 78, 140000, 0.13),
@@ -210,6 +213,16 @@ def desktop_frame(tier=1):
     return b''
 
 
+def configure_camera(cv2, cam, width, height):
+    # 部分驱动只接受部分属性，单个选项失败不能跳过其他配置。
+    for prop, value in (('FRAME_WIDTH', width), ('FRAME_HEIGHT', height),
+                        ('FPS', CAMERA_FPS), ('BUFFERSIZE', 1)):
+        try:
+            cam.set(getattr(cv2, 'CAP_PROP_' + prop), value)
+        except Exception:
+            continue
+
+
 def open_camera(stack):
     import cv2
     cam = cv2.VideoCapture(0, cv2.CAP_DSHOW) if os.name == 'nt' else cv2.VideoCapture(0)
@@ -224,16 +237,9 @@ def open_camera(stack):
         cam.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
     except Exception:
         pass
-    cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
-    cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+    configure_camera(cv2, cam, 1920, 1080)
     if cam.get(cv2.CAP_PROP_FRAME_WIDTH) < 1280:
-        cam.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-        cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-    try:
-        cam.set(cv2.CAP_PROP_FPS, 30)
-        cam.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-    except Exception:
-        pass
+        configure_camera(cv2, cam, 1280, 720)
     return cv2, cam
 
 
@@ -253,80 +259,173 @@ def encode_frame(cv2, frame, tier=1):
     return b''
 
 
-def camera_frame(cv2, cam, tier=1):
-    ok, frame = cam.read()
-    if not ok:
-        return b''
-    return encode_frame(cv2, frame, tier)
-
-
 class CameraFeed:
-    """Shared latest-frame camera grabber so WebRTC and HTTPS fallback never fight over the device."""
+    """一个采集线程独占摄像头，HTTPS 与 WebRTC 只读取最新一帧。"""
+
     def __init__(self, source='camera'):
         self.source = source
         self.cv2 = None
         self.cam = None
-        self.lock = threading.Lock()
+        self.changed = threading.Condition()
         self.frame = None
         self.seq = 0
         self.stop_event = threading.Event()
         self.thread = None
-        self._stack = ExitStack()
-        self._started = False
+        self.opened = threading.Event()
 
     def ensure_started(self):
-        with self.lock:
-            if self._started:
-                return self.source == 'desktop' or self.cam is not None
-            self._started = True
         if self.source == 'desktop':
             return True
+        # 两个通道可能同时进入。等待同一次打开完成，不能把「正在打开」误判成没有摄像头。
+        with self.changed:
+            if self.stop_event.is_set():
+                return False
+            if self.thread is None or not self.thread.is_alive():
+                self.opened.clear()
+                self.thread = threading.Thread(target=self._capture, daemon=True)
+                self.thread.start()
+        self.opened.wait(8)
+        with self.changed:
+            return self.cam is not None and not self.stop_event.is_set()
+
+    def _capture(self):
+        # OpenCV 驱动在同一线程打开、读取和释放。重开前结束上一轮资源作用域。
+        first = True
         try:
-            self.cv2, self.cam = open_camera(self._stack)
-        except Exception:
-            self.cv2, self.cam = None, None
-        if self.cam is None:
-            return False
-
-        def grabber():
-            fails = 0
             while not self.stop_event.is_set():
-                ok, f = self.cam.read() if self.cam is not None else (False, None)
-                if ok and f is not None:
+                with ExitStack() as stack:
+                    try:
+                        cv2, cam = open_camera(stack)
+                    except Exception:
+                        cam = None
+                    if cam is None:
+                        if first:
+                            return
+                        self.stop_event.wait(0.5)
+                        continue
+                    first = False
+                    with self.changed:
+                        self.cv2, self.cam = cv2, cam
+                        self.opened.set()
                     fails = 0
-                    with self.lock:
-                        self.frame = f
-                        self.seq += 1
-                else:
-                    fails += 1
-                    self.stop_event.wait(0.025)
-                    if fails >= 40 and not self.stop_event.is_set():
+                    sample_start = None
+                    samples = 0
+                    adjusted = False
+                    while not self.stop_event.is_set():
+                        try:
+                            ok, frame = cam.read()
+                        except Exception:
+                            ok, frame = False, None
+                        if not ok or frame is None:
+                            fails += 1
+                            if fails >= 40:
+                                break
+                            self.stop_event.wait(0.025)
+                            continue
                         fails = 0
-                        try:
-                            if self.cam is not None:
-                                self.cam.release()
-                        except Exception:
-                            pass
-                        try:
-                            self.cv2, self.cam = open_camera(self._stack)
-                        except Exception:
-                            self.cam = None
-                            self.stop_event.wait(0.5)
+                        with self.changed:
+                            self.frame = frame
+                            self.seq += 1
+                            self.changed.notify_all()
+                        # 实测连续三秒才决定是否降低采集分辨率，忽略打开摄像头和启动首帧的耗时。
+                        if not adjusted and frame.shape[1] > 1280:
+                            now = time.monotonic()
+                            if sample_start is None:
+                                sample_start = now
+                            else:
+                                samples += 1
+                                elapsed = now - sample_start
+                                if elapsed >= 3:
+                                    adjusted = True
+                                    if samples < 22 * elapsed:
+                                        configure_camera(cv2, cam, 1280, 720)
+                    with self.changed:
+                        self.cam = self.frame = None
+        finally:
+            with self.changed:
+                self.cam = self.frame = None
+                self.opened.set()
+                self.changed.notify_all()
 
-        self.thread = threading.Thread(target=grabber, daemon=True)
-        self.thread.start()
-        return True
-
-    def latest(self):
-        with self.lock:
+    def latest(self, after=None, timeout=0):
+        with self.changed:
+            if timeout:
+                self.changed.wait_for(lambda: self.stop_event.is_set() or
+                                      (self.frame is not None and self.seq != after), timeout)
             return self.frame, self.seq
 
     def close(self):
-        self.stop_event.set()
+        with self.changed:
+            self.stop_event.set()
+            self.opened.set()
+            self.changed.notify_all()
         if self.thread is not None:
             self.thread.join(timeout=1.2)
-            self.thread = None
-        self._stack.close()
+
+
+def board_video_track(feed, stop_event):
+    # 延迟导入，缺少 WebRTC 依赖时仍能走 HTTPS。
+    import av
+    import numpy as np
+    from aiortc import MediaStreamTrack
+    from aiortc.mediastreams import MediaStreamError
+
+    class BoardVideoTrack(MediaStreamTrack):
+        kind = 'video'
+        fps = 15 if feed.source == 'desktop' else CAMERA_FPS
+
+        def __init__(self):
+            super().__init__()
+            self.pts = 0
+            self.start_t = None
+            self.last_seq = -1
+
+        def _grab_frame(self):
+            if feed.source == 'desktop':
+                from PIL import ImageGrab
+                img = ImageGrab.grab(all_screens=False).convert('RGB')
+                img.thumbnail((960, 540))
+                return np.asarray(img), 'rgb24'
+            # 等待新帧唤醒，低帧率摄像头不反复缩放编码同一张图。
+            img, seq = feed.latest(self.last_seq, 0.20)
+            if seq == self.last_seq or img is None:
+                return None, None
+            self.last_seq = seq
+            if feed.cv2 is not None and max(img.shape[:2]) > 960:
+                scale = 960.0 / max(img.shape[:2])
+                img = feed.cv2.resize(
+                    img,
+                    (max(2, round(img.shape[1] * scale) & ~1), max(2, round(img.shape[0] * scale) & ~1)),
+                    interpolation=feed.cv2.INTER_AREA,
+                )
+            return img, 'bgr24'
+
+        async def recv(self):
+            now = time.monotonic()
+            if self.start_t is None:
+                self.start_t = now
+            target = self.start_t + self.pts / self.fps
+            await asyncio.sleep(max(0, target - now))
+            while not stop_event.is_set() and self.readyState == 'live':
+                arr, fmt = await asyncio.to_thread(self._grab_frame)
+                if stop_event.is_set() or self.readyState != 'live':
+                    raise MediaStreamError
+                if arr is not None:
+                    break
+            else:
+                raise MediaStreamError
+            # 慢采集、慢编码时跳过错过的时间戳，不追发导致积压或播放速度漂移。
+            self.pts = max(self.pts, round((time.monotonic() - self.start_t) * self.fps))
+            # 色度子采样要求偶数宽高。部分屏幕按比例缩小后会产生奇数边长。
+            height, width = arr.shape[:2]
+            arr = np.ascontiguousarray(arr[:height & ~1, :width & ~1])
+            vframe = av.VideoFrame.from_ndarray(arr, format=fmt)
+            vframe.pts = self.pts
+            vframe.time_base = Fraction(1, self.fps)
+            self.pts += 1
+            return vframe
+
+    return BoardVideoTrack()
 
 
 def open_audio(stack, captured, speaker, lock):
@@ -464,56 +563,6 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                             self.pts += 320
                             return frame
 
-                    class BoardVideoTrack(MediaStreamTrack):
-                        kind = 'video'
-                        fps = 15
-
-                        def __init__(self):
-                            super().__init__()
-                            self.pts = 0
-                            self.start_t = None
-
-                        def _grab_frame(self):
-                            if feed.source == 'desktop':
-                                from PIL import ImageGrab
-                                img = ImageGrab.grab(all_screens=False).convert('RGB')
-                                img.thumbnail((960, 540))
-                                return np.asarray(img), 'rgb24'
-                            img, _ = feed.latest()
-                            if img is None:
-                                return np.zeros((360, 640, 3), dtype=np.uint8), 'bgr24'
-                            if feed.cv2 is not None and max(img.shape[:2]) > 960:
-                                scale = 960.0 / max(img.shape[:2])
-                                img = feed.cv2.resize(
-                                    img,
-                                    (max(2, round(img.shape[1] * scale) & ~1), max(2, round(img.shape[0] * scale) & ~1)),
-                                    interpolation=feed.cv2.INTER_AREA,
-                                )
-                            return img, 'bgr24'
-
-                        async def recv(self):
-                            now = time.monotonic()
-                            if self.start_t is None:
-                                self.start_t = now
-                            target = self.start_t + (self.pts / float(self.fps))
-                            delay = target - now
-                            if delay > 0.005:
-                                await asyncio.sleep(delay)
-                            else:
-                                # Never spin without yielding; drop catch-up debt so aioice STUN/TURN keepalives stay alive
-                                if delay < -0.15:
-                                    self.start_t = now - (self.pts / float(self.fps))
-                                await asyncio.sleep(0.005)
-                            arr, fmt = await asyncio.to_thread(self._grab_frame)
-                            # 色度子采样要求偶数宽高。部分屏幕按比例缩小后会产生奇数边长。
-                            height, width = arr.shape[:2]
-                            arr = np.ascontiguousarray(arr[:height & ~1, :width & ~1])
-                            vframe = av.VideoFrame.from_ndarray(arr, format=fmt)
-                            vframe.pts = self.pts
-                            vframe.time_base = Fraction(1, self.fps)
-                            self.pts += 1
-                            return vframe
-
                 def boost_sdp_bitrate(sdp, kbps=1200):
                     lines = []
                     in_video = False
@@ -625,11 +674,13 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                     if carries_audio:
                         my_pc.addTrack(BoardAudioTrack())
                     video = None
-                    if want_video and feed.ensure_started():
-                        video = prefer_call_video(my_pc, BoardVideoTrack())
+                    if want_video and await asyncio.to_thread(feed.ensure_started):
+                        track = board_video_track(feed, stop_event)
+                        video = prefer_call_video(my_pc, track)
 
                     await my_pc.setRemoteDescription(RTCSessionDescription(sdp=boost_sdp_bitrate(sdp_text), type='offer'))
-                    configure_call_encoder(video)
+                    if video is not None:
+                        configure_call_encoder(video, track.fps)
                     answer = await my_pc.createAnswer()
                     await my_pc.setLocalDescription(answer)
                     gather_deadline = time.monotonic() + 2.0
@@ -774,10 +825,10 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                         if source == 'desktop':
                             jpg = desktop_frame(tier)
                         else:
-                            f, seq = feed.latest()
-                            if f is None or seq == last_seq:
-                                stop_workers.wait(0.02)
+                            f, seq = feed.latest(last_seq, 0.20)
+                            if f is None or seq == last_seq or stop_workers.is_set() or webrtc_active.is_set():
                                 continue
+                            started = time.monotonic()
                             last_seq = seq
                             jpg = encode_frame(feed.cv2, f, tier)
                     except Exception:
@@ -795,18 +846,20 @@ def stream_call(base, key, sid=None, mode='V', source='camera', script_mtime=Non
                     if r.status_code in (403, 404, 410) or r.content in (b'A', b'W'):
                         return
                     elapsed = time.monotonic() - started
-                    if elapsed > 0.65:
+                    # 正常链路优先流畅度。发送明显慢于目标时逐档降低 JPEG 成本。
+                    camera = source != 'desktop'
+                    if elapsed > (0.14 if camera else 0.65):
                         tier = min(len(VIDEO_TIERS) - 1, tier + 1)
                         fast_streak = 0
-                    elif elapsed < 0.28:
+                    elif elapsed < (0.045 if camera else 0.28):
                         fast_streak += 1
                         if fast_streak >= 4 and tier > 0:
                             tier -= 1
                             fast_streak = 0
                     else:
                         fast_streak = 0
-                    target_gap = VIDEO_TIERS[tier][3]
-                    wait = max(0.015, target_gap - elapsed)
+                    target_gap = CAMERA_GAPS[tier] if camera else VIDEO_TIERS[tier][3]
+                    wait = max(0.001 if camera else 0.015, target_gap - elapsed)
                     if elapsed > 1.1:
                         wait = max(wait, 0.25)
                     stop_workers.wait(wait)

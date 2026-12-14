@@ -1,5 +1,9 @@
 # ClassBoard 软件架构
 
+## 通话画面与采集
+
+白板 `ClassBoardCall.py` 的 CameraFeed 由单线程管理驱动，条件变量通知消费者。HTTPS 与 WebRTC 各记最后消费的序号，重开摄像头后序号继续递增。桌面截图单独限速。iOS 的 NativeCall 在同一会话内串行切换视频通道，切换前等待旧协商退出，避免旧任务覆盖新状态。
+
 ## iOS 触控与反馈
 
 内嵌与全屏共用 `HDCanvas`。`ControlSurface` 按触点标识跟踪一次手势，第二指加入后取消单指候选，以两指中点为缩放中心。显示与点击共用 `pictureRect`。每个教室的 `BoardInputChannel` 按序发送输入，通过代次隔离旧任务，`BoardControl` 为直连和学校中转各提供独立的输入会话。

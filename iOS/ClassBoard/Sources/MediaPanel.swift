@@ -394,8 +394,64 @@ enum BoardNoticeTone {
     @State private var checking = false
     @State private var note = ""
 
-    private func send(_ url: URL, temporary: Bool = false) {
-        guard upload == nil else { return }
+    private enum Source { case files, album, shared }
+    private struct Draft: Identifiable {
+        let id = UUID()
+        let url: URL
+        let size: Int
+        let source: Source
+        let roomURL: URL
+    }
+    @State private var draft: Draft?
+    @State private var albumOpen = false
+
+    // 仅相册导入的临时副本由本页持有。系统分享草稿取消后仍可发送，文件选择器的源文件永不删除。
+    private func discardAlbum(_ url: URL, source: Source) {
+        if source == .album { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    }
+
+    private func review(_ url: URL, source: Source) {
+        guard upload == nil, draft == nil else { discardAlbum(url, source: source); return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard (1...ClassroomFileSize.local).contains(size) else {
+                throw BoardError(boardString("请选择 1 字节至 2048 MiB 的文件。"))
+            }
+            note = ""
+            draft = Draft(url: url, size: size, source: source, roomURL: room.base)
+        } catch {
+            discardAlbum(url, source: source)
+            tone = .error
+            note = error.localizedDescription
+        }
+    }
+
+    private func confirmation(_ item: Draft) -> Alert {
+        let bytes = ByteCountFormatter.string(fromByteCount: Int64(item.size), countStyle: .file)
+        let target = boardString("发送到 %@", room.label)
+        return Alert(title: Text(boardString("确认发送文件？")),
+                     message: Text("\(item.url.lastPathComponent) · \(bytes)\n\(target)"),
+                     primaryButton: .default(Text(boardString("发送"))) { send(item) },
+                     secondaryButton: .cancel(Text(boardString("取消"))) {
+                         discardAlbum(item.url, source: item.source)
+                     })
+    }
+
+    private func send(_ item: Draft) {
+        let url = item.url
+        guard upload == nil, item.roomURL == room.base, board.connection?.base == room.base,
+              board.connection?.token == room.token,
+              item.source != .shared || sharedItem.stagedFileURL == url else {
+            discardAlbum(url, source: item.source)
+            tone = .error
+            note = boardString("教室或文件已更改，请重新选择。")
+            return
+        }
+        // 确认后将临时文件所有权交给上传任务。再次核对大小，避免发送已被替换的内容。
+        let temporary = item.source != .files
+        if item.source == .shared { sharedItem.stagedFileURL = nil }
         receipt = nil
         tone = .progress
         note = boardString("正在准备 %@…", url.lastPathComponent)
@@ -410,6 +466,7 @@ enum BoardNoticeTone {
             var local = false
             do {
                 let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                guard size == item.size else { throw BoardError(boardString("文件已更改，请重新选择。")) }
                 let chunkSize = ClassroomFileSize.chunk
                 guard (1...ClassroomFileSize.local).contains(size) else {
                     throw BoardError(boardString("请选择 1 字节至 2048 MiB 的文件。"))
@@ -461,9 +518,7 @@ enum BoardNoticeTone {
                 Label(pendingURL.lastPathComponent, systemImage: "doc.fill")
                     .font(.headline)
                 BoardRowButton(boardString("发送到当前教室白板")) {
-                    let target = pendingURL
-                    sharedItem.stagedFileURL = nil
-                    send(target, temporary: true)
+                    review(pendingURL, source: .shared)
                 }
                 .disabled(upload != nil || preparing != nil)
                 BoardRowButton(boardString("取消分享文件"), role: .destructive) {
@@ -475,13 +530,16 @@ enum BoardNoticeTone {
         Section(boardString("发送文件到白板")) {
             Text(boardString("文件会保存到当前教室白板的 Windows 下载文件夹。局域网直传最多 2048 MiB，学校服务器中转最多 512 MiB。"))
                 .font(.footnote).foregroundStyle(.secondary)
-            Button { importing = true } label: { Label(boardString("选择并发送文件"), systemImage: "doc.badge.plus") }
-                .disabled(upload != nil || preparing != nil || checking)
-            PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
+            BoardRowButton(action: { importing = true }) {
+                Label(boardString("选择文件"), systemImage: "doc.badge.plus")
+            }
+            .disabled(upload != nil || preparing != nil || checking)
+            BoardRowButton(action: { albumOpen = true }) {
                 Label(boardString("从相册选照片或视频"), systemImage: "photo.on.rectangle")
-            }.disabled(upload != nil || preparing != nil || checking)
+            }
+            .disabled(upload != nil || preparing != nil || checking)
             if upload != nil {
-                Button(boardString("停止上传"), role: .cancel) { upload?.cancel() }
+                BoardRowButton(boardString("停止上传"), role: .cancel) { upload?.cancel() }
             }
             if let receipt {
                 BoardRowButton(boardString("查看保存状态")) {
@@ -501,8 +559,12 @@ enum BoardNoticeTone {
             if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(tone.color(scheme)) }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-            do { send(try result.get()) } catch { tone = .error; note = error.localizedDescription }
+            do { review(try result.get(), source: .files) }
+            catch { tone = .error; note = error.localizedDescription }
         }
+        .photosPicker(isPresented: $albumOpen, selection: $picked,
+                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+        .alert(item: $draft, content: confirmation)
         .onChange(of: picked) { item in
             guard let item else { return }
             picked = nil
@@ -516,13 +578,17 @@ enum BoardNoticeTone {
                     }
                     if Task.isCancelled {
                         try? FileManager.default.removeItem(at: media.url.deletingLastPathComponent())
-                    } else { send(media.url, temporary: true) }
+                    } else { review(media.url, source: .album) }
                 } catch {
                     if !Task.isCancelled { tone = .error; note = error.localizedDescription }
                 }
             }
         }
-        .onDisappear { preparing?.cancel(); upload?.cancel() }
+        .onDisappear {
+            preparing?.cancel()
+            upload?.cancel()
+            if let draft { discardAlbum(draft.url, source: draft.source); self.draft = nil }
+        }
     }
 }
 

@@ -283,6 +283,22 @@ import WebRTC
     }
 }
 
+// 手动选择只作用于本次视频画面。自动模式仍先显示 HTTPS，再协商 WebRTC。
+enum VideoRoute: String, CaseIterable {
+    case automatic, https, webRTC
+    // 仅视频允许覆盖选择，语音通话沿用原来的自动协商。
+    func resolved(video: Bool) -> VideoRoute { video ? self : .automatic }
+    var usesHTTPS: Bool { self != .webRTC }
+    var negotiatesRTC: Bool { self != .https }
+    var title: String {
+        switch self {
+        case .automatic: return boardString("自动")
+        case .https: return "HTTPS"
+        case .webRTC: return "WebRTC"
+        }
+    }
+}
+
 @MainActor final class NativeCall: ObservableObject {
     @Published private(set) var active = false
     @Published private(set) var microphone = false
@@ -301,6 +317,11 @@ import WebRTC
     private var queuedSamples = 0
     private var playbackGeneration = 0
     private var videoSession = false
+    private var routeFailure: String?
+    private var videoRoute: VideoRoute = .automatic
+    @Published private(set) var videoSessionID: String?
+    @Published private(set) var switchingRoute = false
+    @Published private(set) var videoUnavailable = false
     private var ready = false
     private var micTap = false
     private var rtcConnected = false
@@ -351,8 +372,12 @@ import WebRTC
         }
     }
 
-    func start(room: Connection, video: Bool) {
+    func start(room: Connection, video: Bool, selected: VideoRoute = .automatic) {
         guard callTask == nil else { return }
+        let route = selected.resolved(video: video)
+        routeFailure = nil
+        videoUnavailable = false
+        videoRoute = route
         TeacherDictation.claimAudio(audioOwner)
         active = true
         frame = nil
@@ -370,21 +395,28 @@ import WebRTC
                 id = sessionID
                 try Task.checkCancellation()
                 ready = true
+                if video { videoSessionID = sessionID }
                 RTCAudioSession.sharedInstance().useManualAudio = true
                 RTCAudioSession.sharedInstance().isAudioEnabled = false
-                rtcTask = Task { await upgrade(room, id: sessionID, video: video) }
-                status = video ? boardString("HTTPS 视频通话中") : boardString("HTTPS 语音通话中")
+                if route.negotiatesRTC {
+                    rtcTask = Task { await upgrade(room, id: sessionID, video: video) }
+                }
+                status = route == .webRTC ? boardString("正在连接 WebRTC…") :
+                    (video ? boardString("HTTPS 视频通话中") : boardString("HTTPS 语音通话中"))
                 if video {
                     videoTask = Task {
                         while !Task.isCancelled {
                             do {
-                                if rtcConnected {
+                                if rtcConnected || !videoRoute.usesHTTPS {
                                     try await Task.sleep(nanoseconds: 200_000_000)
                                     continue
                                 }
+                                let began = DispatchTime.now().uptimeNanoseconds
                                 guard let picture = try await request(room, "video", id: sessionID) else { return }
-                                if !rtcConnected, !picture.isEmpty, let image = UIImage(data: picture) { frame = image }
-                                try await Task.sleep(nanoseconds: 70_000_000)
+                                if !Task.isCancelled, videoRoute.usesHTTPS, !rtcConnected, !picture.isEmpty, let image = UIImage(data: picture) { frame = image }
+                                // 请求与解码已占用帧间隔。长轮询返回后只短暂让出执行权。
+                                let elapsed = DispatchTime.now().uptimeNanoseconds - began
+                                try await Task.sleep(nanoseconds: elapsed < 45_000_000 ? 50_000_000 - elapsed : 5_000_000)
                             } catch {
                                 if Task.isCancelled { return }
                                 try? await Task.sleep(nanoseconds: 400_000_000)
@@ -417,15 +449,18 @@ import WebRTC
                         throw BoardError(boardString("通话音频格式无效。"))
                     }
                     if video || !rtcConnected, length > 0 { play(reply.subdata(in: 3..<(3 + length))) }
-                    if !rtcConnected, video, !split, reply.count > 3 + length,
+                    if videoRoute.usesHTTPS, !rtcConnected, video, !split, reply.count > 3 + length,
                        let image = UIImage(data: reply.subdata(in: (3 + length)..<reply.count)) { frame = image }
                     try await Task.sleep(nanoseconds: 90_000_000)
                 }
             } catch {
                 if !Task.isCancelled { status = error.localizedDescription }
             }
-            if Task.isCancelled { status = boardString("通话已结束") }
+            if Task.isCancelled { status = routeFailure ?? boardString("通话已结束") }
             ready = false
+            videoSessionID = nil
+            videoUnavailable = false
+            switchingRoute = false
             rtcTask?.cancel()
             closeRTC()
             _ = await rtcTask?.value
@@ -447,6 +482,43 @@ import WebRTC
             frame = nil
             active = false
             callTask = nil
+        }
+    }
+
+    // 切换画面时复用同一通话。先退出旧协商，再调整画面通道，HTTPS 音频与麦克风保持原状。
+    func changeRoute(_ selected: VideoRoute, room: Connection) {
+        guard ready, videoSession, let id = videoSessionID, !switchingRoute,
+              videoRoute != selected else { return }
+        // 已经有可用的 WebRTC 轨道时，只需调整断线策略，避免重新握手造成黑屏。
+        if rtcConnected && selected.negotiatesRTC {
+            videoRoute = selected
+            frame = nil
+            return
+        }
+        let previous = rtcTask
+        let needsFallback = videoRoute.negotiatesRTC && selected == .https
+        previous?.cancel()
+        videoRoute = selected
+        switchingRoute = true
+        videoUnavailable = false
+        if selected == .webRTC { frame = nil }
+        rtcTask = Task {
+            _ = await previous?.value
+            guard ready, videoSessionID == id, !Task.isCancelled else { return }
+            closeRTC()
+            if needsFallback, let payload = try? JSONEncoder().encode(NativeSignal(type: "fallback")) {
+                do { _ = try await request(room, "signal", id: id, body: payload) }
+                catch {
+                    guard ready, !Task.isCancelled else { return }
+                    routeFailure = boardString("画面通道切换失败，请重新连接。")
+                    callTask?.cancel()
+                    return
+                }
+            }
+            guard ready, videoSessionID == id, !Task.isCancelled else { return }
+            switchingRoute = false
+            status = selected == .webRTC ? boardString("正在连接 WebRTC…") : boardString("HTTPS 视频通话中")
+            if selected.negotiatesRTC { await upgrade(room, id: id, video: true) }
         }
     }
 
@@ -572,6 +644,13 @@ import WebRTC
                 if !ready || Task.isCancelled { return }
             }
             guard ready, !Task.isCancelled else { return }
+            // 手动模式不悄悄回退。保留独立的 HTTPS 音频和通话会话，让教师可以直接改选通道。
+            if videoRoute == .webRTC {
+                closeRTC()
+                videoUnavailable = true
+                status = boardString("WebRTC 画面不可用，音频仍在通话。可切换为自动或 HTTPS。")
+                return
+            }
             let mic = microphone
             if rtcConnected && !video { disableMicrophone() }
             closeRTC()
@@ -729,6 +808,7 @@ import WebRTC
     @StateObject private var call = NativeCall()
     @AppStorage("teacher.call.video") private var video = true
     @State private var expandedVideo = false
+    @State private var route: VideoRoute = .automatic
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
 
@@ -737,7 +817,12 @@ import WebRTC
             if expandedVideo { fullScreenVideo }
             else { callControls }
         }
+        .boardSwipeBack {
+            if expandedVideo { expandedVideo = false }
+            else { call.stop(); dismiss() }
+        }
         .onChange(of: call.active) { if !$0 { expandedVideo = false } }
+        .onChange(of: call.videoUnavailable) { if $0 { expandedVideo = false } }
         .onDisappear { call.stop() }
         .onChange(of: phase) { if $0 == .background { call.stop() } }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { _ in call.stop() }
@@ -799,55 +884,80 @@ import WebRTC
         .persistentSystemOverlays(.hidden)
     }
 
+    private var routePicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(boardString("画面通道"), systemImage: "network")
+                .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            Picker(boardString("画面通道"), selection: $route) {
+                ForEach(VideoRoute.allCases, id: \.self) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .disabled(call.active && (call.videoSessionID == nil || call.switchingRoute))
+            .onChange(of: route) { value in
+                if call.active { call.changeRoute(value, room: room) }
+            }
+        }
+        .padding(10)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .strokeBorder(Color.white.opacity(0.22)).allowsHitTesting(false))
+    }
+
     private var callControls: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(room.label)
-                        .font(.title2.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    ZStack {
-                        Color.black
-                        if hasVideo {
-                            videoPicture
-                        } else {
-                            VStack(spacing: 10) {
-                                Image(systemName: video ? "video" : "waveform").font(.largeTitle)
-                                Text(call.active ? boardString("正在接通") : video ? boardString("等待视频") : boardString("语音通话"))
-                                    .font(.subheadline)
+            // 短内容在可用高度中居中，大字或横屏时自然滚动。全屏渲染保持原比例。
+            GeometryReader { area in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(room.label)
+                            .font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        if !call.active {
+                            Picker(boardString("通话模式"), selection: $video) {
+                                Text(boardString("视频通话")).tag(true)
+                                Text(boardString("语音通话")).tag(false)
+                            }.pickerStyle(.segmented)
+                        }
+                        if video { routePicker }
+                        ZStack {
+                            Color.black
+                            if hasVideo {
+                                videoPicture
+                            } else {
+                                VStack(spacing: 10) {
+                                    Image(systemName: call.videoUnavailable ? "video.slash" : video ? "video" : "waveform").font(.largeTitle)
+                                    Text(call.videoUnavailable ? "WebRTC" : call.active ? boardString("正在接通") : video ? boardString("等待视频") : boardString("语音通话"))
+                                        .font(.subheadline)
+                                }
+                                .foregroundStyle(.white.opacity(0.8))
+                                .padding(16)
                             }
-                            .foregroundStyle(.white.opacity(0.8))
-                            .padding(16)
+                        }
+                        .aspectRatio(16 / 9, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                        .overlay(alignment: .bottomTrailing) {
+                            if hasVideo {
+                                Button { expandedVideo = true } label: {
+                                    Label(boardString("全屏"), systemImage: "arrow.up.left.and.arrow.down.right")
+                                        .font(.subheadline.weight(.semibold))
+                                        .padding(9)
+                                        .foregroundStyle(.white)
+                                        .background(.black.opacity(0.75), in: Capsule())
+                                }
+                                .padding(12)
+                            }
+                        }
+                        if !call.status.isEmpty {
+                            Label(call.status, systemImage: "waveform")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 20))
-                    .overlay(alignment: .bottomTrailing) {
-                        if hasVideo {
-                            Button { expandedVideo = true } label: {
-                                Label(boardString("全屏"), systemImage: "arrow.up.left.and.arrow.down.right")
-                                    .font(.subheadline.weight(.semibold))
-                                    .padding(9)
-                                    .foregroundStyle(.white)
-                                    .background(.black.opacity(0.75), in: Capsule())
-                            }
-                            .padding(12)
-                        }
-                    }
-                    if !call.active {
-                        Picker(boardString("通话模式"), selection: $video) {
-                            Text(boardString("视频通话")).tag(true)
-                            Text(boardString("语音通话")).tag(false)
-                        }.pickerStyle(.segmented)
-                    }
-                    if !call.status.isEmpty {
-                        Label(call.status, systemImage: "waveform")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
+                    .frame(maxWidth: 680)
+                    .padding(18)
+                    .frame(maxWidth: .infinity, minHeight: area.size.height)
                 }
-                .frame(maxWidth: 680)
-                .padding(18)
-                .frame(maxWidth: .infinity)
             }
             .background { BoardBackdrop() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -863,7 +973,7 @@ import WebRTC
                         .accessibilityValue(call.microphone ? boardString("开") : boardString("关"))
                     }
                     Button {
-                        if call.active { call.stop() } else { call.start(room: room, video: video) }
+                        if call.active { call.stop() } else { call.start(room: room, video: video, selected: route) }
                     } label: {
                         Label(call.active ? boardString("结束通话") : boardString("开始通话"),
                               systemImage: call.active ? "phone.down.fill" : "phone.fill")
