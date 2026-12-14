@@ -2,7 +2,7 @@
 
 ## 操控恢复与速率对照（v3.6.14 附件更新）
 
-[全端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49250889627)、[独立验包](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251506513)和[附件替换](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251597393)通过。五个程序包的 SHA-256 与清单一致。版本仍为 v3.6.14，iOS 构建号 28。Git 标签保留首次发布的源码，本次只更新 GitHub 附件，未部署到学校服务器。 IPA 内名称、本地化、Bundle Identifier 和 WebRTC 框架通过检查。课堂现场体验仍需实机验证。
+[全端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49250889627)、[独立验包](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251506513)和[附件替换](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251597393)通过。五个程序包的 SHA-256 与清单一致。版本仍为 v3.6.14，iOS 构建号 28。Git 标签保留首次发布的源码；替换后的四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传学校服务器下载中心，`/downloads/list` 核对四槽位 SHA-256 全部 `MATCH` 且 `/version` 为 `3.6.14`（历史 `asr`、`android`、`scriptable` 槽位保留）。IPA 内名称、本地化、Bundle Identifier 和 WebRTC 框架通过检查。课堂现场体验仍需实机验证。
 
 `tests/lan-signature.py` 模拟摘要计算期间授权变化、到期、序号重复与乱序。Linux 回归模拟白板暂不取走输入，验证任务超时后恢复轮询时只收到新请求。Chromium 测试模拟两种网页预览断线，确认重新取整帧，教师网页收到 403 后停止。Windows 教师端通过 Roslyn 和 .NET Framework 4.8 参考程序集交叉编译，iOS 通过语法和工程成员检查。
 

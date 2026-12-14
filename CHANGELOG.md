@@ -6,7 +6,7 @@
 
 ### 同版本附件更新
 
-[全端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49250889627)和[附件替换](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251597393)通过。五个程序包的 SHA-256 与清单一致。版本仍为 v3.6.14，iOS 构建号 28。Git 标签保留首次发布的源码，本次只更新 GitHub 附件，未部署到学校服务器。
+[全端编译](https://github.com/morpheusyeh/ClassBoard/actions/runs/49250889627)和[附件替换](https://github.com/morpheusyeh/ClassBoard/actions/runs/49251597393)通过。五个程序包的 SHA-256 与清单一致。版本仍为 v3.6.14，iOS 构建号 28。Git 标签保留首次发布的源码；替换后的四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传学校服务器下载中心并核对 SHA-256 全部匹配，学校服务端运行版本为 `3.6.14`（仍待实机验收）。
 
 - iOS 和 Windows 教师端操控时优先使用有效直连，缺少缓存时直接使用学校通道。缩短交互超时，白板移出授权锁内的大块摘要计算。Windows 教师端重新取得画面后恢复同班级的操控选择，iOS 取消旧输入队列，网页端短时断线后重新获取整帧。
 
