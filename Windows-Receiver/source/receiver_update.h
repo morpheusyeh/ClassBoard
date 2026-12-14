@@ -162,7 +162,14 @@ static const W *fetch_package(CloudClient *c,unsigned char **package,U *size,cha
     char got[65];if(!sha_bytes(*package,*size,got)||strcmp(hash,got))return L"下载内容未通过完整性校验。";
     return 0;
 }
-static int restart_main(void){return (IP)ShellExecuteW(0,L"open",mainExe,L"--autostart",installDir,1)>32;}
+static int updateRestoreWindow;
+static char pushedReleaseHash[65];
+static uint64_t pushedRetryAt;
+/* 更新重启时按更新前的主窗口状态选择 --reconnect（恢复主窗）或 --autostart（保持托盘/隐藏锁定）。 */
+static int restart_main(void){
+    if(updateRestoreWindow)AllowSetForegroundWindow((U)-1);
+    return (IP)ShellExecuteW(0,L"open",mainExe,updateRestoreWindow?L"--reconnect":L"--autostart",installDir,1)>32;
+}
 static const W *apply_update(H parent,H event,int *applied){
     int count=0;for(U i=0;i<PARTS;i++)count+=partsList[i].changed;
     if(!count){*applied=1;return L"当前白板程序和资源已是服务器发布的版本。";}
@@ -228,8 +235,13 @@ static const W *run_native_update(U pid,int automatic){
 // 替换时需要区分更新辅助进程和正常程序，避免目标文件仍由旧进程占用。
 static void update_mode(void){
     int argc=0;W **args=CommandLineToArgvW(GetCommandLineW(),&argc);
-    int automatic=args&&argc==3&&!wcscmp(args[1],L"--receiver-auto-update");
-    if(args&&argc==3&&(automatic||!wcscmp(args[1],L"--receiver-update"))){
+    int autoClosed=args&&argc==3&&!wcscmp(args[1],L"--receiver-auto-update");
+    int autoOpen=args&&argc==3&&!wcscmp(args[1],L"--receiver-auto-update-open");
+    int manualClosed=args&&argc==3&&!wcscmp(args[1],L"--receiver-update");
+    int manualOpen=args&&argc==3&&!wcscmp(args[1],L"--receiver-update-open");
+    int automatic=autoClosed||autoOpen;
+    if(automatic||manualClosed||manualOpen){
+        updateRestoreWindow=autoOpen||manualOpen;
         U pid=0;for(W *s=args[2];*s;s++){if(*s<'0'||*s>'9'||pid>429496728)ExitProcess(1);pid=pid*10+*s-'0';}
         H mutex=CreateMutexW(0,0,L"Local\\ClassBoardNativeUpdater");
         if(!mutex||GetLastError()==183)ExitProcess(0);
@@ -260,6 +272,7 @@ static int launch_update(int automatic){
     if(base_dir()){
         W helper[1024],temp[1024],name[100],args[100];
         U pid=GetCurrentProcessId();
+        int keepOpen=home&&IsWindowVisible(home);
         _snwprintf(helper,1024,L"%lsClassBoardUpdater.exe",installDir);
         _snwprintf(temp,1024,L"%lsClassBoardUpdater-%u.tmp",installDir,pid);
         _snwprintf(name,100,L"Local\\ClassBoardUpdateExit-%u",pid);
@@ -269,7 +282,9 @@ static int launch_update(int automatic){
             ResetEvent(updateExit);DeleteFileW(temp);
             if(CopyFileW(mainExe,temp,1)){
                 if(MoveFileExW(temp,helper,1|8)){
-                    _snwprintf(args,100,automatic?L"--receiver-auto-update %u":L"--receiver-update %u",pid);
+                    const W *flag=automatic?(keepOpen?L"--receiver-auto-update-open":L"--receiver-auto-update"):
+                        (keepOpen?L"--receiver-update-open":L"--receiver-update");
+                    _snwprintf(args,100,L"%ls %u",flag,pid);
                     UpdateShell launch={.size=sizeof launch,.mask=0x40|0x400,.owner=home,.verb=L"open",
                         .file=helper,.parameters=args,.directory=installDir,.show=automatic?0:1};
                     if(ShellExecuteExW(&launch)&&launch.process){
@@ -298,14 +313,43 @@ static int update_idle(void){
         (!messageWindow||!IsWindowVisible(messageWindow))&&!call_is_live();
 }
 
-/* A deferred automatic install can try again the same day once class ends. */
+static int release_already_installed(const char *hash){
+    if(!hash||!ishexstr(hash,64)||!base_dir())return 0;
+    W installedHash[1024];
+    _snwprintf(installedHash,1024,L"%lsClassBoard-update.sha256",installDir);
+    return same_file(installedHash,(const unsigned char *)hash,64);
+}
+
+/* 收到服务端 poll 响应头推送的新版本哈希后，记录待更新目标并在白板空闲时自动静默安装重启。 */
+static void on_pushed_release(const char *hash){
+    if(!hash||!ishexstr(hash,64))return;
+    if(release_already_installed(hash)){pushedReleaseHash[0]=0;return;}
+    if(strcmp(pushedReleaseHash,hash)){
+        memcpy(pushedReleaseHash,hash,65);
+        pushedRetryAt=0;
+    }
+}
+
+/* 优先处理服务端实时推送的新版本，未推送时保留每日一次的兜底检查。 */
 static void check_daily_update(void){
     if(updateProcess){
         if(WaitForSingleObject(updateProcess,0)!=0)return;
         CloseHandle(updateProcess);updateProcess=0;automaticUpdate=0;
     }
     uint64_t tick=GetTickCount64();
-    if(tick<nextUpdateAttempt||cloudStatus!=1||!planReady)return;
+    if(cloudStatus!=1||!planReady)return;
+    if(pushedReleaseHash[0]&&tick>=pushedRetryAt&&update_idle()){
+        if(release_already_installed(pushedReleaseHash)){pushedReleaseHash[0]=0;}
+        else{
+            pushedRetryAt=tick+600000;
+            if(launch_update(1)){
+                U current=plan_time();
+                if(current){lastUpdateCheck=current;write_atomic("update-check.dat",&lastUpdateCheck,sizeof lastUpdateCheck);}
+            }
+            return;
+        }
+    }
+    if(tick<nextUpdateAttempt)return;
     nextUpdateAttempt=tick+60000;
     U current=plan_time();
     if(!current||(lastUpdateCheck&&current>=lastUpdateCheck&&current-lastUpdateCheck<86400)||!update_idle())return;

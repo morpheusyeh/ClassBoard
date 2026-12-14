@@ -8,6 +8,8 @@
 #define ASR_LIMIT (320u*UPDATE_CHUNK)
 #define SCRIPT_LIMIT (2u*UPDATE_CHUNK)
 static pthread_mutex_t release_lock=PTHREAD_MUTEX_INITIALIZER;
+static char cached_receiver_hash[65];
+static int cached_receiver_loaded;
 typedef struct { char id[33]; size_t bytes; } ReleaseUpload;
 typedef struct {
     const char *id;
@@ -144,11 +146,29 @@ static Reply upload_release(Request *r,const char *op,int slot){
         fclose(f);return message(400,slot==5?"ipa-version":"package-metadata");
     }
     rewind(f);ok=fwrite(hex,1,64,f)==64&&!fflush(f)&&!fsync(fileno(f));if(fclose(f)||!ok||rename(s->part_path,s->live_path))return message(500,"storage");
+    if(slot==0){memcpy(cached_receiver_hash,hex,65);cached_receiver_loaded=1;}
     if(slot==1){upload->id[0]=0;return message(200,hex);}
     char vpath[64];
     snprintf(vpath,sizeof vpath,"state/db/%s.ver",s->id);
     FILE *vf=fopen(vpath,"wb");if(vf){fwrite(ver,1,strlen(ver),vf);fclose(vf);}
     upload->id[0]=0;return message(200,hex);
+}
+/* 缓存当前已发布的白板更新包 SHA-256，供 poll 响应头零磁盘 I/O 推送给在线白板。 */
+int receiver_release_hash(char out[65]){
+    pthread_mutex_lock(&release_lock);
+    if(!cached_receiver_loaded){
+        cached_receiver_loaded=1;
+        FILE *f=fopen(release_slots[0].live_path,"rb");
+        if(f){
+            char h[65]={0};
+            if(fread(h,1,64,f)==64&&is_hex(h,64))memcpy(cached_receiver_hash,h,65);
+            fclose(f);
+        }
+    }
+    int ok=cached_receiver_hash[0]!=0;
+    if(ok)memcpy(out,cached_receiver_hash,65);
+    pthread_mutex_unlock(&release_lock);
+    return ok;
 }
 static Reply read_release(Request *r,int meta,int slot_idx){
     /* Legacy slot_idx mapping: 0=receiver(0), 1=teacher(2), 2=asr(3) */

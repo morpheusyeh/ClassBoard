@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- 白板端支持服务端推送新更新后自动静默更新并重启，完整保留原有设置与窗口状态：
+  - **Linux 服务端**（[board.h](Linux/native/board.h)、[release.h](Linux/native/release.h)、[relay.c](Linux/native/relay.c)）：内存缓存当前白板更新包 SHA-256（管理员上传发布新白板包时立即刷新），并在 `/b/{room}/board/poll` 的 200/204 响应头附带 `X-Board-Release: <64-hex>`（零额外磁盘 I/O，旧版白板自动忽略）。
+  - **Windows 白板接收端**（[cloud.h](Windows-Receiver/source/cloud.h)、[receiver_update.h](Windows-Receiver/source/receiver_update.h)、[board.c](Windows-Receiver/source/board.c)）：收到与本地 `ClassBoard-update.sha256` 不同的 `X-Board-Release` 后无需等待 24 小时，白板一进入空闲状态（无展示、无播报、无通话、无下载）即自动静默下载校验、仅替换变更文件并重启，完整保留服务器账号、教师管理密码、音色/语速、定时任务、待发消息、语音与 ASR 模型；重启时按更新前主窗口可见状态自动选择 `--reconnect`（恢复主窗）或 `--autostart`（保持托盘/隐藏锁定）。
+  - 已通过 Linux 服务端编译与 Windows 白板 x64 交叉编译（均 0 警告）；待服务器升级与 Windows 白板实机联调验收。
 - 跨端优化网络传输效率与非必要资源占用（保持协议 100% 兼容）：
   - **Linux 服务端**（[main.c](Linux/native/main.c)）：合并 ≤ 16 KiB 的 HTTP 响应头与正文为单次 `SSL_write` 写出，减少 `TCP_NODELAY` 下的 TLS 记录帧与 TCP 小包数量；并发连接未紧张（`< 256`）时将 `Keep-Alive` 空闲超时从 `10s` 动态延长至 `30s`，覆盖控制端 5–15 秒级轮询并减少重复 TLS 握手。
   - **Windows 白板接收端**（[lessonpreview.h](Windows-Receiver/source/lessonpreview.h)、[cloud.h](Windows-Receiver/source/cloud.h)）：预览抓屏改用 `CreateDIBSection` 并在编码前对缩放像素做快速哈希比对，静止画面命中上次哈希时直接返回 `F3|same`、完全跳过 GDI+ JPEG 编码；云端工作线程复用单块 2 MiB 回执缓冲（避免每条指令/预览帧反复分配释放），断线重连改为 `3s → 6s → 12s → 20s` 指数退避。

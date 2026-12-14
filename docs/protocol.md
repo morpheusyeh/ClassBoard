@@ -56,7 +56,7 @@ POST `/account/logout`，带 `X-Board-Client: 1` 和 `X-Board-Key: <32 位十六
 | 管理后台 | `/admin` 与 `POST /admin/{action}` | 独立管理员登录和安全 Cookie。管理请求还带 `X-ClassBoard-Admin: 1` |
 | 局域网直连 | 白板 HTTP `/api/{action}` | 使用白板配对码换取直连会话。云端预览、监听、收件箱与 Bark 使用学校 HTTPS |
 
-设备轮询正文是白板状态，例如 `idle|1`。服务器下发 `jobID|action|revision|ttl毫秒`、换行和二进制正文。白板执行后返回 `jobID|HTTP状态|结果`。没有命令时可返回 204。设备会话无效时重新连接，教师请求被拒时根据错误区分权限失效、白板离线和并发修改。
+设备轮询正文是白板状态，例如 `idle|1`。服务器下发 `jobID|action|revision|ttl毫秒`、换行和二进制正文。白板执行后返回 `jobID|HTTP状态|结果`。没有命令时可返回 204。设备会话无效时重新连接，教师请求被拒时根据错误区分权限失效、白板离线和并发修改。当服务器已发布白板更新包时，`poll` 的 200/204 响应头可附带 `X-Board-Release: <64位小写十六进制SHA-256>`（内存缓存，不增加磁盘 I/O）；新版白板收到与本地 `ClassBoard-update.sha256` 不同的哈希后，会在空闲时自动静默下载校验并重启（保留更新前的设置与主窗口显示/托盘状态），旧版白板忽略该响应头。
 
 ## 画面、输入与声音
 

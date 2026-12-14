@@ -23,12 +23,13 @@ extern void *realloc(void *,size_t);
 #define CLOUD_CHAT_READ 0x8059
 #define CLOUD_CHAT_CLEAR 0x805a
 #define CLOUD_CHAT_PAGE 0x805b
+#define CLOUD_RELEASE_HASH 0x805c
 typedef struct {const char *rows;int legacy;const char *page;} ChatFeed;
 typedef struct {char ids[512];unsigned count;} ChatReceipts;
 typedef struct {
     U generation;
     int updateOffset,messageBlocked;
-    char host[40],room[32],key[65],boot[33],epoch[33];
+    char host[40],room[32],key[65],boot[33],epoch[33],seenRelease[65];
     W whost[40];
     H session,connection;
     unsigned short port;
@@ -98,6 +99,18 @@ static int cloud_call_n(CloudClient *c,const char *action,const void *body,int b
             if(blocked||allowed){
                 c->messageBlocked=blocked;
                 SendMessageW(home,CLOUD_MESSAGE_POLICY,c->generation,blocked);
+            }
+        }
+        W relW[80]={0};U relSz=sizeof relW;
+        if(WinHttpQueryHeaders(request,65535,L"X-Board-Release",relW,&relSz,0)){
+            char rel[65]={0};int valid=1;
+            for(int i=0;i<64;i++){
+                if(relW[i]<33||relW[i]>126){valid=0;break;}
+                rel[i]=(char)relW[i];
+            }
+            if(valid&&relW[64]==0&&ishexstr(rel,64)&&strcmp(c->seenRelease,rel)){
+                memcpy(c->seenRelease,rel,65);
+                SendMessageW(home,CLOUD_RELEASE_HASH,c->generation,(IP)c->seenRelease);
             }
         }
     }

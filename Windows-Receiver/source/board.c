@@ -706,6 +706,10 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
     }
     if(msg==CLOUD_COMPOSER_VISIBLE)
         return (U)wp==cloudGeneration&&messageWindow&&IsWindowVisible(messageWindow);
+    if(msg==CLOUD_RELEASE_HASH){
+        if((U)wp==cloudGeneration&&lp)on_pushed_release((const char *)lp);
+        return 0;
+    }
     if(msg==CLOUD_CHAT_PAGE){
         if((U)wp==cloudGeneration){
             if(replyFeedGeneration!=cloudGeneration){strcpy(chatPage,"P");chatNext[0]=chatHead[0]=0;}

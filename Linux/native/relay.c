@@ -373,7 +373,11 @@ Reply room_request(Request *r,const char *id,const char *channel,const char *act
     pthread_mutex_unlock(&c->lock);
     if(board&&!strcmp(action,"poll")&&(reply.code==200||reply.code==204)){
         int blocked=room_message_blocked(id);
-        if(blocked>=0)snprintf(reply.extra,sizeof reply.extra,"X-Board-Messaging: %s\r\n",blocked?"blocked":"allowed");
+        size_t pos=0;
+        if(blocked>=0)pos+=(size_t)snprintf(reply.extra,sizeof reply.extra,"X-Board-Messaging: %s\r\n",blocked?"blocked":"allowed");
+        char rhash[65];
+        if(pos<sizeof reply.extra-90&&receiver_release_hash(rhash))
+            snprintf(reply.extra+pos,sizeof reply.extra-pos,"X-Board-Release: %s\r\n",rhash);
     }
     if(abort_sid[0])call_abort(id,abort_sid);
     return reply;
