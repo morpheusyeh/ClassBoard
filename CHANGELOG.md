@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 已核对 [v3.6.14 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.14)（5 包 SHA-256 全部匹配，iOS IPA `3.6.14 (28)` 通过 `tests/ios-ipa.py` 校验），并将四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）上传至学校服务器下载中心且 SHA-256 全部匹配，学校服务端已自动热更新至 `3.6.14`（仍待各端真机验收）。
+
 ## v3.6.14
 
 ### 本版重点

@@ -1,5 +1,10 @@
 # 本地测试与真机验收
 
+## 2026-12-14 v3.6.14 验包与学校服务器部署
+
+- 已下载并核对 [v3.6.14 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.14)：`SHA256SUMS.txt` 五包全部 OK，`tests/ios-ipa.py` 验证 `ClassBoardTeacher-ios.ipa` 为 `3.6.14 (28)`（`iPhoneOS`、`arm64`、WebRTC、Bundle ID、中英文名与 ZIP CRC 全部通过）。
+- 已将四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）上传至学校服务器下载中心，`/downloads/list` 校验四槽位 SHA-256 全部 `MATCH` 且 `ver=3.6.14`（原有 `asr`、`android`、`scriptable` 槽位保留），`/version` 已自动热更新至 `3.6.14`。仍待各端实机验收。
+
 ## 2026-12-14 开发版验证
 
 - Linux 临时服务执行 `bash tests/regression.sh`，包括 UBSan 分块边界、工程成员、权限、归档恢复、Bark 模拟失败重试和数据库快照恢复。

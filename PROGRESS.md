@@ -7,6 +7,7 @@
 3. 已加入局部帧、质量分档和连续耗时统计。WebRTC H.264 软件回退通过回环测试，显卡编码仍待实测。
 4. 磁盘预检、早退回滚、手动升级、服务器监测和数据库备份恢复已实现。待 Windows 实机验证升级与回滚。
 5. iOS 共八份 Swift 源文件，工程成员检查通过。Windows 两端交叉编译通过。待 Xcode 构建和 iPhone、Windows 实机联调。发布进度见 GitHub Actions。
+6. 已核对 [v3.6.14 正式附件](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.14)（5 包 SHA-256 全部匹配，iOS IPA `3.6.14 (28)` 通过 `tests/ios-ipa.py` 校验）；四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传学校服务器下载中心且 SHA-256 全部匹配，学校服务端已自动热更新至 `3.6.14`（7/7 槽位就绪），待各端实机验收。
 
 - 已完成白板端推送自动更新与状态保留重启：Linux 服务端（[release.h](Linux/native/release.h)、[relay.c](Linux/native/relay.c)）在 `/b/{room}/board/poll` 响应头推送 `X-Board-Release` 哈希；Windows 白板端（[cloud.h](Windows-Receiver/source/cloud.h)、[receiver_update.h](Windows-Receiver/source/receiver_update.h)、[board.c](Windows-Receiver/source/board.c)）收到新哈希后在空闲时自动静默下载安装并重启，保留全部本地设置与更新前主窗口显示/托盘状态。已完成 Linux 编译与 Windows 白板 x64 交叉编译（均 0 警告），待实机联调验收。
 - 已完成跨端网络传输效率与非必要资源占用优化：Linux 服务端（[main.c](Linux/native/main.c)）合并小响应单次 TLS 写出并按负载延长 Keep-Alive 至 30s；Windows 白板端（[lessonpreview.h](Windows-Receiver/source/lessonpreview.h)、[cloud.h](Windows-Receiver/source/cloud.h)）静止帧跳过 GDI+ JPEG 编码、复用 2 MiB 回执缓冲、断线指数退避；Windows 教师端（[Desktop.cs](Windows-Teacher/source/Desktop.cs)）、网页（[teacher.html](Linux/teacher.html)）与 iOS（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）看白板画面静止帧自适应降频且 Windows 最小化自动停帧。已完成 Linux 编译、Windows 白板交叉编译、Windows 教师端 net48 编译（均 0 警告）及 `tests/inbox-poll.cjs`、`tests/web-preview.cjs` 回归，待 macOS Xcode 构建与真机验收。
