@@ -7,10 +7,27 @@ extern int GlobalUnlock(H);
 extern UP GlobalSize(H);
 extern int GdipCreateBitmapFromHBITMAP(H,H,H *);
 extern int GdipSaveImageToStream(H,H,const Guid *,void *);
+extern H CreateDIBSection(H,const void *,U,void **,H,U);
+typedef struct {
+    U size;L width,height;unsigned short planes,bitCount;
+    U compression,imageSize;L xpels,ypels;U clrUsed,clrImportant;
+} PreviewBitmapHeader;
+_Static_assert(sizeof(PreviewBitmapHeader)==40,"BITMAPINFOHEADER x64");
 static U fnv1a32(const unsigned char *p,size_t n){
     U h=2166136261u;
     for(size_t i=0;i<n;i++){h^=p[i];h*=16777619u;}
     return h;
+}
+/* 对 32bpp 缩放画面忽略高 8 位未定义通道计算快速哈希，用于在静止帧跳过 JPEG 编码。 */
+static uint64_t preview_pixel_hash(const void *bits,int w,int h){
+    const U *px=(const U *)bits;
+    size_t count=(size_t)w*(size_t)h;
+    uint64_t hash=14695981039346656037ULL;
+    for(size_t i=0;i<count;i++){
+        hash^=(uint64_t)(px[i]&0x00ffffffu);
+        hash*=1099511628211ULL;
+    }
+    return hash;
 }
 typedef struct {
     U count;
@@ -27,6 +44,9 @@ static int encode_preview(H bitmap,const Guid *jpeg,U quality,H *output,H *memor
 
 // 采集尺寸与实际编码尺寸可能不同，缓存判断需要与当前质量档位一起使用。
 static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
+    static int cacheValid,cacheMode,cacheW,cacheH;
+    static uint64_t cacheRawHash;
+    static char cacheHex[9];
     Rect r={0};
     H owner=desktop?0:overlay;
     if(desktop){
@@ -45,7 +65,12 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     if(h<1)h=1;if(w<1)w=1;
     int result=503;
     if(!target)goto done;
-    small=CreateCompatibleBitmap(target,w,h);
+    void *bits=0;
+    if(prevHex){
+        PreviewBitmapHeader bi={40,w,-h,1,32,0,0,0,0,0,0};
+        small=CreateDIBSection(target,&bi,0,&bits,0,0);
+    }
+    if(!small){bits=0;small=CreateCompatibleBitmap(target,w,h);}
     if(!bitmap_surface(target,small,&dst))goto done;
     if(!desktop){
         full=CreateCompatibleBitmap(target,r.right,r.bottom);
@@ -55,6 +80,15 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     SetStretchBltMode(dst,4);SetBrushOrgEx(dst,0,0,0);
     if(!StretchBlt(dst,0,0,w,h,desktop?target:src,0,0,r.right,r.bottom,desktop?0x40cc0020:0xcc0020))goto done;
     DeleteDC(dst);dst=0;
+    uint64_t rawHash=0;
+    if(prevHex&&bits){
+        rawHash=preview_pixel_hash(bits,w,h);
+        /* 缩放像素与上次编码帧完全一致且客户端已持有同哈希帧，直接跳过 GDI+ JPEG 编码。 */
+        if(cacheValid&&cacheMode==desktop&&cacheW==w&&cacheH==h&&cacheRawHash==rawHash&&
+           bytes_eq((const unsigned char*)prevHex,cacheHex,8)){
+            memcpy(cmd->result,"F3|same",8);result=200;goto done;
+        }
+    }
     static const Guid jpeg={0x557cf401,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
     if(GdipCreateBitmapFromHBITMAP(small,0,&bitmap))goto done;
     UP count=0,maxBytes=desktop>=2?1572864u:180000u;
@@ -72,6 +106,10 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     if(n>2){
         if(prevHex){
             char hex[9];sprintf(hex,"%08x",fnv1a32(p,n));
+            if(bits){
+                cacheValid=1;cacheMode=desktop;cacheW=w;cacheH=h;cacheRawHash=rawHash;
+                memcpy(cacheHex,hex,9);
+            }
             if(bytes_eq((const unsigned char*)prevHex,hex,8)){
                 memcpy(cmd->result,"F3|same",8);result=200;
             }else if((cmd->details=malloc(12+n))){

@@ -216,7 +216,7 @@ sealed partial class Teacher {
         stopHomeAud=BindAudioMonitor(sysBtn,micBtn,()=>rooms.SelectedItem as Item,()=>!IsDisposed&&!sysBtn.IsDisposed,err=>{hint.Text=err;status.Text=err;});
         var stageHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,10,0,4),BackColor=IosBg};
         stageHost.Controls.Add(image);
-        var timer=new Timer{Interval=650};CancellationTokenSource preview=null;bool fetching=false;int generation=0;bool active=false,remoteCtrl=false,waitingForFrame=false;
+        var timer=new Timer{Interval=650};CancellationTokenSource preview=null;bool fetching=false;int generation=0,unchanged=0;bool active=false,remoteCtrl=false,waitingForFrame=false;
         var frames=new DesktopFrames();
         FlowLayoutPanel deck=null;TextBox typeBox=null;Func<byte> getMode=null;
         Action<bool> setCtrl=on=>{
@@ -225,11 +225,12 @@ sealed partial class Teacher {
             if(remoteCtrl)StyleGreen(ctrlBtn);else StyleNeutral(ctrlBtn);
             if(deck!=null)deck.Visible=remoteCtrl;
             image.Cursor=remoteCtrl?Cursors.Cross:Cursors.Default;
+            unchanged=0;
             timer.Interval=remoteCtrl?280:650;
         };
         Action close=null;
         Func<Task> fetchFrame=async()=>{
-            if(fetching||!active||rooms.SelectedItem==null)return;
+            if(fetching||!active||rooms.SelectedItem==null||WindowState==FormWindowState.Minimized)return;
             fetching=true;int seq=generation;var cancellation=preview.Token;
             try{
                 Bitmap bitmap;
@@ -243,9 +244,11 @@ sealed partial class Teacher {
                     bitmap=await ReadDesktop(Selected(rooms),frames,cancellation);
                 }
                 if(seq!=generation||!active){if(bitmap!=null)bitmap.Dispose();return;}
-                if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();}
+                if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();unchanged=0;}
+                else unchanged=Math.Min(unchanged+1,6);
                 waitingForFrame=false;
-                timer.Interval=remoteCtrl?280:650;
+                /* 画面静止且未操控时逐步放宽拉帧间隔，减少无效请求与白板端编码开销。 */
+                timer.Interval=remoteCtrl?280:unchanged>=4?1400:unchanged>=2?1000:650;
                 hint.Text=localRoom?"课堂展示实时画面（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板（左键/双击/右键/拖拽/滚轮）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片；点击「桌面操控」可操作桌面";
             }catch(Exception ex){
                 if(seq==generation){
@@ -298,15 +301,15 @@ sealed partial class Teacher {
         var pop=PreviewButton(topRow,"独立大窗 / 全屏");
         var image=new PictureBox{Width=820,Height=460,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Black,Visible=false,Margin=new Padding(0,8,0,0)};
         card.Controls.Add(image);
-        var timer=new Timer{Interval=700};CancellationTokenSource preview=null;bool fetching=false;int generation=0;var frames=new DesktopFrames();
+        var timer=new Timer{Interval=700};CancellationTokenSource preview=null;bool fetching=false;int generation=0,unchanged=0;var frames=new DesktopFrames();
         Action close=()=>{
-            generation++;fetching=false;
+            generation++;fetching=false;unchanged=0;
             if(preview!=null){preview.Cancel();preview.Dispose();preview=null;}
             frames=new DesktopFrames();timer.Stop();image.Visible=false;var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="展开实时预览";};
-        live.Click+=(s,e)=>{if(image.Visible){close();return;}if(localRoom){status.Text="请用学校服务器账号查看主屏幕。";return;}preview=new CancellationTokenSource();frames=new DesktopFrames();timer.Interval=700;image.Visible=true;live.Text="收起实时预览";timer.Start();};
+        live.Click+=(s,e)=>{if(image.Visible){close();return;}if(localRoom){status.Text="请用学校服务器账号查看主屏幕。";return;}preview=new CancellationTokenSource();frames=new DesktopFrames();unchanged=0;timer.Interval=700;image.Visible=true;live.Text="收起实时预览";timer.Start();};
         image.VisibleChanged+=(s,e)=>{if(!image.Visible&&timer.Enabled)close();};rooms.SelectedIndexChanged+=(s,e)=>close();
-        timer.Tick+=async(s,e)=>{if(fetching||!image.Visible||rooms.SelectedItem==null)return;fetching=true;int seq=generation;
-            try{var bitmap=await ReadDesktop(Selected(rooms),frames,preview.Token);if(seq!=generation||!image.Visible){if(bitmap!=null)bitmap.Dispose();return;}if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();}if(timer.Interval!=700){timer.Interval=700;status.Text="白板画面已恢复。";}}
+        timer.Tick+=async(s,e)=>{if(fetching||!image.Visible||rooms.SelectedItem==null||WindowState==FormWindowState.Minimized)return;fetching=true;int seq=generation;
+            try{var bitmap=await ReadDesktop(Selected(rooms),frames,preview.Token);if(seq!=generation||!image.Visible){if(bitmap!=null)bitmap.Dispose();return;}if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();unchanged=0;}else unchanged=Math.Min(unchanged+1,6);if(timer.Interval==2500)status.Text="白板画面已恢复。";timer.Interval=unchanged>=4?1400:unchanged>=2?1000:700;}
             catch(Exception ex){
                 if(seq==generation){
                     if(RetryDesktop(ex)){

@@ -1217,7 +1217,7 @@ async function openBoardModal(room){
  layoutBoardModal();
  stopPhotoSocket();
  const seq=++boardSeq;
- let hd2Ok=true,lastHash='00000000';
+ let hd2Ok=true,lastHash='00000000',unchanged=0;
  while(seq===boardSeq&&!el('boardModal').hidden&&!document.hidden){
   try{
    if(hd2Ok){
@@ -1227,10 +1227,12 @@ async function openBoardModal(room){
     if(seq!==boardSeq||el('boardModal').hidden)break;
     if(b.length>=7&&b[0]===70&&b[1]===51&&b[2]===124){
      if(b.length===7&&b[3]===115&&b[4]===97&&b[5]===109&&b[6]===101){
+      unchanged=Math.min(unchanged+1,6);
       el('boardStatus').textContent=boardCtrl?'远程操控中':'高清实时画面';
      }else if(b.length===10&&b[3]===115&&b[4]===116&&b[5]===111&&b[6]===112){
       throw Error('白板端已停止预览');
      }else if(b.length>12&&b[11]===124){
+      unchanged=0;
       let h='';for(let i=3;i<11;i++)h+=String.fromCharCode(b[i]);lastHash=h;
       const u=URL.createObjectURL(new Blob([b.subarray(12)],{type:'image/jpeg'}));
       if(boardFrameUrl)URL.revokeObjectURL(boardFrameUrl);boardFrameUrl=u;
@@ -1239,6 +1241,7 @@ async function openBoardModal(room){
      }else{hd2Ok=false;continue}
     }else{hd2Ok=false;continue}
    }else{
+    unchanged=0;
     const r=await post(endpoint(room.id,'plan'),'hdframe');
     if(seq!==boardSeq||el('boardModal').hidden)break;
     if(!r.startsWith('F2|/9j/'))throw Error(r==='F2|stopped'?'白板端已停止预览':'请更新白板端和服务端');
@@ -1249,7 +1252,9 @@ async function openBoardModal(room){
    if(seq===boardSeq){if(boardFrameUrl){URL.revokeObjectURL(boardFrameUrl);boardFrameUrl='';}el('boardImg').removeAttribute('src');el('boardStatus').textContent=e.message;el('boardHint').textContent='';}
    break;
   }
-  await new Promise(resolve=>{const t=setTimeout(()=>{boardWake=null;resolve();},boardCtrl?280:650);boardWake=()=>{clearTimeout(t);resolve();}});
+  /* 画面静止且未操控时逐步放宽拉帧间隔，有新帧或操控时立即恢复全速。 */
+  const delay=boardCtrl?280:unchanged>=4?1400:unchanged>=2?1000:650;
+  await new Promise(resolve=>{const t=setTimeout(()=>{boardWake=null;resolve();},delay);boardWake=()=>{clearTimeout(t);resolve();}});
  }
 }
 let boardPhotoSocket=null,boardPhotoSocketUse=0,boardPhotoRetryAt=0,boardPhotoRevision=null;

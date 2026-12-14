@@ -3574,7 +3574,7 @@ private enum RemoteDeckKey: String, CaseIterable, Identifiable {
                         hash = nextHash
                         unchangedFrames = 0
                     case .unchanged:
-                        unchangedFrames = min(unchangedFrames + 1, 3)
+                        unchangedFrames = min(unchangedFrames + 1, 6)
                     case .idle:
                         image = nil
                         note = boardString("白板当前没有课堂展示")
@@ -3585,8 +3585,9 @@ private enum RemoteDeckKey: String, CaseIterable, Identifiable {
                         note = boardString("白板端已停止共享")
                         return
                     }
-                    let viewingDelay: UInt64 = unchangedFrames == 3 ? 750_000_000 : 450_000_000
-                    let editingDelay: UInt64 = unchangedFrames == 3 ? 480_000_000 : 220_000_000
+                    // 画面连续静止时逐步放宽轮询间隔（450ms -> 750ms -> 1200ms），画面变化或操控时立即恢复。
+                    let viewingDelay: UInt64 = unchangedFrames >= 5 ? 1_200_000_000 : unchangedFrames >= 2 ? 750_000_000 : 450_000_000
+                    let editingDelay: UInt64 = unchangedFrames >= 3 ? 480_000_000 : 220_000_000
                     try await Task.sleep(nanoseconds: onPhotoDrag != nil ? editingDelay : remoteControl ? 220_000_000 : viewingDelay)
                 } catch PreviewFailure.unsupported {
                     hash = original ? "00000000" : nil

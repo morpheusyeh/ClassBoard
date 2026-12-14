@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- 跨端优化网络传输效率与非必要资源占用（保持协议 100% 兼容）：
+  - **Linux 服务端**（[main.c](Linux/native/main.c)）：合并 ≤ 16 KiB 的 HTTP 响应头与正文为单次 `SSL_write` 写出，减少 `TCP_NODELAY` 下的 TLS 记录帧与 TCP 小包数量；并发连接未紧张（`< 256`）时将 `Keep-Alive` 空闲超时从 `10s` 动态延长至 `30s`，覆盖控制端 5–15 秒级轮询并减少重复 TLS 握手。
+  - **Windows 白板接收端**（[lessonpreview.h](Windows-Receiver/source/lessonpreview.h)、[cloud.h](Windows-Receiver/source/cloud.h)）：预览抓屏改用 `CreateDIBSection` 并在编码前对缩放像素做快速哈希比对，静止画面命中上次哈希时直接返回 `F3|same`、完全跳过 GDI+ JPEG 编码；云端工作线程复用单块 2 MiB 回执缓冲（避免每条指令/预览帧反复分配释放），断线重连改为 `3s → 6s → 12s → 20s` 指数退避。
+  - **Windows 教师端**（[Desktop.cs](Windows-Teacher/source/Desktop.cs)）：桌面实时预览与内嵌预览在连续收到 `F3|same` 静止帧且未操控时自动放宽拉帧间隔（`650/700ms → 1000ms → 1400ms`），并在窗口最小化时暂停拉帧，画面变化或恢复窗口立即切回全速。
+  - **网页教师端与 iOS 原生端**（[teacher.html](Linux/teacher.html)、[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）：看白板画面静止帧平滑退避（网页 `650ms → 1000ms → 1400ms`，iOS `450ms → 750ms → 1200ms`），变化或操控时立即恢复全速。
+  - 已通过 Linux 服务端编译、Windows 白板 x64 交叉编译、Windows 教师端 `.NET 4.8` 编译（均 0 警告）及 [inbox-poll.cjs](tests/inbox-poll.cjs)、[web-preview.cjs](tests/web-preview.cjs) 回归；待 macOS Xcode 构建及实机验收。
 - 控制端自动同步网页后台新添加并授权的班级（无需退出重新登录或手动刷新）：
   - 复用前台已有 `/account/inbox-heads` 轮询（无变化时不增加额外请求），一旦检测到当前账号新增授权教室，自动调用 `/account/rooms` 增量拉取并加入可控班级列表：
     - **iOS 原生端**（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）：`BoardController` 新增 `hasNewAuthorizedRooms` / `syncNewAuthorizedRooms` / `syncAllAuthorizedRooms`，回到前台及前台轮询时自动增量追加新班级并持久化（保留本地已手动移除的班级与当前选中班级）。

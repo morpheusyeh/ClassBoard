@@ -6,6 +6,7 @@
 
 ## 最新进展（2026-12-13 · 未发版提交 `7102710`）
 
+- **跨端网络传输效率与资源占用优化**：Linux `main.c` 合并 ≤16 KiB 小响应为单次 `SSL_write` 并按并发负载动态延长 Keep-Alive 超时至 30s；白板 `lessonpreview.h` 用 `CreateDIBSection` + 像素哈希在静止帧直接跳过 GDI+ JPEG 编码、`cloud.h` 复用 2 MiB 回执缓冲且断线按 3→6→12→20s 退避；Windows 教师端 `Desktop.cs`、网页 `teacher.html` 与 iOS `BoardApp.swift` 在画面静止时自适应放宽拉帧间隔（Windows 教师端最小化时自动停帧），画面变化或操控时立即恢复全速。
 - **控制端自动同步新增授权班级**：iOS（`BoardController.syncNewAuthorizedRooms` / `syncAllAuthorizedRooms`）、Windows 教师端（`Teacher.SyncNewRooms` + `Connections.PollInbox`）与网页 `Linux/teacher.html`（`pollInbox` 触发 `load`）复用前台 `/account/inbox-heads` 轮询，在网页后台新添加并授权教室给当前账号后约 5 秒内（或 iOS 回到前台时）自动增量拉取 `/account/rooms` 加入可控班级列表，不增加空闲请求、不中断当前画面预览或声音监听，且尊重本机手动移除/隐藏设置。
 - **白板窗口/托盘交互、音色过滤与滚动、登录 Tab 导航与通话启动修复**：`board.c` 改为仅 `WM_CLOSE` 才隐藏到托盘（点击任务栏/状态栏图标或最小化不关闭窗口）；`traylock.h` 通过 `focus_lock_dialog()`（`AttachThreadInput` + `DS_SETFOREGROUND`）让点击托盘图标后密码框直接获焦可输入；`traylock.h` / `tray.h` / `board_login.h` / `board.c` 修复首次设置初始教师管理密码（及 `SET_PASSWORD`）与白板账号登录（`--reconnect` 重启）后主程序窗口稳定弹出置前（不绕过已隐藏锁定的托盘）；`speech.h` 过滤系统 Microsoft 音色仅保留 `Huihui Desktop`（自带语音包与非微软音色不变）；`board.c` 为播报音色下拉框补齐 `WS_VSCROLL`（`0x50210003`）恢复滚轮与滚动条滑动；`board_login.h` / `board.c` 接入 `IsDialogMessageW` 修复登录窗口 `Tab` 切换输入框；`StartCall.cmd` 改为探测 Python 3.9–3.13、修复残缺虚拟环境、pip 回退国内镜像、可选 `aiortc` 预编译包并输出 `call-start.log`。
 - **白板消息班级置顶排序**：iOS `NativeInbox`、Windows 教师端 `InboxConversation.cs` 与网页 `Linux/teacher.html` 在加载/刷新「白板消息」时，将最新收到白板来信的班级排到最上方（按来信时间降序、同秒按序号降序，无来信班级保持原序）。

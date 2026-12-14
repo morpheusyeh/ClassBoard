@@ -171,7 +171,7 @@ static int cloud_apply(CloudClient *c,unsigned char *buf,int size,uint64_t began
 }
 // 设备轮询、发件与已读回执共用租约。历史页请求带上当前翻页位置，避免延迟响应覆盖新页。
 static U cloud_thread(void *arg){
-    CloudClient *c=arg;int last=-1;
+    CloudClient *c=arg;int last=-1,retryStep=0;char *ackBuf=0;
     while(c->generation==__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)){
         int connected=0;unsigned char *data=0;int len=0;
         c->epoch[0]=0;
@@ -254,10 +254,13 @@ static U cloud_thread(void *arg){
             if(code!=204&&code!=200){free(data);break;}
             if(last!=1){PostMessageW(home,CLOUD_UPDATE,c->generation,1);last=1;}
             if(code==200){
-                char *ack=malloc(2097216);int ackLen=ack?cloud_apply(c,data,len,began,ack):0;free(data);
-                if(ackLen<=0){free(ack);break;}
-                code=cloud_call_n(c,"ack",ack,ackLen,48,&data,&len);free(ack);free(data);if(code!=200)break;
+                /* 复用单块回执缓冲，避免每次指令/预览帧都反复申请释放 2 MiB 内存。 */
+                if(!ackBuf)ackBuf=malloc(2097216);
+                int ackLen=ackBuf?cloud_apply(c,data,len,began,ackBuf):0;free(data);
+                if(ackLen<=0)break;
+                code=cloud_call_n(c,"ack",ackBuf,ackLen,48,&data,&len);free(data);if(code!=200)break;
             }
+            retryStep=0;
         }
         lan_reset(c->generation);
         if(c->epoch[0]&&c->generation!=__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE)){
@@ -267,8 +270,13 @@ static U cloud_thread(void *arg){
         if(c->session){WinHttpCloseHandle(c->session);c->session=0;}
         int status=code==403?3:code==409?4:2;
         if(last!=status){PostMessageW(home,CLOUD_UPDATE,c->generation,status);last=status;}
-        for(int i=0;i<15&&c->generation==__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE);i++)Sleep(200);
+        /* 断线重连按 3s -> 6s -> 12s -> 20s 指数退避，连上后立即归零。 */
+        static const int waitTicks[]={15,30,60,100};
+        int ticks=waitTicks[retryStep<4?retryStep:3];
+        if(retryStep<3)retryStep++;
+        for(int i=0;i<ticks&&c->generation==__atomic_load_n(&cloudGeneration,__ATOMIC_ACQUIRE);i++)Sleep(200);
     }
+    free(ackBuf);
     free(c);return 0;
 }
 static void toggle_cloud(void){

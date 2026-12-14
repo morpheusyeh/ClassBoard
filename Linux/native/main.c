@@ -106,31 +106,49 @@ static int send_data(Client *c,const void *buf,size_t n,double deadline){
 static int is_keepalive_path(const char *path){
     return !strncmp(path,"/b/",3)||!strncmp(path,"/account/",9);
 }
+/* 并发连接未紧张时将 Keep-Alive 空闲超时延长至 30 秒，覆盖控制端 5-15 秒级轮询并减少 TLS 重建握手。 */
+static int keepalive_timeout_sec(void){
+    pthread_mutex_lock(&budget_lock);
+    int sec=workers<256?30:10;
+    pthread_mutex_unlock(&budget_lock);
+    return sec;
+}
 static int respond(Client *c,Reply *res,int keep_alive){
     char headers[1600];
+    char ka_hdr[40]="close";
+    if(keep_alive)snprintf(ka_hdr,sizeof ka_hdr,"keep-alive\r\nKeep-Alive: timeout=%d",keepalive_timeout_sec());
     int n=snprintf(headers,sizeof headers,"HTTP/1.1 %d %s\r\nConnection: %s\r\nContent-Type: %s\r\n%s"
         "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n"
         "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'%s; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n%s",
-        res->code,res->code<300?"OK":"Error",keep_alive?"keep-alive\r\nKeep-Alive: timeout=10":"close",res->type,res->extra,res->allow_worklet?" 'self'":"",res->code==204?"\r\n":"");
+        res->code,res->code<300?"OK":"Error",ka_hdr,res->type,res->extra,res->allow_worklet?" 'self'":"",res->code==204?"\r\n":"");
     if(res->code!=204)n+=snprintf(headers+n,sizeof headers-n,"Content-Length: %zu\r\n\r\n",res->length);
     double deadline=now()+(res->file_path[0]?600:(res->length>1048576?120:18));
-    int ok=send_data(c,headers,n,deadline);
-    if(ok&&res->file_path[0]){
-        FILE *f=fopen(res->file_path,"rb");
-        if(!f||fseek(f,(long)res->file_offset,SEEK_SET))ok=0;
-        else{
-            unsigned char buf[65536];size_t left=res->length;
-            while(ok&&left){
-                size_t want=left>sizeof buf?sizeof buf:left;
-                size_t got=fread(buf,1,want,f);
-                if(!got){ok=0;break;}
-                ok=send_data(c,buf,got,deadline);
-                left-=got;
+    int ok=1;
+    /* 小响应将头部与正文合并为单次 TLS 写出，避免 TCP_NODELAY 下拆成两个小包。 */
+    if(!res->file_path[0]&&res->length>0&&res->length<=16384&&(size_t)n+res->length<=18000){
+        unsigned char packet[18000];
+        memcpy(packet,headers,(size_t)n);
+        memcpy(packet+n,res->data,res->length);
+        ok=send_data(c,packet,(size_t)n+res->length,deadline);
+    }else{
+        ok=send_data(c,headers,(size_t)n,deadline);
+        if(ok&&res->file_path[0]){
+            FILE *f=fopen(res->file_path,"rb");
+            if(!f||fseek(f,(long)res->file_offset,SEEK_SET))ok=0;
+            else{
+                unsigned char buf[65536];size_t left=res->length;
+                while(ok&&left){
+                    size_t want=left>sizeof buf?sizeof buf:left;
+                    size_t got=fread(buf,1,want,f);
+                    if(!got){ok=0;break;}
+                    ok=send_data(c,buf,got,deadline);
+                    left-=got;
+                }
             }
+            if(f)fclose(f);
+        }else if(ok&&res->length){
+            ok=send_data(c,res->data,res->length,deadline);
         }
-        if(f)fclose(f);
-    }else if(ok&&res->length){
-        ok=send_data(c,res->data,res->length,deadline);
     }
     free(res->data);
     return ok;
@@ -282,7 +300,7 @@ static int upgrade_photo(Client *c,Request *r,WebSocketHeaders *ws,size_t extra,
 }
 static int handle(Client *c,int reuse,Reply *out,int *keep_alive){
     *keep_alive=0;
-    char head[16385];size_t used=0;char *end=NULL;double deadline=now()+(reuse?10:12);
+    char head[16385];size_t used=0;char *end=NULL;double deadline=now()+(reuse?keepalive_timeout_sec():12);
     while(!end&&used<sizeof head-1){
         int n=receive(c,head+used,(int)(sizeof head-1-used),deadline);
         if(n<=0){
