@@ -1,5 +1,7 @@
 # 本地测试与真机验收
 
+- **白板远程点击修复（未发版）**：[remote_input.h](../Windows-Receiver/source/remote_input.h) 通过 Windows 白板 x64 交叉编译（0 警告）；待在无实体鼠标的 Windows 触摸一体机（含希沃桌面环境）实机验证左键单击、右键菜单、双击打开图标、拖拽与滚轮，并核对点击管理员权限窗口时的 `input-blocked` 提示。
+
 [GitHub Actions](https://github.com/morpheusyeh/ClassBoard/actions/runs/49292141619) 回归、四端构建和验包全部通过。[v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15) 已发布，源码 `2f09e2f`，iOS 构建号 29。已核对五个包的 GitHub SHA-256 摘要与发行清单一致，`tests/ios-ipa.py` 校验 `3.6.15 (29)` 通过；四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传学校服务器下载中心，`/downloads/list` 核对四槽位 SHA-256 全部 `MATCH` 且 `ver=3.6.15`（历史 `asr`、`android`、`scriptable` 槽位保留；上传后即时查询 `/version` 为 `3.6.14`，待服务端自动更新切换）。
 
 ## 摄像头和 iOS 导航（v3.6.15）

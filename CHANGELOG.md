@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 修复 Windows 白板端远程鼠标点击偶发无响应（回执显示「白板已确认」但桌面未触发右键/单击/双击）的问题（[remote_input.h](Windows-Receiver/source/remote_input.h)）：改用 `SetCursorPos` 唤醒触摸屏隐藏光标并精确定位，随后分步发送带 `MOUSEEVENTF_MOVE|MOUSEEVENTF_ABSOLUTE` 的移动、按下与抬起事件（保留短间隔避免 0 ms 批量注入被桌面/触摸驱动/双击判定忽略），并核对光标实际落点以避免被 UIPI 或安全防护静默拦截时误报确认。已通过 Windows 白板 x64 交叉编译（0 警告），待实机验证。
+
 ## v3.6.15
 
 [GitHub Actions](https://github.com/morpheusyeh/ClassBoard/actions/runs/49292141619) 回归、四端构建和验包全部通过。[v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15) 已发布，源码 `2f09e2f`，iOS 构建号 29。已核对五个包的 GitHub SHA-256 摘要与发行清单一致，四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传学校服务器下载中心且 SHA-256 全部匹配（槽位均显示 `ver=3.6.15`，上传后即时查询 `/version` 为 `3.6.14`，待服务端自动更新切换）。

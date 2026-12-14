@@ -25,6 +25,8 @@ typedef struct {
 _Static_assert(sizeof(WinInput)==40,"x64 INPUT must be 40 bytes");
 
 extern U SendInput(U,WinInput *,int);
+extern int SetCursorPos(int,int);
+extern int GetCursorPos(Point *);
 
 static WinInput mouse_evt(U ax,U ay,U flags,U data){
     WinInput in;memset(&in,0,sizeof in);
@@ -40,6 +42,23 @@ static int input_result(Command *c,U accepted,U expected){
     if(accepted==expected)return 200;
     memcpy(c->result,"input-blocked",14);
     return 503;
+}
+/* 先用 SetCursorPos 唤醒触摸屏隐藏光标并定位像素，再发绝对移动事件并核对光标落点，
+   防止 UIPI 权限隔离或安全软件静默吞掉输入时仍误报 200 确认。 */
+static int move_cursor_to(Command *c,U x,U y){
+    int w=GetSystemMetrics(0),h=GetSystemMetrics(1);
+    int px=w>1?(int)((uint64_t)x*(U)(w-1)/65535u):0;
+    int py=h>1?(int)((uint64_t)y*(U)(h-1)/65535u):0;
+    int moved=SetCursorPos(px,py);
+    WinInput mv=mouse_evt(x,y,0x8000u|0x0001u,0);
+    if(SendInput(1,&mv,sizeof(WinInput))!=1)return input_result(c,0,1);
+    Sleep(12);
+    Point cur={0};
+    if(!moved&&(!GetCursorPos(&cur)||cur.x<px-32||cur.x>px+32||cur.y<py-32||cur.y>py+32)){
+        memcpy(c->result,"input-blocked",14);
+        return 503;
+    }
+    return 200;
 }
 static int safe_vk(unsigned char vk,unsigned char mods){
     if((mods&3)==3)return 0; /* Never allow Ctrl+Alt combinations. */
@@ -58,33 +77,40 @@ static int remote_input_command(Command *c){
     if(op=='L'||op=='D'||op=='R'){
         if(n!=6)return 400;
         U x=read_u16le(p+2),y=read_u16le(p+4);
-        U down=op=='R'?0x0008u:0x0002u,up=op=='R'?0x0010u:0x0004u;
-        WinInput seq[5];U cnt=0;
-        seq[cnt++]=mouse_evt(x,y,0x8000u|0x0001u,0);
-        seq[cnt++]=mouse_evt(x,y,0x8000u|down,0);
-        seq[cnt++]=mouse_evt(x,y,0x8000u|up,0);
-        if(op=='D'){
-            seq[cnt++]=mouse_evt(x,y,0x8000u|down,0);
-            seq[cnt++]=mouse_evt(x,y,0x8000u|up,0);
+        int rc=move_cursor_to(c,x,y);
+        if(rc!=200)return rc;
+        /* 分步发送按下与抬起并保留短间隔，避免 0ms 批量点击被桌面、触摸驱动或双击判定忽略。 */
+        U down=0x8000u|0x0001u|(op=='R'?0x0008u:0x0002u);
+        U up=0x8000u|0x0001u|(op=='R'?0x0010u:0x0004u);
+        int clicks=op=='D'?2:1;
+        for(int k=0;k<clicks;k++){
+            if(k>0)Sleep(45);
+            WinInput dn=mouse_evt(x,y,down,0),uu=mouse_evt(x,y,up,0);
+            if(SendInput(1,&dn,sizeof(WinInput))!=1)return input_result(c,0,1);
+            Sleep(24);
+            if(SendInput(1,&uu,sizeof(WinInput))!=1)return input_result(c,0,1);
         }
-        return input_result(c,SendInput(cnt,seq,sizeof(WinInput)),cnt);
+        return 200;
     }
     if(op=='G'){
         if(n!=10)return 400;
         U x1=read_u16le(p+2),y1=read_u16le(p+4),x2=read_u16le(p+6),y2=read_u16le(p+8);
-        WinInput start[2]={mouse_evt(x1,y1,0x8000u|0x0001u,0),mouse_evt(x1,y1,0x8000u|0x0002u,0)};
-        U accepted=SendInput(2,start,sizeof(WinInput));
-        if(accepted!=2)return input_result(c,accepted,2);
+        int rc=move_cursor_to(c,x1,y1);
+        if(rc!=200)return rc;
+        WinInput dn=mouse_evt(x1,y1,0x8000u|0x0001u|0x0002u,0);
+        if(SendInput(1,&dn,sizeof(WinInput))!=1)return input_result(c,0,1);
+        U accepted=0;
         for(int step=1;step<=8;step++){
-            Sleep(6);
+            Sleep(8);
             U mx=(U)((int)x1+((int)x2-(int)x1)*step/8);
             U my=(U)((int)y1+((int)y2-(int)y1)*step/8);
             WinInput mv=mouse_evt(mx,my,0x8000u|0x0001u,0);
             accepted+=SendInput(1,&mv,sizeof(WinInput));
         }
-        WinInput end=mouse_evt(x2,y2,0x8000u|0x0004u,0);
+        Sleep(12);
+        WinInput end=mouse_evt(x2,y2,0x8000u|0x0001u|0x0004u,0);
         accepted+=SendInput(1,&end,sizeof(WinInput));
-        return input_result(c,accepted,11);
+        return input_result(c,accepted,9);
     }
     if(op=='W'){
         if(n!=8)return 400;
@@ -92,8 +118,10 @@ static int remote_input_command(Command *c){
         int delta=(int)(int16_t)read_u16le(p+6);
         if(delta<-1200)delta=-1200;if(delta>1200)delta=1200;
         if(!delta)return 200;
-        WinInput seq[2]={mouse_evt(x,y,0x8000u|0x0001u,0),mouse_evt(0,0,0x0800u,(U)delta)};
-        return input_result(c,SendInput(2,seq,sizeof(WinInput)),2);
+        int rc=move_cursor_to(c,x,y);
+        if(rc!=200)return rc;
+        WinInput wh=mouse_evt(0,0,0x0800u,(U)delta);
+        return input_result(c,SendInput(1,&wh,sizeof(WinInput)),1);
     }
     if(op=='K'){
         if(n!=4)return 400;
