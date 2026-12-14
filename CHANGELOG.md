@@ -2,12 +2,14 @@
 
 ## 未发布
 
+## v3.6.15
+
+### 同版本白板附件更新（构建 49343850624）
+
+- 已通过 [Actions 白板构建 49343850624](https://github.com/morpheusyeh/ClassBoard/actions/runs/49343850624)（`target=receiver`，含 `tests/regression.sh`）与 [附件替换 49344344708](https://github.com/morpheusyeh/ClassBoard/actions/runs/49344344708)，替换 [v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15) 中的 Windows 白板完整版、轻量版与 `SHA256SUMS.txt`（五包摘要一致，源码 `4747eac`），并将新版白板轻量包（`548,237 B`）上传至学校服务器下载中心核对 `MATCH`。
 - Windows 白板端新增可选 **LocalSystem 模式**（[system_service.h](Windows-Receiver/source/system_service.h)、[remote_input.h](Windows-Receiver/source/remote_input.h)、[lessonpreview.h](Windows-Receiver/source/lessonpreview.h)、[EnableSystemMode.cmd](Windows-Receiver/EnableSystemMode.cmd)、[DisableSystemMode.cmd](Windows-Receiver/DisableSystemMode.cmd)），支持远程查看与操控 **Windows 锁屏界面（Winlogon 安全桌面）**、UAC 弹窗及管理员权限窗口（如希沃管家等）：
   - 主程序 `ClassBoard.exe` 保持原普通用户身份运行，不改变教室账号 DPAPI 凭据、下载目录和托盘；管理员右键运行 `EnableSystemMode.cmd` 注册 `ClassBoardInputService`（运行独立副本 `ClassBoardSystem.exe`，不阻塞 `ClassBoard.exe` 自动更新）。
-  - 服务在当前活动控制台会话拉起 `SYSTEM` 助手进程，经本机命名管道 `\\.\pipe\ClassBoardSystemInput` 仅放行同目录 `ClassBoard.exe` 的请求，自动切换至活动输入桌面（`Default` / `Winlogon`）执行键鼠注入及锁屏画面采集；未启用时透明回退普通模式。
-  - 已通过 Windows 白板 x64 交叉编译（0 错误 0 警告）；待 Windows 实机验证锁屏查看/解锁与管理员窗口操控。
-
-## v3.6.15
+  - 服务在当前活动控制台会话拉起 `SYSTEM` 助手进程，经本机命名管道 `\\.\pipe\ClassBoardSystemInput` 仅放行同目录 `ClassBoard.exe` 的请求，自动切换至活动输入桌面（`Default` / `Winlogon`）执行键鼠注入及锁屏画面采集；未启用时透明回退普通模式。待 Windows 实机验收。
 
 ### 同版本白板附件更新（构建 49322286865）
 
