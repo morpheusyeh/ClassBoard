@@ -245,7 +245,7 @@ sealed partial class Teacher : Form {
             aboutBoardVer.Text=rooms.SelectedItem==null?"白板端版本：未选择教室":"白板端版本：查询中…";
             if(!localRoom&&origin!=null){
                 try{
-                    using(var r=await web.GetAsync(new Uri(origin,"/version"))){
+                    using(var r=await http.GetAsync(new Uri(origin,"/version"))){
                         var v=(await r.Content.ReadAsStringAsync()).Trim();
                         aboutServerVer.Text=r.IsSuccessStatusCode&&v!=""?"服务端版本：v"+v:"服务端版本：未知";
                     }
