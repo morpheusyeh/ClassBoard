@@ -1,6 +1,6 @@
 # 本地测试与真机验收
 
-[GitHub Actions](https://github.com/morpheusyeh/ClassBoard/actions/runs/49292141619) 回归、四端构建和验包全部通过。[v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15) 已发布，源码 `2f09e2f`，iOS 构建号 29。已核对五个包的 GitHub SHA-256 摘要与发行清单一致。未部署到学校服务器。
+[GitHub Actions](https://github.com/morpheusyeh/ClassBoard/actions/runs/49292141619) 回归、四端构建和验包全部通过。[v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15) 已发布，源码 `2f09e2f`，iOS 构建号 29。已核对五个包的 GitHub SHA-256 摘要与发行清单一致，`tests/ios-ipa.py` 校验 `3.6.15 (29)` 通过；四项受维护产物（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传学校服务器下载中心，`/downloads/list` 核对四槽位 SHA-256 全部 `MATCH` 且 `ver=3.6.15`（历史 `asr`、`android`、`scriptable` 槽位保留；上传后即时查询 `/version` 为 `3.6.14`，待服务端自动更新切换）。
 
 ## 摄像头和 iOS 导航（v3.6.15）
 
