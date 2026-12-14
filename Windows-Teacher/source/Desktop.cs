@@ -228,6 +228,8 @@ sealed partial class Teacher {
             unchanged=0;
             timer.Interval=remoteCtrl?280:650;
         };
+        // 只保留当前会话的平滑耗时，避免长课累积样本。
+        double meanMs=-1;
         Action close=null;
         Func<Task> fetchFrame=async()=>{
             if(fetching||!active||rooms.SelectedItem==null||WindowState==FormWindowState.Minimized)return;
@@ -243,7 +245,7 @@ sealed partial class Teacher {
                     if(!lesson.StartsWith("F1|/9j/"))throw new IOException("未收到课堂展示图像。");
                     using(var m=new MemoryStream(Convert.FromBase64String(lesson.Substring(3))))using(var i=Image.FromStream(m))bitmap=new Bitmap(i);
                 }else{
-                    bitmap=await ReadDesktop(Selected(rooms),frames,cancellation);
+                    bitmap=await ReadDesktop(Selected(rooms),frames,cancellation,image.Image);
                 }
                 if(seq!=generation||!active){if(bitmap!=null)bitmap.Dispose();return;}
                 if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();unchanged=0;}
@@ -251,7 +253,9 @@ sealed partial class Teacher {
                 waitingForFrame=false;
                 /* 画面静止且未操控时逐步放宽拉帧间隔，减少无效请求与白板端编码开销。 */
                 timer.Interval=remoteCtrl?280:unchanged>=4?1400:unchanged>=2?1000:650;
-                hint.Text=(localRoom?"课堂展示实时画面（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板（左键/双击/右键/拖拽/滚轮）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片；点击「桌面操控」可操作桌面")+" · "+frameTime.ElapsedMilliseconds+" ms";
+                double sample=frameTime.Elapsed.TotalMilliseconds;
+                meanMs=meanMs<0?sample:meanMs*0.8+sample*0.2;
+                hint.Text=(localRoom?"课堂展示实时画面（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板（左键/双击/右键/拖拽/滚轮）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片；点击「桌面操控」可操作桌面")+" · "+Math.Round(sample)+" ms · 均值 "+Math.Round(meanMs)+" ms";
             }catch(Exception ex){
                 if(seq==generation){
                     if(RetryDesktop(ex)){
@@ -275,7 +279,7 @@ sealed partial class Teacher {
         deck.Dock=DockStyle.Top;deck.Visible=false;
         tab.Controls.Add(stageHost);tab.Controls.Add(deck);tab.Controls.Add(bar);tab.Controls.Add(hint);
         close=()=>{
-            generation++;active=false;fetching=false;
+            generation++;meanMs=-1;active=false;fetching=false;
             if(preview!=null){preview.Cancel();preview.Dispose();preview=null;}
             waitingForFrame=false;frames=new DesktopFrames();setCtrl(false);timer.Stop();var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="开始查看实时画面";StylePrimary(live);hint.Text=idlePreview;};
         Action open=()=>{
@@ -312,7 +316,7 @@ sealed partial class Teacher {
         image.VisibleChanged+=(s,e)=>{if(!image.Visible&&timer.Enabled)close();};rooms.SelectedIndexChanged+=(s,e)=>close();
         /* 窗口最小化时暂停拉帧，画面连续静止时逐步放宽间隔，减少非必要网络与编码消耗。 */
         timer.Tick+=async(s,e)=>{if(fetching||!image.Visible||rooms.SelectedItem==null||WindowState==FormWindowState.Minimized)return;fetching=true;int seq=generation;
-            try{var bitmap=await ReadDesktop(Selected(rooms),frames,preview.Token);if(seq!=generation||!image.Visible){if(bitmap!=null)bitmap.Dispose();return;}if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();unchanged=0;}else unchanged=Math.Min(unchanged+1,6);if(timer.Interval==2500)status.Text="白板画面已恢复。";timer.Interval=unchanged>=4?1400:unchanged>=2?1000:700;}
+            try{var bitmap=await ReadDesktop(Selected(rooms),frames,preview.Token,image.Image);if(seq!=generation||!image.Visible){if(bitmap!=null)bitmap.Dispose();return;}if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();unchanged=0;}else unchanged=Math.Min(unchanged+1,6);if(timer.Interval==2500)status.Text="白板画面已恢复。";timer.Interval=unchanged>=4?1400:unchanged>=2?1000:700;}
             catch(Exception ex){
                 if(seq==generation){
                     if(RetryDesktop(ex)){
@@ -330,7 +334,7 @@ sealed partial class Teacher {
     sealed class DesktopFrames {
         public const string EmptyHash="00000000";
         public string Hash=EmptyHash;
-        // 0 probes the server, 3 and 2 request binary frames, 1 reads legacy JPEG.
+        // 0 probes the server, 5 and 4 allow patches, 3 and 2 request full frames, 1 reads legacy JPEG.
         public int Protocol;
         public bool CheckPresence=true;
         public void ResetAfterDisconnect(){Hash=EmptyHash;CheckPresence=true;}
@@ -372,20 +376,20 @@ sealed partial class Teacher {
         if(error is HttpRequestException||error is TaskCanceledException)return "与服务器连接中断";
         return error.GetBaseException().Message;
     }
-    async Task<Bitmap> ReadDesktop(Item room,DesktopFrames frames,CancellationToken cancellation){
+    async Task<Bitmap> ReadDesktop(Item room,DesktopFrames frames,CancellationToken cancellation,Image previous){
         await CheckPreviewPresence(room,frames,cancellation);
         using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancellation)){
             timeout.CancelAfter(10000);
-            return await ReadDesktopFrame(room,frames,timeout.Token);
+            return await ReadDesktopFrame(room,frames,timeout.Token,previous);
         }
     }
     // 未变化的帧依赖本次会话的上一张画面。换班后不能把另一个教室的图像当作基准。
-    async Task<Bitmap> ReadDesktopFrame(Item room,DesktopFrames frames,CancellationToken cancellation){
+    async Task<Bitmap> ReadDesktopFrame(Item room,DesktopFrames frames,CancellationToken cancellation,Image previous){
         if(frames.Protocol==0){
             bool original=false;
             try{original=await Api("previewquality",room:room,cancellation:cancellation)=="original1";}
             catch(ApiException ex) when(UnsupportedDesktop(ex)){}
-            frames.Protocol=original?3:2;
+            frames.Protocol=original?5:4;
         }
         while(frames.Protocol>=2){
             try{
@@ -396,9 +400,24 @@ sealed partial class Teacher {
                     if(raw.Length>12&&raw.Length<=1572876&&raw[11]=='|'){
                         string hash=Encoding.ASCII.GetString(raw,3,8);
                         if(Regex.IsMatch(hash,"^[a-f0-9]{8}$")){
-                            using(var data=new MemoryStream(raw,12,raw.Length-12))
+                            // 先验证基准画布，使用副本合成，只有整帧可用才提交新的哈希。
+                            cancellation.ThrowIfCancellationRequested();
+                            bool patch=raw[12]=='D'&&raw.Length>22&&raw[13]=='1';
+                            int offset=patch?22:12;
+                            using(var data=new MemoryStream(raw,offset,raw.Length-offset))
                             using(var image=Image.FromStream(data)){
-                                var bitmap=new Bitmap(image);
+                                Bitmap bitmap;
+                                if(patch){
+                                    int x=BitConverter.ToUInt16(raw,14),y=BitConverter.ToUInt16(raw,16);
+                                    int w=BitConverter.ToUInt16(raw,18),h=BitConverter.ToUInt16(raw,20);
+                                    if(previous==null||previous.Width!=w||previous.Height!=h||x+image.Width>w||y+image.Height>h){
+                                        frames.Hash=DesktopFrames.EmptyHash;
+                                        throw new IOException("局部画面不匹配，请重新获取完整画面。");
+                                    }
+                                    bitmap=new Bitmap(previous);
+                                    try{using(var graphics=Graphics.FromImage(bitmap))graphics.DrawImageUnscaled(image,x,y);}
+                                    catch{bitmap.Dispose();throw;}
+                                }else bitmap=new Bitmap(image);
                                 frames.Hash=hash;
                                 return bitmap;
                             }

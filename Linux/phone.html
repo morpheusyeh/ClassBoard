@@ -1107,7 +1107,9 @@ setInterval(feedbackTick,3500);
 if(location.protocol==='https:'){
  let closeCurrent=()=>{};
  function screenPanel(parent,drag){
-  const box=document.createElement('details'),toggle=document.createElement('summary'),img=new Image(),msg=document.createElement('small'),full=document.createElement('button');
+  // 支持异步 JPEG 解码时直接在画布上合成局部帧，否则按完整 JPEG 显示。
+  const patches=typeof createImageBitmap==='function';
+  const box=document.createElement('details'),toggle=document.createElement('summary'),img=patches?document.createElement('canvas'):new Image(),msg=document.createElement('small'),full=document.createElement('button');
   const ctrlBtn=document.createElement('button'),deck=document.createElement('div');
   toggle.textContent='白板实时画面';full.textContent='横屏看白板';full.type='button';
   ctrlBtn.textContent='桌面操控：关';ctrlBtn.type='button';
@@ -1168,14 +1170,14 @@ if(location.protocol==='https:'){
   });
   ctrlBtn.onclick=()=>{ctrl=!ctrl;downPt=null;styleCtrl();layout();if(ctrl)poke();msg.textContent=ctrl?'桌面操控已开启 · 点击画面操作白板':'';};
   function mapPoint(e){
-   if(!img.naturalWidth||!img.naturalHeight||typeof img.getBoundingClientRect!=='function')return null;
+   if(!pixelWidth()||!pixelHeight()||typeof img.getBoundingClientRect!=='function')return null;
    const r=img.getBoundingClientRect(),rotated=wide&&innerHeight>innerWidth;
    const cw=img.clientWidth||r.width,ch=img.clientHeight||r.height;
    if(cw<1||ch<1)return null;
    const lx=rotated?(e.clientY-r.top):(e.clientX-r.left);
    const ly=rotated?(r.right-e.clientX):(e.clientY-r.top);
-   const s=Math.min(cw/img.naturalWidth,ch/img.naturalHeight);
-   const dw=img.naturalWidth*s,dh=img.naturalHeight*s,ox=(cw-dw)/2,oy=(ch-dh)/2;
+   const s=Math.min(cw/pixelWidth(),ch/pixelHeight());
+   const dw=pixelWidth()*s,dh=pixelHeight()*s,ox=(cw-dw)/2,oy=(ch-dh)/2;
    const nx=(lx-ox)/dw,ny=(ly-oy)/dh;
    if(nx<0||nx>1||ny<0||ny>1)return null;
    return {x:Math.max(0,Math.min(65535,Math.round(nx*65535))),y:Math.max(0,Math.min(65535,Math.round(ny*65535)))};
@@ -1190,17 +1192,36 @@ if(location.protocol==='https:'){
   }
   full.onclick=()=>{wide=!wide;layout()};window.addEventListener('resize',layout);
   let hd2Ok=typeof apiRaw==='function',lastHash='00000000',frameUrl='';
-  function clearFrame(){if(frameUrl){URL.revokeObjectURL(frameUrl);frameUrl=''}img.removeAttribute('src');lastHash='00000000'}
+  const pixelWidth=()=>patches?img.width:img.naturalWidth;
+  const pixelHeight=()=>patches?img.height:img.naturalHeight;
+  if(patches)img.width=0;
+  async function paint(bytes,id){
+   const patch=bytes[0]===68&&bytes[1]===49;
+   const word=i=>bytes[i]|(bytes[i+1]<<8);
+   const x=patch?word(2):0,y=patch?word(4):0;
+   const image=await createImageBitmap(new Blob([bytes.subarray(patch?10:0)],{type:'image/jpeg'}));
+   try{
+    if(id!==seq||!box.open)return false;
+    if(patch){
+     if(img.width!==word(6)||img.height!==word(8)||x+image.width>img.width||y+image.height>img.height)
+      throw Error('局部画面不匹配');
+    }else{img.width=image.width;img.height=image.height}
+    img.getContext('2d').drawImage(image,x,y);
+    return true;
+   }finally{image.close()}
+  }
+  function clearFrame(){if(patches)img.width=0;if(frameUrl){URL.revokeObjectURL(frameUrl);frameUrl=''}img.removeAttribute('src');lastHash='00000000'}
   function stop(){seq++;dx=dy=0;wide=false;ctrl=false;downPt=null;styleCtrl();layout();clearFrame();box.open=false}
   box.ontoggle=async()=>{
    if(!box.open){stop();return}if(closeCurrent!==stop)closeCurrent();closeCurrent=stop;
-   const id=++seq;lastHash='00000000';
+   const id=++seq;let meanMs;lastHash='00000000';
    while(seq===id&&box.open&&!document.hidden){
     if(!wide&&!box.offsetWidth){stop();break}
+    const started=performance.now();
     try{
      if(hd2Ok){
       let b;
-      try{b=await apiRaw('plan','hdframe2|'+lastHash)}
+      try{b=await apiRaw('plan',(patches?'hdframe4|':'hdframe2|')+lastHash)}
       catch(e){if(e.status===400||e.status===404){hd2Ok=false;continue}throw e}
       if(seq!==id||!box.open)break;
       if(b.length>=7&&b[0]===70&&b[1]===51&&b[2]===124){
@@ -1210,17 +1231,28 @@ if(location.protocol==='https:'){
         throw Error('白板已停止预览');
        }else if(b.length>12&&b[11]===124){
         let h='';for(let i=3;i<11;i++)h+=String.fromCharCode(b[i]);lastHash=h;
-        const u=URL.createObjectURL(new Blob([b.subarray(12)],{type:'image/jpeg'}));
-        if(frameUrl)URL.revokeObjectURL(frameUrl);frameUrl=u;img.src=u;
+        if(patches){
+         if(!await paint(b.subarray(12),id))break;
+        }else{
+         const u=URL.createObjectURL(new Blob([b.subarray(12)],{type:'image/jpeg'}));
+         if(frameUrl)URL.revokeObjectURL(frameUrl);frameUrl=u;img.src=u;
+        }
         msg.textContent=ctrl?'桌面操控中 · 点击画面操作白板':drag?'拖动预览可移动白板图片':'';
        }else{hd2Ok=false;continue}
       }else{hd2Ok=false;continue}
      }else{
       const r=await api('plan','hdframe');if(seq!==id||!box.open)break;
       if(!r.startsWith('F2|/9j/'))throw Error(r==='F2|stopped'?'白板已停止预览':'请更新白板端和服务端');
-      img.src='data:image/jpeg;base64,'+r.slice(3);msg.textContent=ctrl?'桌面操控中 · 点击画面操作白板':drag?'拖动预览可移动白板图片':'';
+      if(patches){
+       if(!await paint(Uint8Array.from(atob(r.slice(3)),c=>c.charCodeAt(0)),id))break;
+      }else img.src='data:image/jpeg;base64,'+r.slice(3);
+      msg.textContent=ctrl?'桌面操控中 · 点击画面操作白板':drag?'拖动预览可移动白板图片':'';
      }
     }catch(e){if(seq===id){clearFrame();msg.textContent=e.message}break}
+    // 不统计休眠时间，关闭再打开时重新计算平滑耗时。
+    const elapsed=performance.now()-started;
+    meanMs=(meanMs??elapsed)*0.8+elapsed*0.2;
+    msg.textContent+=(msg.textContent?' · ':'')+Math.round(elapsed)+' ms · 均值 '+Math.round(meanMs)+' ms';
     await new Promise(r=>{wake=r;setTimeout(()=>{if(wake===r)wake=null;r()},ctrl?280:650)});
    }
   };
@@ -1247,10 +1279,10 @@ if(location.protocol==='https:'){
     if(downPt&&Math.hypot(e.clientX-downX,e.clientY-downY)>12)moved=true;
     return;
    }
-   if(!drag||!img.hasPointerCapture(e.pointerId)||!img.naturalWidth)return;
-   const rotate=wide&&innerHeight>innerWidth,s=Math.min(img.clientWidth/img.naturalWidth,img.clientHeight/img.naturalHeight);
-   dx+=Math.round(10000*(rotate?e.clientY-y:e.clientX-x)/(s*img.naturalWidth));
-   dy+=Math.round(10000*(rotate?x-e.clientX:e.clientY-y)/(s*img.naturalHeight));
+   if(!drag||!img.hasPointerCapture(e.pointerId)||!pixelWidth())return;
+   const rotate=wide&&innerHeight>innerWidth,s=Math.min(img.clientWidth/pixelWidth(),img.clientHeight/pixelHeight());
+   dx+=Math.round(10000*(rotate?e.clientY-y:e.clientX-x)/(s*pixelWidth()));
+   dy+=Math.round(10000*(rotate?x-e.clientX:e.clientY-y)/(s*pixelHeight()));
    x=e.clientX;y=e.clientY;flush();
   };
   img.onpointerup=e=>{

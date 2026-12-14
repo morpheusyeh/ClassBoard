@@ -10,7 +10,7 @@ class El{
 }
 const elements=Object.fromEntries(['textbox','photobox','audiobox','panel'].map(x=>[x,new El('div')]));
 let last,reqs=0,cb;
-vm.runInNewContext(js,{location:{protocol:'https:'},document:{createElement:t=>new El(t),hidden:false,addEventListener(){}},window:{addEventListener(){}},Image:class extends El{constructor(){super('img')}},innerWidth:390,innerHeight:750,$:n=>elements[n],api:async(a,b)=>{assert.equal(b,'hdframe');reqs++;return 'F2|/9j/test'},setTimeout:f=>{cb=f},sceneControl:async v=>{last=Buffer.from(v)},Uint8Array,DataView,Math,Promise});
+vm.runInNewContext(js,{performance,location:{protocol:'https:'},document:{createElement:t=>new El(t),hidden:false,addEventListener(){}},window:{addEventListener(){}},Image:class extends El{constructor(){super('img')}},innerWidth:390,innerHeight:750,$:n=>elements[n],api:async(a,b)=>{assert.equal(b,'hdframe');reqs++;return 'F2|/9j/test'},setTimeout:f=>{cb=f},sceneControl:async v=>{last=Buffer.from(v)},Uint8Array,DataView,Math,Promise});
 (async()=>{
  for(const k of ['textbox','photobox','audiobox'])assert.equal(elements[k].children[0].tag,'details');
  const v=elements.panel.firstChild,box=v.children[1];v.firstChild.click();
@@ -23,7 +23,7 @@ vm.runInNewContext(js,{location:{protocol:'https:'},document:{createElement:t=>n
  const els2=Object.fromEntries(['textbox','photobox','audiobox','panel'].map(x=>[x,new El('div')]));
  const rawReqs=[],revoked=[];let cb2,blobSeq=0;
  const replies=[Buffer.concat([Buffer.from('F3|a1b2c3d4|'),Buffer.from([0xff,0xd8,0xff,0xd9])]),Buffer.from('F3|same')];
- vm.runInNewContext(js,{location:{protocol:'https:'},document:{createElement:t=>new El(t),hidden:false,addEventListener(){}},window:{addEventListener(){}},Image:class extends El{constructor(){super('img')}},innerWidth:390,innerHeight:750,$:n=>els2[n],
+ vm.runInNewContext(js,{performance,location:{protocol:'https:'},document:{createElement:t=>new El(t),hidden:false,addEventListener(){}},window:{addEventListener(){}},Image:class extends El{constructor(){super('img')}},innerWidth:390,innerHeight:750,$:n=>els2[n],
   api:async()=>{throw Error('should not fallback')},
   apiRaw:async(a,b)=>{rawReqs.push(b);return new Uint8Array(replies[rawReqs.length-1])},
   URL:{createObjectURL:()=>'blob:f'+(++blobSeq),revokeObjectURL:u=>revoked.push(u)},

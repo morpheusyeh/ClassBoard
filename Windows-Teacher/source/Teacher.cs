@@ -653,7 +653,7 @@ sealed partial class Teacher : Form {
                             if(lesson=="F1|idle"){var last=frame.Image;frame.Image=null;if(last!=null)last.Dispose();label.Text="当前没有课堂展示";await Task.Delay(800);continue;}
                             if(!lesson.StartsWith("F1|/9j/"))throw new IOException("未收到课堂展示图像。");
                             using(var mem=new MemoryStream(Convert.FromBase64String(lesson.Substring(3))))using(var src=Image.FromStream(mem))bmp=new Bitmap(src);
-                        }else bmp=await ReadDesktop(room,frames,preview.Token);
+                        }else bmp=await ReadDesktop(room,frames,preview.Token,frame.Image);
                         if(!open){if(bmp!=null)bmp.Dispose();return;}
                         if(bmp!=null){receivedFrame=true;var old=frame.Image;frame.Image=bmp;if(old!=null)old.Dispose();}
                         label.Text=localRoom?"当前课堂展示（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板 · Esc 关闭窗口":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片 · Esc 退出";

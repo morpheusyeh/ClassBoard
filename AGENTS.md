@@ -1,5 +1,7 @@
 # ClassBoard 开发说明
 
+- 拆分 iOS 文件时同步维护 Xcode 的 Sources 构建阶段。用 `python3 tests/ios-source-membership.py` 核对每份 Swift 源码只编入一次，另用 Xcode 验证类型和链接。
+
 - 白板端必须保留主窗口与托盘右键菜单的手动升级入口。限制自动重试时须单独测试手动重试路径。
 
 - 修改实现时在同一提交中补充或订正中文注释，写明关键约束、异步失效条件和失败恢复方式。涉及跨端逻辑时运行 `bash tests/regression.sh`，记录未覆盖的平台与测试。

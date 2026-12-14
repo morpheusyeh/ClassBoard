@@ -5,6 +5,18 @@
 	};
 	"objectVersion" = "56";
 	"objects" = {
+        "000000000000000000000092" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "BoardPreview.swift"; "sourceTree" = "<group>"; };
+        "000000000000000000000093" = { "isa" = "PBXBuildFile"; "fileRef" = "000000000000000000000092"; };
+        "000000000000000000000090" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "LiveCall.swift"; "sourceTree" = "<group>"; };
+        "000000000000000000000091" = { "isa" = "PBXBuildFile"; "fileRef" = "000000000000000000000090"; };
+        "000000000000000000000088" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "MediaPanel.swift"; "sourceTree" = "<group>"; };
+        "000000000000000000000089" = { "isa" = "PBXBuildFile"; "fileRef" = "000000000000000000000088"; };
+        "000000000000000000000086" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "AudioBuffers.swift"; "sourceTree" = "<group>"; };
+        "000000000000000000000087" = { "isa" = "PBXBuildFile"; "fileRef" = "000000000000000000000086"; };
+        "000000000000000000000084" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "CallVideo.swift"; "sourceTree" = "<group>"; };
+        "000000000000000000000085" = { "isa" = "PBXBuildFile"; "fileRef" = "000000000000000000000084"; };
+        "000000000000000000000082" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "BoardAppearance.swift"; "sourceTree" = "<group>"; };
+        "000000000000000000000083" = { "isa" = "PBXBuildFile"; "fileRef" = "000000000000000000000082"; };
         "000000000000000000000080" = { "isa" = "PBXFileReference"; "lastKnownFileType" = "sourcecode.swift"; "path" = "BoardSession.swift"; "sourceTree" = "<group>"; };
         "000000000000000000000081" = { "isa" = "PBXBuildFile"; "fileRef" = "000000000000000000000080"; };
 		"000000000000000000000040" = {
@@ -138,7 +150,7 @@
 		};
 		"000000000000000000000004" = {
 			"isa" = "PBXGroup";
-			"children" = ("000000000000000000000080", "000000000000000000000006", "000000000000000000000007", "000000000000000000000014", "000000000000000000000016", "00000000000000000000001D", "000000000000000000000040", "000000000000000000000041", "000000000000000000000042");
+			"children" = ("000000000000000000000082", "000000000000000000000084", "000000000000000000000086", "000000000000000000000088", "000000000000000000000090", "000000000000000000000092", "000000000000000000000080", "000000000000000000000006", "000000000000000000000007", "000000000000000000000014", "000000000000000000000016", "00000000000000000000001D", "000000000000000000000040", "000000000000000000000041", "000000000000000000000042");
 			"path" = "Sources";
 			"sourceTree" = "<group>";
 		};
@@ -151,7 +163,7 @@
 		"00000000000000000000000B" = {
 			"isa" = "PBXSourcesBuildPhase";
 			"buildActionMask" = "2147483647";
-			"files" = ("000000000000000000000009", "000000000000000000000081");
+			"files" = ("000000000000000000000083", "000000000000000000000085", "000000000000000000000087", "000000000000000000000089", "000000000000000000000091", "000000000000000000000093", "000000000000000000000009", "000000000000000000000081");
 			"runOnlyForDeploymentPostprocessing" = "0";
 		};
 		"00000000000000000000000C" = {

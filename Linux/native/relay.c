@@ -112,10 +112,13 @@ static int is_hex_n(const char *s,size_t n){
     }
     return 1;
 }
+// 2/3 为整帧，4/5 允许局部更新。调度和二进制回执必须识别相同的请求集合。
+static int binary_preview(const Job *j){
+    return !strcmp(j->action,"plan")&&j->length==17&&!memcmp(j->body,"hdframe",7)&&
+        j->body[7]>='2'&&j->body[7]<='5'&&j->body[8]=='|'&&is_hex_n((const char*)j->body+9,8);
+}
 static int preview_job(const Job *j){
-    return !strcmp(j->action,"plan")&&
-        ((j->length==7&&!memcmp(j->body,"hdframe",7))||
-         (j->length==17&&(!memcmp(j->body,"hdframe2|",9)||!memcmp(j->body,"hdframe3|",9))));
+    return binary_preview(j)||(!strcmp(j->action,"plan")&&j->length==7&&!memcmp(j->body,"hdframe",7));
 }
 
 static int speech_packet(unsigned char op){return op=='C'||op=='E';}
@@ -214,8 +217,7 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
         for(Job *j=c->jobs;j;j=j->next)if(!strcmp(j->id,body)&&j->taken&&!j->code&&j->expires>now()){
             int code=atoi(first);char result[64];
             if(code==200&&plan_action(j->action)){
-                int hd2=!strcmp(j->action,"plan")&&j->length==17&&(!memcmp(j->body,"hdframe2|",9)||!memcmp(j->body,"hdframe3|",9))&&is_hex_n((const char*)j->body+9,8);
-                if(hd2){
+                if(binary_preview(j)){
                     if(!permitted(j->token,c->id,0,NULL)){
                         complete(j,403,"denied");pthread_cond_broadcast(&c->changed);break;
                     }

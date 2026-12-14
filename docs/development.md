@@ -4,7 +4,7 @@
 
 白板更新器的进程检查与回滚位于 `Windows-Receiver/source/receiver_health.h`。修改时运行 `tests/receiver-health.c` 和白板交叉编译。手动检查不受摘要跳过规则限制，仍需通过完整性、空间及安装条件检查。
 
-Linux 开发环境安装 C 编译器、Make、SQLite 和 OpenSSL 开发库、Node.js 与 Python 3 后执行 `bash tests/regression.sh`。主打包工作流在组件选择前执行同一套检查。Xcode 的 Sources 阶段必须同时包含 BoardApp.swift 和 BoardSession.swift。
+Linux 开发环境安装 C 编译器、Make、SQLite 和 OpenSSL 开发库、Node.js 与 Python 3 后执行 `bash tests/regression.sh`。主打包工作流在组件选择前执行同一套检查。Xcode 的 Sources 阶段应包含 Sources 下全部 Swift 文件，每份一次。
 
 更新白板发布流程时，只有发布线程可以先持有 `release_lock` 再获取 `receiver_hash_lock`。轮询读取摘要只取后者。修改 Windows 截屏路径时，直接访问 DIB 像素前须由绘图线程调用 `GdiFlush()`，失败帧不得写入哈希缓存。
 
@@ -54,7 +54,7 @@ Linux 开发环境安装 C 编译器、Make、SQLite 和 OpenSSL 开发库、Nod
 | Windows 白板接收端 | `Windows-Receiver/source/board.c` 是 Win32 入口，`cloud.h` 管理出站 HTTPS，`server.h` 处理直连，`playlist.h` 与 `tasktimer.h` 管理本地定时任务，`audio_monitor.h` 采集 WASAPI | 打包脚本会将 `Windows-Receiver/source/phone.html` 编入 EXE。通话另由 `ClassBoardCall.py` 处理 |
 | Windows 教师端 | `Windows-Teacher/source/Teacher.cs` 管理主界面与请求，`Desktop.cs` 管理画面，`TeacherPreferences.cs` 恢复本机工作台偏好，`InboxImagePreview.cs` 负责收件原图预览，`Media.cs` 与 `WebRtcView.cs` 管理通话 | `source/build.ps1` 编译 WinForms，`launcher/build_launcher.py` 生成可自更新的发布包 |
 | Android 原生端 | `Android/app/src/main/java/school/classboard/teacher/` 下的 `MainActivity.java`、`BoardApi.java`、`CallActivity.java` 与 `BoardAudioMonitor.java` | Gradle 配置、原生 APK 与网页 PWA 的测试范围 |
-| iOS 原生端 | `iOS/ClassBoard/Sources/BoardApp.swift`、`Info.plist` 及 Xcode 项目 | `NativeCall`、`BoardViewport`、`BoardListening`、`NativeInbox`，以及 IPA 内的名称、本地化和 WebRTC 框架 |
+| iOS 原生端 | `iOS/ClassBoard/Sources/`、`Info.plist` 及 Xcode 项目 | BoardApp 入口与收件、BoardSession 会话、LiveCall 通话、CallVideo 视频、AudioBuffers 音频、MediaPanel 媒体、BoardPreview 预览、BoardAppearance 主题。验包时核对名称、本地化和 WebRTC 框架 |
 | iPhone Scriptable | `Scriptable/ClassBoard-iPhone-HD.scriptable` 的 JSON `script` 字段 | v3.6.10 后停止打包脚本。脚本部分页面还会加载服务端网页 |
 
 学校单教室控制页与白板局域网网页分别随 Linux 和 Windows 白板发布。更改单教室表单的可记忆选项时，两份页面需同步核对，并保留各自的登录流程。新增偏好明确读取范围和默认值，旧设备没有对应数据时直接使用现有默认值。
@@ -123,7 +123,7 @@ gradle --no-daemon :app:assembleDebug
 
 使用 macOS 和 Xcode，打开 `iOS/ClassBoard/ClassBoard.xcodeproj`，选择 `ClassBoard` scheme。最低系统为 iOS 16。Xcode 通过 Swift Package Manager 解析项目固定的 WebRTC 版本。
 
-`BoardApp.swift` 中的 `BoardAppearance` 处理应用主题和动态字号。普通页面使用共用背景和操作栏，全屏媒体控件使用独立的深色媒体配色。
+`BoardAppearance.swift` 中的 `BoardAppearance` 处理应用主题和动态字号。普通页面使用共用背景和操作栏，全屏媒体控件使用独立的深色媒体配色。
 
 iOS 界面使用中文源文案作为本地化键，英文翻译放在 `en.lproj/Localizable.strings`。带变量的界面提示使用完整格式字符串，并保持中英文参数类型一致。权限说明和桌面显示名使用对应语言的 `InfoPlist.strings`。
 

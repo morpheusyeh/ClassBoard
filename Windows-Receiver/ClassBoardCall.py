@@ -25,6 +25,86 @@ STUN_URLS = (
 )
 
 
+def call_h264_encoder():
+    """仅对当前通话启用低延迟硬编，保留 aiortc 的 RTP 分包、时钟和码率控制。"""
+    import av
+    from aiortc.codecs.h264 import H264Encoder
+
+    class AdaptiveEncoder(H264Encoder):
+        def __init__(self):
+            super().__init__()
+            self.backends = [name for name in ('h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_mf')
+                             if name in av.codecs_available]
+
+        def _encode_frame(self, frame, force_keyframe):
+            # 仅有驱动名不代表能创建会话。初始化或运行失败时放弃该后端，不逐帧重复探测。
+            while self.backends:
+                name = self.backends[0]
+                try:
+                    if self.codec and (self.codec.width != frame.width or self.codec.height != frame.height
+                                       or abs(self.codec.bit_rate - self.target_bitrate) > self.target_bitrate * .2):
+                        self.codec = None
+                    if self.codec is None:
+                        codec = av.CodecContext.create(name, 'w')
+                        codec.width, codec.height = frame.width, frame.height
+                        codec.bit_rate = self.target_bitrate
+                        codec.time_base = frame.time_base
+                        # RTP 时钟可能是 90 kHz，不能直接把时间基的倒数当作帧率。
+                        codec.framerate = Fraction(15, 1)
+                        codec.pix_fmt = 'nv12'
+                        codec.gop_size = 60
+                        codec.max_b_frames = 0
+                        codec.options = {
+                            'h264_nvenc': {'tune':'ull', 'zerolatency':'1', 'delay':'0', 'profile':'baseline'},
+                            'h264_qsv': {'async_depth':'1', 'look_ahead':'0', 'profile':'baseline'},
+                            'h264_amf': {'usage':'ultralowlatency', 'profile':'baseline'},
+                            'h264_mf': {'scenario':'live_streaming', 'hw_encoding':'1'},
+                        }[name]
+                        codec.open()
+                        self.codec = codec
+                        force_keyframe = True
+                    picture = frame.reformat(format='nv12')
+                    picture.pict_type = av.video.frame.PictureType.I if force_keyframe else av.video.frame.PictureType.NONE
+                    packets = b''.join(bytes(p) for p in self.codec.encode(picture))
+                    # 实时链路不排队等待延迟帧；无可用 Annex B 输出就立即切换并重发关键帧。
+                    units = list(self._split_bitstream(packets))
+                    if not units or not any(n and (n[0] & 31) in (1, 5) for n in units):
+                        raise ValueError('no immediate H264 slice')
+                except Exception:
+                    self.codec = None
+                    self.backends.pop(0)
+                    force_keyframe = True
+                    continue
+                yield from units
+                return
+            yield from super()._encode_frame(frame, force_keyframe)
+
+    return AdaptiveEncoder()
+
+
+def prefer_call_video(pc, track):
+    # 未来 aiortc 版本若改变编码器接口，保持默认协商，音频发送器不受影响。
+    sender = pc.addTrack(track)
+    transceiver = next((t for t in pc.getTransceivers() if t.sender is sender), None)
+    if transceiver and hasattr(sender, '_RTCRtpSender__encoder'):
+        codecs = sender.getCapabilities('video').codecs
+        transceiver.setCodecPreferences(sorted(codecs, key=lambda c: c.mimeType.lower() != 'video/h264'))
+        return transceiver
+    return None
+
+
+def configure_call_encoder(video):
+    # 仅在最终协商结果确认为 H.264 时注入。VP8 对端继续使用原编码器。
+    codecs = getattr(video, '_codecs', None)
+    if codecs and codecs[0].mimeType.lower() == 'video/h264':
+        try:
+            encoder = call_h264_encoder()
+            if encoder.backends:
+                video.sender._RTCRtpSender__encoder = encoder
+        except (AttributeError, ImportError, TypeError):
+            pass
+
+
 class SessionEnded(Exception):
     pass
 
@@ -425,6 +505,9 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                                     self.start_t = now - (self.pts / float(self.fps))
                                 await asyncio.sleep(0.005)
                             arr, fmt = await asyncio.to_thread(self._grab_frame)
+                            # 色度子采样要求偶数宽高。部分屏幕按比例缩小后会产生奇数边长。
+                            height, width = arr.shape[:2]
+                            arr = np.ascontiguousarray(arr[:height & ~1, :width & ~1])
                             vframe = av.VideoFrame.from_ndarray(arr, format=fmt)
                             vframe.pts = self.pts
                             vframe.time_base = Fraction(1, self.fps)
@@ -541,10 +624,12 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
 
                     if carries_audio:
                         my_pc.addTrack(BoardAudioTrack())
+                    video = None
                     if want_video and feed.ensure_started():
-                        my_pc.addTrack(BoardVideoTrack())
+                        video = prefer_call_video(my_pc, BoardVideoTrack())
 
                     await my_pc.setRemoteDescription(RTCSessionDescription(sdp=boost_sdp_bitrate(sdp_text), type='offer'))
+                    configure_call_encoder(video)
                     answer = await my_pc.createAnswer()
                     await my_pc.setLocalDescription(answer)
                     gather_deadline = time.monotonic() + 2.0

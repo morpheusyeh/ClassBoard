@@ -1,14 +1,12 @@
 # 当前开发进度
 
-## 2026-12-14 五阶段首轮优化
+## 2026-12-14 五阶段优化（开发版）
 
-1. 已实现会话隔离、归档重试与中断后重新清理。待验证断电恢复及移除过期提示。
-2. 已实现首屏读取、iOS 按需翻页、教师端分批补收及 Bark 并发。已测 100 班 10 万条短消息的数据库备份恢复，待测多端并发收件和大附件。
-3. 已实现高清 JPEG 质量分档复用。已显示单次取帧耗时。局部帧、硬件编码与持续网络统计尚未实现。
-4. 已实现磁盘预检、启动早退回滚、手动重试、后台十项指标和磁盘告警。已实现数据库在线备份与停服恢复，待 Windows 实机升级验收。
-5. 已拆出 iOS 会话模块，统一 Linux 回归入口。媒体、通话和页面仍需继续拆分。
-
-- 2026-12-14 已修复班级同步的会话竞态、白板更新摘要锁竞争和预览像素读取时序。待 iOS、Windows 教师端原生构建与实机切换账号、白板动态画面验收。
+1. 会话隔离、归档重试和部分清理后的恢复已通过模拟回归。实体断电恢复及旧提示清理仍待现场核对。
+2. 首屏分页、教师端分批补收、Bark 并发、百班十万条消息备份恢复和五分钟并发轮询已在本地验证。512 MiB 中转校验通过，2048 MiB 已验证接收逻辑，跨机传输待测。
+3. 已加入局部帧、质量分档和连续耗时统计。WebRTC H.264 软件回退通过回环测试，显卡编码仍待实测。
+4. 磁盘预检、早退回滚、手动升级、服务器监测和数据库备份恢复已实现。待 Windows 实机验证升级与回滚。
+5. iOS 共八份 Swift 源文件，工程成员检查通过。Windows 两端交叉编译通过。待 Xcode 构建和 iPhone、Windows 实机联调。未发布。
 
 - 已完成白板端推送自动更新与状态保留重启：Linux 服务端（[release.h](Linux/native/release.h)、[relay.c](Linux/native/relay.c)）在 `/b/{room}/board/poll` 响应头推送 `X-Board-Release` 哈希；Windows 白板端（[cloud.h](Windows-Receiver/source/cloud.h)、[receiver_update.h](Windows-Receiver/source/receiver_update.h)、[board.c](Windows-Receiver/source/board.c)）收到新哈希后在空闲时自动静默下载安装并重启，保留全部本地设置与更新前主窗口显示/托盘状态。已完成 Linux 编译与 Windows 白板 x64 交叉编译（均 0 警告），待实机联调验收。
 - 已完成跨端网络传输效率与非必要资源占用优化：Linux 服务端（[main.c](Linux/native/main.c)）合并小响应单次 TLS 写出并按负载延长 Keep-Alive 至 30s；Windows 白板端（[lessonpreview.h](Windows-Receiver/source/lessonpreview.h)、[cloud.h](Windows-Receiver/source/cloud.h)）静止帧跳过 GDI+ JPEG 编码、复用 2 MiB 回执缓冲、断线指数退避；Windows 教师端（[Desktop.cs](Windows-Teacher/source/Desktop.cs)）、网页（[teacher.html](Linux/teacher.html)）与 iOS（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）看白板画面静止帧自适应降频且 Windows 最小化自动停帧。已完成 Linux 编译、Windows 白板交叉编译、Windows 教师端 net48 编译（均 0 警告）及 `tests/inbox-poll.cjs`、`tests/web-preview.cjs` 回归，待 macOS Xcode 构建与真机验收。

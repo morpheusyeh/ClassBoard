@@ -1,5 +1,13 @@
 # 本地测试与真机验收
 
+## 2026-12-14 开发版验证
+
+- Linux 临时服务执行 `bash tests/regression.sh`，包括 UBSan 分块边界、工程成员、权限、归档恢复、Bark 模拟失败重试和数据库快照恢复。
+- `CLASSBOARD_SOAK=300 python3 tests/classroom-transport.py` 在本地 TLS 服务增加 100 个班级、10 万条短消息，8 个并发客户端完成 11,583 轮摘要与详情查询。512 MiB 文件往返 SHA-256 一致。测试只反映本机五分钟负载。
+- `cc -O2 -Wall -Wextra -Werror tests/lan-large.c -o /tmp/lan-large && /tmp/lan-large` 使用临时文件和文件操作适配层，验证 2048 MiB 接收和多一字节拒绝。预留足够的临时磁盘空间。
+- 安装 Playwright 和 Chromium 后运行 `python3 tests/preview-browser.py` 验证整幅 JPEG、局部覆盖、过期响应和越界拒绝。安装 aiortc 和 PyAV 后运行 `python3 tests/rtc-encoder.py`。本次 aiortc 1.17.2 本地回环解码 30 帧，验证硬编不可用时的软件路径。
+- MinGW x64 白板与 Roslyn .NET Framework 4.8 教师端交叉编译通过。未验安装包、Windows 真实桌面、显卡硬编、跨机大文件和升级断电。iOS 通过语法解析和工程成员检查，未运行 Xcode 或 iPhone 测试。
+
 ## 2026-12-14 数据库维护和取帧时序
 
 临时库使用 100 个班级、10 万条短文字，验证未提交数据隔离、同名保护、文件权限、维护锁、损坏输入、结构不匹配、救援快照及不重放。另用本地 TLS 服务验证在线备份和停服限制。网页测试覆盖正常、静止、操控和超时等待边界。Swift 和 C# 完成语法解析，尚未进行原生端实机测试。

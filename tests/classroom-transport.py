@@ -201,6 +201,10 @@ def test(root, directory):
                     assert board("ack", ack)[0] == 200
                     assert pending.result()[:2] == (code, result)
 
+            # 两种清晰度的局部帧必须按二进制转发，坐标中的零字节不能截断响应。
+            for level in (b"4", b"5"):
+                reply_to_upload("plan", b"hdframe"+level+b"|01234567",
+                                b"F3|1234abcd|D1"+struct.pack("<4H",0,64,1920,1080)+b"\xff\xd8\x00\xff\xd9")
             reply_to_upload("uploadfeatures", b"", b"B1|upload1")
             reply_to_upload("plan", b"receipts2|20", b"H2|0\n20|test\n")
             reply_to_upload("plan", b"clearlogs|21", b"B1|1")
@@ -319,6 +323,53 @@ def test(root, directory):
                     assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
             assert board("event", b"f" * 32 + b"\nfresh")[0] == 200
             assert b"fresh" in api("inbox")[1]
+            # 可选耐久测试仅访问本脚本启动的回环 TLS 实例，不消耗学校带宽。
+            duration = int(os.environ.get('CLASSBOARD_SOAK', '0'))
+            if duration > 0:
+                # 100 个授权班级、每班 1000 条历史。轮询时同时检查摘要和对应班级最新记录。
+                with sqlite3.connect(database) as fixture:
+                    for number in range(100):
+                        room = f"load{number}"
+                        fixture.execute("INSERT INTO rooms VALUES(?,?,?)", (room, room, "a"*64))
+                        for uid in ("teacher","both"):
+                            fixture.execute("INSERT INTO grants(uid,room) VALUES(?,?)", (uid,room))
+                        fixture.executemany("INSERT INTO inbox(room,event,body,created) VALUES(?,?,?,?)",
+                                            ((room, f"{n:032x}", f"{room}-{n}", n) for n in range(1000)))
+                started = time.monotonic()
+                def watch(headers):
+                    count = 0
+                    while time.monotonic() - started < duration:
+                        status, summary, _ = post(heads, **headers)
+                        assert status == 200 and len(summary.splitlines()) == (101 if headers == account else 102)
+                        room = f"load{count%100}"
+                        code, rows, _ = post(f'/b/{room}/api/inbox', **headers)
+                        assert code == 200 and len(rows.splitlines()) == 30 and f"{room}-999".encode() in rows
+                        count += 1
+                        time.sleep(0.2)
+                    return count
+
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    polls = [pool.submit(watch, h) for h in [account, both]*4]
+                    size = 512 * 1024 * 1024
+                    code, transfer = api('filebegin', str(size).encode()+b'\nrelay.bin')
+                    assert code == 200
+                    sent, received = hashlib.sha256(), hashlib.sha256()
+                    for offset in range(0, size, 1048576):
+                        block = offset.to_bytes(4, 'big') * 262144
+                        sent.update(block)
+                        headers = {**account, 'X-Board-Revision': str(offset)}
+                        assert post('/b/c1/api/filechunk', transfer+block, **headers)[0] == 200
+                    assert api('filefinish', transfer)[0] == 200
+                    assert board('fileoffer')[1].startswith(transfer)
+                    for offset in range(0, size, 1048576):
+                        headers = {**device, 'X-Board-Revision': str(offset)}
+                        code, block, _ = post('/b/c1/board/fileget', transfer, **headers)
+                        assert code == 200 and len(block)==1048576
+                        received.update(block)
+                    assert sent.digest()==received.digest()
+                    assert board('fileack',transfer+b'1')[0]==200
+                    print('PASS: 512 MiB SHA-256 verified', flush=True)
+                    print('PASS: 8 concurrent clients,', sum(f.result() for f in polls), 'cycles in', duration, 's')
         finally:
             server.terminate()
 

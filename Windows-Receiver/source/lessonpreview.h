@@ -44,7 +44,12 @@ static int encode_preview(H bitmap,const Guid *jpeg,U quality,H *output,H *memor
 }
 
 // 采集尺寸与实际编码尺寸可能不同，缓存判断需要与当前质量档位一起使用。
-static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
+#include "preview_delta.h"
+extern int GdipCloneBitmapAreaI(int,int,int,int,int,H,H *);
+static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex,int delta){
+    static TileGrid grids[2];
+    static int slot,cacheDelta,patches;
+    FrameArea area={0};
     static int cacheValid,cacheMode,cacheW,cacheH;
     static uint64_t cacheRawHash;
     static char cacheHex[9];
@@ -85,16 +90,25 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     DeleteDC(dst);dst=0;
     uint64_t rawHash=0;
     if(prevHex&&bits){
-        rawHash=preview_pixel_hash(bits,w,h);
+        // 只基于客户端确认过的同尺寸画面裁剪。断线、切换分辨率和连续 60 个补丁后恢复整帧。
+        int base=cacheValid&&cacheDelta==delta&&cacheMode==desktop&&cacheW==w&&cacheH==h&&
+            bytes_eq((const unsigned char*)prevHex,cacheHex,8);
+        rawHash=delta?measure_tiles(bits,w,h,base&&patches<60?&grids[slot]:0,&grids[1-slot],&area)
+                     :preview_pixel_hash(bits,w,h);
         /* 缩放像素与上次编码帧完全一致且客户端已持有同哈希帧，直接跳过 GDI+ JPEG 编码。 */
-        if(cacheValid&&cacheMode==desktop&&cacheW==w&&cacheH==h&&cacheRawHash==rawHash&&
-           bytes_eq((const unsigned char*)prevHex,cacheHex,8)){
+        if(base&&cacheRawHash==rawHash){
             memcpy(cmd->result,"F3|same",8);result=200;goto done;
         }
     }
     static const Guid jpeg={0x557cf401,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
     if(GdipCreateBitmapFromHBITMAP(small,0,&bitmap))goto done;
     UP count=0,maxBytes=desktop>=2?1572864u:180000u;
+    if(area.w){
+        H crop=0;
+        if(!GdipCloneBitmapAreaI(area.x,area.y,area.w,area.h,0x21808,bitmap,&crop)&&crop){
+            GdipDisposeImage(bitmap);bitmap=crop;maxBytes-=10;
+        }else area.w=0;
+    }
     const U qualities[]={0,55,35};
     // 连续复杂帧沿用上次满足大小限制的质量档。留出空间后逐档恢复，避免每帧都重编码三次。
     static unsigned preferred[4];
@@ -114,17 +128,20 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     while(n>2 && !(p[n-2]==255&&p[n-1]==217))n--;
     if(n>2){
         if(prevHex){
-            char hex[9];sprintf(hex,"%08x",fnv1a32(p,n));
-            if(bits){
-                cacheValid=1;cacheMode=desktop;cacheW=w;cacheH=h;cacheRawHash=rawHash;
-                memcpy(cacheHex,hex,9);
-            }
-            if(bytes_eq((const unsigned char*)prevHex,hex,8)){
-                memcpy(cmd->result,"F3|same",8);result=200;
-            }else if((cmd->details=malloc(12+n))){
+            U id=delta&&bits?(U)(rawHash^(rawHash>>32)):fnv1a32(p,n);
+            char hex[9];sprintf(hex,"%08x",id?id:1);
+            size_t prefix=area.w?22:12;
+            if((cmd->details=malloc(prefix+n))){
                 sprintf(cmd->details,"F3|%s|",hex);
-                memcpy(cmd->details+12,p,n);
-                cmd->detailsLen=(int)(12+n);result=200;
+                // D1 后为小端 x、y、完整画布宽高。JPEG 自带局部尺寸。
+                if(area.w){
+                    unsigned short rect[4]={(unsigned short)area.x,(unsigned short)area.y,(unsigned short)w,(unsigned short)h};
+                    memcpy(cmd->details+12,"D1",2);memcpy(cmd->details+14,rect,8);
+                }
+                memcpy(cmd->details+prefix,p,n);
+                cmd->detailsLen=(int)(prefix+n);result=200;
+                cacheValid=bits!=0;cacheDelta=delta;cacheMode=desktop;cacheW=w;cacheH=h;cacheRawHash=rawHash;
+                memcpy(cacheHex,hex,9);slot=1-slot;patches=area.w?patches+1:0;
             }
         }else if((cmd->details=malloc(4*((n+2)/3)+4))){
             static const char abc[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -140,8 +157,8 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
 done:
     release_stream(encoded);if(bitmap)GdipDisposeImage(bitmap);
     free_surface(&src,&full);free_surface(&dst,&small);if(target)ReleaseDC(owner,target);
-    if(result==503&&desktop==3)return lesson_frame_ex(cmd,2,prevHex);
+    if(result==503&&desktop==3)return lesson_frame_ex(cmd,2,prevHex,delta);
     return result;
 }
-static int lesson_frame(Command *cmd,int desktop){return lesson_frame_ex(cmd,desktop,0);}
-static int lesson_frame_bin(Command *cmd,const char *prevHex,int original){return lesson_frame_ex(cmd,original?3:2,prevHex);}
+static int lesson_frame(Command *cmd,int desktop){return lesson_frame_ex(cmd,desktop,0,0);}
+static int lesson_frame_bin(Command *cmd,const char *prevHex,int mode){return lesson_frame_ex(cmd,(mode&1)?3:2,prevHex,mode>=4);}

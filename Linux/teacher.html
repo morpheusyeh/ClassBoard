@@ -426,7 +426,7 @@ input,textarea,.inbox-bubble,#allInboxText{-webkit-user-select:text;user-select:
     </div>
   </div>
   <div class="board-stage" id="boardStage">
-    <img id="boardImg" alt="白板实时画面">
+    <canvas id="boardImg" width="0" height="0" aria-label="白板实时画面"></canvas>
     <div class="board-dot" id="boardDot"></div>
     <div class="board-hint" id="boardHint">拖动画面可移动白板图片；点击右上角「桌面操控」可操作白板桌面</div>
   </div>
@@ -1074,7 +1074,7 @@ async function state(room){
  return {kind,rev};
 }
 /* Live HD whiteboard preview & full remote desktop control from main workbench menu */
-let boardSeq=0,boardRoom=null,boardRotated=false,boardCtrl=false,boardClickMode='L',boardWake=null,boardFrameUrl='';
+let boardSeq=0,boardRoom=null,boardRotated=false,boardCtrl=false,boardClickMode='L',boardWake=null;
 let boardAudSys=false,boardAudMic=false,boardAudSeq=0,audCtx=null,audNextTime=0;
 const boardAudioSources=new Set();
 function clearBoardAudio(){for(const source of boardAudioSources)try{source.stop()}catch{}boardAudioSources.clear();audNextTime=0;}
@@ -1166,21 +1166,21 @@ function closeBoardModal(){
  const prevRoom=boardRoom;
  boardSeq++;stopPhotoSocket();boardRoom=null;panDx=panDy=0;boardRotated=false;setBoardCtrl(false);stopBoardAudio(prevRoom);
  el('boardModal').hidden=true;el('boardModal').classList.remove('rotated');
- if(boardFrameUrl){URL.revokeObjectURL(boardFrameUrl);boardFrameUrl='';}
- el('boardImg').removeAttribute('src');
+
+ el('boardImg').width=0;
  document.querySelector('#boardModal .board-bar').hidden=false;el('boardHint').hidden=false;
  wakeBoard();
 }
 function mapBoardPoint(clientX,clientY){
  const img=el('boardImg');
- if(!img.naturalWidth||!img.naturalHeight)return null;
+ if(!img.width||!img.height)return null;
  const r=img.getBoundingClientRect(),rot=boardRotated&&innerHeight>innerWidth;
  const cw=rot?img.clientWidth:r.width,ch=rot?img.clientHeight:r.height;
  if(!cw||!ch)return null;
  const lx=rot?(clientY-r.top):(clientX-r.left);
  const ly=rot?(r.right-clientX):(clientY-r.top);
- const sc=Math.min(cw/img.naturalWidth,ch/img.naturalHeight);
- const rw=img.naturalWidth*sc,rh=img.naturalHeight*sc,ox=(cw-rw)/2,oy=(ch-rh)/2;
+ const sc=Math.min(cw/img.width,ch/img.height);
+ const rw=img.width*sc,rh=img.height*sc,ox=(cw-rw)/2,oy=(ch-rh)/2;
  const nx=(lx-ox)/rw,ny=(ly-oy)/rh;
  if(nx<0||nx>1||ny<0||ny>1)return null;
  return {x:Math.round(nx*65535),y:Math.round(ny*65535),lx,ly};
@@ -1218,6 +1218,24 @@ function previewWait(control,unchanged,elapsed){
  const target=control?280:unchanged>=4?1400:unchanged>=2?1000:650;
  return Math.max(80,target-elapsed);
 }
+// 位图异步解码期间可能已经关窗或换班，只能向当前预览的画布提交。
+async function paintBoard(bytes,seq){
+ const canvas=el('boardImg'), patch=bytes[0]===68&&bytes[1]===49;
+ const word=i=>bytes[i]|(bytes[i+1]<<8);
+ const x=patch?word(2):0,y=patch?word(4):0;
+ const image=await createImageBitmap(new Blob([bytes.subarray(patch?10:0)],{type:'image/jpeg'}));
+ try{
+  if(seq!==boardSeq)return false;
+  if(patch){
+   if(canvas.width!==word(6)||canvas.height!==word(8)||x+image.width>canvas.width||y+image.height>canvas.height)
+    throw Error('局部画面不匹配');
+  }else{
+   canvas.width=image.width;canvas.height=image.height;
+  }
+  canvas.getContext('2d').drawImage(image,x,y);
+  return true;
+ }finally{image.close()}
+}
 async function openBoardModal(room){
  closeBoardModal();
  boardRoom=room;
@@ -1228,13 +1246,15 @@ async function openBoardModal(room){
  layoutBoardModal();
  stopPhotoSocket();
  const seq=++boardSeq;
+ // 当前预览独立统计，保留平滑耗时即可。
+ let meanMs;
  let hd2Ok=true,lastHash='00000000',unchanged=0;
  while(seq===boardSeq&&!el('boardModal').hidden&&!document.hidden){
   const started=performance.now();
   try{
    if(hd2Ok){
     let b;
-    try{b=await post(endpoint(room.id,'plan'),'hdframe2|'+lastHash,null,true)}
+    try{b=await post(endpoint(room.id,'plan'),'hdframe4|'+lastHash,null,true)}
     catch(e){if(e.code===400||e.code===404){hd2Ok=false;continue}throw e}
     if(seq!==boardSeq||el('boardModal').hidden)break;
     if(b.length>=7&&b[0]===70&&b[1]===51&&b[2]===124){
@@ -1245,9 +1265,7 @@ async function openBoardModal(room){
      }else if(b.length>12&&b[11]===124){
       unchanged=0;
       let h='';for(let i=3;i<11;i++)h+=String.fromCharCode(b[i]);lastHash=h;
-      const u=URL.createObjectURL(new Blob([b.subarray(12)],{type:'image/jpeg'}));
-      if(boardFrameUrl)URL.revokeObjectURL(boardFrameUrl);boardFrameUrl=u;
-      el('boardImg').src=u;
+      if(!await paintBoard(b.subarray(12),seq))break;
      }else{hd2Ok=false;continue}
     }else{hd2Ok=false;continue}
    }else{
@@ -1255,14 +1273,15 @@ async function openBoardModal(room){
     const r=await post(endpoint(room.id,'plan'),'hdframe');
     if(seq!==boardSeq||el('boardModal').hidden)break;
     if(!r.startsWith('F2|/9j/'))throw Error(r==='F2|stopped'?'白板端已停止预览':'请更新白板端和服务端');
-    el('boardImg').src='data:image/jpeg;base64,'+r.slice(3);
+    if(!await paintBoard(Uint8Array.from(atob(r.slice(3)),c=>c.charCodeAt(0)),seq))break;
    }
   }catch(e){
-   if(seq===boardSeq){if(boardFrameUrl){URL.revokeObjectURL(boardFrameUrl);boardFrameUrl='';}el('boardImg').removeAttribute('src');el('boardStatus').textContent=e.message;el('boardHint').textContent='';}
+   if(seq===boardSeq){el('boardImg').width=0;el('boardStatus').textContent=e.message;el('boardHint').textContent='';}
    break;
   }
   const elapsed=performance.now()-started;
-  el('boardStatus').textContent=(boardCtrl?'远程操控中':'高清实时画面')+' · '+Math.round(elapsed)+' ms';
+  meanMs=(meanMs??elapsed)*0.8+elapsed*0.2;
+  el('boardStatus').textContent=(boardCtrl?'远程操控中':'高清实时画面')+' · '+Math.round(elapsed)+' ms · 均值 '+Math.round(meanMs)+' ms';
   const delay=previewWait(boardCtrl,unchanged,elapsed);
   await new Promise(resolve=>{const t=setTimeout(()=>{boardWake=null;resolve();},delay);boardWake=()=>{clearTimeout(t);resolve();}});
  }
@@ -1336,11 +1355,11 @@ el('boardImg').onpointerdown=e=>{
 };
 el('boardImg').onpointermove=e=>{
  const img=el('boardImg');
- if(!img.hasPointerCapture(e.pointerId)||!img.naturalWidth)return;
+ if(!img.hasPointerCapture(e.pointerId)||!img.width)return;
  if(boardCtrl)return;
- const rot=boardRotated&&innerHeight>innerWidth,s=Math.min(img.clientWidth/img.naturalWidth,img.clientHeight/img.naturalHeight);
- panDx+=Math.round(10000*(rot?e.clientY-panY:e.clientX-panX)/(s*img.naturalWidth));
- panDy+=Math.round(10000*(rot?panX-e.clientX:e.clientY-panY)/(s*img.naturalHeight));
+ const rot=boardRotated&&innerHeight>innerWidth,s=Math.min(img.clientWidth/img.width,img.clientHeight/img.height);
+ panDx+=Math.round(10000*(rot?e.clientY-panY:e.clientX-panX)/(s*img.width));
+ panDy+=Math.round(10000*(rot?panX-e.clientX:e.clientY-panY)/(s*img.height));
  panX=e.clientX;panY=e.clientY;flushBoardPan();
 };
 el('boardImg').onpointerup=e=>{

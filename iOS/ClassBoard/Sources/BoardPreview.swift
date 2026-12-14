@@ -1,0 +1,713 @@
+// 预览与图片控制共用缩放坐标。解码基准图属于当前画布，换班、断线时不能沿用旧标识。
+import SwiftUI
+import Combine
+import UIKit
+import AVFoundation
+import CryptoKit
+
+enum RemotePacket {
+    static func mouse(_ op: UInt8, _ x: UInt16, _ y: UInt16) -> Data {
+        Data([77, op, UInt8(x & 255), UInt8(x >> 8), UInt8(y & 255), UInt8(y >> 8)])
+    }
+    static func drag(_ x1: UInt16, _ y1: UInt16, _ x2: UInt16, _ y2: UInt16) -> Data {
+        Data([77, 71, UInt8(x1 & 255), UInt8(x1 >> 8), UInt8(y1 & 255), UInt8(y1 >> 8),
+              UInt8(x2 & 255), UInt8(x2 >> 8), UInt8(y2 & 255), UInt8(y2 >> 8)])
+    }
+    static func wheel(_ x: UInt16, _ y: UInt16, _ delta: Int16) -> Data {
+        let d = Int16(max(-1200, min(1200, Int(delta))))
+        return Data([77, 87, UInt8(x & 255), UInt8(x >> 8), UInt8(y & 255), UInt8(y >> 8),
+                     UInt8(truncatingIfNeeded: d), UInt8(truncatingIfNeeded: d >> 8)])
+    }
+    static func key(_ vk: UInt8, _ mods: UInt8 = 0) -> Data {
+        Data([77, 75, vk, mods & 7])
+    }
+    static func text(_ raw: String) -> Data? {
+        let clean = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        var utf = Data()
+        for ch in clean {
+            let scalars = ch.unicodeScalars
+            if scalars.contains(where: { $0.value < 32 && $0.value != 10 }) { continue }
+            let piece = Data(String(ch).utf8)
+            if utf.count + piece.count > 400 { break }
+            utf.append(piece)
+        }
+        guard !utf.isEmpty else { return nil }
+        return Data([77, 84]) + utf
+    }
+}
+
+enum RemoteDeckKey: String, CaseIterable, Identifiable {
+    case previous = "上一页"
+    case next = "下一页"
+    case scrollUp = "向上滚动"
+    case scrollDown = "向下滚动"
+    case text = "输入文字"
+    case space = "空格"
+    case enter = "回车"
+    case escape = "Esc"
+    case refresh = "F5"
+
+    var id: String { rawValue }
+
+    func perform(send: (Data) -> Void, onText: () -> Void) {
+        switch self {
+        case .previous: send(RemotePacket.key(37))
+        case .next: send(RemotePacket.key(39))
+        case .scrollUp: send(RemotePacket.wheel(32768, 32768, 240))
+        case .scrollDown: send(RemotePacket.wheel(32768, 32768, -240))
+        case .text: onText()
+        case .space: send(RemotePacket.key(32))
+        case .enter: send(RemotePacket.key(13))
+        case .escape: send(RemotePacket.key(27))
+        case .refresh: send(RemotePacket.key(116))
+        }
+    }
+}
+
+@MainActor struct RemoteDeckBar: View {
+    @Binding var clickMode: UInt8
+    let send: (Data) -> Void
+    let onText: () -> Void
+    var onKeyboard: (() -> Void)? = nil
+    var keyboardExpanded = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker(boardString("鼠标模式"), selection: $clickMode) {
+                Text(boardString("左键")).tag(UInt8(76))
+                Text(boardString("双击")).tag(UInt8(68))
+                Text(boardString("右键")).tag(UInt8(82))
+                Text(boardString("拖拽")).tag(UInt8(71))
+            }
+            .pickerStyle(.segmented)
+            .colorScheme(.dark)
+            if let onKeyboard {
+                Button(action: onKeyboard) { keyboardLabel }
+                    .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+                    .accessibilityValue(keyboardExpanded ? boardString("开") : boardString("关"))
+            } else {
+                Menu {
+                    ForEach(RemoteDeckKey.allCases) { key in
+                        Button(boardString(key.rawValue)) { key.perform(send: send, onText: onText) }
+                    }
+                } label: { keyboardLabel }
+                    .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var keyboardLabel: some View {
+        Label(boardString("键盘和滚动"), systemImage: keyboardExpanded ? "keyboard.chevron.compact.down" : "keyboard")
+            .labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 36)
+    }
+}
+
+@MainActor struct HDCanvas: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    var onPhotoDrag: ((CGSize) -> Void)? = nil
+    var rotated = false
+    var localViewport = false
+    var showZoomControls = true
+    var remoteControl = false
+    var clickMode: UInt8 = 76
+    var onRemoteSend: ((Data) -> Void)? = nil
+    @State private var image: UIImage?
+    @State private var note = boardString("正在连接教室…")
+    @State private var recovering = false
+    @State private var frameMillis = 0
+    @State private var meanMillis = 0
+    @Environment(\.scenePhase) private var phase
+    @State private var lastPhotoTranslation = CGSize.zero
+    @State private var zoom = CGFloat(1)
+    @GestureState private var pinch = CGFloat(1)
+    @State private var pan = CGSize.zero
+    @GestureState private var translation = CGSize.zero
+    @State private var ripplePos: CGPoint? = nil
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black
+                if let image {
+                    let frame = pictureRect(image, in: geo.size)
+                    Image(uiImage: image).resizable()
+                        .frame(width: frame.width, height: frame.height)
+                        .position(x: frame.midX, y: frame.midY)
+                }
+                else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "display").font(.title2)
+                        Text(note).font(.footnote).multilineTextAlignment(.center)
+                    }
+                    .foregroundStyle(.white.opacity(0.82))
+                    .padding(20)
+                }
+                if let ripplePos {
+                    Circle()
+                        .stroke(Color.blue, lineWidth: 2.5)
+                        .background(Circle().fill(Color.blue.opacity(0.25)))
+                        .frame(width: 28, height: 28)
+                        .position(ripplePos)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if recovering && image != nil {
+                    Label(boardString("正在重连"), systemImage: "arrow.clockwise")
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.black.opacity(0.75), in: Capsule())
+                        .padding(10)
+                        .allowsHitTesting(false)
+                }
+            }
+            .clipped()
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: remoteControl ? 0 : onPhotoDrag == nil ? 3 : 7)
+                .updating($translation) { value, current, _ in
+                    if localViewport && !remoteControl { current = value.translation }
+                }
+                .onChanged { value in
+                    sendPhotoMovement(value.translation, size: geo.size)
+                }
+                .onEnded { value in
+                    if remoteControl {
+                        if !recovering { handleRemoteGesture(value, size: geo.size) }
+                    } else if localViewport, let image {
+                        pan = clampedPan(CGSize(width: pan.width + value.translation.width,
+                                               height: pan.height + value.translation.height),
+                                         image: image, size: geo.size, scale: zoom)
+                    } else {
+                        sendPhotoMovement(value.translation, size: geo.size)
+                    }
+                    lastPhotoTranslation = .zero
+                }, including: localViewport || remoteControl || onPhotoDrag != nil ? .all : .none)
+            .simultaneousGesture(MagnificationGesture()
+                .updating($pinch) { value, current, _ in current = value }
+                .onEnded {
+                    zoom = min(4, max(1, zoom * $0))
+                    if let image { pan = clampedPan(pan, image: image, size: geo.size, scale: zoom) }
+                }, including: localViewport && !remoteControl ? .all : .none)
+            .overlay(alignment: .topLeading) {
+                if localViewport && showZoomControls && !recovering, let pixels = image?.cgImage {
+                    Text("\(pixels.width) × \(pixels.height) · \(frameMillis) ms · ≈\(meanMillis) ms")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.white)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(.black.opacity(0.74), in: Capsule()).padding(8)
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if localViewport && showZoomControls && !remoteControl && image != nil {
+                    HStack(spacing: 2) {
+                        Button { changeZoom(zoom / 1.25, size: geo.size) } label: {
+                            Image(systemName: "minus").frame(minWidth: 40, minHeight: 40)
+                        }.accessibilityLabel(boardString("缩小画面"))
+                        Button { changeZoom(1, size: geo.size) } label: {
+                            Text(boardString("适应")).font(.footnote).frame(minWidth: 44, minHeight: 40)
+                        }.accessibilityLabel(boardString("适应屏幕"))
+                        Button { changeZoom(zoom * 1.25, size: geo.size) } label: {
+                            Image(systemName: "plus").frame(minWidth: 40, minHeight: 40)
+                        }.accessibilityLabel(boardString("放大画面"))
+                    }
+                    .buttonStyle(BoardPressStyle(.plain)).foregroundStyle(.white)
+                    .background(.black.opacity(0.74), in: Capsule()).padding(8)
+                }
+            }
+        }
+        .task(id: phase) {
+            guard phase == .active else { image = nil; recovering = false; return }
+            var hash: String? = room.base.scheme == "https" ? "00000000" : nil
+            var original = false
+            if localViewport && hash != nil {
+                original = (try? await board.call(room, "previewquality", observing: true)) == "original1"
+            }
+            var failures = 0
+            var unchangedFrames = 0
+            // 每次预览独立计算指数平滑值，后台恢复后从首个有效样本重新开始。
+            var average: Double?
+            while !Task.isCancelled {
+                do {
+                    let started = DispatchTime.now().uptimeNanoseconds
+                    let frame = try await board.previewFrame(for: room, hash: hash, original: original, previous: image)
+                    try Task.checkCancellation()
+                    failures = 0
+                    recovering = false
+                    switch frame {
+                    case let .image(next, nextHash):
+                        image = next
+                        hash = nextHash
+                        unchangedFrames = 0
+                    case .unchanged:
+                        unchangedFrames = min(unchangedFrames + 1, 6)
+                    case .idle:
+                        image = nil
+                        note = boardString("白板当前没有课堂展示")
+                        try await Task.sleep(nanoseconds: 850_000_000)
+                        continue
+                    case .stopped:
+                        image = nil
+                        note = boardString("白板端已停止共享")
+                        return
+                    }
+                    // 统计请求和解码时间，不含休眠。静止回应也显示实际往返时间。
+                    let elapsed = DispatchTime.now().uptimeNanoseconds - started
+                    let sample = Double(elapsed) / 1_000_000
+                    let smoothed = (average ?? sample) * 0.8 + sample * 0.2
+                    average = smoothed
+                    frameMillis = Int(sample.rounded())
+                    meanMillis = Int(smoothed.rounded())
+                    // 画面连续静止时逐步放宽轮询间隔（450ms -> 750ms -> 1200ms），画面变化或操控时立即恢复。
+                    let viewingDelay: UInt64 = unchangedFrames >= 5 ? 1_200_000_000 : unchangedFrames >= 2 ? 750_000_000 : 450_000_000
+                    let editingDelay: UInt64 = unchangedFrames >= 3 ? 480_000_000 : 220_000_000
+                    let target: UInt64 = onPhotoDrag != nil ? editingDelay : remoteControl ? 220_000_000 : viewingDelay
+                    // 先比较再减，避免慢请求触发无符号下溢。保留最短间隔防止重试过密。
+                    try await Task.sleep(nanoseconds: max(80_000_000, target > elapsed ? target - elapsed : 0))
+                } catch PreviewFailure.unsupported {
+                    hash = original ? "00000000" : nil
+                    original = false
+                } catch PreviewFailure.denied {
+                    guard !Task.isCancelled else { return }
+                    image = nil
+                    recovering = false
+                    note = boardString("请重新登录并核对这个教室的访问权限")
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    if hash != nil { hash = "00000000" }
+                    failures = min(failures + 1, 3)
+                    recovering = true
+                    note = error is PreviewFailure ? boardString("画面数据异常，正在重试") : error.localizedDescription
+                    let retry = [600_000_000, 1_200_000_000, 2_400_000_000][failures - 1]
+                    do { try await Task.sleep(nanoseconds: UInt64(retry)) } catch { return }
+                }
+            }
+        }
+        .onDisappear { image = nil; lastPhotoTranslation = .zero; ripplePos = nil; recovering = false }
+    }
+    private func fittedSize(_ image: UIImage, in size: CGSize, zoom: CGFloat) -> CGSize {
+        let scale = min(size.width / image.size.width, size.height / image.size.height) * zoom
+        return CGSize(width: image.size.width * scale, height: image.size.height * scale)
+    }
+
+    private func clampedPan(_ offset: CGSize, image: UIImage, size: CGSize, scale: CGFloat) -> CGSize {
+        let fitted = fittedSize(image, in: size, zoom: scale)
+        let x = max(0, (fitted.width - size.width) / 2)
+        let y = max(0, (fitted.height - size.height) / 2)
+        return CGSize(width: min(x, max(-x, offset.width)), height: min(y, max(-y, offset.height)))
+    }
+
+    private func pictureRect(_ image: UIImage, in size: CGSize) -> CGRect {
+        let scale = min(4, max(1, zoom * pinch))
+        let fitted = fittedSize(image, in: size, zoom: scale)
+        let offset = clampedPan(CGSize(width: pan.width + translation.width, height: pan.height + translation.height),
+                               image: image, size: size, scale: scale)
+        return CGRect(x: (size.width - fitted.width) / 2 + offset.width,
+                      y: (size.height - fitted.height) / 2 + offset.height,
+                      width: fitted.width, height: fitted.height)
+    }
+
+    private func changeZoom(_ requested: CGFloat, size: CGSize) {
+        guard let image else { return }
+        zoom = min(4, max(1, requested))
+        pan = clampedPan(pan, image: image, size: size, scale: zoom)
+    }
+
+    private func mapPoint(_ pt: CGPoint, size: CGSize, clamp: Bool = false) -> (UInt16, UInt16)? {
+        guard let image, image.size.width > 0, image.size.height > 0 else { return nil }
+        let rect = pictureRect(image, in: size)
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        let nx = (pt.x - rect.minX) / rect.width, ny = (pt.y - rect.minY) / rect.height
+        guard clamp || (nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1) else { return nil }
+        return (UInt16((min(1, max(0, nx)) * 65535).rounded()),
+                UInt16((min(1, max(0, ny)) * 65535).rounded()))
+    }
+    private func showRipple(_ pt: CGPoint) {
+        ripplePos = pt
+        Task {
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            if ripplePos == pt { ripplePos = nil }
+        }
+    }
+    private func handleRemoteGesture(_ v: DragGesture.Value, size: CGSize) {
+        guard let start = mapPoint(v.startLocation, size: size) else { return }
+        let end = mapPoint(v.location, size: size, clamp: true) ?? start
+        showRipple(v.location)
+        let dist = hypot(v.translation.width, v.translation.height)
+        if clickMode == 71 || (clickMode == 76 && dist > 12) {
+            onRemoteSend?(RemotePacket.drag(start.0, start.1, end.0, end.1))
+            return
+        }
+        onRemoteSend?(RemotePacket.mouse(clickMode, end.0, end.1))
+    }
+    // 手势给出的是当前预览中的位移，先按画面尺寸换算，再交给白板调整已展示的图片。
+    // 这里只调整白板已展示图片的位置，不重新编码或上传媒体。
+    private func sendPhotoMovement(_ translation: CGSize, size: CGSize) {
+        guard let onPhotoDrag, let image, !recovering else { return }
+        let fitted = fittedSize(image, in: size, zoom: 1)
+        guard fitted.width > 0, fitted.height > 0 else { return }
+        let dx = (translation.width - lastPhotoTranslation.width) * 10_000 / fitted.width
+        let dy = (translation.height - lastPhotoTranslation.height) * 10_000 / fitted.height
+        lastPhotoTranslation = translation
+        onPhotoDrag(CGSize(width: dx, height: dy))
+    }
+}
+@MainActor struct InlineBoard: View {
+    @ObservedObject var board:BoardControl
+    let room:Connection
+    var active = true
+    @State private var expanded=false
+    var body:some View {
+        DisclosureGroup(boardString("白板实时画面"),isExpanded:$expanded) {
+            if expanded && active {
+                HDCanvas(board: board, room: room)
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+        }.onDisappear {expanded=false}
+    }
+}
+enum BoardPhotoAdjustment {
+    case move(CGSize)
+    case zoom(String)
+
+    var payload: Data {
+        switch self {
+        case .zoom(let command): return Data(command.utf8)
+        case .move(let offset):
+            let x = Int16(min(10_000, max(-10_000, offset.width)).rounded())
+            let y = Int16(min(10_000, max(-10_000, offset.height)).rounded())
+            return Data([80, UInt8(truncatingIfNeeded: x), UInt8(truncatingIfNeeded: x >> 8),
+                         UInt8(truncatingIfNeeded: y), UInt8(truncatingIfNeeded: y >> 8)])
+        }
+    }
+}
+
+@MainActor struct BoardPhotoPanel: View {
+    @ObservedObject var board: BoardControl
+    let room: Connection
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @ObservedObject var live: SpeechSession
+    @State private var pending: [BoardPhotoAdjustment] = []
+    @State private var worker: Task<Void, Never>?
+    @State private var note = ""
+    @State private var photoSocket: URLSessionWebSocketTask?
+    @State private var lastPhotoSocketUse = 0.0
+    @State private var retryPhotoSocketAt = 0.0
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 10) {
+                HDCanvas(board: board, room: room, onPhotoDrag: { enqueue(.move($0)) })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .accessibilityLabel(boardString("白板上的图片"))
+                VStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        adjustmentButton(boardString("向左移动"), icon: "arrow.left", action: .move(CGSize(width: -500, height: 0)))
+                        adjustmentButton(boardString("向上移动"), icon: "arrow.up", action: .move(CGSize(width: 0, height: -500)))
+                        adjustmentButton(boardString("向下移动"), icon: "arrow.down", action: .move(CGSize(width: 0, height: 500)))
+                        adjustmentButton(boardString("向右移动"), icon: "arrow.right", action: .move(CGSize(width: 500, height: 0)))
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        zoomControls(iconOnly: false).fixedSize(horizontal: true, vertical: false)
+                        zoomControls(iconOnly: true)
+                    }
+                    if !note.isEmpty || verticalSize != .compact {
+                        Text(note.isEmpty ? boardString("拖动预览或点方向键，移动白板上的图片。") : note)
+                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .padding(12)
+            .background { BoardBackdrop() }
+            .boardBar().navigationTitle(boardString("调整白板图片"))
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if live.active {
+                        Button(role: .destructive) { live.stop() } label: {
+                            Label(boardString("结束讲话"), systemImage: "stop.circle.fill")
+                        }.tint(.red)
+                    }
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(boardString("完成")) { dismiss() } } }
+            .onDisappear {
+                worker?.cancel()
+                pending.removeAll()
+                closePhotoSocket()
+            }
+        }
+    }
+
+    private func zoomControls(iconOnly: Bool) -> some View {
+        HStack(spacing: 6) {
+            adjustmentButton(boardString("左旋"), icon: "rotate.left", action: .zoom("L"), iconOnly: iconOnly)
+            adjustmentButton(boardString("右旋"), icon: "rotate.right", action: .zoom("R"), iconOnly: iconOnly)
+            adjustmentButton(boardString("缩小"), icon: "minus", action: .zoom("-"), iconOnly: iconOnly)
+            adjustmentButton(boardString("适应并居中"), icon: "arrow.down.right.and.arrow.up.left", action: .zoom("="), iconOnly: iconOnly)
+            adjustmentButton(boardString("放大"), icon: "plus", action: .zoom("+"), iconOnly: iconOnly)
+        }
+    }
+
+    private func adjustmentButton(_ title: String, icon: String, action: BoardPhotoAdjustment, iconOnly: Bool = true) -> some View {
+        Button { enqueue(action) } label: {
+            Group {
+                if iconOnly { Image(systemName: icon) }
+                else { Label(title, systemImage: icon) }
+            }.frame(minWidth: 24)
+        }
+        .buttonStyle(BoardPressStyle(.bordered))
+        .accessibilityLabel(title)
+    }
+
+    private func closePhotoSocket() {
+        photoSocket?.cancel(with: .goingAway, reason: nil)
+        photoSocket = nil
+    }
+
+    private func move(_ payload: Data, revision: Int) async throws -> String {
+        if revision >= LocalBoardRoute.revisionBase {
+            closePhotoSocket()
+            return try await board.call(room, "scene", revision: revision, payload: payload, observing: true)
+        }
+        let tick = ProcessInfo.processInfo.systemUptime
+        if tick - lastPhotoSocketUse > 20 { closePhotoSocket() }
+        if photoSocket == nil, tick >= retryPhotoSocketAt, let candidate = board.openPhotoSocket(room) {
+            photoSocket = candidate
+            do {
+                guard case .string("photo1") = try await candidate.receive() else {
+                    throw BoardError(boardString("无法连接白板。"))
+                }
+            } catch {
+                closePhotoSocket()
+                retryPhotoSocketAt = tick + 30
+                try Task.checkCancellation()
+            }
+        }
+        guard let socket = photoSocket else {
+            return try await board.call(room, "scene", revision: revision, payload: payload, observing: true)
+        }
+        var value = UInt32(revision).bigEndian
+        let frame = withUnsafeBytes(of: &value) { Data($0) } + payload
+        do {
+            try await socket.send(.data(frame))
+            guard case .string(let packet) = try await socket.receive(),
+                  packet.hasPrefix("200|") else {
+                throw BoardError(boardString("白板的图片展示已经改变。"))
+            }
+            lastPhotoSocketUse = ProcessInfo.processInfo.systemUptime
+            return String(packet.dropFirst(4))
+        } catch {
+            closePhotoSocket()
+            throw error
+        }
+    }
+
+    private func enqueue(_ adjustment: BoardPhotoAdjustment) {
+        if case let .move(delta) = adjustment, case let .move(previous)? = pending.last {
+            pending[pending.count-1] = .move(CGSize(width: previous.width+delta.width, height: previous.height+delta.height))
+        } else if pending.count < 8 {
+            pending.append(adjustment)
+        }
+        guard worker == nil, !pending.isEmpty else { return }
+        worker = Task {
+            defer { worker = nil }
+            do {
+                let status = try await board.call(room, "status", observing: true).components(separatedBy: "|")
+                guard status.count == 2, status[0] == "photo", var revision = Int(status[1]) else {
+                    throw BoardError(boardString("请先确认白板正在展示图片。"))
+                }
+                note = ""
+                while !pending.isEmpty {
+                    try Task.checkCancellation()
+                    let command = pending.removeFirst()
+                    let raw: String
+                    if case .move = command {
+                        raw = try await move(command.payload, revision: revision)
+                    } else {
+                        raw = try await board.call(room, "scene", revision: revision,
+                                                   payload: command.payload, observing: true)
+                    }
+                    let reply = raw.components(separatedBy: "|")
+                    guard reply.count == 2, reply[0] == "photo", let next = Int(reply[1]) else {
+                        throw BoardError(boardString("白板的图片展示已经改变。"))
+                    }
+                    revision = next
+                }
+            } catch {
+                pending.removeAll()
+                if !Task.isCancelled { note = error.localizedDescription }
+            }
+        }
+    }
+}
+
+// Ask the scene that owns the preview to rotate. BoardViewport keeps its
+// rotated layout for windows that cannot enter landscape.
+@MainActor struct BoardLandscapeRequest: UIViewRepresentable {
+    final class Anchor: UIView {
+        private weak var scene: UIWindowScene?
+        private var restorePortrait = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let window, let scene = window.windowScene, self.scene !== scene else { return }
+            self.scene = scene
+            DispatchQueue.main.async { [weak self, weak scene] in
+                guard let self, let scene, self.window?.windowScene === scene,
+                      scene.interfaceOrientation.isPortrait else { return }
+                self.restorePortrait = true
+                self.window?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape))
+            }
+        }
+
+        func restore() {
+            guard let scene, restorePortrait else { return }
+            self.scene = nil
+            restorePortrait = false
+            DispatchQueue.main.async { [weak scene] in
+                guard let scene, scene.interfaceOrientation.isLandscape else { return }
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.isUserInteractionEnabled = false
+        return anchor
+    }
+
+    func updateUIView(_ uiView: Anchor, context: Context) {}
+
+    static func dismantleUIView(_ uiView: Anchor, coordinator: ()) {
+        uiView.restore()
+    }
+}
+
+@MainActor struct BoardViewport: View {
+    @Environment(\.boardFamily) private var boardFamily
+    @ObservedObject var board:BoardControl
+    @ObservedObject var listening: BoardListening
+    let room: Connection
+    @Binding var remoteControl: Bool
+    @Binding var clickMode: UInt8
+    @Binding var remoteStatus: String
+    let sendRemote: (Data) -> Void
+    @AppStorage("teacher.preview.showBar") private var showBar = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showTextAlert = false
+    @State private var textDraft = ""
+    @State private var keyboardExpanded = false
+    @Environment(\.dismiss) private var dismiss
+    private var canRemote: Bool { room.base.scheme == "https" }
+    var body:some View {
+        GeometryReader { g in
+            let portrait=g.size.height>g.size.width
+            VStack(spacing: 0) {
+                HDCanvas(board:board,room:room,localViewport:true,showZoomControls:showBar,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendRemote)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        if showBar && remoteControl && keyboardExpanded { keyboardPanel }
+                    }
+                if showBar {
+                    VStack(spacing: 6) {
+                        if remoteControl {
+                            RemoteDeckBar(clickMode: $clickMode, send: sendRemote, onText: { showTextAlert = true },
+                                          onKeyboard: { keyboardExpanded.toggle() }, keyboardExpanded: keyboardExpanded)
+                        }
+                        if !listening.status.isEmpty || !remoteStatus.isEmpty {
+                            Text(listening.status.isEmpty ? remoteStatus : listening.status)
+                                .font(.caption).foregroundStyle(.white).lineLimit(1)
+                        }
+                        HStack(spacing: 8) {
+                            if canRemote { BoardListeningControls(listening: listening, board: board, room: room) }
+                            Spacer(minLength: 0)
+                            if canRemote {
+                                Button(remoteControl ? boardString("切回浏览") : boardString("操控白板")) {
+                                    remoteControl.toggle()
+                                    keyboardExpanded = false
+                                    remoteStatus = ""
+                                }
+                                .buttonStyle(BoardPressStyle(.prominent)).tint(remoteControl ? BoardPalette.active : boardFamily.action)
+                            }
+                            Button(boardString("隐藏工具栏")) {
+                                keyboardExpanded = false
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showBar = false }
+                            }
+                            .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+                            Button { dismiss() } label: { Image(systemName: "xmark") }
+                                .buttonStyle(BoardPressStyle(.bordered)).tint(.white).accessibilityLabel(boardString("结束预览"))
+                        }.controlSize(.small)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(BoardPalette.mediaBar)
+                }
+            }
+            .frame(width: portrait ? g.size.height : g.size.width,
+                   height: portrait ? g.size.width : g.size.height)
+            .overlay(alignment: .topTrailing) {
+                if !showBar {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showBar = true }
+                    } label: {
+                        Label(boardString("显示工具栏"), systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .foregroundStyle(.white)
+                            .background(BoardPalette.mediaBar.opacity(0.95), in: Capsule())
+                    }
+                    .buttonStyle(BoardPressStyle(.plain))
+                    .padding(12)
+                }
+            }
+            .rotationEffect(.degrees(portrait ? 90 : 0))
+            .position(x: g.size.width / 2, y: g.size.height / 2)
+            .animation(nil, value: portrait)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .background { BoardLandscapeRequest() }
+        .alert(boardString("发送到白板输入框"), isPresented: $showTextAlert) {
+            TextField(boardString("输入文字"), text: $textDraft)
+            Button(boardString("发送")) {
+                if let pkt = RemotePacket.text(textDraft) { sendRemote(pkt) }
+                textDraft = ""
+            }
+            Button(boardString("取消"), role: .cancel) { textDraft = "" }
+        }
+    }
+
+    // Keep the expanded buttons in the viewport so they share its landscape transform
+    // even when the system keeps the window in portrait.
+    private var keyboardPanel: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(RemoteDeckKey.allCases) { key in
+                    Button {
+                        keyboardExpanded = false
+                        key.perform(send: sendRemote, onText: { showTextAlert = true })
+                    } label: {
+                        Text(boardString(key.rawValue)).font(.subheadline)
+                            .fixedSize()
+                            .frame(minHeight: 36)
+                    }
+                }
+            }
+            .padding(6)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+        .background(BoardPalette.mediaBar.opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
+        .padding([.horizontal, .bottom], 8)
+    }
+}

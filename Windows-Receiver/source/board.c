@@ -187,10 +187,12 @@ static int handle_request(Command *c){
         sprintf(c->result,"B1|upload1");return 200;
     }
     if(c->action==A_SCENE&&c->size&&c->data[0]=='U')return media_upload(c);
-    if(c->action==A_PLAN&&c->size==17&&(bytes_eq(c->data,"hdframe2|",9)||bytes_eq(c->data,"hdframe3|",9))){
+    // 局部更新沿用整帧的设备租约和教室校验，末尾是教师端已显示的画面摘要。
+    if(c->action==A_PLAN&&c->size==17&&bytes_eq(c->data,"hdframe",7)&&
+       c->data[7]>='2'&&c->data[7]<='5'&&c->data[8]=='|'){
         if(!c->cloudLease)return 403;
         for(int i=9;i<17;i++){unsigned char ch=c->data[i];if(!((ch>='0'&&ch<='9')||(ch>='a'&&ch<='f')))return 400;}
-        return lesson_frame_bin(c,(const char*)c->data+9,c->data[7]=='3');
+        return lesson_frame_bin(c,(const char*)c->data+9,c->data[7]-'0');
     }
     if(c->action==A_PLAN&&c->size==7&&bytes_eq(c->data,"hdframe",7))return c->cloudLease?lesson_frame(c,2):403;
     if(c->action==A_PLAN&&c->size==8&&bytes_eq(c->data,"audmon|",7)&&c->data[7]>='0'&&c->data[7]<='3')
