@@ -115,7 +115,10 @@ sealed partial class Teacher {
                source.GetLeftPart(UriPartial.Authority)!=origin.GetLeftPart(UriPartial.Authority)||source.AbsolutePath!="/call")return;
             string state;
             try{state=e.TryGetWebMessageAsString();}catch(ArgumentException){return;}
-            if(state=="classboard-call-connected")SetCallState("视频通话已接通",NoticeTone.Success);
+            if(state=="classboard-call-connected"){
+                SetCallState("视频通话已接通",NoticeTone.Success);
+                SyncEmbeddedWebRtcMic(callMic.Checked);
+            }
             else if(state=="classboard-call-ended")SetCallState("通话已结束",NoticeTone.Progress);
         };
         core.PermissionRequested += (s, e) => {
@@ -124,6 +127,16 @@ sealed partial class Teacher {
             }
         };
         rtcReady = true;
+    }
+
+    // 将外层 WinForms「开启教师端麦克风」复选框状态同步到内嵌 WebView2 通话页。
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void SyncEmbeddedWebRtcMic(bool on) {
+        try {
+            if (rtcActive && rtcReady && rtcWebView != null && !rtcWebView.IsDisposed && rtcWebView.CoreWebView2 != null) {
+                var _ = rtcWebView.CoreWebView2.ExecuteScriptAsync("if(typeof window.setNativeMic==='function')window.setNativeMic(" + (on ? "true" : "false") + ");");
+            }
+        } catch { }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

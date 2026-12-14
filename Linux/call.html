@@ -247,27 +247,35 @@ function disableMic(s){
   if(s.stream){s.stream.getTracks().forEach(t=>t.stop());s.stream=null}
   s.parts.length=0;
 }
+// 复用已有麦克风流（如 WebRTC 回退 HTTPS 时）并按当前通道挂载 WebRTC sender 或 HTTPS AudioWorklet。
 async function enableMic(s){
-  if(s.stream)return;
-  if(!navigator.mediaDevices?.getUserMedia)throw Error('当前页面无法使用麦克风，请使用 HTTPS 地址。');
-  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-  if(current!==s||!el('mic').checked){stream.getTracks().forEach(t=>t.stop());return}
-  s.stream=stream;
-  const track=stream.getAudioTracks()[0];
+  if(!s.stream){
+    if(!navigator.mediaDevices?.getUserMedia)throw Error('当前页面无法使用麦克风，请使用 HTTPS 地址。');
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    if(current!==s||!el('mic').checked){stream.getTracks().forEach(t=>t.stop());return}
+    s.stream=stream;
+  }
+  const track=s.stream.getAudioTracks()[0];
   if(s.audioSender&&track){
     try{await s.audioSender.replaceTrack(track);}catch{}
   }
-  if(s.rtcActive||!s.audio)return;
+  if(s.rtcActive||!s.audio||s.node)return;
   if(!s.workletLoaded){
     await s.audio.audioWorklet.addModule('/pcm.js');
     s.workletLoaded=true;
   }
   if(current!==s||!el('mic').checked){disableMic(s);return}
   s.node=new AudioWorkletNode(s.audio,'call-microphone');
-  s.source=s.audio.createMediaStreamSource(stream);
+  s.source=s.audio.createMediaStreamSource(s.stream);
   s.source.connect(s.node);s.node.connect(s.audio.destination);
   s.node.port.onmessage=e=>{if(el('mic').checked){s.parts.push(new Uint8Array(e.data));if(s.parts.length>8)s.parts.shift()}};
 }
+// 供 Windows 教师端外层工具栏同步 WebRTC 内嵌页的麦克风开关。
+window.setNativeMic=function(on){
+  const box=el('mic');if(!box)return;
+  const next=!!on;if(box.checked===next&&(!next||current?.stream))return;
+  box.checked=next;if(typeof box.onchange==='function')box.onchange();
+};
 function setTx(kind,label){
   const b1=el('txBadge'),b2=el('stageTxBadge');
   if(!kind){b1.hidden=true;b2.hidden=true;return;}

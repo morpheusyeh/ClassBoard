@@ -6,6 +6,7 @@
 
 ## 最新进展（2026-12-13 · 未发版提交 `7102710`）
 
+- **视频通话麦克风修复**：修复 iOS 视频通话切开麦克风时 `AVAudioEngine` 已启动导致 `inputNode` 0 Hz 格式失败并支持 8 kHz HFP；Windows 教师端通过 `SyncEmbeddedWebRtcMic` / `window.setNativeMic` 将外层「开启教师端麦克风」复选框同步到内嵌 WebRTC；修复 `Linux/call.html` 在 WebRTC 回退 HTTPS 时复用已有 `s.stream` 却跳过挂载 `AudioWorkletNode` 的缺陷。
 - **构建与学校服务器**：[Actions 构建 49131200741](https://github.com/morpheusyeh/ClassBoard/actions/runs/49131200741)（`publish_release=false`）四端全部通过，iOS IPA `3.6.13 (27)` 通过 `tests/ios-ipa.py` 及 `Info.plist` 扩展项校验。四个受维护包（Linux 服务端、Windows 白板轻量包、Windows 教师端、iOS IPA）已上传至学校服务器下载中心且 SHA-256 全部匹配，学校服务端已自动热更新至 `3.6.13`。尚未在真机验收新功能，未发新 GitHub Release。
 - **待发图片旋转与远程白板旋转**：`scene` 新增单字节 `L`（逆时针 90°）与 `R`（顺时针 90°），`Linux/native/relay.c` 将其纳入图片调整命令支持与实时讲话并发排队；白板 `scene.h` 调用 GDI+ `GdipImageRotateFlip` 旋转并居中重绘，不递增展示修订号（旧版白板返回 `400`）。iOS、Windows 教师端与网页 `phone.html` 均支持发送前本地旋转和远程控制白板旋转。协议细节见[接口与兼容性](docs/protocol.md)。
 - **iOS 后台刷新与本地通知**：`BoardBackgroundRefresh` 注册 `BGAppRefreshTask`（`org.classboard.localremote.inbox-refresh`）并复用 `/account/inbox-heads` 与 `/b/{room}/api/inbox`，**默认关闭**（避免与 Bark 重复提醒），可在「设置 → 通知」按需开启。钥匙串令牌访问级别已改为 `AfterFirstUnlockThisDeviceOnly` 并在前台启动时自动迁移。

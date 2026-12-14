@@ -2,8 +2,12 @@
 
 ## 未发布
 
+- 修复视频通话多个场景下麦克风不可用的问题：
+  - **iOS 视频通话**：修复从媒体播放模式切换开启麦克风时 `AVAudioEngine` 已先启动导致 `inputNode` 返回 `0 Hz` / 无法采集的问题（改为先停止/延迟启动引擎、挂载输入 tap 后再启动），同时支持 8 kHz 蓝牙 HFP 麦克风重采样。
+  - **Windows 教师端内置 WebRTC 视频通话**：将外层工具栏「开启教师端麦克风」复选框通过 `window.setNativeMic` 实时同步到内嵌 WebView2 通话页，解决全屏铺满画面时勾选外层麦克风无效的问题。
+  - **网页端与内嵌页 WebRTC 回退 HTTPS**：修复 `Linux/call.html` 的 `enableMic` 在已有麦克风流时直接返回导致 WebRTC 降级回 HTTPS 后未挂载 `AudioWorkletNode`、麦克风静音的问题。
+  - 已通过 Windows 教师端 .NET 4.8 编译与 `Linux/call.html` 脚本语法检查；待 macOS Xcode 构建及各端真机验收。
 - 为 Linux 服务端、网页端、Windows 白板与教师端、iOS 原生端及构建和测试脚本补充注释，增加跨端源码索引。原有代码行保持不变。Linux 编译、白板交叉编译及消息、播放历史、媒体和传输回归通过。
-
 - 已通过 [Actions 四端构建 49131200741](https://github.com/morpheusyeh/ClassBoard/actions/runs/49131200741)（提交 `7102710`，`publish_release=false`）及 `tests/ios-ipa.py` 验包，四项受维护产物已上传学校服务器下载中心并完成 SHA-256 校验，学校服务端已自动热更新至 `3.6.13`（仍待各端真机验收）。
 - iOS 原生端支持从系统「分享 / 打开方式」直接选择「课堂白板」接收照片、音频与任意文件（[Info.plist](iOS/ClassBoard/Sources/Info.plist) 注册 `CFBundleDocumentTypes` 与 `LSSupportsOpeningDocumentsInPlace=false`，不额外占用免费 Apple ID 的 App ID 配额）：图片自动导入「媒体 → 图片」（可旋转后发送），音频导入「媒体 → 语音」（可试听或发送），其他文件暂存到「媒体 → 文件」待确认教室后发送。
 - 支持待发图片本地旋转与远程控制白板旋转图片：

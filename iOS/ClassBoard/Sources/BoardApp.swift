@@ -2159,11 +2159,12 @@ private final class SpeechPackets {
     private var data = Data()
     private let packetBytes: Int
     init(packetBytes: Int = 12800) { self.packetBytes = packetBytes }
+    // 将任意采样率（含 8 kHz 蓝牙 HFP 或 48 kHz 机内麦）重采样为 16 kHz 单声道 16-bit PCM。
     func consume(_ buffer: AVAudioPCMBuffer, rate: Double, emit: (Data) -> Void) {
         guard let values = buffer.floatChannelData?[0] else { return }
         for i in 0..<Int(buffer.frameLength) {
             sum += Double(values[i]); samples += 1; phase += 16000
-            if phase >= rate {
+            while phase >= rate {
                 phase -= rate
                 var value = Int16((min(1,max(-1,sum/Double(samples)))*32767).rounded()).littleEndian
                 withUnsafeBytes(of:&value) { data.append(contentsOf:$0) }
@@ -2599,7 +2600,8 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         }
     }
 
-    private func configurePlayback(recording: Bool) throws {
+    // 配置实时通话音频图；开启麦克风时先不启动引擎，待 inputNode 挂载 tap 后再启动，避免 iOS 返回 0 Hz 采样率。
+    private func configurePlayback(recording: Bool, startEngine: Bool = true) throws {
         playbackGeneration += 1
         queuedSamples = 0
         if player.engine != nil { player.stop() }
@@ -2618,8 +2620,10 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
         player.volume = outputMuted ? 0 : 1
-        try engine.start()
-        player.play()
+        if startEngine {
+            try engine.start()
+            player.play()
+        }
     }
 
     func start(room: Connection, video: Bool) {
@@ -2736,7 +2740,7 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         guard ready, !microphone else { return }
         guard allowed else { status = boardString("请在 iPhone 设置中允许使用麦克风。"); return }
         if videoSession {
-            do { try configurePlayback(recording: true) }
+            do { try configurePlayback(recording: true, startEngine: false) }
             catch {
                 status = boardString("无法启用麦克风。")
                 restoreMediaPlayback()
@@ -2752,16 +2756,20 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         catch { status = boardString("无法恢复媒体播放，请重新连接教室。") }
     }
 
+    // 挂载输入 tap 前先停止 AVAudioEngine，确保 iOS 在 .playAndRecord 下正确初始化硬件 inputNode。
     private func enableMicrophone() {
         if rtcConnected && !videoSession {
             rtcAudio?.isEnabled = true
             microphone = true
             return
         }
+        let wasRunning = engine.isRunning
+        if wasRunning { engine.stop() }
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate >= 16000, inputFormat.channelCount > 0,
+        guard inputFormat.sampleRate >= 8000, inputFormat.channelCount > 0,
               inputFormat.commonFormat == .pcmFormatFloat32, !inputFormat.isInterleaved else {
+            if wasRunning { try? engine.start(); player.play() }
             status = boardString("当前麦克风格式不可用。"); return
         }
         let packetizer = SpeechPackets(packetBytes: 3200)
@@ -2769,8 +2777,16 @@ private func makeVoicePCMBuffer(_ pcm: Data, format: AVAudioFormat) -> AVAudioPC
         input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
             packetizer.consume(buffer, rate: inputFormat.sampleRate) { queue.append($0) }
         }
-        micTap = true
-        microphone = true
+        do {
+            engine.prepare()
+            try engine.start()
+            player.play()
+            micTap = true
+            microphone = true
+        } catch {
+            input.removeTap(onBus: 0)
+            status = boardString("无法启用麦克风。")
+        }
     }
 
     private func disableMicrophone() {

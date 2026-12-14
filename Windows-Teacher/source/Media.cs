@@ -161,6 +161,8 @@ sealed partial class Teacher {
                 }
             }
         };
+        // 内嵌 WebRTC 模式下同步外层工具栏的麦克风复选框（HTTPS 模式由 Live() 单独监听）。
+        callMic.CheckedChanged+=(s,e)=>{if(rtcActive)SyncEmbeddedWebRtcMic(callMic.Checked);};
         bar.Controls.Add(callMic);
         bar.Controls.Add(callTxBadge);
         bar.Controls.Add(callStateBadge);
