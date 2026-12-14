@@ -2,6 +2,7 @@
 # 推送队列与教师前台收件游标相互独立。通知发送失败不能删除原始来信。
 """Send a Bark alert for each queued classroom event."""
 from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import json
 import re
 import sqlite3
@@ -40,6 +41,16 @@ def send_bark(opener, device_key, room, body):
 
 
 def main():
+    # 锁覆盖整个线程池生命周期，恢复期间宁可等待下一个定时周期，也不投递旧快照里的消息。
+    with open('state/db/maintenance.lock', 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        drain()
+
+
+def drain():
     now = int(time.time())
     with sqlite3.connect('state/db/classboard.db', timeout=5) as db:
         db.execute('PRAGMA foreign_keys=ON')

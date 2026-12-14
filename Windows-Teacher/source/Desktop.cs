@@ -232,6 +232,8 @@ sealed partial class Teacher {
         Func<Task> fetchFrame=async()=>{
             if(fetching||!active||rooms.SelectedItem==null||WindowState==FormWindowState.Minimized)return;
             fetching=true;int seq=generation;var cancellation=preview.Token;
+            // 仅统计本次取帧和解码，不把静止降频或最小化时的停顿算入耗时。
+            var frameTime=Stopwatch.StartNew();
             try{
                 Bitmap bitmap;
                 if(localRoom){
@@ -249,7 +251,7 @@ sealed partial class Teacher {
                 waitingForFrame=false;
                 /* 画面静止且未操控时逐步放宽拉帧间隔，减少无效请求与白板端编码开销。 */
                 timer.Interval=remoteCtrl?280:unchanged>=4?1400:unchanged>=2?1000:650;
-                hint.Text=localRoom?"课堂展示实时画面（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板（左键/双击/右键/拖拽/滚轮）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片；点击「桌面操控」可操作桌面";
+                hint.Text=(localRoom?"课堂展示实时画面（局域网模式）":remoteCtrl?"远程桌面操控中 · 点击画面操作白板（左键/双击/右键/拖拽/滚轮）":"Windows 主屏幕实时画面 · 按住画面拖动可移动白板图片；点击「桌面操控」可操作桌面")+" · "+frameTime.ElapsedMilliseconds+" ms";
             }catch(Exception ex){
                 if(seq==generation){
                     if(RetryDesktop(ex)){

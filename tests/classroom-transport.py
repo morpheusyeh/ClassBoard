@@ -110,6 +110,10 @@ def test(root, directory):
             else:
                 raise AssertionError("test server did not start")
             assert status == 200
+            # 服务实际监听期间也能生成一致快照，但禁止直接恢复。
+            subprocess.run([exe, "backup-db", "online"], cwd=directory, check=True, stdout=subprocess.DEVNULL)
+            assert subprocess.run([exe, "restore-db", "online", "rescue"], cwd=directory,
+                                  stderr=subprocess.DEVNULL).returncode == 1
             # 健康摘要仅供已登录管理员查询。检查字段可解析且磁盘及队列采样成功。
             assert form("/admin/runtime")[0] == 401
             admin["Cookie"] = cookie.split(";", 1)[0]

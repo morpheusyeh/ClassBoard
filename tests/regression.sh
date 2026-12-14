@@ -13,4 +13,5 @@ done
 cc -D_GNU_SOURCE -ffunction-sections -fdata-sections -Wl,--gc-sections tests/release-poll.c Linux/native/storage.c -pthread -lcrypto -lsqlite3 -o "$scratch/release"
 "$scratch/release"
 python3 tests/bark-delivery.py
+python3 tests/database-backup.py
 python3 tests/classroom-transport.py

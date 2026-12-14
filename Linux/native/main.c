@@ -413,6 +413,15 @@ static int run(void){
 int main(int argc,char **argv){
     service_started=now();
     umask(0077);
+    // 在线服务、常规命令和备份共享维护锁。恢复独占该锁，必须在开库或迁移之前获取。
+    int maintenance=open("state/db/maintenance.lock",O_CREAT|O_RDWR|O_CLOEXEC,0600);
+    int restoring=argc>=2&&!strcmp(argv[1],"restore-db");
+    if(maintenance<0||flock(maintenance,(restoring?LOCK_EX:LOCK_SH)|LOCK_NB)){
+        fprintf(stderr,"Database maintenance lock unavailable.\n");return 1;
+    }
+    // 维护命令不执行服务启动时的建表和迁移，参数错误时也不得创建空库。
+    if(argc>=2&&!strcmp(argv[1],"backup-db"))return argc==3?database_command(NULL,argv[2]):2;
+    if(argc>=2&&!strcmp(argv[1],"restore-db"))return argc==4?database_command(argv[2],argv[3]):2;
     if(!storage_open()){fprintf(stderr,"Cannot open state/db/classboard.db\n");return 1;}
     if(argc==2&&!strcmp(argv[1],"serve"))return run();
     Network cfg={0};
@@ -440,5 +449,5 @@ int main(int argc,char **argv){
         char existing[65];if(room_key(argv[2],existing))return constant_equal(existing,key)?0:1;
         return room_save(argv[2],argv[2],key,1)==200?0:1;
     }
-    fprintf(stderr,"classboard serve | init PUBLIC_IPV4 BIND_IPV4 PORT | reset-admin | show-network | set-network BIND_IPV4 PORT | import-room ID KEYFILE\n");return 2;
+    fprintf(stderr,"classboard backup-db NAME | restore-db SOURCE RESCUE | serve | init PUBLIC_IPV4 BIND_IPV4 PORT | reset-admin | show-network | set-network BIND_IPV4 PORT | import-room ID KEYFILE\n");return 2;
 }

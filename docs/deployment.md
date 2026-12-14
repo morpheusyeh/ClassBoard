@@ -1,5 +1,35 @@
 # 部署、升级与发布
 
+## 数据库备份与恢复
+
+在安装目录用服务账号操作。名字只允许 1 至 64 个英文字母、数字、下划线或短横线，不能带扩展名、路径或复用现有文件名。在线备份示例：
+
+```bash
+cd /opt/classboard-relay
+sudo -u classboard-relay ./classboard backup-db before-upgrade
+```
+
+输出为 `state/db/backups/before-upgrade.db`。快照包括账号、密码摘要、教室凭据、网络配置、消息、库内图片和推送设置。文件权限为 0600。定期将快照复制到加密的异机存储并妥善管理保留期限。另行备份证书、外部文件、安装包和白板电脑上的配置与播放归档。备份期间 WAL 可能增长，恢复还需临时库及救援快照的空间。
+
+**恢复会替换现有账号、内容及网络配置。** 仅使用可信的本校快照。要求现有数据库可读、可备份且与快照表列匹配。禁止在恢复时部署、执行数据库脚本或让第三方写库。先停服并确认 Bark 任务已停止：
+
+```bash
+cd /opt/classboard-relay
+sudo systemctl stop classboard-bark.timer classboard-bark.service
+sudo systemctl stop classboard-relay.service
+sudo -u classboard-relay ./classboard restore-db before-upgrade rescue-01
+```
+
+命令会先验证输入，另存当前库到 `state/db/backups/rescue-01.db`，之后再恢复。失败时不要删除任何快照，先检查日志、名称、锁及可用空间。成功后检查监听地址，必要时先调整网络配置，再启动服务：
+
+```bash
+sudo -u classboard-relay ./classboard show-network
+sudo systemctl start classboard-relay.service
+sudo systemctl start classboard-bark.timer
+```
+
+如原来没有启用 Bark，略过相应的停止和启动命令。恢复后账号需要重新登录，旧的待执行指令和未投递推送不会重放。若要撤销恢复，按相同停服步骤执行 `restore-db rescue-01 rescue-02`。此流程不负责修复已损坏或缺失的目标库。
+
 ## 白板更新异常处理
 
 在白板主窗口或托盘右键点「检查并安装更新」。手动升级会重新核对包，建议先结束课堂展示。若自动更新启动失败，安装目录下的 `ClassBoard-failed.sha256` 记录最近一次失败摘要。相同摘要暂停自动重试，手动检查成功后清除对应标记，新摘要仍会自动检查。

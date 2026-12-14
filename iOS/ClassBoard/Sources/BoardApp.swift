@@ -3326,6 +3326,7 @@ private enum RemoteDeckKey: String, CaseIterable, Identifiable {
     @State private var image: UIImage?
     @State private var note = boardString("正在连接教室…")
     @State private var recovering = false
+    @State private var frameMillis = 0
     @Environment(\.scenePhase) private var phase
     @State private var lastPhotoTranslation = CGSize.zero
     @State private var zoom = CGFloat(1)
@@ -3401,7 +3402,7 @@ private enum RemoteDeckKey: String, CaseIterable, Identifiable {
                 }, including: localViewport && !remoteControl ? .all : .none)
             .overlay(alignment: .topLeading) {
                 if localViewport && showZoomControls && !recovering, let pixels = image?.cgImage {
-                    Text("\(pixels.width) × \(pixels.height)")
+                    Text("\(pixels.width) × \(pixels.height) · \(frameMillis) ms")
                         .font(.caption.monospacedDigit()).foregroundStyle(.white)
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(.black.opacity(0.74), in: Capsule()).padding(8)
@@ -3437,6 +3438,7 @@ private enum RemoteDeckKey: String, CaseIterable, Identifiable {
             var unchangedFrames = 0
             while !Task.isCancelled {
                 do {
+                    let started = DispatchTime.now().uptimeNanoseconds
                     let frame = try await board.previewFrame(for: room, hash: hash, original: original)
                     try Task.checkCancellation()
                     failures = 0
@@ -3458,10 +3460,15 @@ private enum RemoteDeckKey: String, CaseIterable, Identifiable {
                         note = boardString("白板端已停止共享")
                         return
                     }
+                    // 统计请求和解码时间，不含休眠。静止回应也显示实际往返时间。
+                    let elapsed = DispatchTime.now().uptimeNanoseconds - started
+                    frameMillis = Int(elapsed / 1_000_000)
                     // 画面连续静止时逐步放宽轮询间隔（450ms -> 750ms -> 1200ms），画面变化或操控时立即恢复。
                     let viewingDelay: UInt64 = unchangedFrames >= 5 ? 1_200_000_000 : unchangedFrames >= 2 ? 750_000_000 : 450_000_000
                     let editingDelay: UInt64 = unchangedFrames >= 3 ? 480_000_000 : 220_000_000
-                    try await Task.sleep(nanoseconds: onPhotoDrag != nil ? editingDelay : remoteControl ? 220_000_000 : viewingDelay)
+                    let target: UInt64 = onPhotoDrag != nil ? editingDelay : remoteControl ? 220_000_000 : viewingDelay
+                    // 先比较再减，避免慢请求触发无符号下溢。保留最短间隔防止重试过密。
+                    try await Task.sleep(nanoseconds: max(80_000_000, target > elapsed ? target - elapsed : 0))
                 } catch PreviewFailure.unsupported {
                     hash = original ? "00000000" : nil
                     original = false

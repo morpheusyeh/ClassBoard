@@ -21,6 +21,7 @@ typedef struct { char ip[16], public_ip[16]; int port; } Network;
 extern Network network;
 extern pthread_mutex_t settings_lock;
 extern const char *dbpath;
+int database_command(const char *source,const char *dest);
 double now(void);
 void random_hex(char *out, int bytes);
 int is_hex(const char *s, size_t n);

@@ -1213,6 +1213,11 @@ function packDrag(x1,y1,x2,y2){
  b[0]=77;b[1]=71;v.setUint16(2,x1,true);v.setUint16(4,y1,true);v.setUint16(6,x2,true);v.setUint16(8,y2,true);
  return b;
 }
+// 每次仅允许一个取帧请求。扣除本次取帧时间，慢网下保留 80 ms 间隔，静止画面继续降频。
+function previewWait(control,unchanged,elapsed){
+ const target=control?280:unchanged>=4?1400:unchanged>=2?1000:650;
+ return Math.max(80,target-elapsed);
+}
 async function openBoardModal(room){
  closeBoardModal();
  boardRoom=room;
@@ -1225,6 +1230,7 @@ async function openBoardModal(room){
  const seq=++boardSeq;
  let hd2Ok=true,lastHash='00000000',unchanged=0;
  while(seq===boardSeq&&!el('boardModal').hidden&&!document.hidden){
+  const started=performance.now();
   try{
    if(hd2Ok){
     let b;
@@ -1234,7 +1240,6 @@ async function openBoardModal(room){
     if(b.length>=7&&b[0]===70&&b[1]===51&&b[2]===124){
      if(b.length===7&&b[3]===115&&b[4]===97&&b[5]===109&&b[6]===101){
       unchanged=Math.min(unchanged+1,6);
-      el('boardStatus').textContent=boardCtrl?'远程操控中':'高清实时画面';
      }else if(b.length===10&&b[3]===115&&b[4]===116&&b[5]===111&&b[6]===112){
       throw Error('白板端已停止预览');
      }else if(b.length>12&&b[11]===124){
@@ -1243,7 +1248,6 @@ async function openBoardModal(room){
       const u=URL.createObjectURL(new Blob([b.subarray(12)],{type:'image/jpeg'}));
       if(boardFrameUrl)URL.revokeObjectURL(boardFrameUrl);boardFrameUrl=u;
       el('boardImg').src=u;
-      el('boardStatus').textContent=boardCtrl?'远程操控中':'高清实时画面';
      }else{hd2Ok=false;continue}
     }else{hd2Ok=false;continue}
    }else{
@@ -1252,14 +1256,14 @@ async function openBoardModal(room){
     if(seq!==boardSeq||el('boardModal').hidden)break;
     if(!r.startsWith('F2|/9j/'))throw Error(r==='F2|stopped'?'白板端已停止预览':'请更新白板端和服务端');
     el('boardImg').src='data:image/jpeg;base64,'+r.slice(3);
-    el('boardStatus').textContent=boardCtrl?'远程操控中':'高清实时画面';
    }
   }catch(e){
    if(seq===boardSeq){if(boardFrameUrl){URL.revokeObjectURL(boardFrameUrl);boardFrameUrl='';}el('boardImg').removeAttribute('src');el('boardStatus').textContent=e.message;el('boardHint').textContent='';}
    break;
   }
-  /* 画面静止且未操控时逐步放宽拉帧间隔，有新帧或操控时立即恢复全速。 */
-  const delay=boardCtrl?280:unchanged>=4?1400:unchanged>=2?1000:650;
+  const elapsed=performance.now()-started;
+  el('boardStatus').textContent=(boardCtrl?'远程操控中':'高清实时画面')+' · '+Math.round(elapsed)+' ms';
+  const delay=previewWait(boardCtrl,unchanged,elapsed);
   await new Promise(resolve=>{const t=setTimeout(()=>{boardWake=null;resolve();},delay);boardWake=()=>{clearTimeout(t);resolve();}});
  }
 }

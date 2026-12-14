@@ -45,3 +45,14 @@ vm.runInNewContext(js,{location:{protocol:'https:'},document:{createElement:t=>n
  assert(warning(2*gib,30*gib));
  assert(warning(-1,-1).includes('无法读取'));
 }
+
+// 模拟取帧耗时，覆盖正常、静止降频、操控和请求时间超过周期的情况。
+{
+ const page=fs.readFileSync(require.resolve('../Linux/teacher.html'),'utf8');
+ const wait=vm.runInNewContext(page.slice(page.indexOf('function previewWait('),page.indexOf('async function openBoardModal('))+';previewWait');
+ assert.equal(wait(false,0,100),550);
+ assert.equal(wait(false,2,100),900);
+ assert.equal(wait(false,4,100),1300);
+ assert.equal(wait(true,4,100),180);
+ assert.equal(wait(true,0,1200),80);
+}
