@@ -2,7 +2,8 @@
 
 ## 未发布
 
-- 修复与调整 Windows 白板端五项使用问题：
+- 修复与调整 Windows 白板端七项使用问题：
+  - **点击任务栏/状态栏图标不关闭窗口、点击托盘图标直接输入密码**：[board.c](Windows-Receiver/source/board.c) 改为仅 `WM_CLOSE`（点击关闭按钮）才收起到托盘，点击状态栏/任务栏图标或最小化不再关闭到托盘；[traylock.h](Windows-Receiver/source/traylock.h) 新增 `focus_lock_dialog()`（结合 `AttachThreadInput`、`DS_SETFOREGROUND` 与置前激活），点击托盘图标弹出密码框后直接将光标聚焦到密码输入框，无需再手动点击弹窗即可输入。
   - **输入初始密码后弹出主程序窗口**：在 [traylock.h](Windows-Receiver/source/traylock.h)、[tray.h](Windows-Receiver/source/tray.h)、[board_login.h](Windows-Receiver/source/board_login.h) 与 [board.c](Windows-Receiver/source/board.c) 修复首次设置初始教师管理密码（及 `SET_PASSWORD`）与白板账号登录（`--reconnect` 重启）后的窗口恢复与前台置顶逻辑，模态框关闭前先显示主窗并通过短置顶/取消置顶与 `BringWindowToTop` 确保主程序窗口稳定弹出到最前（不绕过已隐藏锁定的托盘状态）。
   - **精简系统 Microsoft 音色**：在 [speech.h](Windows-Receiver/source/speech.h) 过滤系统 SAPI/OneCore 音色，Microsoft 系列仅保留 `Huihui Desktop`（自带离线语音包与其他非微软音色保持不变，本机下拉框与各控制端远端音色列表同步生效）。
   - **播报音色下拉框鼠标滚轮/滚动条失效**：为 [board.c](Windows-Receiver/source/board.c) 中 `voiceBox`（及 `rateBox`）`COMBOBOX` 补齐 `WS_VSCROLL`（`0x50210003`）并加高下拉区至 `280 dp`，支持滚动条拖动与鼠标滚轮滑动选择音色。

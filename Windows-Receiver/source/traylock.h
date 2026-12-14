@@ -9,6 +9,8 @@ extern H GetDlgItem(H,int);
 extern int GetWindowTextW(H,W *,int);
 extern H SetFocus(H);
 extern int MapDialogRect(H,Rect *);
+extern U GetCurrentThreadId(void);
+extern int AttachThreadInput(U,U,int);
 
 typedef struct {unsigned char salt[16],digest[32];} LockRecord;
 static LockRecord lockRecord;
@@ -28,6 +30,20 @@ static void load_management(void){
 }
 static H lockWindow;
 static uint64_t retryAfter;
+
+/* 点击托盘图标时前台焦点常停留在任务栏，临时附加输入队列以确保密码框直接获焦可输入。 */
+static void focus_lock_dialog(H dlg,H input){
+    H fg=GetForegroundWindow();
+    U fgTid=fg?GetWindowThreadProcessId(fg,0):0,curTid=GetCurrentThreadId();
+    int attached=fgTid&&fgTid!=curTid&&AttachThreadInput(curTid,fgTid,1);
+    ShowWindow(dlg,5);
+    SetWindowPos(dlg,(H)(IP)-1,0,0,0,0,0x43);
+    SetWindowPos(dlg,(H)(IP)-2,0,0,0,0,0x43);
+    BringWindowToTop(dlg);
+    SetForegroundWindow(dlg);
+    if(input)SetFocus(input);
+    if(attached)AttachThreadInput(curTid,fgTid,0);
+}
 
 static int password_digest(const W *word,int length,unsigned char salt[16],unsigned char out[32]){
     H provider=0;
@@ -84,7 +100,7 @@ static IP lock_dialog(H dlg,U msg,UP wp,IP lp){
         lock_control(dlg,L"STATIC",L"",0,9,92,200,18,303);
         lock_control(dlg,L"BUTTON",L"确认",0x10001,65,113,74,18,1);
         lock_control(dlg,L"BUTTON",L"取消",0x10000,145,113,64,18,2);
-        SetFocus(first);return 0;
+        focus_lock_dialog(dlg,first);return 0;
     }
     if(msg==0x10||(msg==0x111&&(wp&65535)==2)){EndDialog(dlg,0);return 1;}
     if(msg==0x111&&(wp&65535)==1){
@@ -106,7 +122,7 @@ static IP lock_dialog(H dlg,U msg,UP wp,IP lp){
     return 0;
 }
 static void management(int action){
-    if(lockPrompt){if(lockWindow)SetForegroundWindow(lockWindow);return;}
+    if(lockPrompt){if(lockWindow)focus_lock_dialog(lockWindow,GetDlgItem(lockWindow,301));return;}
     if(action==SET_PASSWORD&&hasPassword==1){
         MessageBoxW(home,L"本机已设置教师管理密码。",L"管理密码",0x40);return;
     }
@@ -117,7 +133,7 @@ static void management(int action){
     lockAction=action;
     /* Empty, DWORD-aligned standard DLGTEMPLATE; controls are created at WM_INITDIALOG. */
     static const struct {U style,extended;unsigned short count,x,y,w,h,menu,cls,title;} dlg={
-        0x80c80880,0,0,0,0,219,139,0,0,0};
+        0x80c80a80,0,0,0,0,219,139,0,0,0};
     lockPrompt=1;
     IP rc=DialogBoxIndirectParamW(instance,&dlg,(trayHidden||classroomLocked)?0:home,lock_dialog,0);
     lockWindow=0;lockPrompt=0;

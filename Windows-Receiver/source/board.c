@@ -622,7 +622,8 @@ static IP window_proc(H hwnd,U msg,UP wp,IP lp){
         }
         if(shellRestart&&msg==shellRestart&&trayHidden){tray_hide();return 0;}
         if(msg==TRAY_OPEN){management(RESTORE_WINDOW);return 0;}
-        if(msg==0x10||(msg==0x112&&(wp&0xfff0)==0xf020)||(msg==5&&wp==1)){
+        /* 仅点击关闭按钮时收起到托盘；点击状态栏/任务栏图标或最小化不关闭窗口。 */
+        if(msg==0x10){
             if(!trayHidden)tray_hide();
             return 0;
         }
