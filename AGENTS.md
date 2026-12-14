@@ -1,5 +1,7 @@
 # ClassBoard 开发说明
 
+- 修改实现时在同一提交中补充或订正中文注释，写明关键约束、异步失效条件和失败恢复方式。涉及跨端逻辑时运行 `bash tests/regression.sh`，记录未覆盖的平台与测试。
+
 - 开始前阅读 [README](README.md) 和 [交接记录](HANDOFF.md)。构建参考 [开发与构建](docs/development.md)。修改能跨端生效的功能时，按 [接口与兼容性](docs/protocol.md) 核对 Linux、Windows 接收端及各控制端。
 - 部署默认使用原生 Linux + systemd。Windows 白板的更新由自身组件执行。保留现有教室配置、节目和凭据。
 - 不提交真实班级配置、设备密钥、教师或管理员密码、证书私钥、签名材料和部署数据库。

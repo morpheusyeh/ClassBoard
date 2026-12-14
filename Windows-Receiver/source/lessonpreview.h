@@ -96,10 +96,16 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex){
     if(GdipCreateBitmapFromHBITMAP(small,0,&bitmap))goto done;
     UP count=0,maxBytes=desktop>=2?1572864u:180000u;
     const U qualities[]={0,55,35};
-    unsigned attempts=desktop==3?3:1;
-    for(unsigned i=0;i<attempts;i++){
+    // 连续复杂帧沿用上次满足大小限制的质量档。留出空间后逐档恢复，避免每帧都重编码三次。
+    static unsigned preferred[4];
+    unsigned mode=desktop>=2&&desktop<=3?(unsigned)desktop:0;
+    unsigned attempts=mode?3:1;
+    for(unsigned i=preferred[mode];i<attempts;i++){
         if(encode_preview(bitmap,&jpeg,qualities[i],&encoded,&global))count=GlobalSize(global);
-        if(count&&count<=maxBytes)break;
+        if(count&&count<=maxBytes){
+            preferred[mode]=i&&count<maxBytes/2?i-1:i;
+            break;
+        }
         release_stream(encoded);encoded=0;global=0;count=0;
     }
     if(!count)goto done;

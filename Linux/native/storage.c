@@ -14,6 +14,17 @@ static sqlite3 *db;
 static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
 const char *dbpath="state/db/classboard.db";
 
+// 仅统计队列长度，不向管理界面暴露推送密钥或消息内容。
+int bark_backlog(void){
+    sqlite3_stmt *query=NULL;
+    int count=-1;
+    pthread_mutex_lock(&lock);
+    if(sqlite3_prepare_v2(db,"SELECT count(*) FROM bark_queue",-1,&query,NULL)==SQLITE_OK &&
+       sqlite3_step(query)==SQLITE_ROW)count=sqlite3_column_int(query,0);
+    sqlite3_finalize(query);
+    pthread_mutex_unlock(&lock);
+    return count;
+}
 void random_hex(char *out,int n){
     static const char digits[]="0123456789abcdef";
     unsigned char buf[32];

@@ -16,37 +16,6 @@ import WebRTC
 import BackgroundTasks
 import UserNotifications
 
-private enum BoardLanguage: String {
-    case system, chinese, english
-
-    static let storageKey = "appearance.language"
-    static let englishBundle = Bundle.main.path(forResource: "en", ofType: "lproj").flatMap { Bundle(path: $0) }
-
-    var resourceCode: String {
-        switch self {
-        case .system:
-            let preferred = Bundle.main.preferredLocalizations.first ?? Locale.preferredLanguages.first
-            return preferred?.lowercased().hasPrefix("zh") == true ? "zh-Hans" : "en"
-        case .chinese: return "zh-Hans"
-        case .english: return "en"
-        }
-    }
-}
-
-private func boardString(_ key: String, _ arguments: CVarArg...) -> String {
-    let preference = UserDefaults.standard.string(forKey: BoardLanguage.storageKey)
-    let code = (preference.flatMap { BoardLanguage(rawValue: $0) } ?? .system).resourceCode
-    let english = code == "en" ? BoardLanguage.englishBundle : nil
-    let text = english?.localizedString(forKey: key, value: key, table: nil) ?? key
-    return arguments.isEmpty ? text : String(format: text, locale: Locale(identifier: code), arguments: arguments)
-}
-
-private struct BoardError: LocalizedError {
-    let message: String
-    var errorDescription: String? { message }
-    init(_ message: String) { self.message = message }
-}
-
 private struct TransferReplyError: LocalizedError {
     let code: Int
     let reply: String
@@ -71,115 +40,6 @@ private enum PreviewFrame {
     case unchanged
     case idle
     case stopped
-}
-
-private struct Connection: Codable {
-    var base: URL
-    var pin: String
-    var token: String
-    var name: String? = nil
-    var alias: String? = nil
-    var roomId: String? {
-        guard base.scheme == "https", base.path.hasPrefix("/b/") else { return nil }
-        let id = String(base.path.dropFirst(3))
-        return id.isEmpty ? nil : id
-    }
-    var serverOrigin: URL? {
-        guard base.scheme == "https", let host = base.host else { return nil }
-        var origin = URLComponents()
-        origin.scheme = "https"
-        origin.host = host
-        origin.port = base.port
-        return origin.url
-    }
-
-    var label: String {
-        let baseName = alias ?? name ?? roomId ?? boardString("未命名班级")
-        if let id = roomId, baseName != id, !baseName.hasSuffix("（\(id)）") {
-            return "\(baseName)（\(id)）"
-        }
-        return baseName
-    }
-
-    static func parse(_ address: String, pin input: String) throws -> Self {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        let text = trimmed.contains("://") ? trimmed : "http://" + trimmed
-        if var remote = URLComponents(string: text), remote.scheme == "https",
-           let host = remote.host, remote.user == nil, remote.password == nil, remote.query == nil,
-           (1...65535).contains(remote.port ?? 443),
-           host.split(separator: ".").count == 4, host.split(separator: ".").allSatisfy({ UInt8($0) != nil }),
-           (remote.path.isEmpty || remote.path == "/" || remote.path.range(of: "^/b/[a-z0-9][a-z0-9-]{0,30}/?$", options: .regularExpression) != nil) {
-            remote.fragment = nil
-            if remote.port == 443 { remote.port = nil }
-            if remote.path.hasSuffix("/") { remote.path.removeLast() }
-            guard let url = remote.url else { throw BoardError(boardString("服务器地址无效。")) }
-            return Self(base: url, pin: "", token: "")
-        }
-        guard let parts = URLComponents(string: text), parts.scheme == "http",
-              let host = parts.host, parts.port == nil || parts.port == 18765,
-              parts.user == nil, parts.password == nil, parts.query == nil,
-              parts.path.isEmpty || parts.path == "/" else {
-            throw BoardError(boardString("请填写白板电脑显示的完整地址。"))
-        }
-        let fields = host.split(separator: ".", omittingEmptySubsequences: false)
-        let octets = fields.compactMap { part -> UInt8? in
-            guard !part.isEmpty, part.count <= 3, part.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
-            return UInt8(part)
-        }
-        guard fields.count == 4, octets.count == 4 else { throw BoardError(boardString("请使用电脑上显示的 IPv4 地址。")) }
-        let a = octets[0], b = octets[1]
-        guard a == 10 || (a == 172 && (16...31).contains(b)) || (a == 192 && b == 168)
-                || (a == 169 && b == 254) || (a == 100 && (64...127).contains(b)) else {
-            throw BoardError(boardString("请使用白板的局域网地址或 Tailscale 异地地址。"))
-        }
-        let pin = input.isEmpty ? parts.fragment ?? "" : input
-        guard pin.utf8.count == 8, pin.utf8.allSatisfy({ (48...57).contains($0) }) else {
-            throw BoardError(boardString("请输入电脑上的 8 位配对码。"))
-        }
-        let ip = octets.map { String($0) }.joined(separator: ".")
-        guard let base = URL(string: "http://\(ip):18765") else { throw BoardError(boardString("地址无效。")) }
-        return Self(base: base, pin: pin, token: "")
-    }
-}
-
-private struct RoomList: Codable {
-    var rooms: [Connection] = []
-    var removed: Set<URL> = []
-    var aliases: [String: String] = [:]
-}
-private enum StoredBoard {
-    static var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: Bundle.main.bundleIdentifier ?? "ClassBoard",
-         kSecAttrAccount as String: "paired-board"]
-    }
-    static func load() -> RoomList {
-        var q = query
-        q[kSecReturnData as String] = true
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return RoomList() }
-        if let list = try? JSONDecoder().decode(RoomList.self, from: data) { return list }
-        if let rooms = try? JSONDecoder().decode([Connection].self, from: data) { return RoomList(rooms: rooms) }
-        if let old = try? JSONDecoder().decode(Connection.self, from: data) { return RoomList(rooms: [old]) }
-        return RoomList()
-    }
-    static func save(_ connection: [Connection], removed: Set<URL>, aliases: [String: String]) -> Bool {
-        guard let data = try? JSONEncoder().encode(RoomList(rooms: connection, removed: removed, aliases: aliases)) else { return false }
-        let values: [String: Any] = [kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        let result = SecItemUpdate(query as CFDictionary, values as CFDictionary)
-        if result == errSecItemNotFound {
-            return SecItemAdd(query.merging(values) { _, value in value } as CFDictionary, nil) == errSecSuccess
-        }
-        return result == errSecSuccess
-    }
-    // 升级旧版钥匙串条目的访问级别，使锁屏状态下后台刷新也能读取学校令牌。
-    static func migrateAccessibilityIfNeeded() {
-        let values: [String: Any] = [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        _ = SecItemUpdate(query as CFDictionary, values as CFDictionary)
-    }
-    static func clear() { SecItemDelete(query as CFDictionary) }
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -288,7 +148,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
             localProbes.removeValue(forKey: item.base)?.cancel()
             localRoutes[item.base] = nil
             nextLocalProbe[item.base] = nil
-            UserDefaults.standard.removeObject(forKey: "classboard.inbox.latest." + item.base.absoluteString)
+            UserDefaults.standard.removeObject(forKey: item.inboxKey)
         }
         rooms = remaining
         choose(nil)
@@ -608,7 +468,17 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         case 403 where reply == "remote-stopped":
             throw BoardError(boardString("白板端已停止远程桌面操控。"))
         case 403:
-            if !observing && action != "pair" { rooms.removeAll { $0.base == board.base }; _ = StoredBoard.save(rooms, removed: removed, aliases: aliases); if connection?.base == board.base { choose(nil); address = board.base.absoluteString } }
+            // 迟到的拒绝响应不能注销已重新登录的同一教室。
+            if !observing && action != "pair" {
+                let retained = rooms.filter { $0.base != board.base || $0.token != board.token }
+                if retained.count != rooms.count && StoredBoard.save(retained, removed: removed, aliases: aliases) {
+                    rooms = retained
+                    if connection?.base == board.base && connection?.token == board.token {
+                        choose(nil)
+                        address = board.base.absoluteString
+                    }
+                }
+            }
             if board.base.scheme == "https" { throw BoardError(boardString("登录失效或教室授权已撤销，请重新登录。")) }
             throw BoardError(action == "pair" ? boardString("配对码有误，请核对 8 位数字。") : boardString("接收端的配对已失效，请重新配对。"))
         case 409 where reply == "quiet": throw BoardError(boardString("教室处于免打扰时段。"))
@@ -4337,8 +4207,8 @@ private extension BoardControl {
     }
 
     // 服务端按序号倒序返回。重复首页表示旧服务器忽略了游标，继续请求会造成死循环。
-    private func historyPages(_ room: Connection, _ action: String, _ body: String, after: Int64 = 0) async throws -> String {
-        var before: Int?
+    private func historyPages(_ room: Connection, _ action: String, _ body: String, after: Int64 = 0, firstPage: Bool = false, cursor: Int64? = nil) async throws -> String {
+        var before: Int? = cursor.map { Int($0) }
         var result = ""
         while true {
             try Task.checkCancellation()
@@ -4349,20 +4219,21 @@ private extension BoardControl {
                   let oldest = Int(last.prefix { $0 != "\t" }),
                   newest < (before ?? Int.max) else { break }
             result += page
-            if rows.count < (action == "inbox" ? 30 : 50) || Int64(oldest) <= after + 1 { break }
+            if firstPage || rows.count < (action == "inbox" ? 30 : 50) || Int64(oldest) <= after + 1 { break }
             before = oldest
         }
         return result
     }
 
-    func replyHistory(for room: Connection) async throws -> [InboxReplyRecord] {
+    func replyHistory(for room: Connection, firstPage: Bool = false, cursor: Int64? = nil) async throws -> [InboxReplyRecord] {
         let raw: String
         let reportsRead: Bool
         do {
-            raw = try await historyPages(room, "replyhistory", "read")
+            raw = try await historyPages(room, "replyhistory", "read", firstPage: firstPage, cursor: cursor)
             reportsRead = true
         } catch {
             try Task.checkCancellation()
+            if firstPage { throw error }
             raw = try await call(room, "replyhistory", observing: true)
             reportsRead = false
         }
@@ -4378,8 +4249,8 @@ private extension BoardControl {
         }
     }
 
-    func inboxEntries(for room: Connection, after: Int64 = 0) async throws -> [InboxEntry] {
-        let raw = try await historyPages(room, "inbox", "images", after: after)
+    func inboxEntries(for room: Connection, after: Int64 = 0, firstPage: Bool = false, cursor: Int64? = nil) async throws -> [InboxEntry] {
+        let raw = try await historyPages(room, "inbox", "images", after: after, firstPage: firstPage, cursor: cursor)
         return raw.split(separator: "\n").compactMap { row in
             let fields = row.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false)
             guard fields.count >= 3, let id = Int64(fields[0]), id > 0,
@@ -4402,6 +4273,7 @@ private extension BoardControl {
         let source: Connection
         var entries: [InboxEntry]?
         var replies: [InboxReplyRecord]?
+        var complete = false
         var id: URL { source.base }
 
         // 最近一条白板来信的时间与序号，用于将最新收到消息的班级排到列表最上方。
@@ -4471,6 +4343,7 @@ private extension BoardControl {
         do {
             let ack = try await board.call(entry.source, "inboxdelete", String(entry.id), observing: true)
             guard ack == "deleted" else { throw BoardError(boardString("无法删除消息。")) }
+            historyVersion += 1
             hiddenEntries.insert(entry.id)
             if let index = classrooms.firstIndex(where: { $0.id == entry.source.base }) {
                 classrooms[index].entries?.removeAll { $0.id == entry.id }
@@ -4568,6 +4441,46 @@ private extension BoardControl {
         @State private var windowStatus = boardString("正在读取白板窗口状态…")
         @State private var status = ""
         @State private var statusTone = BoardNoticeTone.progress
+        @State private var visibleCount = 30
+        @State private var expanding = false
+        // 新首页与已有回复无交集时可能缺页，重置旧游标，避免把两段不连续的历史直接拼接。
+        private func mergeReplies(_ recent: [InboxReplyRecord], at index: Int) {
+            let previous = classrooms[index].replies ?? []
+            if recent.count == 50, let boundary = recent.last?.id, previous.contains(where: { $0.id == boundary }) {
+                classrooms[index].replies = recent + previous.filter { $0.id < boundary }
+            } else {
+                classrooms[index].replies = recent
+                if recent.count == 50 { classrooms[index].complete = false }
+            }
+        }
+
+        // 双向游标独立，响应到达时核对原页边界，防止清空后恢复旧消息。
+        private func expandHistory() async {
+            guard !expanding, let current = classroom,
+                  let entries = current.entries, let replies = current.replies else { return }
+            expanding = true
+            defer { expanding = false }
+            let version = historyVersion
+            let source = current.source
+            do {
+                var incoming: [InboxEntry] = []
+                var outgoing: [InboxReplyRecord] = []
+                if let cursor = entries.last?.id {
+                    incoming = try await board.inboxEntries(for: source, firstPage: true, cursor: cursor)
+                }
+                if let cursor = replies.last?.id {
+                    outgoing = try await board.replyHistory(for: source, firstPage: true, cursor: cursor)
+                }
+                guard !Task.isCancelled, version == historyVersion,
+                      let i = classrooms.firstIndex(where: { $0.id == id && $0.source.token == source.token }),
+                      classrooms[i].entries?.last?.id == entries.last?.id,
+                      classrooms[i].replies?.last?.id == replies.last?.id else { return }
+                classrooms[i].entries?.append(contentsOf: incoming)
+                classrooms[i].replies?.append(contentsOf: outgoing)
+                classrooms[i].complete = incoming.count < 30 && outgoing.count < 50
+                visibleCount += 30
+            } catch { status = boardString("无法读取历史记录") }
+        }
         private var classroom: ClassroomInbox? { classrooms.first { $0.id == id } }
         private var target: InboxEntry? { quoted ?? classroom?.entries?.max(by: { $0.id < $1.id }) }
 
@@ -4591,9 +4504,9 @@ private extension BoardControl {
                 statusTone = .success
                 status = reply.fullScreen ? boardString("白板已确认全屏展示。") :
                     boardString("回复已保存，白板联网后可在发件窗口查看。")
-                if let history = try? await board.replyHistory(for: source),
+                if let history = try? await board.replyHistory(for: source, firstPage: true),
                    let index = classrooms.firstIndex(where: { $0.id == id && $0.source.token == source.token }) {
-                    classrooms[index].replies = history
+                    mergeReplies(history, at: index)
                 }
             } catch is InboxReplySourceExpired {
                 draft = originalDraft
@@ -4644,10 +4557,10 @@ private extension BoardControl {
                 let version = historyVersion
                 let stamp = try? await board.call(source, "replyhistory", "stamp", observing: true)
                 if !sending, stamp == nil || stamp != lastStamp,
-                   let history = try? await board.replyHistory(for: source), version == historyVersion,
+                   let history = try? await board.replyHistory(for: source, firstPage: true), version == historyVersion,
                    !Task.isCancelled, !sending,
                    let index = classrooms.firstIndex(where: { $0.id == id && $0.source.token == source.token }) {
-                    classrooms[index].replies = history
+                    mergeReplies(history, at: index)
                     lastStamp = stamp
                 }
                 do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
@@ -4665,7 +4578,14 @@ private extension BoardControl {
                             if items.isEmpty && classroom.entries != nil && classroom.replies != nil {
                                 unavailable("暂无对话")
                             }
-                            ForEach(items) { message in bubble(message) }
+                            if !classroom.complete && classroom.entries != nil && classroom.replies != nil && ((classroom.entries?.count ?? 0) >= 30 || (classroom.replies?.count ?? 0) >= 50) {
+                                Button { Task { await expandHistory() } } label: { Image(systemName: "ellipsis") }
+                                    .disabled(expanding).accessibilityLabel("加载更早的消息")
+                            } else if items.count > visibleCount {
+                                Button { visibleCount += 30 } label: { Image(systemName: "ellipsis") }
+                                    .accessibilityLabel("加载更早的消息")
+                            }
+                            ForEach(items.suffix(visibleCount)) { message in bubble(message) }
                         } else {
                             unavailable("暂无授权班级")
                         }
@@ -4839,9 +4759,9 @@ private extension BoardControl {
             let version = historyVersion
             var groups: [ClassroomInbox] = []
             for source in try await board.inboxRooms(for: room) {
-                let entries = try? await board.inboxEntries(for: source)
+                let entries = try? await board.inboxEntries(for: source, firstPage: true)
                 try Task.checkCancellation()
-                let replies = try? await board.replyHistory(for: source)
+                let replies = try? await board.replyHistory(for: source, firstPage: true)
                 try Task.checkCancellation()
                 groups.append(ClassroomInbox(source: source, entries: entries, replies: replies))
             }
@@ -5978,7 +5898,7 @@ private struct BoardAbout: View {
                 }
                 for room in group {
                     guard !Task.isCancelled else { return }
-                    let key = "classboard.inbox.latest." + room.base.absoluteString
+                    let key = room.inboxKey
                     let previous = defaults.string(forKey: key).flatMap { Int64($0) }
                     if let heads {
                         guard let id = room.roomId, let head = heads[id], head != previous else { continue }
@@ -6728,7 +6648,8 @@ private struct BoardAbout: View {
 
             for room in group {
                 guard !Task.isCancelled else { return false }
-                let key = "classboard.inbox.latest." + room.base.absoluteString
+                guard room.stillAuthorized else { continue }
+                let key = room.inboxKey
                 let previous = defaults.string(forKey: key).flatMap { Int64($0) }
                 if let heads {
                     guard let id = room.roomId, let head = heads[id], head != previous else { continue }
@@ -6741,9 +6662,10 @@ private struct BoardAbout: View {
                     hadError = true
                     continue
                 }
+                guard room.stillAuthorized else { continue }
                 let latest = entries.map(\.id).max() ?? 0
                 guard let previous, latest > previous else {
-                    if latest != previous { defaults.set(String(latest), forKey: key) }
+                    if previous == nil { defaults.set(String(latest), forKey: key) }
                     continue
                 }
                 // 后台按班级合并本次读到的新来信，用最新一条生成摘要。这里的数量只覆盖本次返回的明细。
@@ -6765,10 +6687,17 @@ private struct BoardAbout: View {
                 content.sound = .default
                 content.userInfo = ["roomBase": room.base.absoluteString]
 
-                let identifier = "classboard.inbox.\(room.roomId ?? room.base.absoluteString).\(latest)"
+                let identifier = room.inboxKey + "." + String(latest)
                 let notification = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
                 do {
+                    // 提交系统通知前后复核登录，处理系统调用期间退出的情况。
+                    guard room.stillAuthorized, !Task.isCancelled else { continue }
                     try await center.add(notification)
+                    guard room.stillAuthorized else {
+                        center.removePendingNotificationRequests(withIdentifiers: [identifier])
+                        center.removeDeliveredNotifications(withIdentifiers: [identifier])
+                        continue
+                    }
                     defaults.set(String(latest), forKey: key)
                 } catch {
                     hadError = true

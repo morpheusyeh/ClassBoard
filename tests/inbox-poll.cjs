@@ -91,6 +91,11 @@ async function checkHistory() {
   });
   for(const action of ['inbox','replyhistory']){
     calls=0;
+    // 摘要只请求首页，历史读取仍可取回全部记录。
+    const summary=await read({id:'a'},action,'',0,true);
+    assert.equal(calls,1);
+    assert.equal(summary.trim().split('\n').length,action==='inbox'?30:50);
+    calls=0;
     const rows=(await read({id:'a'},action,'')).trim().split('\n');
     assert.equal(rows.length,235);
     assert.equal(new Set(rows).size,235);

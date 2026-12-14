@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# 在 Linux 上执行离线回归。测试使用临时数据库、模拟推送和本机 TLS，不上传产物。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+make -C Linux/native
+for check in tests/*.cjs; do node "$check"; done
+for check in file-chunk media-upload-core playback-history; do
+  cc -std=c11 -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all "tests/$check.c" -o "$scratch/$check"
+  "$scratch/$check"
+done
+cc -D_GNU_SOURCE -ffunction-sections -fdata-sections -Wl,--gc-sections tests/release-poll.c Linux/native/storage.c -pthread -lcrypto -lsqlite3 -o "$scratch/release"
+"$scratch/release"
+python3 tests/bark-delivery.py
+python3 tests/classroom-transport.py

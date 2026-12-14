@@ -78,4 +78,6 @@ int quiet_period(const char *);
 Reply quiet_setting(Request *,const char *);
 int allowed_large(Request *r);
 int receiver_release_hash(char out[65]);
+Reply runtime_summary(void);
+int bark_backlog(void);
 #endif

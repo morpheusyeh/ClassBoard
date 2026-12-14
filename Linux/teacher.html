@@ -522,7 +522,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopDictati
 bindDictation(el('wordsDictate'),el('words'),el('wordsSpeechStatus'));
 bindDictation(el('inboxReplyDictate'),el('inboxReplyDraft'),el('inboxReplyStatus'));
 // 翻页以最小序号为边界，达到上次已提示的位置即可结束补读。旧服务器重复返回首页时停止。
-async function historyPages(room,action,body,after=0){
+async function historyPages(room,action,body,after=0,summary=false){
  const pages=[],session=token,limit=action==='inbox'?30:50;
  let before=null;
  for(;;){
@@ -531,24 +531,25 @@ async function historyPages(room,action,body,after=0){
   const lines=raw.trimEnd().split('\n');
   if(!raw||before!==null&&Number(lines[0].split('\t')[0])>=before)break;
   pages.push(raw);
+  if(summary)break;
   const last=Number(lines[lines.length-1].split('\t')[0]);
   if(lines.length<limit||!Number.isSafeInteger(last)||last<=after+1)break;
   before=last;
  }
  return pages.join('');
 }
-async function fetchInbox(room,after=0){
+async function fetchInbox(room,after=0,summary=false){
  const rows=[];
- for(const line of (await historyPages(room,'inbox','images',after)).trimEnd().split('\n')){
+ for(const line of (await historyPages(room,'inbox','images',after,summary)).trimEnd().split('\n')){
   const [seq,time,body,attachment]=line.split('\t');
   if(!body||!/^\d+$/.test(seq)||!/^\d+$/.test(time))continue;
   rows.push({seq:Number(seq),time:Number(time),room:room.id,roomName:room.name,hasImage:attachment==='image',body});
  }
  return rows;
 }
-async function fetchReplyHistory(room){
+async function fetchReplyHistory(room,summary=false){
  let raw,receipts=true;
- try{raw=await historyPages(room,'replyhistory','read')}
+ try{raw=await historyPages(room,'replyhistory','read',0,summary)}
  catch(error){
   if(error.code!==400)throw error;
   receipts=false;raw=await post(endpoint(room.id,'replyhistory'));
@@ -657,9 +658,11 @@ async function loadConversation(group,session,view,scrollToLatest=false){
  const generation=++group.generation;
  group.loading=true;
  if(activeConversation===group)el('inboxRefresh').disabled=el('inboxClear').disabled=true;
- const [entries,replies]=await Promise.allSettled([fetchInbox(group.room),fetchReplyHistory(group.room)]);
+ // 班级列表只拉取首屏。进入对话后再读取完整记录，禁止迟到的摘要覆盖对话。
+ const summary=activeConversation!==group;
+ const [entries,replies]=await Promise.allSettled([fetchInbox(group.room,0,summary),fetchReplyHistory(group.room,summary)]);
  if(session!==token||view!==inboxView||generation!==group.generation||!inboxDialog.open)return;
- group.loading=false;
+ group.loading=false;group.summary=summary;
  if(activeConversation===group)el('inboxRefresh').disabled=false;
  group.entries=entries.status==='fulfilled'?entries.value:null;
  group.replies=replies.status==='fulfilled'?replies.value:null;
@@ -670,7 +673,10 @@ async function loadConversation(group,session,view,scrollToLatest=false){
   const canScroll=list.scrollHeight-list.scrollTop-list.clientHeight<36;
   renderConversation(group,scrollToLatest||canScroll);
  }else if(!activeConversation&&inboxDialog.open){
-  el('allInboxText').replaceChildren(...sortedClassInboxes().map(item=>item.button));
+  const list=el('allInboxText');
+  sortedClassInboxes().forEach((item,i)=>{
+   if(list.children[i]!==item.button)list.insertBefore(item.button,list.children[i]||null);
+  });
  }
 }
 function showConversation(group){
@@ -679,7 +685,7 @@ function showConversation(group){
  el('inboxConversationTools').hidden=false;
  el('inboxRefresh').disabled=group.loading;
  renderConversation(group,true);
- if(group.generation===0)loadConversation(group,token,inboxView,true);
+ if(group.generation===0||group.summary||group.loading)loadConversation(group,token,inboxView,true);
 }
 function showClassroomList(){
  activeConversation=null;

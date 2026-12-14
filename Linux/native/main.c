@@ -17,6 +17,7 @@
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 Network network;
@@ -27,6 +28,19 @@ static const char *pem="tls/server.pem";
 static volatile sig_atomic_t reload_cert;
 static pthread_mutex_t budget_lock=PTHREAD_MUTEX_INITIALIZER;
 static size_t reserved_bytes,workers,photo_sockets;
+// 指标按需采样，连接锁只保护内存快照，文件系统和数据库查询在释放锁之后执行。
+Reply runtime_summary(void){
+    pthread_mutex_lock(&budget_lock);
+    size_t active=workers,photos=photo_sockets,bytes=reserved_bytes;
+    pthread_mutex_unlock(&budget_lock);
+    struct statvfs disk;
+    struct stat data;
+    long long available=statvfs("state/db",&disk)?-1:(long long)disk.f_bavail*(long long)disk.f_frsize;
+    long long size=stat("state/db/classboard.db",&data)?-1:(long long)data.st_size;
+    char line[240];
+    snprintf(line,sizeof line,"%zu %zu %zu %lld %lld %d",active,photos,bytes,available,size,bark_backlog());
+    return message(200,line);
+}
 typedef struct {int fd;SSL *ssl;char peer[48];} Client;
 
 double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec/1e9;}

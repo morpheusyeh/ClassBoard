@@ -80,7 +80,9 @@ a:hover{text-decoration:underline}
 <header><strong>课堂白板 <small id="serverVer"></small></strong><div class="row"><a href="/downloads" target="_blank">全端下载中心</a><button id="signout" hidden>退出登录</button></div></header>
 <main><p id="note" role="status" aria-live="polite"></p>
 <section id="login" class="card login"><h1>管理员登录</h1><form id="loginForm"><label>管理员账号<input name="user" value="admin" required autocomplete="username"></label><label>密码<input type="password" name="password" required autocomplete="current-password"></label><button class="primary">登录后台</button></form></section>
-<section id="panel" hidden><h1>白板管理后台</h1><nav class="tabs" aria-label="管理分类"><button data-tab="room" aria-pressed="true">教室</button><button data-tab="account" aria-pressed="false">手机账号</button><button data-tab="net" aria-pressed="false">网络设置</button><button data-tab="updates" aria-pressed="false">白板更新</button><button data-tab="asrUpdate" aria-pressed="false">语音转文字模型</button><button data-tab="teacherUpdate" aria-pressed="false">教师端更新</button><button data-tab="mobileUpdate" aria-pressed="false">移动端与脚本</button><button data-tab="serverUpdate" aria-pressed="false">服务端更新</button></nav>
+<section id="panel" hidden><h1>白板管理后台</h1>
+<details id="runtime"><summary>服务器运行状态</summary>
+<p id="metrics" aria-live="polite"></p><button type="button" id="sample">刷新状态</button></details><nav class="tabs" aria-label="管理分类"><button data-tab="room" aria-pressed="true">教室</button><button data-tab="account" aria-pressed="false">手机账号</button><button data-tab="net" aria-pressed="false">网络设置</button><button data-tab="updates" aria-pressed="false">白板更新</button><button data-tab="asrUpdate" aria-pressed="false">语音转文字模型</button><button data-tab="teacherUpdate" aria-pressed="false">教师端更新</button><button data-tab="mobileUpdate" aria-pressed="false">移动端与脚本</button><button data-tab="serverUpdate" aria-pressed="false">服务端更新</button></nav>
 <section id="room" class="grid"><div class="card"><h2>已添加的教室</h2><ul id="roomList"></ul></div><div class="card"><h2 id="roomTitle">添加教室</h2><form id="roomForm"><label>教室编号<input name="id" placeholder="例如 class2" pattern="[a-z0-9][a-z0-9\-]{0,30}" maxlength="31" required></label><label>教室名称<input name="label" placeholder="例如 八年级（2）班" maxlength="32" required></label><div class="row"><button class="primary">保存教室</button><button type="button" id="newRoom" hidden>取消编辑</button></div></form></div></section>
 <dialog id="boardLoginDialog"><form id="boardLoginForm">
 <h2>设置白板登录密码</h2>
@@ -152,6 +154,18 @@ function item(list,title,detail,buttons){
  const li=document.createElement('li'),name=document.createElement('div'),sub=document.createElement('small'),group=document.createElement('div');group.className='row';
  name.textContent=title;sub.textContent=detail;name.append(sub);group.append(...buttons);li.append(name,group);list.append(li);
 }
+// 仅在管理员展开或点击刷新时采样，不增加常驻轮询。
+async function sampleRuntime(){
+ const target=$('metrics');
+ target.textContent='正在读取…';
+ try{
+  const [active,photos,bytes,free,db,queue]=(await api('runtime')).trim().split(/\s+/).map(Number);
+  const mib=n=>n>=0?(n/1048576).toFixed(1)+' MiB':'未知';
+  target.textContent='连接 '+active+' · 图片控制连接 '+photos+' · 请求预留 '+mib(bytes)+' · 数据库主文件 '+mib(db)+' · 可用磁盘 '+mib(free)+' · Bark 待投递 '+(queue>=0?queue:'未知');
+ }catch{target.textContent='无法获取状态，请检查登录和服务器版本。'}
+}
+$('runtime').ontoggle=()=>{if($('runtime').open)sampleRuntime()};
+$('sample').onclick=sampleRuntime;
 async function refresh(){
  const [roomData,userData,netData]=await Promise.all([api('rooms'),api('users'),api('settings')]);
  rooms=lines(roomData);users=lines(userData);$('roomList').textContent='';$('users').textContent='';

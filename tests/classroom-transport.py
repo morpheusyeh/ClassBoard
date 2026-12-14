@@ -110,7 +110,11 @@ def test(root, directory):
             else:
                 raise AssertionError("test server did not start")
             assert status == 200
+            # 健康摘要仅供已登录管理员查询。检查字段可解析且磁盘及队列采样成功。
+            assert form("/admin/runtime")[0] == 401
             admin["Cookie"] = cookie.split(";", 1)[0]
+            code, metrics, _ = form("/admin/runtime")
+            assert code == 200 and len(metrics.split()) == 6 and min(map(int, metrics.split())) >= 0
             for room in ("c1", "other"):
                 assert form("/admin/create-room", id=room, label=room)[0] == 200
             for name, room in (("teacher", "c1"), ("otherteacher", "other")):

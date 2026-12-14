@@ -138,6 +138,7 @@ static const W *unpack(const unsigned char *zip,U size){
     }
     return pos==size-22&&partsList[PARTS-1].seen?0:bad;
 }
+extern int GetDiskFreeSpaceExW(const W *,uint64_t *,uint64_t *,uint64_t *);
 static const W *fetch_package(CloudClient *c,unsigned char **package,U *size,char hash[65],int automatic){
     unsigned char *meta=0;int n=0,code=cloud_call(c,"release","",99,&meta,&n);
     if(code==404)return L"服务器尚未发布白板更新包。";
@@ -150,6 +151,10 @@ static const W *fetch_package(CloudClient *c,unsigned char **package,U *size,cha
     W installedHash[1024];
     _snwprintf(installedHash,1024,L"%lsClassBoard-update.sha256",installDir);
     if(automatic&&same_file(installedHash,(const unsigned char *)hash,64))return 0;
+    // 预留暂存与回滚空间。实际解包仍逐文件检查写入结果。
+    uint64_t available=0;
+    if(GetDiskFreeSpaceExW(installDir,&available,0,0)&&available<2ull*(U)len+8388608ull)
+        return L"磁盘剩余空间不足，请清理后重试更新。";
     *package=malloc(len);if(!*package)return L"内存不足。";*size=(U)len;
     for(int at=0;at<len;){
         _snwprintf(stepText,200,L"正在下载白板更新　%d%%",(int)(100ull*at/len));update_status(stepText);

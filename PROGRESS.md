@@ -1,5 +1,13 @@
 # 当前开发进度
 
+## 2026-12-14 五阶段首轮优化
+
+1. 已实现会话隔离、归档重试与中断后重新清理。待验证断电恢复及移除过期提示。
+2. 已实现首屏读取、iOS 按需翻页、教师端分批补收及 Bark 并发。待压测百班、十万条历史和大附件。
+3. 已实现高清 JPEG 质量分档复用。局部帧、硬件编码与网络时延统计尚未实现。
+4. 已实现磁盘预检和六项后台指标。白板重启健康回滚、数据库备份恢复、磁盘告警与 CPU 统计待做。
+5. 已拆出 iOS 会话模块，统一 Linux 回归入口。媒体、通话和页面仍需继续拆分。
+
 - 2026-12-14 已修复班级同步的会话竞态、白板更新摘要锁竞争和预览像素读取时序。待 iOS、Windows 教师端原生构建与实机切换账号、白板动态画面验收。
 
 - 已完成白板端推送自动更新与状态保留重启：Linux 服务端（[release.h](Linux/native/release.h)、[relay.c](Linux/native/relay.c)）在 `/b/{room}/board/poll` 响应头推送 `X-Board-Release` 哈希；Windows 白板端（[cloud.h](Windows-Receiver/source/cloud.h)、[receiver_update.h](Windows-Receiver/source/receiver_update.h)、[board.c](Windows-Receiver/source/board.c)）收到新哈希后在空闲时自动静默下载安装并重启，保留全部本地设置与更新前主窗口显示/托盘状态。已完成 Linux 编译与 Windows 白板 x64 交叉编译（均 0 警告），待实机联调验收。

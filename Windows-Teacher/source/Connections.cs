@@ -113,34 +113,51 @@ sealed partial class Teacher {
                     if(IsDisposed||ActiveForm!=this||key!=session)return;
                 }
             }
-            foreach(var room in rooms.Items.Cast<Item>().ToArray()){
+            // 每批最多三个网络请求。弹窗仍在 UI 线程逐一显示，避免嵌套模态窗口。
+            var targets=rooms.Items.Cast<Item>().ToArray();
+            for(int offset=0;offset<targets.Length;offset+=3){
                 if(IsDisposed||ActiveForm!=this||key!=session)return;
-                try{
-                    if(!inboxCursors.TryGetValue(room.Id,out var previous)){
-                        string path=Entry(room.Id,".inbox-latest");
-                        if(!File.Exists(path)||!long.TryParse(File.ReadAllText(path),out previous))previous=-1;
-                        inboxCursors[room.Id]=previous;
-                    }
-                    if(heads!=null){
-                        if(!heads.TryGetValue(room.Id,out var head)||head==previous)continue;
-                        if(previous<0||head<previous){SaveInboxCursor(room.Id,head);continue;}
-                    }
-                    string raw=await HistoryPages(room,"inbox",null,previous);
-                    if(IsDisposed||ActiveForm!=this||key!=session||!rooms.Items.Contains(room))return;
-                    long latest=0;
-                    var messages=new System.Collections.Generic.List<InboxMessage>();
-                    foreach(var row in raw.Split('\n').Reverse()){
-                        var fields=row.Split(new[]{'\t'},3);
-                        long seq;
-                        if(fields.Length!=3||!long.TryParse(fields[0],out seq))continue;
-                        latest=Math.Max(latest,seq);
-                        if(previous>=0&&seq>previous)messages.Add(new InboxMessage{Room=room,Seq=seq,Body=fields[2]});
-                    }
-                    if(messages.Count>0)ReplyPanel(room.Name+" · 新白板消息",messages);
-                    if(previous!=latest&&key==session)SaveInboxCursor(room.Id,latest);
-                }catch(Exception){/* Retry this room on the next poll. */}
+                var batch=targets.Skip(offset).Take(3).Select(r=>ReadRoomUpdates(r,session,heads));
+                foreach(var present in await Task.WhenAll(batch)){
+                    if(IsDisposed||ActiveForm!=this||key!=session)return;
+                    try{if(present!=null)present();}
+                    catch(Exception ex){System.Diagnostics.Trace.WriteLine("Inbox display: "+ex.GetType().Name);}
+                }
             }
         }finally{checkingInbox=false;}
+    }
+    // 请求失败时不推进游标，下一轮补收。显示前再次确认教室仍在列表中。
+    async Task<Action> ReadRoomUpdates(Item room,string session,Dictionary<string,long> heads){
+        try{
+            if(!inboxCursors.TryGetValue(room.Id,out var previous)){
+                string path=Entry(room.Id,".inbox-latest");
+                if(!File.Exists(path)||!long.TryParse(File.ReadAllText(path),out previous))previous=-1;
+                inboxCursors[room.Id]=previous;
+            }
+            if(heads!=null){
+                if(!heads.TryGetValue(room.Id,out var head)||head==previous)return null;
+                if(previous<0||head<previous){SaveInboxCursor(room.Id,head);return null;}
+            }
+            string raw=await HistoryPages(room,"inbox",null,previous);
+            if(IsDisposed||ActiveForm!=this||key!=session||!rooms.Items.Contains(room))return null;
+            long latest=0;
+            var messages=new System.Collections.Generic.List<InboxMessage>();
+            foreach(var row in raw.Split('\n').Reverse()){
+                var fields=row.Split(new[]{'\t'},3);
+                long seq;
+                if(fields.Length!=3||!long.TryParse(fields[0],out seq))continue;
+                latest=Math.Max(latest,seq);
+                if(previous>=0&&seq>previous)messages.Add(new InboxMessage{Room=room,Seq=seq,Body=fields[2]});
+            }
+            return ()=>{
+                if(!rooms.Items.Contains(room))return;
+                if(messages.Count>0)ReplyPanel(room.Name+" · 新白板消息",messages);
+                if(previous!=latest&&key==session&&rooms.Items.Contains(room))SaveInboxCursor(room.Id,latest);
+            };
+        }catch(Exception ex){
+            System.Diagnostics.Trace.WriteLine("Inbox poll: "+ex.GetType().Name);
+            return null;
+        }
     }
     async Task ReadFeedback(Item room){
         try{

@@ -29,11 +29,27 @@ static int historyLoaded,historyDirty;
 static const char *scheduledId;
 static U playbackReceipt,noticeReceipt;
 
+// 保存失败时单独保留结算信息。重读原页再修改，避免覆盖同页其他播放结果。
+typedef struct PendingEnd {U page,serial,state,ended,error;struct PendingEnd *next;} PendingEnd;
+static PendingEnd *pendingEnds;
+static void retry_ends(void){
+    while(pendingEnds){
+        PendingEnd *e=pendingEnds;
+        if(read_archive(e->page)!=1)return;
+        Receipt *r=&archive.rows[e->page-e->serial];
+        r->state=e->state;r->ended=e->ended;r->error=e->error;
+        char name[32];archive_name(name,e->page);
+        if(!write_atomic(name,&archive,sizeof archive))return;
+        pendingEnds=e->next;free(e);
+    }
+}
 static void save_history(void){
     if(planReady)historyDirty=!write_atomic("receipts-v2.dat",&history,sizeof history);
 }
 static void load_history(void){
-    if(historyLoaded||!planReady)return;
+    if(!planReady)return;
+    retry_ends();
+    if(historyLoaded)return;
     historyLoaded=1;
     int rc=read_file("receipts-v2.dat",&history,sizeof history);
     if(rc==0){
@@ -94,13 +110,10 @@ static void receipt_finish(U *active,U state,U error){
     if(history.count&&serial<history.rows[history.count-1].serial){
         U top=history.rows[history.count-1].serial-1;
         U page=top-((top-serial)/RECEIPT_LIMIT)*RECEIPT_LIMIT;
-        if(read_archive(page)==1){
-            Receipt *r=&archive.rows[page-serial];
-            if(r->state==R_PLAYING){
-                r->state=state;r->ended=plan_time();r->error=error;
-                char name[32];archive_name(name,page);
-                if(!write_atomic(name,&archive,sizeof archive))historyDirty=1;
-            }
+        PendingEnd *e=malloc(sizeof *e);
+        if(e){
+            *e=(PendingEnd){page,serial,state,plan_time(),error,pendingEnds};
+            pendingEnds=e;retry_ends();
         }
         return;
     }
@@ -138,17 +151,24 @@ static int receipt_clear(Command *c,U latest){
     if(historyLoaded!=1)return 503;
     if(!history.count||history.rows[0].serial!=latest)return 409;
     U top=history.rows[history.count-1].serial-1;
-    /* Only remove this profile's linked archive pages, including migrated v1 data. */
+    // 从最旧页向当前页删除。中断后余下文件仍连续，可用原确认序号重新清理。
+    U oldest=0;
+    for(U page=top;page;){
+        int found=read_archive(page);
+        if(found<0)return 503;
+        if(!found)break;
+        oldest=page;
+        page=page>RECEIPT_LIMIT?page-RECEIPT_LIMIT:0;
+    }
     W path[455];task_path(path,"receipts.dat");
     if(!DeleteFileW(path)&&GetLastError()!=2)return 503;
-    while(top){
-        char name[32];archive_name(name,top);task_path(path,name);
-        if(!DeleteFileW(path)){
-            if(GetLastError()!=2)return 503;
-            break; /* No archive exists before migration or the previous clear. */
-        }
-        top=top>RECEIPT_LIMIT?top-RECEIPT_LIMIT:0;
+    while(oldest){
+        char name[32];archive_name(name,oldest);task_path(path,name);
+        if(!DeleteFileW(path)&&GetLastError()!=2)return 503;
+        if(oldest==top)break;
+        oldest+=RECEIPT_LIMIT;
     }
+    while(pendingEnds){PendingEnd *e=pendingEnds;pendingEnds=e->next;free(e);}
     memset(&archive,0,sizeof archive);archive.magic=0x32504352;
     archive.rows[0].serial=latest; /* Avoid reusing a stale confirmation after a clear. */
     if(!write_atomic("receipts-v2.dat",&archive,sizeof archive))return 503;
@@ -167,7 +187,7 @@ static int receipt_list(Command *c,int detailed,U page){
         source=&archive;
     }
     char *s=malloc(detailed?RECEIPT_REPLY_LIMIT:PLAN_REPLY);if(!s)return 503;
-    int n=sprintf(s,"H%d|%d\n",detailed?2:1,historyDirty);
+    int n=sprintf(s,"H%d|%d\n",detailed?2:1,historyDirty||pendingEnds);
     for(U i=0;i<source->count;i++){
         Receipt *r=&source->rows[i];
         if(page&&r->state==R_PLAYING&&r->serial!=playbackReceipt&&r->serial!=noticeReceipt)r->state=R_UNKNOWN;

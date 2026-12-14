@@ -127,6 +127,8 @@ static Reply admin_api(Request *r,const char *action){
     if(!strcmp(action,"logout")){
         logout(token);Reply v=message(200,"ok");strcpy(v.extra,"Set-Cookie: __Host-classboard=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0\r\n");return v;
     }
+    // 指标沿用管理员会话检查，公共健康探针不包含运行数据。
+    if(!strcmp(action,"runtime"))return runtime_summary();
     if(!strcmp(action,"rooms"))return list_reply(room_list(NULL));
     if(!strcmp(action,"users"))return list_reply(user_list());
     if(!strcmp(action,"settings")){

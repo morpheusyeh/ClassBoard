@@ -695,3 +695,6 @@
 "已导入分享的图片，可旋转后发送。" = "Shared image imported. Rotate if needed, then send.";
 "已导入分享的音频，可试听或发送。" = "Shared audio imported. Preview or send.";
 "已接收分享文件，请确认教室后发送。" = "Shared file received. Confirm the classroom before sending.";
+
+"加载更早的消息" = "Load earlier messages";
+"无法读取历史记录" = "Could not load message history.";

@@ -12,8 +12,9 @@ typedef unsigned U;
 typedef char W;
 enum { A_TEXT=1,A_READ,A_AUDIO,A_PHOTO,PLAN_REPLY=4096 };
 typedef struct {U action,size;unsigned char *data;char *details;} Command;
-static int planReady=1;
+static int planReady=1,failWrite,failDelete;
 static int write_atomic(const char *name,const void *data,U size){
+    if(failWrite)return 0;
     FILE *f=fopen(name,"wb");assert(f);
     return fwrite(data,size,1,f)==1&&fclose(f)==0;
 }
@@ -21,7 +22,7 @@ static int read_file(const char *name,void *data,U size){
     FILE *f=fopen(name,"rb");if(!f)return 0;
     int ok=fread(data,size,1,f)==1;fclose(f);return ok?1:-1;
 }
-static int DeleteFileW(const char *path){return unlink(path)==0;}
+static int DeleteFileW(const char *path){if(failDelete&&!strcmp(path,"history-60.dat")){errno=EACCES;return 0;}return unlink(path)==0;}
 static int GetLastError(void){return errno==ENOENT?2:5;}
 static void task_path(char *path,const char *name){strcpy(path,name);}
 static int task_id(const char *id){return strlen(id)==16;}
@@ -37,7 +38,9 @@ int main(void){
     Command cmd={A_TEXT,sizeof body,body,NULL};
     playbackReceipt=receipt_start(&cmd,R_PLAYING,0,1,NULL,0);
     for(U i=2;i<=207;i++)assert(receipt_start(&cmd,R_DONE,0,1,NULL,0)==i);
-    receipt_finish(&playbackReceipt,R_STOPPED,0);
+    // 模拟归档盘瞬时写入失败，以及清理到一半权限丢失。
+    failWrite=1;receipt_finish(&playbackReceipt,R_STOPPED,0);
+    assert(pendingEnds);failWrite=0;load_history();assert(!pendingEnds);
     historyLoaded=0;memset(&history,0,sizeof history);
     U next=207,page=0;
     while(next){
@@ -53,6 +56,8 @@ int main(void){
     assert(archive.rows[19].state==R_STOPPED);
     assert(receipt_clear(&cmd,206)==409);
     assert(history.count==7);
+    failDelete=1;assert(receipt_clear(&cmd,207)==503);
+    failDelete=0;historyLoaded=0;
     assert(receipt_clear(&cmd,207)==200);
     historyLoaded=0;load_history();assert(history.count==0);
     assert(receipt_start(&cmd,R_DONE,0,1,NULL,0)==208);
