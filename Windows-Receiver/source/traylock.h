@@ -72,7 +72,7 @@ static IP lock_dialog(H dlg,U msg,UP wp,IP lp){
     if(msg==0x110){
         background=CreateSolidBrush(UI_CANVAS);
         lockWindow=dlg;
-        SetWindowTextW(dlg,lockAction==SET_PASSWORD?L"设置教师管理密码":lockAction==EXIT_RECEIVER?L"退出白板接收端":lockAction==HIDE_ICON?L"隐藏托盘图标":L"恢复白板管理窗口");
+        SetWindowTextW(dlg,!hasPassword||lockAction==SET_PASSWORD?L"设置教师管理密码":lockAction==EXIT_RECEIVER?L"退出白板接收端":lockAction==HIDE_ICON?L"隐藏托盘图标":L"恢复白板管理窗口");
         lock_control(dlg,L"STATIC",hasPassword?L"请输入本机教师管理密码。":L"设置教师管理密码，用于退出接收端、隐藏图标和恢复管理窗口。",0,9,7,200,28,0);
         H first=lock_control(dlg,L"EDIT",L"",0x8100a0,9,37,200,15,301);
         SendMessageW(first,0xc5,64,0);
@@ -95,7 +95,11 @@ static IP lock_dialog(H dlg,U msg,UP wp,IP lp){
         int second=hasPassword?0:GetWindowTextW(GetDlgItem(dlg,302),again,65);
         int result=change_lock(first,n,again,second);
         volatile W *a=first,*b=again;for(int i=0;i<65;i++){a[i]=0;b[i]=0;}
-        if(result==1)EndDialog(dlg,1);
+        if(result==1){
+            /* 模态框关闭前先显示主窗口，让系统将前台焦点直接交接给主程序窗口。 */
+            if((lockAction==RESTORE_WINDOW||lockAction==SET_PASSWORD)&&!classroomLocked)ShowWindow(home,5);
+            EndDialog(dlg,1);
+        }
         else SetWindowTextW(feedback,result<0?L"保存失败，请检查本机存储。":hasPassword?L"密码有误，请重试。":L"请两次输入相同的密码，至少 6 个字符。");
         return 1;
     }
@@ -124,6 +128,9 @@ static void management(int action){
             MessageBoxW(home,L"无法保存隐藏状态。",L"课堂白板",0x30);return;
         }
         classroomLocked=1;Shell_NotifyIconW(2,&tray);trayHidden=1;ShowWindow(home,0);
+    }else if(action==SET_PASSWORD){
+        /* 初始教师管理密码设置完成后立即弹出并置前主程序窗口。 */
+        tray_restore();
     }else if(action==RESTORE_WINDOW){
         if(classroomLocked){
             W path[455];task_path(path,"tray-lock.dat");

@@ -12,13 +12,22 @@ extern int AppendMenuW(H,U,UP,const W *);
 extern int TrackPopupMenu(H,U,int,int,int,H,const Rect *);
 extern int GetCursorPos(Point *);
 extern int DestroyMenu(H);
+extern int BringWindowToTop(H);
 enum {TRAY_EVENT=0x8051,TRAY_OPEN=0x8052};
 static TrayIcon tray;
 static U shellRestart;
 static int trayHidden;
+/* 将隐藏或后台的主程序窗口稳定恢复到屏幕最前并移除托盘图标。 */
 static void tray_restore(void){
     trayHidden=0;
-    ShowWindow(home,9);SetForegroundWindow(home);
+    ShowWindow(home,9);
+    ShowWindow(home,5);
+    /* 短暂置顶再恢复常规层级，避免关闭无父密码框后被系统压在其他窗口后面。 */
+    SetWindowPos(home,(H)(IP)-1,0,0,0,0,0x43);
+    SetWindowPos(home,(H)(IP)-2,0,0,0,0,0x43);
+    BringWindowToTop(home);
+    SetForegroundWindow(home);
+    UpdateWindow(home);
     Shell_NotifyIconW(2,&tray);
 }
 static void tray_hide(void){

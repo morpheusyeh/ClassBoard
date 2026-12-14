@@ -208,6 +208,8 @@ static void open_board_login(void){
 }
 static int restart_after_board_login(void){
     W exe[1024];U length=GetModuleFileNameW(0,exe,1024);
+    /* 允许重启后的接收端进程将主程序窗口带到前台。 */
+    AllowSetForegroundWindow((U)-1);
     if(length&&length<1024&&(IP)ShellExecuteW(home,L"open",exe,L"--reconnect",0,0)>32){
         if(loginWindow)ShowWindow(loginWindow,0);
         DestroyWindow(home);return 1;

@@ -993,6 +993,8 @@ void entry(void){
     UpdateWindow(home);
     if(mode==LAUNCH_MESSAGE)open_message_window();
     else if(mode==LAUNCH_HOME)management(RESTORE_WINDOW);
+    /* 白板账号登录完成后重启重连，在未隐藏锁定托盘时直接弹出主程序窗口。 */
+    else if(mode==LAUNCH_RECONNECT&&!classroomLocked)tray_restore();
     Msg msg;while(GetMessageW(&msg,0,0,0)>0){
         if(login_keyboard(&msg)||composer_keyboard(&msg))continue;
         TranslateMessage(&msg);DispatchMessageW(&msg);

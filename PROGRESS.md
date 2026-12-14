@@ -1,6 +1,6 @@
 # 当前开发进度
 
-- 已完成 Windows 白板端四项修复与调整：系统 Microsoft 音色仅保留 `Huihui Desktop`（[speech.h](Windows-Receiver/source/speech.h)）、播报音色下拉框补齐 `WS_VSCROLL` 恢复滚轮滑动、登录窗口接入 `IsDialogMessageW` 支持 `Tab`/`Enter`/`Esc`、以及改进 `StartCall.cmd` 自动探测 Python 3.9–3.13/国内镜像/可选 `aiortc`/写日志。已完成 Windows 白板 x64 交叉编译（0 警告），待实机验收。
+- 已完成 Windows 白板端五项修复与调整：输入初始教师管理密码或白板账号登录后稳定弹出并置前主程序窗口（[traylock.h](Windows-Receiver/source/traylock.h)、[tray.h](Windows-Receiver/source/tray.h)、[board_login.h](Windows-Receiver/source/board_login.h)、[board.c](Windows-Receiver/source/board.c)）、系统 Microsoft 音色仅保留 `Huihui Desktop`（[speech.h](Windows-Receiver/source/speech.h)）、播报音色下拉框补齐 `WS_VSCROLL` 恢复滚轮滑动、登录窗口接入 `IsDialogMessageW` 支持 `Tab`/`Enter`/`Esc`、以及改进 `StartCall.cmd` 自动探测 Python 3.9–3.13/国内镜像/可选 `aiortc`/写日志。已完成 Windows 白板 x64 交叉编译（0 警告），待实机验收。
 - 控制端「白板消息」页面已支持按最新收到白板来信时间将对应班级置顶（iOS、Windows 教师端、网页教师端），无来信班级保持原序。已完成 Windows 教师端 net48 编译、`tests/inbox-poll.cjs` 及网页双班级排序模拟验证，待 macOS Xcode 构建与真机验收。
 - 已修复视频通话麦克风不可用问题：iOS 延迟/暂停 `AVAudioEngine` 后再挂载 `inputNode` tap 并兼容 8 kHz 蓝牙 HFP；Windows 教师端外层 `callMic` 同步至内嵌 WebView2 WebRTC；网页 `Linux/call.html` 修复 WebRTC 回退 HTTPS 时复用麦克风流未挂载 `AudioWorkletNode` 的缺陷。已完成 Windows 教师端 net48 编译与网页脚本校验，待 macOS Xcode 构建及真机验收。
 - 已按 `c39396d` 核对受维护模块的关键路径并补充注释。可从[源码索引](docs/development.md#按功能查找源码注释)按功能定位实现和回归测试。版本仍为 `3.6.13`。
