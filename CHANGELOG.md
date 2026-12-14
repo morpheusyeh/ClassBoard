@@ -4,6 +4,8 @@
 
 ## v3.6.15
 
+[GitHub Actions](https://github.com/morpheusyeh/ClassBoard/actions/runs/49292141619) 回归、四端构建和验包全部通过。[v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15) 已发布，源码 `2f09e2f`，iOS 构建号 29。已核对五个包的 GitHub SHA-256 摘要与发行清单一致。未部署到学校服务器。
+
 - Windows 白板摄像头按实测帧率降档，修复双通道并发打开时误判不可用的问题。WebRTC 摄像头目标提升到 30 fps，HTTPS 分档提速，iOS 同步调整取帧间隔。
 - iOS 视频通话增加手动选择通道、居中布局与右滑返回。白板消息支持右滑，底栏可滑动切换。发送文件支持整行点击和发送前确认。Linux 回归、Swift 解析与本机 H.264 解码通过，待真机验收。
 - iOS 内嵌与全屏「看白板」支持操控时双指缩放、平移和单指点击。操控与取帧使用独立连接池，超时后释放队列。白板确认及拒绝原因独立显示，收起工具栏或监听声音时仍可见。

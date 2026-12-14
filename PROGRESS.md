@@ -1,12 +1,14 @@
 # 当前开发进度
 
+[GitHub Actions](https://github.com/morpheusyeh/ClassBoard/actions/runs/49292141619) 回归、四端构建和验包全部通过。[v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15) 已发布，源码 `2f09e2f`，iOS 构建号 29。已核对五个包的 GitHub SHA-256 摘要与发行清单一致。未部署到学校服务器。
+
 ## 摄像头及 iOS 交互（v3.6.15）
 
 已完成摄像头速率调整、视频通道选择、滑动导航和文件确认。模拟驱动覆盖降档、重连和并发启动。本机 WebRTC 回环解码 30 帧，未测真实教室端到端帧率。待 Windows 摄像头和 iPhone 联调。
 
 ## iOS 操控与双指手势（v3.6.15）
 
-实现操控时双指平移缩放、单指映射及独立回执。已用 Linux Swift 工具链模拟触点和无回调请求，并用临时中转测试二进制点击和拒绝回执。尚未复现用户设备上有蓝圈但白板无响应的现场条件，待 Xcode 编译和 iPhone、Windows 真机验证。
+实现操控时双指平移缩放、单指映射及独立回执。已用 Linux Swift 工具链模拟触点和无回调请求，并用临时中转测试二进制点击和拒绝回执。尚未复现用户设备上有蓝圈但白板无响应的现场条件，Xcode 构建已通过，待 iPhone、Windows 真机验证。
 
 ## 2026-12-14 跨端操控与白板更新（v3.6.14 附件）
 

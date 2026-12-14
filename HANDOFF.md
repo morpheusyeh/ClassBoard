@@ -1,5 +1,7 @@
 # ClassBoard 交接记录
 
+[GitHub Actions](https://github.com/morpheusyeh/ClassBoard/actions/runs/49292141619) 回归、四端构建和验包全部通过。[v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15) 已发布，源码 `2f09e2f`，iOS 构建号 29。已核对五个包的 GitHub SHA-256 摘要与发行清单一致。未部署到学校服务器。
+
 ## 摄像头与通话（v3.6.15）
 
 联调使用 v3.6.15 白板和 iOS 构建 29。对照 [验收步骤](docs/verification.md) 分别记录采集、发送和解码帧率。重点检查低照度、拔插摄像头、通话中切换通道和退出后的设备释放。保留 v3.6.14 的原附件。

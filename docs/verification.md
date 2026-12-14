@@ -1,8 +1,10 @@
 # 本地测试与真机验收
 
+[GitHub Actions](https://github.com/morpheusyeh/ClassBoard/actions/runs/49292141619) 回归、四端构建和验包全部通过。[v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15) 已发布，源码 `2f09e2f`，iOS 构建号 29。已核对五个包的 GitHub SHA-256 摘要与发行清单一致。未部署到学校服务器。
+
 ## 摄像头和 iOS 导航（v3.6.15）
 
-Linux 上通过模拟摄像头、原生服务回归、Swift 语法及逻辑测试。合成图像经白板视频轨道和本地 libx264 编码，接收端连续解码 30 帧，首尾时间戳相差约 0.967 秒。App Craft Pro 的网页审计不覆盖 SwiftUI，仍需 Xcode 和真机验证。
+Linux 上通过模拟摄像头、原生服务回归、Swift 语法及逻辑测试。合成图像经白板视频轨道和本地 libx264 编码，接收端连续解码 30 帧，首尾时间戳相差约 0.967 秒。App Craft Pro 的网页审计不覆盖 SwiftUI，Xcode 构建通过，仍需真机验证。
 
 1. 在 Windows 上用 1080p 高低帧率设备分别通话，记录 30 秒读帧数、接收帧数、带宽和声音连续性。拔插后检查恢复，结束后确认摄像头释放。
 2. iPhone 分别测试自动、HTTPS、WebRTC 及通话中互切。断网后检查手动模式提示。横屏全屏右滑应先收起，再右滑结束通话。
