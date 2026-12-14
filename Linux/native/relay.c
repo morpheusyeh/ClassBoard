@@ -16,7 +16,7 @@ typedef struct Job {
     struct Job *next;
 } Job;
 typedef struct Classroom {
-    char id[32], epoch[33], boot[33], kind[8];
+    char id[32], epoch[33], boot[33], kind[8], board_version[32];
     int revision, local_revision, planning, composer;
     double seen;
     char call_sid[33], call_jid[17], call_active_sid[33];
@@ -61,7 +61,7 @@ static void bump(Classroom *c){c->revision=c->revision>=999999999?1:c->revision+
 // 完成状态须在唤醒等待者前写入。等待者返回时会移除其持有的任务。
 static void complete(Job *j,int code,const char *result){j->code=code;snprintf(j->result,sizeof j->result,"%s",result);}
 static void clear(Classroom *c){
-    c->epoch[0]=c->kind[0]=0;
+    c->epoch[0]=c->kind[0]=c->board_version[0]=0;
     c->composer=0;
     c->call_sid[0]=c->call_jid[0]=c->call_active_sid[0]=0;
     bump(c);
@@ -164,6 +164,9 @@ static Reply device(Request *r,Classroom *c,const char *action,char abort_sid[33
     if(!strcmp(action,"poll")){
         if(!set_state(c,body))return message(400,"state");
         c->composer=!strcmp(r->composer,"open")?2:!strcmp(r->composer,"closed")?1:0;
+        if(r->board_version[0]>='0'&&r->board_version[0]<='9'&&
+           strspn(r->board_version,"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ._-")==strlen(r->board_version))
+            snprintf(c->board_version,sizeof c->board_version,"%s",r->board_version);
         double until=now()+1.2;
         for(;;){
             if(!constant_equal(r->epoch,c->epoch))return message(410,"reconnect");
@@ -299,6 +302,12 @@ static Reply phone(Request *r,Classroom *c,const char *action){
         if(r->length)return message(400,"replywindow");
         if(!live(c))return message(200,"offline");
         return message(200,c->composer==2?"open":c->composer==1?"closed":"unknown");
+    }
+    /* 返回当前教室在线白板最近上报的版本号，供控制端“关于”页面展示。 */
+    if(!strcmp(action,"boardversion")){
+        if(r->length)return message(400,"boardversion");
+        if(!live(c))return message(200,"offline");
+        return message(200,c->board_version[0]?c->board_version:"unknown");
     }
     if(!strcmp(action,"previewquality"))return message(200,"original1");
     int hide=!strcmp(action,"hide"),text=!strcmp(action,"text")||!strcmp(action,"readn")||!strcmp(action,"read");

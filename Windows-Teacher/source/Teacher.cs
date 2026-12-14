@@ -232,6 +232,38 @@ sealed partial class Teacher : Form {
         });
         moreLogs.Visible=foldLogs.Visible=false;
 
+        var appSettings=Page("设置","调整教师端界面皮肤、字体大小，并查看服务端与白板端版本");
+        var appearanceCard=Card(appSettings,"外观与字体");
+        var aboutCard=Card(appSettings,"关于课堂白板");
+        var teacherVerText="v"+Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+        var aboutTeacherVer=new Label{AutoSize=true,Text="教师端版本："+teacherVerText,ForeColor=IosInk,Margin=new Padding(0,2,0,4)};
+        var aboutServerVer=new Label{AutoSize=true,Text="服务端版本：未连接",ForeColor=IosInk,Margin=new Padding(0,2,0,4)};
+        var aboutBoardVer=new Label{AutoSize=true,Text="白板端版本：未选择教室",ForeColor=IosInk,Margin=new Padding(0,2,0,8)};
+        aboutCard.Controls.Add(aboutTeacherVer);aboutCard.Controls.Add(aboutServerVer);aboutCard.Controls.Add(aboutBoardVer);
+        Func<Task> refreshAbout=async()=>{
+            aboutServerVer.Text=localRoom?"服务端版本：局域网直连":origin==null?"服务端版本：未连接":"服务端版本：查询中…";
+            aboutBoardVer.Text=rooms.SelectedItem==null?"白板端版本：未选择教室":"白板端版本：查询中…";
+            if(!localRoom&&origin!=null){
+                try{
+                    using(var r=await web.GetAsync(new Uri(origin,"/version"))){
+                        var v=(await r.Content.ReadAsStringAsync()).Trim();
+                        aboutServerVer.Text=r.IsSuccessStatusCode&&v!=""?"服务端版本：v"+v:"服务端版本：未知";
+                    }
+                }catch{aboutServerVer.Text="服务端版本：获取失败";}
+            }
+            if(rooms.SelectedItem is Item curRoom&&key!=""){
+                try{
+                    var bv=(await Api("boardversion",room:curRoom)).Trim();
+                    aboutBoardVer.Text="白板端版本（"+curRoom.Name+"）："+(bv=="offline"?"离线":bv=="unknown"||bv==""?"旧版白板（未上报）":"v"+bv);
+                }catch(ApiException ex){
+                    aboutBoardVer.Text="白板端版本（"+curRoom.Name+"）："+(ex.Code==404?"旧版服务端或白板":"获取失败");
+                }catch{aboutBoardVer.Text="白板端版本（"+curRoom.Name+"）：获取失败";}
+            }
+        };
+        var aboutRow=Row();aboutCard.Controls.Add(aboutRow);
+        var aboutRefreshBtn=ActionButton(aboutRow,"刷新版本信息",refreshAbout);StyleTint(aboutRefreshBtn);
+        var aboutUpBtn=ActionButton(aboutRow,"检查教师端更新",UpdateTeacher);StylePrimary(aboutUpBtn);
+
         var account=Page("账号连接","登录学校 HTTPS 服务器或使用局域网配对码直连教室");
         var loginCard=Card(account,"学校服务器账号登录");
         loginCard.Controls.Add(login);
@@ -241,7 +273,6 @@ sealed partial class Teacher : Form {
         AddWorkspacePages(plan,loginCard);
         var localCard=Card(account,"局域网配对直连");
         InitConnections(localCard);
-        var appearanceCard=Card(account,"外观");
 
         var bottom=Row();bottom.BackColor=Color.White;bottom.Dock=DockStyle.Bottom;bottom.Height=50;bottom.Padding=new Padding(16,7,16,7);
         var stopShowBtn=ActionButton(bottom,"停止播放并退出展示",async()=>{await Api("hide");status.Text="白板已确认退出展示。";});StyleDanger(stopShowBtn);
@@ -257,7 +288,8 @@ sealed partial class Teacher : Form {
         layout.Controls.Add(bottom,1,2);layout.Controls.Add(status,0,3);layout.SetColumnSpan(status,2);Controls.Add(layout);stopPanel=bottom;
         Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized)CancelStream();};
         FormClosing+=(s,e)=>{if(streaming){e.Cancel=true;closeAfterCall=true;CancelStream();}else if(rtcActive){StopEmbeddedWebRtc();}};
-        tabs.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab!=voice.Parent)StopPreview();};
+        tabs.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab!=voice.Parent)StopPreview();if(tabs.SelectedTab==appSettings.Parent)BeginInvoke((Action)(()=>{var _=refreshAbout();}));};
+        rooms.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab==appSettings.Parent)BeginInvoke((Action)(()=>{var _=refreshAbout();}));};
         FormClosed+=(s,e)=>StopPreview();
         Shown+=async(s,e)=>{await ResumeLogin();};
         InitTeacherOptions(duration,ask,speak,first,second);

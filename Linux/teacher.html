@@ -296,10 +296,16 @@ input,textarea,.inbox-bubble,#allInboxText{-webkit-user-select:text;user-select:
     <div><h1>课堂白板 · 教师工作台<span id="teacherVer" class="ver-pill"></span></h1><span class="header-sub">主菜单直达白板画面、实时通话与多班群发</span></div>
   </div>
   <div class="header-actions">
+    <button id="aboutBtn" type="button" class="tint">关于</button>
     <a class="btn-link" href="/downloads" target="_blank" rel="noopener">下载客户端</a>
     <button id="out" class="danger" hidden>退出账号</button>
   </div>
 </header>
+<dialog id="aboutDialog"><h2>关于课堂白板</h2>
+  <p id="aboutServerVer">服务端版本：查询中…</p>
+  <p id="aboutBoardVer">白板端版本：未选择教室</p>
+  <div class="row"><button type="button" id="aboutRefresh" class="tint">刷新版本</button><button type="button" id="aboutClose">关闭</button></div>
+</dialog>
 <button id="install" class="tint" hidden>安装到主屏幕</button>
 <dialog id="allInboxDialog"><h2>白板消息</h2>
   <div id="inboxConversationTools" hidden>
@@ -1443,6 +1449,22 @@ document.addEventListener('keydown',e=>{
 
 function fmtRoom(id,name){return name&&name!==id?name+'（'+id+'）':(name||id);}
 fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v&&el('teacherVer'))el('teacherVer').textContent='v'+v.trim()}).catch(()=>{});
+async function refreshAboutDialog(){
+ el('aboutServerVer').textContent='服务端版本：查询中…';
+ try{const r=await fetch('/version',{cache:'no-store'});const v=r.ok?(await r.text()).trim():'';el('aboutServerVer').textContent='服务端版本：'+(v?'v'+v:'未知');}
+ catch{el('aboutServerVer').textContent='服务端版本：获取失败';}
+ const first=token?document.querySelector('#rooms input[type=checkbox]:checked')||document.querySelector('#rooms input[type=checkbox]'):null;
+ if(!first){el('aboutBoardVer').textContent='白板端版本：未登录或未选择教室';return;}
+ const rname=first.dataset.name||first.value;
+ el('aboutBoardVer').textContent='白板端版本（'+rname+'）：查询中…';
+ try{
+  const bv=(await post('/b/'+first.value+'/api/boardversion')).trim();
+  el('aboutBoardVer').textContent='白板端版本（'+rname+'）：'+(bv==='offline'?'离线':(!bv||bv==='unknown')?'旧版白板（未上报）':'v'+bv);
+ }catch{el('aboutBoardVer').textContent='白板端版本（'+rname+'）：旧版服务端或获取失败';}
+}
+el('aboutBtn').onclick=()=>{el('aboutDialog').showModal();refreshAboutDialog();};
+el('aboutRefresh').onclick=refreshAboutDialog;
+el('aboutClose').onclick=()=>el('aboutDialog').close();
 async function load(){
  // 自动刷新不锁定页面，每次等待后都要阻止旧会话继续访问新账号或重建列表。
  const session=token;

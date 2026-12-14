@@ -221,7 +221,7 @@ static int headers(Request *r,WebSocketHeaders *ws,char *buf){
 #undef WS_HEADER
         HEADER("Host",host) HEADER("Origin",origin) HEADER("Cookie",cookie)
         HEADER("X-Board-Client",client) HEADER("X-Board-Key",token) HEADER("X-Board-Revision",rev)
-        HEADER("X-Board-Features",features) HEADER("X-Board-Composer",composer) HEADER("X-Device-Key",device) HEADER("X-ClassBoard-Admin",admin_header)
+        HEADER("X-Board-Features",features) HEADER("X-Board-Composer",composer) HEADER("X-Board-Version",board_version) HEADER("X-Device-Key",device) HEADER("X-ClassBoard-Admin",admin_header)
         if(!strcasecmp(key,"X-Device-Session")&&!*v)continue;
         HEADER("X-Device-Session",epoch)
         if(!strcasecmp(key,"X-Real-IP")&&!*v)continue;

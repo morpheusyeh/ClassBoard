@@ -144,15 +144,24 @@ static void serve_one(Socket s,int index,int *again){
     if(!strcmp(h,"GET / HTTP/1.1")||!strcmp(h,"GET / HTTP/1.0")){
         reply(s,200,"text/html; charset=utf-8",(const char *)phonePage,(int)sizeof(phonePage)-1);return;
     }
+    if(!strcmp(h,"GET /version HTTP/1.1")||!strcmp(h,"GET /version HTTP/1.0")){
+#ifdef CB_VERSION
+        const char *ver=CB_VERSION;
+#else
+        const char *ver="unknown";
+#endif
+        reply(s,200,"text/plain; charset=utf-8",ver,(int)strlen(ver));return;
+    }
     if(strncmp(h,"POST /api/",10)){error_reply(s,404,"path");return;}
     char *route=h+10,*sp=strchr(route,' ');if(!sp||strncmp(sp," HTTP/1.",8)){error_reply(s,400,"request");return;}*sp=0;
     int keep=index<63&&!lease&&!strcmp(sp+1,"HTTP/1.1"),expect=0;
     Command cmd={0};cmd.remoteLease=lease;
     int uploadFeatures=!strcmp(route,"uploadfeatures");
+    int boardVersion=!strcmp(route,"boardversion");
     int fileChunk=!strcmp(route,"filechunk");
     int localFile=!strcmp(route,"filefeatures")||!strcmp(route,"filebegin")||fileChunk||
         !strcmp(route,"filefinish")||!strcmp(route,"filecancel")||!strcmp(route,"filestatus");
-    if(uploadFeatures||localFile)cmd.action=A_PLAN;
+    if(uploadFeatures||localFile||boardVersion)cmd.action=A_PLAN;
     else if(!strcmp(route,"pair"))cmd.action=A_PAIR;else if(!strcmp(route,"status"))cmd.action=A_STATUS;
     else if(!strcmp(route,"text"))cmd.action=A_TEXT;else if(!strcmp(route,"read"))cmd.action=A_READ;
     else if(!strcmp(route,"photo"))cmd.action=A_PHOTO;else if(!strcmp(route,"audio"))cmd.action=A_AUDIO;
@@ -189,7 +198,7 @@ static void serve_one(Socket s,int index,int *again){
     if(!client||(cmd.action!=A_PAIR&&(!lan&&(!key||strcmp(key,sessionKey))))){error_reply(s,403,"pair");return;}
     if(len<0)len=0;
     int max=localFile?(fileChunk?LAN_FILE_CHUNK+32:!strcmp(route,"filebegin")?251:
-                      !strcmp(route,"filefeatures")?0:32):uploadFeatures?0:cmd.action==A_SCENE?LIMIT_DATA:cmd.action==A_PLAN?100:cmd.action==A_ADDTASK?LIMIT_DATA:cmd.action==A_AUDIO||cmd.action==A_PHOTO?LIMIT_DATA:cmd.action==A_READN||cmd.action==A_READ||cmd.action==A_TEXT?4000:cmd.action==A_PAIR?8:0;
+                      !strcmp(route,"filefeatures")?0:32):(uploadFeatures||boardVersion)?0:cmd.action==A_SCENE?LIMIT_DATA:cmd.action==A_PLAN?100:cmd.action==A_ADDTASK?LIMIT_DATA:cmd.action==A_AUDIO||cmd.action==A_PHOTO?LIMIT_DATA:cmd.action==A_READN||cmd.action==A_READ||cmd.action==A_TEXT?4000:cmd.action==A_PAIR?8:0;
     if(len>max){error_reply(s,413,"limit");return;}
     if((cmd.action==A_PAIR&&len!=8)||(cmd.action>=A_TEXT&&cmd.action<=A_AUDIO&&(rev<0||len==0))){error_reply(s,400,"input");return;}
     int initial=got-headerSize;
@@ -218,7 +227,14 @@ static void serve_one(Socket s,int index,int *again){
     int ok=(cmd.action!=A_PHOTO||jpeg_size(body,len,&width,&height))&&(cmd.action!=A_AUDIO||valid_audio(body,len));
     if((cmd.action==A_TEXT||cmd.action==A_READ)&&(int)strlen((char *)body)!=len)ok=0;
     if(uploadFeatures){cmd.data=(unsigned char*)"upload1";cmd.size=7;}
-    int code=localFile?local_file_action(route,body,len,rev,cmd.result):ok?dispatch(&cmd):415;
+    int code=boardVersion?200:localFile?local_file_action(route,body,len,rev,cmd.result):ok?dispatch(&cmd):415;
+    if(boardVersion){
+#ifdef CB_VERSION
+        sprintf(cmd.result,"%s",CB_VERSION);
+#else
+        sprintf(cmd.result,"%s","unknown");
+#endif
+    }
     const char *result=cmd.details?cmd.details:cmd.result;
     int rlen=cmd.detailsLen>0?cmd.detailsLen:(int)strlen(result);
     char extra[88]="";

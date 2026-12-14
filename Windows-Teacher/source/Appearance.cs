@@ -43,16 +43,16 @@ sealed partial class Teacher {
         return Convert.ToString(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1))=="0";
     }
     void InitAppearance(Control card){
-        Add(card,"主题",themeChoice);Add(card,"界面字号",fontChoice);Add(card,"菜单字号",menuChoice);
+        Add(card,"界面皮肤",themeChoice);Add(card,"界面字号",fontChoice);Add(card,"菜单字号",menuChoice);
         Choices(menuChoice,"跟随界面","12 磅","14 磅","16 磅");
-        Choices(themeChoice,"跟随系统","浅色","夜间");Choices(fontChoice,"标准","大","更大");
+        Choices(themeChoice,"跟随系统","浅色","夜间");Choices(fontChoice,"标准","大","更大","特大");
         string path=saved+".appearance";
         try{
             var values=File.ReadAllLines(path);
             if(values.Length>=2){
                 int a,b;
                 if(int.TryParse(values[0],out a)&&a>=0&&a<3)themeChoice.SelectedIndex=a;
-                if(int.TryParse(values[1],out b)&&b>=0&&b<3)fontChoice.SelectedIndex=b;
+                if(int.TryParse(values[1],out b)&&b>=0&&b<4)fontChoice.SelectedIndex=b;
                 if(values.Length>=3&&int.TryParse(values[2],out int m)&&m>=0&&m<4)menuChoice.SelectedIndex=m;
             }
         }catch(IOException){}

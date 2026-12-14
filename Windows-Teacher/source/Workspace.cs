@@ -263,6 +263,7 @@ sealed partial class Teacher {
             Tuple.Create("系统与记录","",true),
             Tuple.Create("播报记录","logs",false),
             Tuple.Create("白板设置","settings",false),
+            Tuple.Create("设置","settings",false),
             Tuple.Create("账号连接","account",false)
         };
         foreach(var sp in specs){

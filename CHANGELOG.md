@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- 控制端（Windows 教师端、iOS 原生端、网页教师端）在「关于」页面支持展示**控制端版本、服务端版本与当前教室白板端版本**：
+  - Windows 白板端在云端轮询头附带 `X-Board-Version`（[cloud.h](Windows-Receiver/source/cloud.h)），局域网模式新增 `GET /version` 与鉴权 `POST /api/boardversion`（[server.h](Windows-Receiver/source/server.h)）。
+  - Linux 服务端解析并按教室缓存 `X-Board-Version`（[board.h](Linux/native/board.h)、[main.c](Linux/native/main.c)、[relay.c](Linux/native/relay.c)），提供鉴权 `POST /b/<id>/api/boardversion`（在线返回版本号，旧版返回 `unknown`，离线返回 `offline`）。
+  - Windows 教师端新增独立**「设置」**页面（[Teacher.cs](Windows-Teacher/source/Teacher.cs)、[Workspace.cs](Windows-Teacher/source/Workspace.cs)、[Appearance.cs](Windows-Teacher/source/Appearance.cs)），集中提供界面皮肤（跟随系统 / 浅色 / 夜间）、界面字号（标准 / 大 / 更大 / 特大）、菜单字号及「关于课堂白板」版本查询与更新入口。
+  - iOS 原生端（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）与网页教师端（[teacher.html](Linux/teacher.html)）同步在「关于」中展示服务端与白板端版本并支持手动刷新。待 Windows / iOS 实机验收。
+
 ## v3.6.15
 
 ### 同版本白板附件更新（构建 49343850624）

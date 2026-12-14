@@ -114,6 +114,7 @@ POST `/account/logout`，带 `X-Board-Client: 1` 和 `X-Board-Key: <32 位十六
 - `POST /b/{room}/api/reply` 需要教师会话与教室授权。正文为 `原消息序号<LF>32 位小写十六进制重试 ID<LF>UTF-8 回复`，回复以单行为限，最多 1200 字节。服务器确认原消息属于请求教室，成功返回 `reply-saved`。同一教室内对相同 ID、原消息及正文的重试幂等。ID 已绑定其他内容返回 409 和 `reply-conflict`，原消息不存在返回 404 和 `source-missing`。
 - `POST /b/{room}/board/replies` 使用该教室设备密钥，正文为空。每行包含 `原消息序号<TAB>UTC 日期时间<TAB>回复正文`，最近 12 条窗口回复从旧到新排列。SQLite 不按数量淘汰窗口回复和全屏回复，接收端发件窗口可见时定期读取窗口回复。此接口继续向禁止发件的教室提供回复。
 - 新版白板在 `POST /b/{room}/board/poll` 中传 `X-Board-Composer: open|closed`。服务端只接收有效设备租约的轮询状态。获授权的教师通过空正文 `POST /b/{room}/api/replywindow` 读取 `open`、`closed`、`unknown`（白板在线但未上报）或 `offline`。默认回复沿用 `/api/reply`。
+- 新版白板在 `POST /b/{room}/board/poll` 中附带 `X-Board-Version: <version>`（仅允许字母、数字及 `._-`）。获授权的教师通过空正文 `POST /b/{room}/api/boardversion` 读取在线白板版本号、`unknown`（旧版未上报）或 `offline`；局域网直连模式下白板端同时支持 `GET /version` 与鉴权 `POST /api/boardversion`。服务端版本号由 `GET /version` 返回。
 - `POST /b/{room}/api/replydisplay` 使用相同回复正文格式，并携带从 `/api/status` 读取的 `X-Board-Revision`。服务器复用原有 `text` 命令及免打扰规则，白板确认后保存并返回 `reply-saved`。同一重试 ID 仍在等待白板确认时返回 409 和 `reply-in-progress`。同一个 ID 只绑定一种发送方式，已确认的相同回复可幂等重试。
 - `POST /b/{room}/api/replyhistory` 需要教师会话和当前教室授权，正文为空。每页最多返回 50 条，按回复序号倒序，每行 `回复序号<TAB>原消息序号<TAB>Unix秒<TAB>window或display<TAB>回复正文`。服务器升级时自动为旧回复补充 `window` 类型。旧版客户端直接使用 `text` 进行的全屏展示没有可回溯记录。
 - `POST /b/{room}/api/replyhistory` 正文为 `read` 时，在模式和正文之间增加首次显示的 Unix 秒，`0` 表示没有白板已读回执。全屏回复仍根据已确认的 `display` 模式显示「已展示」。旧服务端返回 400 时，客户端可改用空正文。

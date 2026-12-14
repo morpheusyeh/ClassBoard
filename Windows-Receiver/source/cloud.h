@@ -76,17 +76,21 @@ static int config(CloudClient *c){
 // bodyLen 是实际字节数，图片和音频允许内含零字节。响应缓冲由调用方释放。
 static int cloud_call_n(CloudClient *c,const char *action,const void *body,int bodyLen,int limit,unsigned char **out,int *size){
     *out=0;*size=0;
-    char path[92],headers[280];W wh[280],wp[92];
+    char path[92],headers[360];W wh[360],wp[92];
     sprintf(path,"/b/%s/board/%s",c->room,action);wide(path,wp,92);
     const char *ctype=(!strcmp(action,"ack")||!strcmp(action,"eventimage"))?"application/octet-stream":"text/plain";
     sprintf(headers,"X-Board-Features: plan1\r\nX-Device-Key: %s\r\nX-Device-Session: %s\r\nContent-Type: %s\r\n",c->key,c->epoch,ctype);
+#ifdef CB_VERSION
+    /* 轮询时上报白板当前版本号，供控制端在“关于”页面展示。 */
+    if(!strcmp(action,"poll"))sprintf(headers+strlen(headers),"X-Board-Version: %s\r\n",CB_VERSION);
+#endif
     if(!strcmp(action,"download")||!strcmp(action,"asrdownload")||!strcmp(action,"fileget"))
         sprintf(headers+strlen(headers),"X-Board-Revision: %d\r\n",c->updateOffset);
     if(!strcmp(action,"poll")){
         int visible=SendMessageW(home,CLOUD_COMPOSER_VISIBLE,c->generation,0)!=0;
         sprintf(headers+strlen(headers),"X-Board-Composer: %s\r\n",visible?"open":"closed");
     }
-    wide(headers,wh,280);
+    wide(headers,wh,360);
     H request=WinHttpOpenRequest(c->connection,L"POST",wp,0,0,0,0x00800000);
     if(!request)return 0;
     U never=0,code=0,sz=4,n=(U)bodyLen;

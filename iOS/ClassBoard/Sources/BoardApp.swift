@@ -341,6 +341,33 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         throw BoardError(boardString("无法读取或保存 Bark 设置。"))
     }
 
+    /// 查询服务端与当前教室白板端的版本号，供「关于课堂白板」页面展示。
+    func fetchVersions(for room: Connection?) async -> (server: String, board: String) {
+        guard let room else { return (boardString("未连接"), boardString("未选择教室")) }
+        var serverText = boardString("局域网直连")
+        if room.roomId != nil, let origin = room.serverOrigin, let url = URL(string: "/version", relativeTo: origin) {
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+            request.httpMethod = "GET"
+            if let (data, response) = try? await network.data(for: request),
+               let http = response as? HTTPURLResponse, http.statusCode == 200,
+               let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                serverText = "v" + text
+            } else {
+                serverText = boardString("获取失败")
+            }
+        }
+        let boardText: String
+        do {
+            let raw = try await call(room, "boardversion").trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw == "offline" { boardText = boardString("离线") }
+            else if raw.isEmpty || raw == "unknown" { boardText = boardString("旧版白板（未上报）") }
+            else { boardText = "v" + raw }
+        } catch {
+            boardText = boardString("旧版服务端或获取失败")
+        }
+        return (serverText, boardText)
+    }
+
     func call(_ board: Connection, _ action: String, _ text: String = "", revision: Int? = nil, payload: Data? = nil, channel: String = "api", observing: Bool = false,
               allowLocal: Bool = true) async throws -> String {
         let data = try await exchange(board, action, text, revision: revision, payload: payload,
@@ -2819,7 +2846,7 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                 }
                 Section(boardString("支持")) {
                     NavigationLink { BoardHelp() } label: { Label(boardString("使用帮助"), systemImage: "questionmark.circle") }
-                    NavigationLink { BoardAbout() } label: { Label(boardString("关于课堂白板"), systemImage: "info.circle") }
+                    NavigationLink { BoardAbout(board: board) } label: { Label(boardString("关于课堂白板"), systemImage: "info.circle") }
                 }
                 if let room = board.connection, room.roomId != nil {
                     Section {
@@ -2866,9 +2893,21 @@ private struct BoardHelp: View {
     }
 }
 
-private struct BoardAbout: View {
+@MainActor private struct BoardAbout: View {
+    @ObservedObject var board: BoardControl
+    @State private var serverVersion = "—"
+    @State private var boardVersion = "—"
+    @State private var loading = false
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—" }
     private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—" }
+
+    private func reloadVersions() async {
+        loading = true
+        let result = await board.fetchVersions(for: board.connection)
+        serverVersion = result.server
+        boardVersion = result.board
+        loading = false
+    }
 
     var body: some View {
         Form {
@@ -2876,10 +2915,15 @@ private struct BoardAbout: View {
                 Label(boardString("课堂白板"), systemImage: "display").font(.title2.weight(.semibold))
                 Text(boardString("查看白板、发送课堂素材、安排定时任务和回复班级消息。"))
                     .foregroundStyle(.secondary)
-                LabeledContent(boardString("版本"), value: version)
+                LabeledContent(boardString("控制端版本"), value: "v" + version)
                 LabeledContent(boardString("构建号"), value: build)
+                LabeledContent(boardString("服务端版本"), value: serverVersion)
+                LabeledContent(board.connection.map { boardString("白板端版本（\($0.label)）") } ?? boardString("白板端版本"), value: boardVersion)
             }
             Section {
+                BoardRowButton(loading ? boardString("正在刷新版本…") : boardString("刷新版本信息")) {
+                    Task { await reloadVersions() }
+                }.disabled(loading)
                 if let project = URL(string: "https://github.com/morpheusyeh/ClassBoard") {
                     Link(destination: project) { Label(boardString("项目主页"), systemImage: "arrow.up.right.square") }
                         .buttonStyle(BoardPressStyle(.row)).listRowInsets(EdgeInsets())
@@ -2887,6 +2931,7 @@ private struct BoardAbout: View {
             }
         }
         .boardForm().boardBar().navigationTitle(boardString("关于课堂白板"))
+        .task { await reloadVersions() }
     }
 }
 
