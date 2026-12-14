@@ -101,6 +101,7 @@ static int cloud_call_n(CloudClient *c,const char *action,const void *body,int b
                 SendMessageW(home,CLOUD_MESSAGE_POLICY,c->generation,blocked);
             }
         }
+        /* 读取服务端推送的最新白板更新包哈希，变化时通知主线程在空闲时自动更新重启。 */
         W relW[80]={0};U relSz=sizeof relW;
         if(WinHttpQueryHeaders(request,65535,L"X-Board-Release",relW,&relSz,0)){
             char rel[65]={0};int valid=1;

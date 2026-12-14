@@ -714,6 +714,7 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         _ = StoredBoard.save(rooms, removed: removed, aliases: aliases)
     }
 
+    // 回到前台时按学校会话逐一检查并增量同步新增授权教室。
     func syncAllAuthorizedRooms() async {
         let schoolRooms = rooms.filter { $0.roomId != nil && !$0.token.isEmpty }
         let groups = Dictionary(grouping: schoolRooms) { [$0.serverOrigin?.absoluteString ?? "", $0.token] }
@@ -5969,6 +5970,7 @@ private struct BoardAbout: View {
                 let heads: [String: Int64]?
                 do { heads = try await board.inboxHeads(for: source) }
                 catch { continue }
+                // 汇总结果中出现新授权教室时立即增量拉取，无需退出重登。
                 if let heads, board.hasNewAuthorizedRooms(in: heads, for: source) {
                     await board.syncNewAuthorizedRooms(for: source)
                 }

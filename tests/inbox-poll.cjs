@@ -61,6 +61,7 @@ async function check() {
   await poll();
   assert.equal(heads,count+1);
   assert.equal(reads.length,7);
+  // 验证 /account/inbox-heads 返回新增授权教室时自动触发一次列表刷新且不重复刷新。
   let loads = 0;
   context.load = async () => { loads++; context.rooms.push({id:'c'}); };
   context.document.hidden = false;

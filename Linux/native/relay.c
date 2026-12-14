@@ -375,6 +375,7 @@ Reply room_request(Request *r,const char *id,const char *channel,const char *act
         int blocked=room_message_blocked(id);
         size_t pos=0;
         if(blocked>=0)pos+=(size_t)snprintf(reply.extra,sizeof reply.extra,"X-Board-Messaging: %s\r\n",blocked?"blocked":"allowed");
+        /* 附带内存缓存的最新白板更新包 SHA-256，在线白板收到后会在空闲时自动静默更新。 */
         char rhash[65];
         if(pos<sizeof reply.extra-90&&receiver_release_hash(rhash))
             snprintf(reply.extra+pos,sizeof reply.extra-pos,"X-Board-Release: %s\r\n",rhash);

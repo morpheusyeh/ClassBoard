@@ -308,6 +308,7 @@ sealed partial class Teacher {
             frames=new DesktopFrames();timer.Stop();image.Visible=false;var old=image.Image;image.Image=null;if(old!=null)old.Dispose();live.Text="展开实时预览";};
         live.Click+=(s,e)=>{if(image.Visible){close();return;}if(localRoom){status.Text="请用学校服务器账号查看主屏幕。";return;}preview=new CancellationTokenSource();frames=new DesktopFrames();unchanged=0;timer.Interval=700;image.Visible=true;live.Text="收起实时预览";timer.Start();};
         image.VisibleChanged+=(s,e)=>{if(!image.Visible&&timer.Enabled)close();};rooms.SelectedIndexChanged+=(s,e)=>close();
+        /* 窗口最小化时暂停拉帧，画面连续静止时逐步放宽间隔，减少非必要网络与编码消耗。 */
         timer.Tick+=async(s,e)=>{if(fetching||!image.Visible||rooms.SelectedItem==null||WindowState==FormWindowState.Minimized)return;fetching=true;int seq=generation;
             try{var bitmap=await ReadDesktop(Selected(rooms),frames,preview.Token);if(seq!=generation||!image.Visible){if(bitmap!=null)bitmap.Dispose();return;}if(bitmap!=null){var old=image.Image;image.Image=bitmap;if(old!=null)old.Dispose();unchanged=0;}else unchanged=Math.Min(unchanged+1,6);if(timer.Interval==2500)status.Text="白板画面已恢复。";timer.Interval=unchanged>=4?1400:unchanged>=2?1000:700;}
             catch(Exception ex){

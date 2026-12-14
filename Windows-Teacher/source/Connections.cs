@@ -106,6 +106,7 @@ sealed partial class Teacher {
             catch(Exception){return;} // Leave cursors intact on a failed poll.
             if(IsDisposed||ActiveForm!=this||key!=session)return;
             if(heads!=null){
+                /* 汇总结果出现未收录且未手动隐藏的新授权教室时，增量追加到列表而不打断当前预览。 */
                 var existingIds=new HashSet<string>(rooms.Items.Cast<Item>().Select(i=>i.Id),StringComparer.Ordinal);
                 if(heads.Keys.Any(id=>!existingIds.Contains(id)&&!File.Exists(Entry(id,".hidden")))){
                     try{await SyncNewRooms();}catch(Exception){}

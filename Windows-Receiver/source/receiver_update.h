@@ -313,6 +313,7 @@ static int update_idle(void){
         (!messageWindow||!IsWindowVisible(messageWindow))&&!call_is_live();
 }
 
+/* 核对本地 ClassBoard-update.sha256 是否已匹配目标哈希，避免重复下载安装同一更新包。 */
 static int release_already_installed(const char *hash){
     if(!hash||!ishexstr(hash,64)||!base_dir())return 0;
     W installedHash[1024];
