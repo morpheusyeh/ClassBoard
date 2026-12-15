@@ -240,7 +240,7 @@ sealed partial class Teacher : Form {
         var aboutServerVer=new Label{AutoSize=true,Text="服务端版本：未连接",ForeColor=IosInk,Margin=new Padding(0,2,0,4)};
         var aboutBoardVer=new Label{AutoSize=true,Text="白板端版本：未选择教室",ForeColor=IosInk,Margin=new Padding(0,2,0,8)};
         aboutCard.Controls.Add(aboutTeacherVer);aboutCard.Controls.Add(aboutServerVer);aboutCard.Controls.Add(aboutBoardVer);
-        // 异步查询服务端与当前教室白板版本；旧服务端返回 404 或网络异常时降级提示，不阻塞界面。
+        // 异步查询服务端与当前教室白板的在线状态和版本；旧服务端返回 404 或网络异常时降级提示，不阻塞界面。
         Func<Task> refreshAbout=async()=>{
             aboutServerVer.Text=localRoom?"服务端版本：局域网直连":origin==null?"服务端版本：未连接":"服务端版本：查询中…";
             aboutBoardVer.Text=rooms.SelectedItem==null?"白板端版本：未选择教室":"白板端版本：查询中…";
@@ -248,17 +248,21 @@ sealed partial class Teacher : Form {
                 try{
                     using(var r=await http.GetAsync(new Uri(origin,"/version"))){
                         var v=(await r.Content.ReadAsStringAsync()).Trim();
-                        aboutServerVer.Text=r.IsSuccessStatusCode&&v!=""?"服务端版本：v"+v:"服务端版本：未知";
+                        aboutServerVer.Text=r.IsSuccessStatusCode&&v!=""?"服务端：在线 · v"+v:"服务端：在线 · 版本未知";
                     }
-                }catch{aboutServerVer.Text="服务端版本：获取失败";}
+                }catch{aboutServerVer.Text="服务端：离线或无法连接";}
             }
             if(rooms.SelectedItem is Item curRoom&&key!=""){
                 try{
                     var bv=(await Api("boardversion",room:curRoom)).Trim();
-                    aboutBoardVer.Text="白板端版本（"+curRoom.Name+"）："+(bv=="offline"?"离线":bv=="unknown"||bv==""?"旧版白板（未上报）":"v"+bv);
-                }catch(ApiException ex){
-                    aboutBoardVer.Text="白板端版本（"+curRoom.Name+"）："+(ex.Code==404?"旧版服务端或白板":"获取失败");
-                }catch{aboutBoardVer.Text="白板端版本（"+curRoom.Name+"）：获取失败";}
+                    aboutBoardVer.Text="白板端（"+curRoom.Name+"）："+(bv=="offline"?"离线":bv=="unknown"||bv==""?"在线 · 旧版白板（未上报）":"在线 · v"+bv);
+                }catch{
+                    // 旧版服务端没有 boardversion：退回 status 只判断在线状态。
+                    try{
+                        var st=(await Api("status",room:curRoom)).Split('|')[0];
+                        aboutBoardVer.Text="白板端（"+curRoom.Name+"）："+(st=="offline"?"离线":"在线 · 版本未知");
+                    }catch{aboutBoardVer.Text="白板端（"+curRoom.Name+"）：状态获取失败";}
+                }
             }
         };
         var aboutRow=Row();aboutCard.Controls.Add(aboutRow);

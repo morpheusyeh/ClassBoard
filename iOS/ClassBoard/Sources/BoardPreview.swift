@@ -153,32 +153,90 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
     let onText: () -> Void
     var onKeyboard: (() -> Void)? = nil
     var keyboardExpanded = false
+    /// 横屏操控时空间更宽裕，直接在工具条展开常用快捷按钮（滚动、翻页、回车、Esc、文字输入）。
+    var landscape = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Picker(boardString("鼠标模式"), selection: $clickMode) {
-                Text(boardString("左键")).tag(UInt8(76))
-                Text(boardString("双击")).tag(UInt8(68))
-                Text(boardString("右键")).tag(UInt8(82))
-                Text(boardString("拖拽")).tag(UInt8(71))
-            }
-            .pickerStyle(.segmented)
-            .colorScheme(.dark)
-            if let onKeyboard {
-                Button(action: onKeyboard) { keyboardLabel }
-                    .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
-                    .accessibilityValue(keyboardExpanded ? boardString("开") : boardString("关"))
-            } else {
-                Menu {
-                    ForEach(RemoteDeckKey.allCases) { key in
-                        Button(boardString(key.rawValue)) { key.perform(send: send, onText: onText) }
+        if landscape {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    mousePicker.frame(minWidth: 150, maxWidth: 196)
+                    quickButton(boardString("向下滚动"), icon: "arrow.down") {
+                        send(RemotePacket.wheel(32768, 32768, -240))
                     }
-                } label: { keyboardLabel }
-                    .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+                    quickButton(boardString("向上滚动"), icon: "arrow.up") {
+                        send(RemotePacket.wheel(32768, 32768, 240))
+                    }
+                    quickButton(boardString("上一页"), icon: "chevron.left") {
+                        send(RemotePacket.key(37))
+                    }
+                    quickButton(boardString("下一页"), icon: "chevron.right") {
+                        send(RemotePacket.key(39))
+                    }
+                    quickButton(boardString("回车"), icon: "return") {
+                        send(RemotePacket.key(13))
+                    }
+                    quickButton("Esc", icon: "escape") {
+                        send(RemotePacket.key(27))
+                    }
+                    quickButton(boardString("输入文字"), icon: "character.cursor.ibeam") {
+                        onText()
+                    }
+                    keyboardControl
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
             }
+            .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 12))
+        } else {
+            HStack(spacing: 8) {
+                mousePicker
+                Button {
+                    send(RemotePacket.wheel(32768, 32768, -240))
+                } label: {
+                    Text(boardString("向下滚动")).font(.subheadline).fixedSize()
+                        .frame(minHeight: 36)
+                }
+                .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+                keyboardControl
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 12))
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    // 左键模式下单指拖动超过阈值本身就会发送拖拽包，因此分段栏去掉「拖拽」改放「向下滚动」动作按钮。
+    private var mousePicker: some View {
+        Picker(boardString("鼠标模式"), selection: $clickMode) {
+            Text(boardString("左键")).tag(UInt8(76))
+            Text(boardString("双击")).tag(UInt8(68))
+            Text(boardString("右键")).tag(UInt8(82))
+        }
+        .pickerStyle(.segmented)
+        .colorScheme(.dark)
+    }
+
+    private func quickButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline).fixedSize()
+                .frame(minHeight: 36)
+        }
+        .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+    }
+
+    @ViewBuilder private var keyboardControl: some View {
+        if let onKeyboard {
+            Button(action: onKeyboard) { keyboardLabel }
+                .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+                .accessibilityValue(keyboardExpanded ? boardString("开") : boardString("关"))
+        } else {
+            Menu {
+                ForEach(RemoteDeckKey.allCases) { key in
+                    Button(boardString(key.rawValue)) { key.perform(send: send, onText: onText) }
+                }
+            } label: { keyboardLabel }
+                .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
+        }
     }
 
     private var keyboardLabel: some View {
@@ -816,7 +874,8 @@ enum BoardPhotoAdjustment {
                     VStack(spacing: 6) {
                         if remoteControl {
                             RemoteDeckBar(clickMode: $clickMode, send: sendRemote, onText: { showTextAlert = true },
-                                          onKeyboard: { keyboardExpanded.toggle() }, keyboardExpanded: keyboardExpanded)
+                                          onKeyboard: { keyboardExpanded.toggle() }, keyboardExpanded: keyboardExpanded,
+                                          landscape: true)
                         }
                         if !listening.status.isEmpty {
                             Text(listening.status)

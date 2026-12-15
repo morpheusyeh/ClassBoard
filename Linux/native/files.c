@@ -12,6 +12,8 @@
 enum TransferStage {FILE_UNUSED,FILE_UPLOADING,FILE_READY,FILE_SAVED,FILE_FAILED};
 typedef struct {
     char room[32], owner[32], id[33], name[241];
+    // 白板回执附带的保存文件名或失败原因（UTF-8，无换行）；旧白板只回 1/0 时为空。
+    char detail[200];
     enum TransferStage stage;
     size_t size, offset;
     double deadline;
@@ -156,9 +158,15 @@ static Reply transfer_action(Request *r,const char *room,const char *owner,int b
     if(!t)return message(404,"file-missing");
     if(!strcmp(action,board?"fileget":"filechunk"))return transfer_chunk(r,t,board);
     if(board&&!strcmp(action,"fileack")){
-        if(r->length!=33||(r->body[32]!='1'&&r->body[32]!='0'))return message(400,"file-ack");
+        // 回执格式：id + '1'/'0'，可选 "\n详情"。详情只接受可见 UTF-8，超长或含控制字符整条拒绝，
+        // 白板收到 400 后会退回只发 33 字节的旧格式，保证状态仍能落定。
+        size_t extra=r->length>33?r->length-34:0;
+        if(r->length<33||(r->body[32]!='1'&&r->body[32]!='0')||(r->length>33&&(r->body[33]!='\n'||!extra||extra>=sizeof t->detail)))
+            return message(400,"file-ack");
+        for(size_t i=0;i<extra;i++)if(r->body[34+i]<32||r->body[34+i]==127)return message(400,"file-ack");
         if(t->stage==FILE_READY){
             drop_data(t);
+            memcpy(t->detail,r->body+34,extra);t->detail[extra]=0;
             t->stage=r->body[32]=='1'?FILE_SAVED:FILE_FAILED;
             t->deadline=now()+600;
         }
@@ -178,6 +186,14 @@ static Reply transfer_action(Request *r,const char *room,const char *owner,int b
     if(!strcmp(action,"filestatus")){
         static const char *const status[]={"","uploading","ready","saved","failed"};
         return message(200,status[t->stage]);
+    }
+    // fileinfo 是 filestatus 的扩展：返回 "状态\n详情"，详情为白板保存的文件名或失败原因代码。
+    // 旧控制端继续用 filestatus 精确比较，不受影响。
+    if(!strcmp(action,"fileinfo")){
+        static const char *const status[]={"","uploading","ready","saved","failed"};
+        char info[220];
+        snprintf(info,sizeof info,"%s\n%s",status[t->stage],t->detail);
+        return message(200,info);
     }
     return message(404,"route");
 }

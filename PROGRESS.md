@@ -1,5 +1,10 @@
 # 当前开发进度
 
+- 已完成**网页「关于」修复与三端在线状态展示、跨端文件保存结果回执、iOS 相册闪退修复、看视频布局上移与看白板操控键优化**：
+  - 网页 [teacher.html](Linux/teacher.html) 修正 `refreshAboutDialog` 从 `rooms` 数组取教室 ID；网页、Windows 教师端（[Teacher.cs](Windows-Teacher/source/Teacher.cs)）与 iOS（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）在「关于」页同时显示服务端与白板端在线/离线状态。
+  - Windows 白板（[cloud_files.h](Windows-Receiver/source/cloud_files.h)、[local_files.h](Windows-Receiver/source/local_files.h)、[server.h](Windows-Receiver/source/server.h)）与 Linux 服务端（[files.c](Linux/native/files.c)）新增 `fileinfo` 与 `fileack` 详情回执；iOS（[MediaPanel.swift](iOS/ClassBoard/Sources/MediaPanel.swift)）、Windows 教师端（[FileDelivery.cs](Windows-Teacher/source/FileDelivery.cs)）与网页自动轮询并展示保存的文件名或失败原因。
+  - iOS 修复文件发送页相册首次弹出闪退（[MediaPanel.swift](iOS/ClassBoard/Sources/MediaPanel.swift) 改为行内 `PhotosPicker`）、看视频页上移画面并将选项移至画面下方（[LiveCall.swift](iOS/ClassBoard/Sources/LiveCall.swift)）、看白板「拖拽」改为「向下滚动」且横屏操控展开更多快捷按钮（[BoardPreview.swift](iOS/ClassBoard/Sources/BoardPreview.swift)）。
+  - 本地已通过 `make -C Linux/native`、`python3 Windows-Receiver/source/build.py`、`python3 tests/ios-source-membership.py`、`bash tests/regression.sh` 与 `teacher.html` JS 语法检查；尚未触发 Actions 构建、上传或真机验收。
 - 已完成**控制端「关于」多端版本展示、Windows 教师端独立「设置」页面及服务器下载中心「上架时间」**：
   - 白板端（[cloud.h](Windows-Receiver/source/cloud.h)、[server.h](Windows-Receiver/source/server.h)）与服务端（[board.h](Linux/native/board.h)、[main.c](Linux/native/main.c)、[relay.c](Linux/native/relay.c)）新增 `X-Board-Version` 轮询上报及 `POST /b/<id>/api/boardversion`（局域网同步支持 `GET /version` 与鉴权 `POST /api/boardversion`）；服务端 `/downloads/list` 新增 `updated` 上架时间戳（[release.h](Linux/native/release.h)、[downloads.html](Linux/downloads.html)）。
   - Windows 教师端（[Teacher.cs](Windows-Teacher/source/Teacher.cs)、[Workspace.cs](Windows-Teacher/source/Workspace.cs)、[Appearance.cs](Windows-Teacher/source/Appearance.cs)）新增独立「设置」页（皮肤/夜间模式、4 档界面字号、菜单字号与「关于课堂白板」）；iOS（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）与网页教师端（[teacher.html](Linux/teacher.html)）同步在「关于」展示服务端与白板端版本。

@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- 控制端体验与跨端回执改进（待定向构建及真机验收）：
+  - **网页「关于」修复与三端在线状态**：修复网页教师端（[teacher.html](Linux/teacher.html)）`refreshAboutDialog` 从无 `value` 属性的复选框取值导致白板版本查询失败的问题；网页、Windows 教师端（[Teacher.cs](Windows-Teacher/source/Teacher.cs)）与 iOS 原生端（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）在「关于」中同时展示服务端与当前教室白板端的在线/离线状态及版本号（旧服务端自动回退 `status` 判定在线）。
+  - **文件保存结果自动回执**：Windows 白板（[cloud_files.h](Windows-Receiver/source/cloud_files.h)、[local_files.h](Windows-Receiver/source/local_files.h)、[server.h](Windows-Receiver/source/server.h)）与 Linux 服务端（[files.c](Linux/native/files.c)）扩展 `fileack` 详情与 `fileinfo` 接口（兼容旧版回退）；iOS（[MediaPanel.swift](iOS/ClassBoard/Sources/MediaPanel.swift)）、Windows 教师端（[FileDelivery.cs](Windows-Teacher/source/FileDelivery.cs)）与网页教师端上传完成后自动轮询并反馈「已保存到白板：下载\\<文件名>」或具体失败原因（磁盘不足 / 权限受限 / 文件名无效 / 写入错误）。
+  - **iOS 相册闪退修复**：将文件发送页（[MediaPanel.swift](iOS/ClassBoard/Sources/MediaPanel.swift)）改为 `PhotosPicker` 原生行内直接呈现，避免 `Form` 中多弹窗修饰符重叠导致相册首次弹出即收回的问题。
+  - **iOS「看视频」页面重排**：将通话模式与画面通道选项移至视频画面下方并改为顶部对齐（[LiveCall.swift](iOS/ClassBoard/Sources/LiveCall.swift)），视频上方仅保留白板端信息，使画面上移更易观看。
+  - **iOS「看白板」控制键优化**：将操控条分段中的「拖拽」替换为即点即滚的「向下滚动」按钮（左键单指拖动仍支持拖拽）；横屏进入操控模式时直接在底部操控条展开向上/向下滚动、上一页/下一页、回车、Esc、输入文字与键盘按钮（[BoardPreview.swift](iOS/ClassBoard/Sources/BoardPreview.swift)）。
 - 以上未发布改动已通过 Actions 定向构建（白板 [49354666033](https://github.com/morpheusyeh/ClassBoard/actions/runs/49354666033)、教师端 [49356906060](https://github.com/morpheusyeh/ClassBoard/actions/runs/49356906060)、服务端 [49447193149](https://github.com/morpheusyeh/ClassBoard/actions/runs/49447193149)、iOS [49447197042](https://github.com/morpheusyeh/ClassBoard/actions/runs/49447197042)），全部四端受维护产物已上传学校服务器下载中心并核对 SHA-256 `MATCH`（`server` `3,917,560 B`、`receiver` `548,484 B`、`teacher` `3,336,425 B`、`ios` `10,084,994 B`），待各端实机验收。
 - 服务器下载中心新增**新版本上架时间**展示（[release.h](Linux/native/release.h)、[downloads.html](Linux/downloads.html)）：`/downloads/list` 新增每个槽位文件的最近上架时间戳 `updated`（Unix 秒），下载卡片按浏览器本地时区显示 `上架时间：YYYY-MM-DD HH:MM`。
 - 控制端（Windows 教师端、iOS 原生端、网页教师端）在「关于」页面支持展示**控制端版本、服务端版本与当前教室白板端版本**：

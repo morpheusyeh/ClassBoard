@@ -7,6 +7,7 @@ typedef struct {
     H file;
     unsigned size,offset; /* The final offset can equal 2^31. */
     int saved;
+    char detail[150]; /* 保存后的文件名或失败原因代码，供 fileinfo 回执。 */
     uint64_t expires;
 } LocalFile;
 static UP localFileLock;
@@ -94,10 +95,13 @@ static int local_file_operation(const char *route,unsigned char *body,int size,i
             if(t->offset!=t->size){strcpy(result,"file-incomplete");return 409;}
             int flushed=FlushFileBuffers(t->file),closed=CloseHandle(t->file);
             t->file=0;
+            W leaf[260]={0};U error=0;
             if(flushed&&closed){
                 file_mark_download(t->partial);
-                t->saved=save_download_name(t->partial,t->directory,t->name);
-            }
+                t->saved=save_download_name(t->partial,t->directory,t->name,leaf);
+                if(!t->saved)error=GetLastError();
+            }else error=GetLastError();
+            file_detail(t->saved,leaf,error,t->detail,sizeof t->detail);
             if(!t->saved)DeleteFileW(t->partial);
             t->partial[0]=0;t->expires=GetTickCount64()+600000;
             __atomic_sub_fetch(&savingDownloads,1,__ATOMIC_RELEASE);
@@ -107,6 +111,9 @@ static int local_file_operation(const char *route,unsigned char *body,int size,i
         if(t->file)local_file_drop(t);
     }else if(!strcmp(route,"filestatus")){
         strcpy(result,t->file?"uploading":t->saved?"saved":"failed");return 200;
+    }else if(!strcmp(route,"fileinfo")){
+        /* 扩展状态：“状态\n详情”，详情不超过 149 字节，result 缓冲区为 160。 */
+        sprintf(result,"%s\n%s",t->file?"uploading":t->saved?"saved":"failed",t->file?"":t->detail);return 200;
     }
     strcpy(result,"ok");return 200;
 }

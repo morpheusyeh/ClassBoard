@@ -390,6 +390,7 @@ enum BoardNoticeTone {
     @State private var receiptLocal = false
     @State private var tone: BoardNoticeTone = .progress
     @State private var upload: Task<Void, Never>?
+    @State private var pollTask: Task<Void, Never>?
     @State private var receipt: String?
     @State private var checking = false
     @State private var note = ""
@@ -403,7 +404,6 @@ enum BoardNoticeTone {
         let roomURL: URL
     }
     @State private var draft: Draft?
-    @State private var albumOpen = false
 
     // 仅相册导入的临时副本由本页持有。系统分享草稿取消后仍可发送，文件选择器的源文件永不删除。
     private func discardAlbum(_ url: URL, source: Source) {
@@ -452,6 +452,7 @@ enum BoardNoticeTone {
         // 确认后将临时文件所有权交给上传任务。再次核对大小，避免发送已被替换的内容。
         let temporary = item.source != .files
         if item.source == .shared { sharedItem.stagedFileURL = nil }
+        pollTask?.cancel()
         receipt = nil
         tone = .progress
         note = boardString("正在准备 %@…", url.lastPathComponent)
@@ -498,8 +499,10 @@ enum BoardNoticeTone {
                 _ = try await board.classroomFile(room, "filefinish", token, local: local)
                 receipt = token
                 receiptLocal = local
-                tone = local ? .success : .progress
-                note = local ? boardString("文件已保存到白板的下载文件夹。") : boardString("文件已上传，等待白板保存。")
+                // 局域网直传在 filefinish 时已落盘，立即查询 fileinfo 拿到实际文件名；
+                // 学校中转要等白板领取，先提示等待，再由「查看保存状态」或自动轮询更新。
+                await refreshReceipt(token, local: local)
+                if !local { pollReceipt(token) }
             } catch {
                 tone = Task.isCancelled ? .progress : .error
                 note = Task.isCancelled ? boardString("发送已停止。") : error.localizedDescription
@@ -508,6 +511,58 @@ enum BoardNoticeTone {
                     let cancel = Task { try? await board.classroomFile(room, "filecancel", id, local: useLocal) }
                     _ = await cancel.value
                 }
+            }
+        }
+    }
+
+    /// 查询保存回执并更新提示，返回是否已有最终结果。新版白板/服务端支持 fileinfo（带文件名或失败原因），
+    /// 旧版返回 404/400 时退回 filestatus，只显示保存与否。
+    @discardableResult
+    private func refreshReceipt(_ id: String, local: Bool) async -> Bool {
+        var state = "", detail = ""
+        do {
+            let info = try await board.classroomFile(room, "fileinfo", id, local: local)
+            let parts = info.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            state = parts.first ?? ""
+            detail = parts.count > 1 ? parts[1] : ""
+        } catch {
+            do { state = try await board.classroomFile(room, "filestatus", id, local: local) }
+            catch { tone = .error; note = error.localizedDescription; return false }
+        }
+        guard receipt == id else { return true }
+        switch state {
+        case "saved":
+            tone = .success
+            note = detail.isEmpty ? boardString("文件已保存到白板的下载文件夹。")
+                : boardString("已保存到白板：下载\\%@", detail)
+            return true
+        case "failed":
+            tone = .error
+            let reason: String
+            switch detail {
+            case "disk-full": reason = boardString("白板磁盘空间不足。")
+            case "denied": reason = boardString("白板没有下载文件夹的写入权限，或同名文件被占用。")
+            case "name": reason = boardString("文件名无效，Windows 不允许保存。")
+            case "write": reason = boardString("写入文件时出错。")
+            default: reason = boardString("请检查磁盘空间和文件夹权限。")
+            }
+            note = boardString("白板未能保存文件：%@", reason)
+            return true
+        default:
+            tone = .progress
+            note = boardString("文件已上传，等待白板保存。")
+            return false
+        }
+    }
+
+    /// 学校中转时白板每隔几秒领取一次文件：最多轮询约 2 分钟，离开页面或换了新回执即停止。
+    private func pollReceipt(_ id: String) {
+        pollTask?.cancel()
+        pollTask = Task {
+            for _ in 0..<40 {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard !Task.isCancelled, receipt == id, upload == nil else { return }
+                if await refreshReceipt(id, local: false) { return }
             }
         }
     }
@@ -534,9 +589,12 @@ enum BoardNoticeTone {
                 Label(boardString("选择文件"), systemImage: "doc.badge.plus")
             }
             .disabled(upload != nil || preparing != nil || checking)
-            BoardRowButton(action: { albumOpen = true }) {
+            // 相册用 PhotosPicker 视图自行呈现：之前在 Form 的 Section 上同时挂 fileImporter、
+            // photosPicker(isPresented:) 和 alert，行刷新时呈现状态被重置，相册会一弹出就收回，需要点第二次。
+            PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
                 Label(boardString("从相册选照片或视频"), systemImage: "photo.on.rectangle")
             }
+            .buttonStyle(BoardPressStyle(.row)).listRowInsets(EdgeInsets())
             .disabled(upload != nil || preparing != nil || checking)
             if upload != nil {
                 BoardRowButton(boardString("停止上传"), role: .cancel) { upload?.cancel() }
@@ -546,13 +604,7 @@ enum BoardNoticeTone {
                     checking = true
                     Task {
                         defer { checking = false }
-                        do {
-                            let reply = try await board.classroomFile(room, "filestatus", receipt, local: receiptLocal)
-                            tone = reply == "saved" ? .success : reply == "failed" ? .error : .progress
-                            note = reply == "saved" ? boardString("文件已保存到白板的下载文件夹。") :
-                                reply == "failed" ? boardString("白板无法保存文件，请检查磁盘空间和文件夹权限。") :
-                                boardString("文件已上传，等待白板保存。")
-                        } catch { tone = .error; note = error.localizedDescription }
+                        await refreshReceipt(receipt, local: receiptLocal)
                     }
                 }.disabled(checking || upload != nil)
             }
@@ -562,8 +614,6 @@ enum BoardNoticeTone {
             do { review(try result.get(), source: .files) }
             catch { tone = .error; note = error.localizedDescription }
         }
-        .photosPicker(isPresented: $albumOpen, selection: $picked,
-                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
         .alert(item: $draft, content: confirmation)
         .onChange(of: picked) { item in
             guard let item else { return }
@@ -587,6 +637,7 @@ enum BoardNoticeTone {
         .onDisappear {
             preparing?.cancel()
             upload?.cancel()
+            pollTask?.cancel()
             if let draft { discardAlbum(draft.url, source: draft.source); self.draft = nil }
         }
     }

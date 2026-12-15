@@ -304,7 +304,7 @@ input,textarea,.inbox-bubble,#allInboxText{-webkit-user-select:text;user-select:
 <dialog id="aboutDialog"><h2>关于课堂白板</h2>
   <p id="aboutServerVer">服务端版本：查询中…</p>
   <p id="aboutBoardVer">白板端版本：未选择教室</p>
-  <div class="row"><button type="button" id="aboutRefresh" class="tint">刷新版本</button><button type="button" id="aboutClose">关闭</button></div>
+  <div class="row"><button type="button" id="aboutRefresh" class="tint">刷新</button><button type="button" id="aboutClose">关闭</button></div>
 </dialog>
 <button id="install" class="tint" hidden>安装到主屏幕</button>
 <dialog id="allInboxDialog"><h2>白板消息</h2>
@@ -1027,6 +1027,39 @@ async function fileRequest(room,op,body='',offset=null){
  try{return await post(endpoint(room,op),body,offset,false,abort.signal)}
  finally{clearTimeout(timer)}
 }
+// 查询文件保存回执（优先 fileinfo 获取实际文件名或失败原因，旧版服务端退回 filestatus），返回 true 表示已有最终结果。
+async function queryFileReceipt(receipt){
+ let state='',detail='';
+ try{
+  const info=await fileRequest(receipt.room.id,'fileinfo',receipt.id);
+  const nl=info.indexOf('\n');
+  state=nl>=0?info.slice(0,nl):info;detail=nl>=0?info.slice(nl+1):'';
+ }catch(e){
+  if(e.code!==404&&e.code!==400)throw e;
+  state=await fileRequest(receipt.room.id,'filestatus',receipt.id);
+ }
+ if(fileReceipt!==receipt||token!==receipt.session)return true;
+ if(state==='saved'){
+  fileStatus(detail?'已保存到 '+receipt.room.name+' 白板：下载\\'+detail:'文件已保存到 '+receipt.room.name+' 白板的「下载」文件夹。','success');
+  return true;
+ }
+ if(state==='failed'){
+  const reasons={'disk-full':'白板磁盘空间不足。','denied':'白板没有下载文件夹的写入权限，或同名文件被占用。','name':'文件名无效，Windows 不允许保存。','write':'写入文件时出错。'};
+  fileStatus('白板未能保存文件：'+(reasons[detail]||'请检查白板磁盘与下载文件夹权限。'),'error');
+  return true;
+ }
+ fileStatus('文件已上传，等待 '+receipt.room.name+' 白板保存。','progress');
+ return false;
+}
+function pollFileReceipt(receipt){
+ (async()=>{
+  for(let i=0;i<40;i++){
+   await new Promise(r=>setTimeout(r,3000));
+   if(fileReceipt!==receipt||token!==receipt.session)return;
+   try{if(await queryFileReceipt(receipt))return;}catch{return;}
+  }
+ })();
+}
 el('fileDeliveryForm').onsubmit=async event=>{
  event.preventDefault();
  const file=el('classroomFile').files[0],room=rooms.find(item=>item.id===fileRoom.value),session=token;
@@ -1051,6 +1084,7 @@ el('fileDeliveryForm').onsubmit=async event=>{
   if(token!==session)return;
   fileReceipt={room,id,session};
   fileStatus('文件已上传，等待 '+room.name+' 白板保存。');
+  pollFileReceipt(fileReceipt);
  }catch(error){
   if(token!==session)return;
   if(/^[0-9a-f]{32}$/.test(id))try{await fileRequest(room.id,'filecancel',id)}catch{}
@@ -1065,10 +1099,7 @@ fileCheck.onclick=async()=>{
  if(!receipt||token!==receipt.session||fileStatusBusy||busy)return;
  fileStatusBusy=true;updateFileButtons();
  try{
-  const result=await fileRequest(receipt.room.id,'filestatus',receipt.id);
-  if(fileReceipt!==receipt||token!==receipt.session)return;
-  fileStatus(result==='saved'?'文件已保存到 '+receipt.room.name+' 白板的「下载」文件夹。':
-   result==='failed'?'白板未能保存文件，请检查白板磁盘与下载文件夹权限。':'文件已上传，等待白板保存。',result==='saved'?'success':result==='failed'?'error':'progress');
+  await queryFileReceipt(receipt);
  }catch(error){
   if(fileReceipt===receipt&&token===receipt.session)fileStatus(error.code===404?'服务器已没有这条送达记录，请到白板下载文件夹核对。':error.message,'error');
  }finally{fileStatusBusy=false;updateFileButtons()}
@@ -1449,19 +1480,22 @@ document.addEventListener('keydown',e=>{
 
 function fmtRoom(id,name){return name&&name!==id?name+'（'+id+'）':(name||id);}
 fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v&&el('teacherVer'))el('teacherVer').textContent='v'+v.trim()}).catch(()=>{});
-// 查询服务端与当前勾选教室的白板版本；未登录或旧版服务端时降级显示，不影响主操作。
+// 查询服务端与当前教室的版本和在线状态。教室取自 rooms 数组（复选框没有 value，旧实现读到 "on" 导致失败）；
+// 先查 status 判断在线，再查 boardversion；旧版服务端没有 boardversion 时只显示在线状态，不影响主操作。
 async function refreshAboutDialog(){
- el('aboutServerVer').textContent='服务端版本：查询中…';
- try{const r=await fetch('/version',{cache:'no-store'});const v=r.ok?(await r.text()).trim():'';el('aboutServerVer').textContent='服务端版本：'+(v?'v'+v:'未知');}
- catch{el('aboutServerVer').textContent='服务端版本：获取失败';}
- const first=token?document.querySelector('#rooms input[type=checkbox]:checked')||document.querySelector('#rooms input[type=checkbox]'):null;
- if(!first){el('aboutBoardVer').textContent='白板端版本：未登录或未选择教室';return;}
- const rname=first.dataset.name||first.value;
- el('aboutBoardVer').textContent='白板端版本（'+rname+'）：查询中…';
+ el('aboutServerVer').textContent='服务端：查询中…';
+ try{const r=await fetch('/version',{cache:'no-store'});const v=r.ok?(await r.text()).trim():'';el('aboutServerVer').textContent='服务端：在线 · '+(v?'v'+v:'版本未知');}
+ catch{el('aboutServerVer').textContent='服务端：离线或无法连接';}
+ const room=token?(rooms.find(r=>r.check.checked)||rooms[0]):null;
+ if(!room){el('aboutBoardVer').textContent='白板端：未登录或没有授权教室';return;}
+ const label='白板端（'+room.name+'）：';
+ el('aboutBoardVer').textContent=label+'查询中…';
+ let online='状态未知';
+ try{const [kind]=(await post(endpoint(room.id,'status'))).split('|');online=kind==='offline'?'离线':'在线';}catch{}
  try{
-  const bv=(await post('/b/'+first.value+'/api/boardversion')).trim();
-  el('aboutBoardVer').textContent='白板端版本（'+rname+'）：'+(bv==='offline'?'离线':(!bv||bv==='unknown')?'旧版白板（未上报）':'v'+bv);
- }catch{el('aboutBoardVer').textContent='白板端版本（'+rname+'）：旧版服务端或获取失败';}
+  const bv=(await post(endpoint(room.id,'boardversion'))).trim();
+  el('aboutBoardVer').textContent=label+(bv==='offline'?'离线':online+' · '+((!bv||bv==='unknown')?'旧版白板（未上报版本）':'v'+bv));
+ }catch(e){el('aboutBoardVer').textContent=label+online+' · '+(e.code===404?'服务端较旧，暂不支持查询白板版本':'版本获取失败');}
 }
 el('aboutBtn').onclick=()=>{el('aboutDialog').showModal();refreshAboutDialog();};
 el('aboutRefresh').onclick=refreshAboutDialog;

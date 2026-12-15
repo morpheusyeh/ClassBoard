@@ -25,6 +25,37 @@ sealed partial class Teacher {
         bool deliveredLocally=false;
         var check=new PressButton{Text="查看保存状态",AutoSize=true,Enabled=false};
         StyleTint(check);
+        // 查询保存回执（优先 fileinfo 获取实际文件名或失败原因，旧版退回 filestatus）；返回 true 表示已有最终结果。
+        Func<Item,bool,string,string,Task<bool>> queryReceipt=async(room,direct,id,sess)=>{
+            string state="",detail="";
+            try{
+                var info=await ClassroomFile(room,direct,"fileinfo",Utf(id));
+                int nl=info.IndexOf('\n');
+                state=nl>=0?info.Substring(0,nl):info;
+                detail=nl>=0?info.Substring(nl+1):"";
+            }catch(ApiException ex){
+                if(ex.Code!=404&&ex.Code!=400)throw;
+                state=await ClassroomFile(room,direct,"filestatus",Utf(id));
+            }
+            if(progress.IsDisposed||transferId!=id||key!=sess)return true;
+            if(state=="saved"){
+                var text=detail!=""?"已保存到 "+room.Name+" 白板：下载\\"+detail:"文件已保存到 "+room.Name+" 白板的「下载」文件夹。";
+                SetNotice(progress,text,NoticeTone.Success);SetNotice(status,text,NoticeTone.Success);
+                return true;
+            }
+            if(state=="failed"){
+                string reason=detail=="disk-full"?"白板磁盘空间不足。":
+                    detail=="denied"?"白板没有下载文件夹的写入权限，或同名文件被占用。":
+                    detail=="name"?"文件名无效，Windows 不允许保存。":
+                    detail=="write"?"写入文件时出错。":"请检查白板磁盘与下载文件夹权限。";
+                var text="白板未能保存文件："+reason;
+                SetNotice(progress,text,NoticeTone.Error);SetNotice(status,text,NoticeTone.Error);
+                return true;
+            }
+            var wait="文件已上传，等待 "+room.Name+" 白板保存。";
+            SetNotice(progress,wait,NoticeTone.Progress);
+            return false;
+        };
         var choose=ActionButton(actions,"选择并发送文件",async()=>{
             EnsureRoom();
             var room=Selected(rooms);
@@ -39,9 +70,31 @@ sealed partial class Teacher {
                     if(key!=sendingSession)throw new OperationCanceledException();
                     transferId=await UploadClassroomFile(room,picker.FileName,deliveredLocally,value=>SetNotice(progress,value,NoticeTone.Progress));
                     target=room;session=key;check.Enabled=true;
-                    var text=deliveredLocally?"文件已保存到白板的「下载」文件夹。":"文件已上传。白板保存后可在这里查看结果。";
-                    var tone=deliveredLocally?NoticeTone.Success:NoticeTone.Progress;
-                    SetNotice(progress,text,tone);SetNotice(status,text,tone);
+                    string doneId=transferId;bool doneLocal=deliveredLocally;
+                    bool settled=false;
+                    try{settled=await queryReceipt(room,doneLocal,doneId,sendingSession);}
+                    catch{
+                        var text=doneLocal?"文件已保存到白板的「下载」文件夹。":"文件已上传。白板保存后可在这里查看结果。";
+                        var tone=doneLocal?NoticeTone.Success:NoticeTone.Progress;
+                        SetNotice(progress,text,tone);SetNotice(status,text,tone);
+                    }
+                    // 学校中转由白板后台领取，自动轮询约 2 分钟以便及时收到落盘回执。
+                    if(!doneLocal&&!settled){
+                        Task.Run(async()=>{
+                            for(int i=0;i<40;i++){
+                                await Task.Delay(3000);
+                                if(IsDisposed||transferId!=doneId||key!=sendingSession)return;
+                                try{
+                                    var tcs=new TaskCompletionSource<bool>();
+                                    BeginInvoke((Action)(async()=>{
+                                        try{tcs.TrySetResult(await queryReceipt(room,false,doneId,sendingSession));}
+                                        catch{tcs.TrySetResult(false);}
+                                    }));
+                                    if(await tcs.Task)return;
+                                }catch{return;}
+                            }
+                        });
+                    }
                 }catch(Exception ex){SetNotice(progress,ex.Message,NoticeTone.Error);throw;}
             }
         });
@@ -54,11 +107,7 @@ sealed partial class Teacher {
             }
             check.Enabled=false;
             try{
-                var result=await ClassroomFile(target,deliveredLocally,"filestatus",Utf(transferId));
-                SetNotice(progress,result=="saved"?"文件已保存到 "+target.Name+" 白板的「下载」文件夹。":
-                    result=="failed"?"白板未能保存文件。请检查白板磁盘与下载文件夹权限。":
-                    "文件已上传，等待 "+target.Name+" 白板保存。",
-                    result=="saved"?NoticeTone.Success:result=="failed"?NoticeTone.Error:NoticeTone.Progress);
+                await queryReceipt(target,deliveredLocally,transferId,session);
             }catch(ApiException ex){
                 SetNotice(progress,ex.Code==404?"送达记录已过期，请到白板下载文件夹核对。":ex.Message,NoticeTone.Error);
             }catch(Exception ex){SetNotice(progress,ex.Message,NoticeTone.Error);}

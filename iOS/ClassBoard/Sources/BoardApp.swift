@@ -341,7 +341,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         throw BoardError(boardString("无法读取或保存 Bark 设置。"))
     }
 
-    /// 查询服务端与当前教室白板端的版本号，供「关于课堂白板」页面展示。
+    /// 查询服务端与当前教室白板端的在线状态和版本号，供「关于课堂白板」页面展示。
     func fetchVersions(for room: Connection?) async -> (server: String, board: String) {
         guard let room else { return (boardString("未连接"), boardString("未选择教室")) }
         var serverText = boardString("局域网直连")
@@ -351,19 +351,26 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             if let (data, response) = try? await network.data(for: request),
                let http = response as? HTTPURLResponse, http.statusCode == 200,
                let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                serverText = "v" + text
+                serverText = boardString("在线") + " · v" + text
             } else {
-                serverText = boardString("获取失败")
+                serverText = boardString("离线或无法连接")
             }
         }
         let boardText: String
         do {
             let raw = try await call(room, "boardversion").trimmingCharacters(in: .whitespacesAndNewlines)
+            // boardversion 只在白板 8 秒内轮询过时返回版本，因此非 offline 即视为在线。
             if raw == "offline" { boardText = boardString("离线") }
-            else if raw.isEmpty || raw == "unknown" { boardText = boardString("旧版白板（未上报）") }
-            else { boardText = "v" + raw }
+            else if raw.isEmpty || raw == "unknown" { boardText = boardString("在线") + " · " + boardString("旧版白板（未上报）") }
+            else { boardText = boardString("在线") + " · v" + raw }
         } catch {
-            boardText = boardString("旧版服务端或获取失败")
+            // 旧版服务端没有 boardversion：退回 status 只判断在线状态。
+            if let raw = try? await call(room, "status") {
+                let kind = raw.split(separator: "|").first.map(String.init) ?? ""
+                boardText = kind == "offline" ? boardString("离线") : boardString("在线") + " · " + boardString("版本未知")
+            } else {
+                boardText = boardString("状态获取失败")
+            }
         }
         return (serverText, boardText)
     }
@@ -2917,8 +2924,8 @@ private struct BoardHelp: View {
                     .foregroundStyle(.secondary)
                 LabeledContent(boardString("控制端版本"), value: "v" + version)
                 LabeledContent(boardString("构建号"), value: build)
-                LabeledContent(boardString("服务端版本"), value: serverVersion)
-                LabeledContent(board.connection.map { boardString("白板端版本（\($0.label)）") } ?? boardString("白板端版本"), value: boardVersion)
+                LabeledContent(boardString("服务端"), value: serverVersion)
+                LabeledContent(board.connection.map { boardString("白板端（\($0.label)）") } ?? boardString("白板端"), value: boardVersion)
             }
             Section {
                 BoardRowButton(loading ? boardString("正在刷新版本…") : boardString("刷新版本信息")) {

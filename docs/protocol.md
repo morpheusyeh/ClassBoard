@@ -159,11 +159,11 @@ Windows 接收端通过 HTTPS `POST /board-login` 提交表单字段 `user` 和 
 
 局域网文件长度上限为 2147483648 字节，非空分块的起始偏移最大为 2147483647。白板累计写入量用无符号整数保存。中转单文件最多 536870912 字节，所有教室合计暂存额度仍为 1024 MiB。
 
-教师使用 `POST /b/{room}/api/filebegin`（正文 `字节数<LF>UTF-8 文件名`）或 `filechunk`（正文为 32 位十六进制传输 ID 接最多 1 MiB 原始数据，`X-Board-Revision` 为偏移），再用 `filefinish` 提交。`filestatus` 读取 `uploading|ready|saved|failed`，`filecancel` 取消尚未提交的上传。这些操作需该教室的教师授权，传输 ID 隶属发件账号。
+教师使用 `POST /b/{room}/api/filebegin`（正文 `字节数<LF>UTF-8 文件名`）或 `filechunk`（正文为 32 位十六进制传输 ID 接最多 1 MiB 原始数据，`X-Board-Revision` 为偏移），再用 `filefinish` 提交。`filestatus` 读取 `uploading|ready|saved|failed`，`fileinfo` 返回 `状态<LF>详情`（成功时为白板实际保存的文件名，重名含 ` (n)` 后缀；失败时为原因码 `disk-full` / `denied` / `name` / `write`；旧版服务端/白板不支持时返回 404，控制端自动回退 `filestatus`），`filecancel` 取消尚未提交的上传。这些操作需该教室的教师授权，传输 ID 隶属发件账号。
 
-白板通过设备密钥和有效的 `X-Device-Session` 调用 `board/fileoffer`，以 `board/fileget` 分块领取，再用 `board/fileack` 回传状态。单文件 512 MiB，每教室同时暂存一个文件。已上传文件最多等待两小时，服务重启会清空暂存。白板只保存数据，原文件保留，重名自动加序号。
+白板通过设备密钥和有效的 `X-Device-Session` 调用 `board/fileoffer`，以 `board/fileget` 分块领取，再用 `board/fileack` 回传状态（32 位 ID + `1`/`0`，可选 `<LF>详情`；若遇旧版服务端返回 `400`，白板自动去掉详情以 33 字节旧格式重发）。单文件 512 MiB，每教室同时暂存一个文件。已上传文件最多等待两小时，服务重启会清空暂存。白板只保存数据，原文件保留，重名自动加序号。
 
-局域网页使用同一套教师操作格式直接请求白板的 `/api/filebegin`、`filechunk`、`filefinish`、`filestatus` 和 `filecancel`。已配对的连接使用本地会话。学校账号登录的原生端先通过签名请求 `POST /api/filefeatures`，验证收到 `file1` 后走直连。直连保存成功时 `filefinish` 已提交到白板 Windows「下载」，`filestatus` 返回 `saved`。局域网直传的单文件上限为 2048 MiB，分块仍为最多 1 MiB，文件长度及偏移允许十位十进制数。学校中转的单文件上限为 512 MiB。直连凭据可续期，文件编号保存在同一台白板上。上传开始后沿原路径完成；手动重发前可先核对白板下载目录。浏览器中的学校工作台继续通过 HTTPS 中转。
+局域网页使用同一套教师操作格式直接请求白板的 `/api/filebegin`、`filechunk`、`filefinish`、`filestatus`、`fileinfo` 和 `filecancel`。已配对的连接使用本地会话。学校账号登录的原生端先通过签名请求 `POST /api/filefeatures`，验证收到 `file1` 后走直连。直连保存成功时 `filefinish` 已提交到白板 Windows「下载」，`filestatus` 返回 `saved`，`fileinfo` 返回 `saved<LF>最终文件名`。局域网直传的单文件上限为 2048 MiB，分块仍为最多 1 MiB，文件长度及偏移允许十位十进制数。学校中转的单文件上限为 512 MiB。直连凭据可续期，文件编号保存在同一台白板上。上传开始后沿原路径完成；手动重发前可先核对白板下载目录。浏览器中的学校工作台继续通过 HTTPS 中转。
 
 `POST /b/{room}/api/inboxdelete` 正文为消息序号。删除仅影响当前教师账号的收件列表，其他账号继续可见。`scene` 正文 `J` 清空白板当次图片记录，并退出正在展示的图片。
 

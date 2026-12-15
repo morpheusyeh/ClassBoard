@@ -161,7 +161,7 @@ static void serve_one(Socket s,int index,int *again){
     int boardVersion=!strcmp(route,"boardversion");
     int fileChunk=!strcmp(route,"filechunk");
     int localFile=!strcmp(route,"filefeatures")||!strcmp(route,"filebegin")||fileChunk||
-        !strcmp(route,"filefinish")||!strcmp(route,"filecancel")||!strcmp(route,"filestatus");
+        !strcmp(route,"filefinish")||!strcmp(route,"filecancel")||!strcmp(route,"filestatus")||!strcmp(route,"fileinfo");
     if(uploadFeatures||localFile||boardVersion)cmd.action=A_PLAN;
     else if(!strcmp(route,"pair"))cmd.action=A_PAIR;else if(!strcmp(route,"status"))cmd.action=A_STATUS;
     else if(!strcmp(route,"text"))cmd.action=A_TEXT;else if(!strcmp(route,"read"))cmd.action=A_READ;

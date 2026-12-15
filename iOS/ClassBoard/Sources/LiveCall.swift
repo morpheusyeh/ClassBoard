@@ -907,57 +907,56 @@ enum VideoRoute: String, CaseIterable {
 
     private var callControls: some View {
         NavigationStack {
-            // 短内容在可用高度中居中，大字或横屏时自然滚动。全屏渲染保持原比例。
-            GeometryReader { area in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(room.label)
-                            .font(.title2.weight(.semibold))
-                            .accessibilityAddTraits(.isHeader)
-                        if !call.active {
-                            Picker(boardString("通话模式"), selection: $video) {
-                                Text(boardString("视频通话")).tag(true)
-                                Text(boardString("语音通话")).tag(false)
-                            }.pickerStyle(.segmented)
-                        }
-                        if video { routePicker }
-                        ZStack {
-                            Color.black
-                            if hasVideo {
-                                videoPicture
-                            } else {
-                                VStack(spacing: 10) {
-                                    Image(systemName: call.videoUnavailable ? "video.slash" : video ? "video" : "waveform").font(.largeTitle)
-                                    Text(call.videoUnavailable ? "WebRTC" : call.active ? boardString("正在接通") : video ? boardString("等待视频") : boardString("语音通话"))
-                                        .font(.subheadline)
-                                }
-                                .foregroundStyle(.white.opacity(0.8))
-                                .padding(16)
+            // 视频上方只留白板端信息，通话模式与画面通道选项统一放在视频下方；
+            // 顶部对齐让画面靠上展示，大字号或横屏时依然可以自然滚动。
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(room.label)
+                        .font(.title2.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    ZStack {
+                        Color.black
+                        if hasVideo {
+                            videoPicture
+                        } else {
+                            VStack(spacing: 10) {
+                                Image(systemName: call.videoUnavailable ? "video.slash" : video ? "video" : "waveform").font(.largeTitle)
+                                Text(call.videoUnavailable ? "WebRTC" : call.active ? boardString("正在接通") : video ? boardString("等待视频") : boardString("语音通话"))
+                                    .font(.subheadline)
                             }
-                        }
-                        .aspectRatio(16 / 9, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 20))
-                        .overlay(alignment: .bottomTrailing) {
-                            if hasVideo {
-                                Button { expandedVideo = true } label: {
-                                    Label(boardString("全屏"), systemImage: "arrow.up.left.and.arrow.down.right")
-                                        .font(.subheadline.weight(.semibold))
-                                        .padding(9)
-                                        .foregroundStyle(.white)
-                                        .background(.black.opacity(0.75), in: Capsule())
-                                }
-                                .padding(12)
-                            }
-                        }
-                        if !call.status.isEmpty {
-                            Label(call.status, systemImage: "waveform")
-                                .font(.footnote).foregroundStyle(.secondary)
+                            .foregroundStyle(.white.opacity(0.8))
+                            .padding(16)
                         }
                     }
-                    .frame(maxWidth: 680)
-                    .padding(18)
-                    .frame(maxWidth: .infinity, minHeight: area.size.height)
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                    .overlay(alignment: .bottomTrailing) {
+                        if hasVideo {
+                            Button { expandedVideo = true } label: {
+                                Label(boardString("全屏"), systemImage: "arrow.up.left.and.arrow.down.right")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(9)
+                                    .foregroundStyle(.white)
+                                    .background(.black.opacity(0.75), in: Capsule())
+                            }
+                            .padding(12)
+                        }
+                    }
+                    if !call.status.isEmpty {
+                        Label(call.status, systemImage: "waveform")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if !call.active {
+                        Picker(boardString("通话模式"), selection: $video) {
+                            Text(boardString("视频通话")).tag(true)
+                            Text(boardString("语音通话")).tag(false)
+                        }.pickerStyle(.segmented)
+                    }
+                    if video { routePicker }
                 }
+                .frame(maxWidth: 680)
+                .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 18)
+                .frame(maxWidth: .infinity, alignment: .top)
             }
             .background { BoardBackdrop() }
             .safeAreaInset(edge: .bottom, spacing: 0) {
