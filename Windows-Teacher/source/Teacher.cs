@@ -240,6 +240,7 @@ sealed partial class Teacher : Form {
         var aboutServerVer=new Label{AutoSize=true,Text="服务端版本：未连接",ForeColor=IosInk,Margin=new Padding(0,2,0,4)};
         var aboutBoardVer=new Label{AutoSize=true,Text="白板端版本：未选择教室",ForeColor=IosInk,Margin=new Padding(0,2,0,8)};
         aboutCard.Controls.Add(aboutTeacherVer);aboutCard.Controls.Add(aboutServerVer);aboutCard.Controls.Add(aboutBoardVer);
+        // 异步查询服务端与当前教室白板版本；旧服务端返回 404 或网络异常时降级提示，不阻塞界面。
         Func<Task> refreshAbout=async()=>{
             aboutServerVer.Text=localRoom?"服务端版本：局域网直连":origin==null?"服务端版本：未连接":"服务端版本：查询中…";
             aboutBoardVer.Text=rooms.SelectedItem==null?"白板端版本：未选择教室":"白板端版本：查询中…";

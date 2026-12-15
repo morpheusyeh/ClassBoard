@@ -1449,6 +1449,7 @@ document.addEventListener('keydown',e=>{
 
 function fmtRoom(id,name){return name&&name!==id?name+'（'+id+'）':(name||id);}
 fetch('/version',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(v=>{if(v&&el('teacherVer'))el('teacherVer').textContent='v'+v.trim()}).catch(()=>{});
+// 查询服务端与当前勾选教室的白板版本；未登录或旧版服务端时降级显示，不影响主操作。
 async function refreshAboutDialog(){
  el('aboutServerVer').textContent='服务端版本：查询中…';
  try{const r=await fetch('/version',{cache:'no-store'});const v=r.ok?(await r.text()).trim():'';el('aboutServerVer').textContent='服务端版本：'+(v?'v'+v:'未知');}

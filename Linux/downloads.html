@@ -100,6 +100,7 @@ function fmtSize(n){
   if(n>=1024)return (n/1024).toFixed(1)+' KB';
   return n+' B';
 }
+// 按浏览器本地时区格式化服务端返回的 Unix 秒级上架时间戳，缺失或非法时返回空串。
 function fmtTime(sec){
   if(!sec)return '';
   const d=new Date(sec*1000);if(isNaN(d.getTime()))return '';

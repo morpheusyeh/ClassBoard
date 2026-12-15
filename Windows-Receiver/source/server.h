@@ -144,6 +144,7 @@ static void serve_one(Socket s,int index,int *again){
     if(!strcmp(h,"GET / HTTP/1.1")||!strcmp(h,"GET / HTTP/1.0")){
         reply(s,200,"text/html; charset=utf-8",(const char *)phonePage,(int)sizeof(phonePage)-1);return;
     }
+    /* 局域网直连模式同步暴露 GET /version 与下方鉴权 POST /api/boardversion，与服务端接口保持一致。 */
     if(!strcmp(h,"GET /version HTTP/1.1")||!strcmp(h,"GET /version HTTP/1.0")){
 #ifdef CB_VERSION
         const char *ver=CB_VERSION;

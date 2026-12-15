@@ -2,7 +2,8 @@
 
 ## 未发布
 
-- 服务器下载中心新增**新版本上架时间**展示（[release.h](Linux/native/release.h)、[downloads.html](Linux/downloads.html)、[downloads_html.h](Linux/native/downloads_html.h)）：`/downloads/list` 新增每个槽位文件的最近上架时间戳 `updated`（Unix 秒），下载卡片按浏览器本地时区显示 `上架时间：YYYY-MM-DD HH:MM`。
+- 以上未发布改动已通过 Actions 定向构建（白板 [49354666033](https://github.com/morpheusyeh/ClassBoard/actions/runs/49354666033)、教师端 [49356906060](https://github.com/morpheusyeh/ClassBoard/actions/runs/49356906060)、服务端 [49447193149](https://github.com/morpheusyeh/ClassBoard/actions/runs/49447193149)、iOS [49447197042](https://github.com/morpheusyeh/ClassBoard/actions/runs/49447197042)），全部四端受维护产物已上传学校服务器下载中心并核对 SHA-256 `MATCH`（`server` `3,917,560 B`、`receiver` `548,484 B`、`teacher` `3,336,425 B`、`ios` `10,084,994 B`），待各端实机验收。
+- 服务器下载中心新增**新版本上架时间**展示（[release.h](Linux/native/release.h)、[downloads.html](Linux/downloads.html)）：`/downloads/list` 新增每个槽位文件的最近上架时间戳 `updated`（Unix 秒），下载卡片按浏览器本地时区显示 `上架时间：YYYY-MM-DD HH:MM`。
 - 控制端（Windows 教师端、iOS 原生端、网页教师端）在「关于」页面支持展示**控制端版本、服务端版本与当前教室白板端版本**：
   - Windows 白板端在云端轮询头附带 `X-Board-Version`（[cloud.h](Windows-Receiver/source/cloud.h)），局域网模式新增 `GET /version` 与鉴权 `POST /api/boardversion`（[server.h](Windows-Receiver/source/server.h)）。
   - Linux 服务端解析并按教室缓存 `X-Board-Version`（[board.h](Linux/native/board.h)、[main.c](Linux/native/main.c)、[relay.c](Linux/native/relay.c)），提供鉴权 `POST /b/<id>/api/boardversion`（在线返回版本号，旧版返回 `unknown`，离线返回 `offline`）。
