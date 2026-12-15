@@ -2,6 +2,7 @@
 /* Serialized publishing; the live ZIP and its digest are one atomically replaced file. */
 #include <openssl/evp.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include "package_version_command.h"
 #define UPDATE_CHUNK (1024u*1024u)
 #define UPDATE_LIMIT (128u*UPDATE_CHUNK)
@@ -196,10 +197,12 @@ static Reply downloads_list_json(void){
     pos+=snprintf(out+pos,sizeof out-pos,"{\"items\":[");
     for(int i=0;i<RELEASE_SLOT_COUNT;i++){
         const ReleaseSlot *s=&release_slots[i];
-        char hash[65]="",ver[32]="",vpath[64];long size=0;int ready=0;
+        char hash[65]="",ver[32]="",vpath[64];long size=0;long long updated=0;int ready=0;
         FILE *f=fopen(s->live_path,"rb");
         if(f){
+            struct stat st;
             if(fread(hash,1,64,f)==64&&!fseek(f,0,SEEK_END)){size=ftell(f)-64;if(size>0){hash[64]=0;ready=1;}}
+            if(ready&&!fstat(fileno(f),&st))updated=(long long)st.st_mtime;
             if(ready&&s->version_member&&!full_zip(f,size,i,ver))ver[0]=0;
             fclose(f);
         }
@@ -213,8 +216,9 @@ static Reply downloads_list_json(void){
                 if(strspn(ver,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")!=vn)ver[0]=0;
             }
         }
-        pos+=snprintf(out+pos,sizeof out-pos,"%s{\"id\":\"%s\",\"filename\":\"%s\",\"ready\":%s,\"size\":%ld,\"sha256\":\"%s\",\"version\":\"%s\"}",
-            i?",":"",s->id,s->filename,ready?"true":"false",ready?size:0L,ready?hash:"",ready?ver:"");
+        /* updated 为槽位文件最近上架时间戳（Unix 秒），供下载中心展示新版本上架时间。 */
+        pos+=snprintf(out+pos,sizeof out-pos,"%s{\"id\":\"%s\",\"filename\":\"%s\",\"ready\":%s,\"size\":%ld,\"sha256\":\"%s\",\"version\":\"%s\",\"updated\":%lld}",
+            i?",":"",s->id,s->filename,ready?"true":"false",ready?size:0L,ready?hash:"",ready?ver:"",ready?updated:0LL);
     }
     pos+=snprintf(out+pos,sizeof out-pos,"]}");
     return bytes(200,"application/json; charset=utf-8",out,(size_t)pos);
