@@ -81,20 +81,20 @@ public final class SettingsActivity extends AppearanceActivity {
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(12), dp(10), dp(12), dp(10));
+        top.setPadding(dp(10), dp(6), dp(10), dp(6));
         top.setBackgroundColor(ui.surface);
-        TextView title = makeText(top, tr("设置"), 18, ui.ink, true);
+        TextView title = makeText(top, tr("设置"), 16, ui.ink, true);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Button done = new Button(this);
         done.setText("完成");
         done.setTextColor(ui.accent);
-        done.setTextSize(14);
+        done.setTextSize(13);
         done.setAllCaps(false);
         done.setStateListAnimator(null);
         ui.styleText(done, true);
         done.setBackground(ui.buttonSkin(this, ui.accentSoft, 10, 0));
-        done.setMinHeight(dp(36)); done.setMinimumHeight(dp(36));
-        done.setPadding(dp(14), dp(4), dp(14), dp(4));
+        done.setMinHeight(dp(30)); done.setMinimumHeight(dp(30));
+        done.setPadding(dp(12), dp(3), dp(12), dp(3));
         BoardAppearance.attachPressFeedback(done);
         done.setOnClickListener(v -> finish());
         top.addView(done);
@@ -104,7 +104,7 @@ public final class SettingsActivity extends AppearanceActivity {
         scroll.setFillViewport(true);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(14), dp(8), dp(14), dp(28));
+        page.setPadding(dp(10), dp(4), dp(10), dp(20));
 
         // 1. 语言
         LinearLayout langCard = makeCard(page, tr("语言"), false);
@@ -202,7 +202,7 @@ public final class SettingsActivity extends AppearanceActivity {
         Switch pushSwitch = new Switch(this);
         pushSwitch.setText("开启白板消息后台推送");
         pushSwitch.setTextColor(ui.ink);
-        pushSwitch.setTextSize(15);
+        pushSwitch.setTextSize(14);
         ui.styleText(pushSwitch, true);
         pushSwitch.setChecked(pushEnabled);
         pushSwitch.setOnCheckedChangeListener((btn, checked) -> {
@@ -231,12 +231,22 @@ public final class SettingsActivity extends AppearanceActivity {
             }
         });
 
+        String diag = "";
+        if (hasSchool && pushEnabled) {
+            if (InboxPushManager.lastPollAtMs > 0) {
+                String t = new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date(InboxPushManager.lastPollAtMs));
+                diag = "\n最近检查：" + t + (InboxPushManager.lastPollError.isEmpty() ? "（正常）" : ("（异常：" + InboxPushManager.lastPollError + "）"));
+            }
+            if ("realtime".equals(mode)) {
+                diag += InboxPushManager.serviceRunning ? " · 后台服务运行中" : " · 后台服务待启动";
+            }
+        }
         pushStatusView = makeText(pushCard,
                 !hasSchool ? "登录学校教师账号后即可接收各授权教室的白板发件与学生反馈推送。"
                         : (!hasPerm ? "系统通知权限未开启，收到白板消息时无法在通知栏提醒。"
-                        : (pushEnabled ? ("realtime".equals(mode) ? "实时推送已就绪，点击通知可直达对应班级对话。" : "省电定时推送已开启，由系统定期唤醒检查新消息。")
+                        : (pushEnabled ? (("realtime".equals(mode) ? "实时推送已就绪，点击通知可直达对应班级对话。" : "省电定时推送已开启，由系统定期唤醒检查新消息。") + diag)
                         : "后台推送已关闭，仅在打开应用前台时弹窗提醒。")),
-                13, !hasPerm ? ui.red : ui.muted, false);
+                12, !hasPerm ? ui.red : ui.muted, false);
         pushStatusView.setPadding(0, dp(6), 0, dp(4));
 
         if (!hasPerm) {
@@ -356,15 +366,15 @@ public final class SettingsActivity extends AppearanceActivity {
     private LinearLayout makeCard(LinearLayout parent, String title, boolean accented) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(ui.glassCard(this, 18, accented));
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(ui.glassCard(this, 14, accented));
+        card.setPadding(dp(12), dp(10), dp(12), dp(10));
         ui.applyCardElevation(this, card, accented);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(10);
+        lp.topMargin = dp(8);
         parent.addView(card, lp);
         if (!title.isEmpty()) {
-            TextView h = makeText(card, title, 16, ui.ink, true);
-            h.setPadding(0, 0, 0, dp(6));
+            TextView h = makeText(card, title, 14, ui.ink, true);
+            h.setPadding(0, 0, 0, dp(4));
         }
         return card;
     }
@@ -381,40 +391,22 @@ public final class SettingsActivity extends AppearanceActivity {
     }
 
     private Spinner makeSpinner(LinearLayout parent, String label, String[] items, int selected) {
-        makeText(parent, label, 13, ui.muted, false);
+        makeText(parent, label, 12, ui.muted, false);
         Spinner sp = new Spinner(this);
         ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
         ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         sp.setAdapter(ad);
         if (selected >= 0 && selected < items.length) sp.setSelection(selected);
-        sp.setMinimumHeight(dp(42));
+        sp.setMinimumHeight(dp(36));
         sp.setBackground(ui.rounded(this, ui.field, 10));
-        sp.setPadding(dp(8), dp(4), dp(8), dp(4));
+        sp.setPadding(dp(8), dp(2), dp(8), dp(2));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(6);
+        lp.bottomMargin = dp(4);
         parent.addView(sp, lp);
         return sp;
     }
 
     private Button makeBtn(LinearLayout parent, String label, boolean primary, Runnable action) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setTextSize(14);
-        b.setTextColor(primary ? Color.WHITE : ui.accent);
-        b.setAllCaps(false);
-        b.setStateListAnimator(null);
-        ui.styleText(b, true);
-        b.setBackground(ui.buttonSkin(this, primary ? ui.family.action : ui.accentSoft, 12, 0));
-        b.setMinHeight(dp(42)); b.setMinimumHeight(dp(42));
-        BoardAppearance.attachPressFeedback(b);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(6);
-        parent.addView(b, lp);
-        b.setOnClickListener(v -> action.run());
-        return b;
-    }
-
-    private void makeRowBtn(LinearLayout row, String label, boolean primary, Runnable action) {
         Button b = new Button(this);
         b.setText(label);
         b.setTextSize(13);
@@ -423,10 +415,28 @@ public final class SettingsActivity extends AppearanceActivity {
         b.setStateListAnimator(null);
         ui.styleText(b, true);
         b.setBackground(ui.buttonSkin(this, primary ? ui.family.action : ui.accentSoft, 10, 0));
-        b.setMinHeight(dp(40)); b.setMinimumHeight(dp(40));
+        b.setMinHeight(dp(35)); b.setMinimumHeight(dp(35));
+        BoardAppearance.attachPressFeedback(b);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(5);
+        parent.addView(b, lp);
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+
+    private void makeRowBtn(LinearLayout row, String label, boolean primary, Runnable action) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextSize(12);
+        b.setTextColor(primary ? Color.WHITE : ui.accent);
+        b.setAllCaps(false);
+        b.setStateListAnimator(null);
+        ui.styleText(b, true);
+        b.setBackground(ui.buttonSkin(this, primary ? ui.family.action : ui.accentSoft, 10, 0));
+        b.setMinHeight(dp(34)); b.setMinimumHeight(dp(34));
         BoardAppearance.attachPressFeedback(b);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-        lp.setMargins(dp(3), dp(6), dp(3), 0);
+        lp.setMargins(dp(3), dp(4), dp(3), 0);
         row.addView(b, lp);
         b.setOnClickListener(v -> action.run());
     }

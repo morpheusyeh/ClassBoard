@@ -7,6 +7,7 @@ import android.Manifest;
 import android.app.AlertDialog;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -89,8 +90,13 @@ public final class CallActivity extends AppearanceActivity {
     private FrameLayout stageBox;
     private WebView webCall;
     private ImageView screen;
+    private LinearLayout rootLayout;
     private LinearLayout topBar;
     private LinearLayout bottomPanel;
+    private LinearLayout callRouteRow;
+    private LinearLayout callOptRow;
+    private LinearLayout callBarRow;
+    private TextView callRouteLbl;
     private Button showToolbarBtn;
     private TextView status;
     private TextView txBadge;
@@ -354,8 +360,28 @@ public final class CallActivity extends AppearanceActivity {
 
     private boolean browsePicture(MotionEvent event) {
         zoomGesture.onTouchEvent(event);
-        switch (event.getActionMasked()) {
+        int act = event.getActionMasked();
+        if (event.getPointerCount() >= 2) {
+            float cx = (event.getX(0) + event.getX(1)) * 0.5f;
+            float cy = (event.getY(0) + event.getY(1)) * 0.5f;
+            if (!multiTouchActive || act == MotionEvent.ACTION_POINTER_DOWN) {
+                multiTouchActive = true;
+                multiPrevX = cx;
+                multiPrevY = cy;
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                if (zoom > 1.01f) {
+                    panX += cx - multiPrevX;
+                    panY += cy - multiPrevY;
+                    refreshPictureMatrix();
+                }
+                multiPrevX = cx;
+                multiPrevY = cy;
+            }
+            return true;
+        }
+        switch (act) {
             case MotionEvent.ACTION_DOWN:
+                multiTouchActive = false;
                 browseX = event.getX();
                 browseY = event.getY();
                 break;
@@ -365,15 +391,20 @@ public final class CallActivity extends AppearanceActivity {
                     browseX = event.getX(remaining);
                     browseY = event.getY(remaining);
                 }
+                multiTouchActive = false;
                 break;
             case MotionEvent.ACTION_MOVE:
-                if (!zoomGesture.isInProgress() && event.getPointerCount() == 1 && zoom > 1f) {
+                if (!zoomGesture.isInProgress() && !multiTouchActive && event.getPointerCount() == 1 && zoom > 1.01f) {
                     panX += event.getX() - browseX;
                     panY += event.getY() - browseY;
                     refreshPictureMatrix();
                 }
                 browseX = event.getX();
                 browseY = event.getY();
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                multiTouchActive = false;
                 break;
             default:
                 break;
@@ -523,19 +554,19 @@ public final class CallActivity extends AppearanceActivity {
         Button b = new Button(this);
         b.setText(label);
         b.setTextColor(0xffffffff);
-        b.setTextSize(12);
+        b.setTextSize(11);
         b.setAllCaps(false);
         ui.styleText(b, true);
         b.setStateListAnimator(null);
-        b.setBackground(skin(bg, 9));
+        b.setBackground(skin(bg, 8));
         BoardAppearance.attachPressFeedback(b);
-        b.setPadding(dp(11), dp(4), dp(11), dp(4));
-        b.setMinHeight(dp(32));
-        b.setMinimumHeight(dp(32));
+        b.setPadding(dp(9), dp(2), dp(9), dp(2));
+        b.setMinHeight(dp(28));
+        b.setMinimumHeight(dp(28));
         b.setMinWidth(0);
         b.setMinimumWidth(0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.setMargins(dp(3), dp(2), dp(3), dp(2));
+        lp.setMargins(dp(2), dp(1), dp(2), dp(1));
         row.addView(b, lp);
         b.setOnClickListener(v -> action.run());
         return b;
@@ -545,18 +576,18 @@ public final class CallActivity extends AppearanceActivity {
         Button b = new Button(this);
         b.setText(label);
         b.setTextColor(0xffffffff);
-        b.setTextSize(13);
+        b.setTextSize(12);
         b.setAllCaps(false);
         ui.styleText(b, true);
         b.setStateListAnimator(null);
-        b.setBackground(skin(bg, 10));
-        b.setMinHeight(dp(40));
-        b.setMinimumHeight(dp(40));
+        b.setBackground(skin(bg, 9));
+        b.setMinHeight(dp(34));
+        b.setMinimumHeight(dp(34));
         b.setSingleLine(true);
         b.setEllipsize(TextUtils.TruncateAt.END);
         b.setPadding(dp(6), 0, dp(6), 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-        lp.setMargins(dp(4), dp(4), dp(4), 0);
+        lp.setMargins(dp(3), dp(2), dp(3), 0);
         BoardAppearance.attachPressFeedback(b);
         layout.addView(b, lp);
         b.setOnClickListener(v -> action.run());
@@ -591,25 +622,26 @@ public final class CallActivity extends AppearanceActivity {
         getWindow().setNavigationBarColor(0xff000000);
 
         LinearLayout layout = new LinearLayout(this);
+        rootLayout = layout;
         layout.setBackgroundColor(0xff000000);
-        layout.setPadding(dp(6), dp(4), dp(6), dp(6));
+        layout.setPadding(dp(4), dp(2), dp(4), dp(4));
         layout.setOrientation(LinearLayout.VERTICAL);
         setContentView(layout);
 
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(6), dp(2), dp(6), dp(4));
+        topBar.setPadding(dp(4), dp(1), dp(4), dp(2));
 
         Button backBtn = deckPill(topBar, tr("返回"), 0xff2c2c2e, () -> {
             hangup();
             finish();
         });
-        backBtn.setMinHeight(dp(30));
-        backBtn.setMinimumHeight(dp(30));
+        backBtn.setMinHeight(dp(26));
+        backBtn.setMinimumHeight(dp(26));
 
         TextView title = new TextView(this);
-        title.setTextSize(15);
+        title.setTextSize(13);
         title.setTextColor(0xfff5f5f7);
         ui.styleText(title, true);
         title.setSingleLine(true);
@@ -619,18 +651,18 @@ public final class CallActivity extends AppearanceActivity {
         topBar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
 
         txBadge = new TextView(this);
-        txBadge.setTextSize(11);
+        txBadge.setTextSize(10);
         txBadge.setSingleLine(true);
         ui.styleText(txBadge, true);
-        txBadge.setPadding(dp(8), dp(2), dp(8), dp(2));
+        txBadge.setPadding(dp(6), dp(1), dp(6), dp(1));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
-        blp.setMargins(dp(4), 0, dp(6), 0);
+        blp.setMargins(dp(3), 0, dp(4), 0);
         txBadge.setVisibility(View.GONE);
         topBar.addView(txBadge, blp);
 
         status = new TextView(this);
         status.setTextColor(0xffaeaeb2);
-        status.setTextSize(12);
+        status.setTextSize(11);
         ui.styleText(status, false);
         status.setSingleLine(true);
         status.setEllipsize(TextUtils.TruncateAt.END);
@@ -653,33 +685,36 @@ public final class CallActivity extends AppearanceActivity {
             });
             screen.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> refreshPictureMatrix());
             screen.setOnTouchListener((v, e) -> remoteCtrl ? handleRemoteTouch(e) : browsePicture(e));
+        } else {
+            // 实时通话中轻点画面可快速隐藏或显示工具栏，横屏下获得最大视频视野。
+            screen.setOnClickListener(v -> setToolbarHidden(!toolbarHidden));
         }
         screen.setContentDescription(tr("白板现场画面区域"));
         stageBox.addView(screen, new FrameLayout.LayoutParams(-1, -1));
 
-        if (previewOnly) {
-            showToolbarBtn = new Button(this);
-            showToolbarBtn.setText(tr("显示工具栏"));
-            showToolbarBtn.setTextColor(0xffffffff);
-            showToolbarBtn.setTextSize(12);
-            showToolbarBtn.setAllCaps(false);
-            ui.styleText(showToolbarBtn, true);
-            showToolbarBtn.setStateListAnimator(null);
-            showToolbarBtn.setBackground(skin(0xcc2c2c2e, 16));
-            showToolbarBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
-            BoardAppearance.attachPressFeedback(showToolbarBtn);
-            showToolbarBtn.setOnClickListener(v -> setToolbarHidden(false));
-            showToolbarBtn.setVisibility(View.GONE);
-            FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
-            flp.setMargins(dp(12), dp(12), dp(12), dp(12));
-            stageBox.addView(showToolbarBtn, flp);
-        }
+        showToolbarBtn = new Button(this);
+        showToolbarBtn.setText(tr("显示工具栏"));
+        showToolbarBtn.setTextColor(0xffffffff);
+        showToolbarBtn.setTextSize(11);
+        showToolbarBtn.setAllCaps(false);
+        ui.styleText(showToolbarBtn, true);
+        showToolbarBtn.setStateListAnimator(null);
+        showToolbarBtn.setBackground(skin(0xcc2c2c2e, 14));
+        showToolbarBtn.setPadding(dp(11), dp(4), dp(11), dp(4));
+        showToolbarBtn.setMinHeight(dp(28));
+        showToolbarBtn.setMinimumHeight(dp(28));
+        BoardAppearance.attachPressFeedback(showToolbarBtn);
+        showToolbarBtn.setOnClickListener(v -> setToolbarHidden(false));
+        showToolbarBtn.setVisibility(View.GONE);
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        flp.setMargins(dp(10), dp(10), dp(10), dp(10));
+        stageBox.addView(showToolbarBtn, flp);
 
         layout.addView(stageBox, new LinearLayout.LayoutParams(-1, 0, 1));
 
         bottomPanel = new LinearLayout(this);
         bottomPanel.setOrientation(LinearLayout.VERTICAL);
-        bottomPanel.setPadding(dp(4), dp(4), dp(4), 0);
+        bottomPanel.setPadding(dp(2), dp(2), dp(2), 0);
 
         if (previewOnly) {
             zoomDeck = new LinearLayout(this);
@@ -732,12 +767,14 @@ public final class CallActivity extends AppearanceActivity {
         } else {
             // 实时通话控制条：通话线路选择（自动/HTTPS/WebRTC）放在视频画面下方，附麦克风/静音/横竖屏开关。
             LinearLayout routeRow = new LinearLayout(this);
+            callRouteRow = routeRow;
             routeRow.setOrientation(LinearLayout.HORIZONTAL);
             routeRow.setGravity(Gravity.CENTER_VERTICAL);
             TextView routeLbl = new TextView(this);
+            callRouteLbl = routeLbl;
             routeLbl.setText(tr("线路"));
             routeLbl.setTextColor(0xffaeaeb2);
-            routeLbl.setTextSize(12);
+            routeLbl.setTextSize(11);
             ui.styleText(routeLbl, false);
             routeLbl.setPadding(dp(4), 0, dp(6), 0);
             routeRow.addView(routeLbl);
@@ -757,14 +794,17 @@ public final class CallActivity extends AppearanceActivity {
                 setRequestedOrientation(landscape ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 rotateBtn.setText(tr(landscape ? "竖屏观看" : "横屏观看"));
             });
+            hideBarBtn = deckPill(routeRow, tr("隐藏"), 0xff2c2c2e, () -> setToolbarHidden(true));
             bottomPanel.addView(routeRow, new LinearLayout.LayoutParams(-1, -2));
 
             LinearLayout optRow = new LinearLayout(this);
+            callOptRow = optRow;
             optRow.setOrientation(LinearLayout.HORIZONTAL);
+            optRow.setGravity(Gravity.CENTER_VERTICAL);
             micToggle = new CheckBox(this);
             micToggle.setText(tr("开启手机麦克风"));
             micToggle.setTextColor(0xfff5f5f7);
-            micToggle.setTextSize(13);
+            micToggle.setTextSize(12);
             ui.styleText(micToggle, false);
             micToggle.setChecked(false);
             micToggle.setOnCheckedChangeListener((v, checked) -> onMicToggle(checked));
@@ -773,7 +813,7 @@ public final class CallActivity extends AppearanceActivity {
             muteToggle = new CheckBox(this);
             muteToggle.setText(tr("静音接收"));
             muteToggle.setTextColor(0xfff5f5f7);
-            muteToggle.setTextSize(13);
+            muteToggle.setTextSize(12);
             ui.styleText(muteToggle, false);
             muteToggle.setChecked(false);
             muteToggle.setOnCheckedChangeListener((v, checked) -> {
@@ -784,6 +824,7 @@ public final class CallActivity extends AppearanceActivity {
             bottomPanel.addView(optRow, new LinearLayout.LayoutParams(-1, -2));
 
             LinearLayout bar = new LinearLayout(this);
+            callBarRow = bar;
             bar.setOrientation(LinearLayout.HORIZONTAL);
             videoBtn = actionButton(bar, tr("视频通话"), 0xff007aff, () -> {
                 if (working) hangup();
@@ -796,6 +837,47 @@ public final class CallActivity extends AppearanceActivity {
             bottomPanel.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         }
         layout.addView(bottomPanel, new LinearLayout.LayoutParams(-1, -2));
+        applyOrientationLayout(getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE);
+    }
+
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean isLand = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        landscape = isLand;
+        if (rotateBtn != null) rotateBtn.setText(tr(isLand ? "竖屏" : "横屏"));
+        applyOrientationLayout(isLand);
+        if (screen != null) screen.post(this::refreshPictureMatrix);
+    }
+
+    // 横屏时收紧顶栏和底栏占用高度，避免视频画面被多层按钮挤压过小。
+    private void applyOrientationLayout(boolean isLand) {
+        if (rootLayout != null) {
+            rootLayout.setPadding(isLand ? 0 : dp(4), isLand ? 0 : dp(2), isLand ? 0 : dp(4), isLand ? 0 : dp(4));
+        }
+        if (topBar != null) {
+            topBar.setPadding(dp(4), isLand ? 0 : dp(1), dp(4), isLand ? 0 : dp(2));
+        }
+        if (bottomPanel != null) {
+            bottomPanel.setPadding(dp(2), isLand ? 0 : dp(2), dp(2), 0);
+        }
+        if (!previewOnly && bottomPanel != null && callRouteRow != null && callOptRow != null && callBarRow != null) {
+            bottomPanel.setOrientation(isLand ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+            bottomPanel.setGravity(Gravity.CENTER_VERTICAL);
+            if (callRouteLbl != null) callRouteLbl.setVisibility(isLand ? View.GONE : View.VISIBLE);
+            if (micToggle != null) micToggle.setText(tr(isLand ? "麦" : "开启手机麦克风"));
+            if (muteToggle != null) muteToggle.setText(tr(isLand ? "静音" : "静音接收"));
+            if (isLand) {
+                callRouteRow.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+                callOptRow.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+                if (micToggle != null) micToggle.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+                callBarRow.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            } else {
+                callRouteRow.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+                callOptRow.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+                if (micToggle != null) micToggle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                callBarRow.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+            }
+        }
     }
 
     private void toggleQuality() {

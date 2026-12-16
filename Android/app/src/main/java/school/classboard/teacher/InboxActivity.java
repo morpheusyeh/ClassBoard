@@ -340,18 +340,18 @@ public final class InboxActivity extends AppearanceActivity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(12), dp(10), dp(12), dp(10));
+        bar.setPadding(dp(10), dp(6), dp(10), dp(6));
         bar.setBackgroundColor(ui.surface);
         Button back = new Button(this);
         back.setText(openClassroom == null ? tr("关闭") : "← 返回");
         back.setTextColor(ui.accent);
-        back.setTextSize(14);
+        back.setTextSize(13);
         back.setAllCaps(false);
         back.setStateListAnimator(null);
         ui.styleText(back, true);
         back.setBackground(ui.buttonSkin(this, ui.accentSoft, 10, 0));
-        back.setMinHeight(dp(36)); back.setMinimumHeight(dp(36));
-        back.setPadding(dp(12), dp(4), dp(12), dp(4));
+        back.setMinHeight(dp(30)); back.setMinimumHeight(dp(30));
+        back.setPadding(dp(10), dp(3), dp(10), dp(3));
         BoardAppearance.attachPressFeedback(back);
         back.setOnClickListener(v -> onBack.run());
         bar.addView(back);
@@ -359,7 +359,7 @@ public final class InboxActivity extends AppearanceActivity {
         TextView tv = new TextView(this);
         tv.setText(title);
         tv.setTextColor(ui.ink);
-        tv.setTextSize(17);
+        tv.setTextSize(15);
         tv.setSingleLine(true);
         tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
         tv.setGravity(Gravity.CENTER);
@@ -372,13 +372,13 @@ public final class InboxActivity extends AppearanceActivity {
             Button r = new Button(this);
             r.setText(rightLabel);
             r.setTextColor(rightLabel.contains("清空") ? ui.red : ui.accent);
-            r.setTextSize(13);
+            r.setTextSize(12);
             r.setAllCaps(false);
             r.setStateListAnimator(null);
             ui.styleText(r, true);
             r.setBackground(ui.buttonSkin(this, rightLabel.contains("清空") ? ui.redSoft : ui.accentSoft, 10, 0));
-            r.setMinHeight(dp(36)); r.setMinimumHeight(dp(36));
-            r.setPadding(dp(10), dp(4), dp(10), dp(4));
+            r.setMinHeight(dp(30)); r.setMinimumHeight(dp(30));
+            r.setPadding(dp(9), dp(3), dp(9), dp(3));
             BoardAppearance.attachPressFeedback(r);
             r.setOnClickListener(v -> onRight.run());
             bar.addView(r);
@@ -545,14 +545,14 @@ public final class InboxActivity extends AppearanceActivity {
 
         Button micBtn = new Button(this);
         micBtn.setText("听写");
-        micBtn.setTextSize(13);
+        micBtn.setTextSize(12);
         micBtn.setTextColor(ui.accent);
         micBtn.setAllCaps(false);
         micBtn.setStateListAnimator(null);
         ui.styleText(micBtn, true);
         micBtn.setBackground(ui.buttonSkin(this, ui.accentSoft, 10, 0));
-        micBtn.setMinHeight(dp(42)); micBtn.setMinimumHeight(dp(42));
-        micBtn.setMinWidth(0); micBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        micBtn.setMinHeight(dp(36)); micBtn.setMinimumHeight(dp(36));
+        micBtn.setMinWidth(0); micBtn.setPadding(dp(9), dp(4), dp(9), dp(4));
         micBtn.setEnabled(!sending && target != null);
         BoardAppearance.attachPressFeedback(micBtn);
         micBtn.setOnClickListener(v -> startDictation());
@@ -583,14 +583,14 @@ public final class InboxActivity extends AppearanceActivity {
 
         Button sendBtn = new Button(this);
         sendBtn.setText(tr("发送"));
-        sendBtn.setTextSize(14);
+        sendBtn.setTextSize(13);
         sendBtn.setTextColor(Color.WHITE);
         sendBtn.setAllCaps(false);
         sendBtn.setStateListAnimator(null);
         ui.styleText(sendBtn, true);
         sendBtn.setBackground(ui.buttonSkin(this, ui.family.action, 10, 0));
-        sendBtn.setMinHeight(dp(42)); sendBtn.setMinimumHeight(dp(42));
-        sendBtn.setMinWidth(0); sendBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
+        sendBtn.setMinHeight(dp(36)); sendBtn.setMinimumHeight(dp(36));
+        sendBtn.setMinWidth(0); sendBtn.setPadding(dp(12), dp(4), dp(12), dp(4));
         sendBtn.setEnabled(!sending && target != null);
         BoardAppearance.attachPressFeedback(sendBtn);
         sendBtn.setOnClickListener(v -> sendReply(ci, target));
@@ -991,15 +991,15 @@ public final class InboxActivity extends AppearanceActivity {
     private LinearLayout makeCard(LinearLayout parent, String title, boolean accented) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(ui.glassCard(this, 18, accented));
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(ui.glassCard(this, 14, accented));
+        card.setPadding(dp(12), dp(10), dp(12), dp(10));
         ui.applyCardElevation(this, card, accented);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(10);
+        lp.topMargin = dp(8);
         parent.addView(card, lp);
         if (!title.isEmpty()) {
-            TextView h = makeText(card, title, 16, ui.ink, true);
-            h.setPadding(0, 0, 0, dp(8));
+            TextView h = makeText(card, title, 14, ui.ink, true);
+            h.setPadding(0, 0, 0, dp(4));
         }
         return card;
     }
@@ -1017,16 +1017,16 @@ public final class InboxActivity extends AppearanceActivity {
     private Button makeBtn(LinearLayout parent, String label, boolean primary, Runnable action) {
         Button b = new Button(this);
         b.setText(label);
-        b.setTextSize(14);
+        b.setTextSize(13);
         b.setTextColor(primary ? Color.WHITE : ui.accent);
         b.setAllCaps(false);
         b.setStateListAnimator(null);
         ui.styleText(b, true);
-        b.setBackground(ui.buttonSkin(this, primary ? ui.family.action : ui.accentSoft, 12, 0));
-        b.setMinHeight(dp(42)); b.setMinimumHeight(dp(42));
+        b.setBackground(ui.buttonSkin(this, primary ? ui.family.action : ui.accentSoft, 10, 0));
+        b.setMinHeight(dp(35)); b.setMinimumHeight(dp(35));
         BoardAppearance.attachPressFeedback(b);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(6);
+        lp.topMargin = dp(5);
         parent.addView(b, lp);
         b.setOnClickListener(v -> action.run());
         return b;

@@ -6,8 +6,28 @@ android {
         applicationId 'school.classboard.teacher.nativecall'
         minSdk 24
         targetSdk 34
-        versionCode 29
+        versionCode 30
         versionName '3.6.15'
+    }
+    signingConfigs {
+        // CI 或本机提供固定签名密钥时复用到 debug 构建，确保每次生成的 APK 证书一致、可直接覆盖安装。
+        debug {
+            def ksPath = System.getenv('ANDROID_KEYSTORE_FILE')
+            def ksPass = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            def keyAliasEnv = System.getenv('ANDROID_KEY_ALIAS')
+            def keyPass = System.getenv('ANDROID_KEY_PASSWORD')
+            if (ksPath && file(ksPath).exists() && ksPass && keyAliasEnv) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias keyAliasEnv
+                keyPassword (keyPass ?: ksPass)
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

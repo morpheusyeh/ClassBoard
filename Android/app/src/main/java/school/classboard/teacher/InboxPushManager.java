@@ -8,26 +8,41 @@ import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
 import android.os.Build;
 import java.util.*;
 
 final class InboxPushManager {
-    static final String CHANNEL_MESSAGES = "classboard_messages";
+    static final String CHANNEL_MESSAGES = "classboard_messages_v2";
+    private static final String LEGACY_CHANNEL_MESSAGES = "classboard_messages";
     static final String CHANNEL_SERVICE = "classboard_push_service";
     static final int SERVICE_NOTIF_ID = 1001;
     static final int JOB_ID = 2001;
     static final Object POLL_LOCK = new Object();
 
     static volatile boolean appInForeground = false;
+    static volatile boolean serviceRunning = false;
+    static volatile long lastPollAtMs = 0L;
+    static volatile String lastPollError = "";
 
     static void ensureChannels(Context ctx) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
+        try { nm.deleteNotificationChannel(LEGACY_CHANNEL_MESSAGES); } catch (Exception ignored) {}
         NotificationChannel msg = new NotificationChannel(CHANNEL_MESSAGES, "白板消息推送", NotificationManager.IMPORTANCE_HIGH);
         msg.setDescription("接收各授权教室的白板发件与学生反馈通知");
         msg.enableVibration(true);
+        msg.setVibrationPattern(new long[]{0, 220, 120, 220});
+        msg.enableLights(true);
         msg.setShowBadge(true);
+        msg.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        AudioAttributes aa = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build();
+        msg.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION), aa);
         nm.createNotificationChannel(msg);
 
         NotificationChannel svc = new NotificationChannel(CHANNEL_SERVICE, "消息推送后台服务", NotificationManager.IMPORTANCE_MIN);
@@ -54,7 +69,9 @@ final class InboxPushManager {
         }
         if ("realtime".equals(mode)) {
             if (scheduler != null) scheduler.cancel(JOB_ID);
-            startRealtimeService(app);
+            if (!serviceRunning) {
+                startRealtimeService(app);
+            }
         } else {
             stopRealtimeService(app);
             schedulePeriodicJob(app);
@@ -70,6 +87,14 @@ final class InboxPushManager {
             // Android 12+ 在受限后台无法启动前台服务时自动回退到 JobScheduler。
             schedulePeriodicJob(ctx);
         }
+    }
+
+    // 登录后立即在后台初始化各教室收件游标，避免刚登录时的新消息被首次轮询当作历史跳过。
+    static void seedCursorsAsync(Context ctx) {
+        final Context app = ctx.getApplicationContext();
+        Thread t = new Thread(() -> poll(app, false, false), "ClassBoard-seed-inbox");
+        t.setDaemon(true);
+        t.start();
     }
 
     private static void stopRealtimeService(Context ctx) {
@@ -141,6 +166,7 @@ final class InboxPushManager {
             List<BoardSession.Connection> rooms = BoardSession.schoolRooms(ctx);
             if (rooms.isEmpty()) return outcome;
             SharedPreferences prefs = BoardSession.prefs(ctx);
+            String firstErr = "";
             LinkedHashMap<String, ArrayList<BoardSession.Connection>> groups = new LinkedHashMap<>();
             for (BoardSession.Connection r : rooms) {
                 String k = r.serverOrigin() + "|" + r.token;
@@ -156,6 +182,7 @@ final class InboxPushManager {
                 try {
                     heads = BoardApi.inboxHeads(origin, source.token);
                 } catch (Exception e) {
+                    if (firstErr.isEmpty() && e.getMessage() != null) firstErr = e.getMessage();
                     continue;
                 }
                 if (heads != null && syncNewAuthorizedRooms(ctx, source, heads)) {
@@ -177,6 +204,7 @@ final class InboxPushManager {
                     try {
                         entries = BoardApi.inboxEntries(room, Math.max(0L, previous), false, null);
                     } catch (Exception e) {
+                        if (firstErr.isEmpty() && e.getMessage() != null) firstErr = e.getMessage();
                         continue;
                     }
                     long latest = 0L;
@@ -193,9 +221,16 @@ final class InboxPushManager {
                 }
             }
             if (commitNow && !outcome.newItems.isEmpty()) {
-                if (postSystemNotification) postNotifications(ctx, outcome.newItems);
-                commitCursors(ctx, outcome.pendingCursors);
+                // 无系统通知权限时不提前推进游标，确保回到前台后仍可通过应用内弹窗提醒。
+                if (!postSystemNotification) {
+                    commitCursors(ctx, outcome.pendingCursors);
+                } else if (hasNotificationPermission(ctx)) {
+                    postNotifications(ctx, outcome.newItems);
+                    commitCursors(ctx, outcome.pendingCursors);
+                }
             }
+            lastPollAtMs = System.currentTimeMillis();
+            lastPollError = firstErr;
         }
         return outcome;
     }
@@ -240,10 +275,21 @@ final class InboxPushManager {
             nb.setSmallIcon(R.drawable.teacher_icon)
               .setContentTitle(title)
               .setContentText(body.toString())
+              .setTicker(title + "：" + body)
               .setStyle(new Notification.BigTextStyle().bigText(body.toString()))
+              .setCategory(Notification.CATEGORY_MESSAGE)
+              .setVisibility(Notification.VISIBILITY_PUBLIC)
+              .setShowWhen(true)
+              .setWhen(System.currentTimeMillis())
               .setAutoCancel(true)
               .setContentIntent(pi)
-              .setDefaults(Notification.DEFAULT_ALL);
+              .setDefaults(Notification.DEFAULT_ALL)
+              .setVibrate(new long[]{0, 220, 120, 220});
+            if (Build.VERSION.SDK_INT < 26) {
+                nb.setPriority(Notification.PRIORITY_HIGH);
+            } else {
+                nb.setPriority(Notification.PRIORITY_HIGH);
+            }
             nm.notify(notifId, nb.build());
         }
     }
@@ -262,9 +308,16 @@ final class InboxPushManager {
         nb.setSmallIcon(R.drawable.teacher_icon)
           .setContentTitle("课堂白板 · 推送测试")
           .setContentText("信息推送已启用，收到白板来信和学生反馈时将在此提醒。")
+          .setTicker("课堂白板 · 推送测试")
+          .setCategory(Notification.CATEGORY_MESSAGE)
+          .setVisibility(Notification.VISIBILITY_PUBLIC)
+          .setShowWhen(true)
+          .setWhen(System.currentTimeMillis())
+          .setPriority(Notification.PRIORITY_HIGH)
           .setAutoCancel(true)
           .setContentIntent(pi)
-          .setDefaults(Notification.DEFAULT_ALL);
+          .setDefaults(Notification.DEFAULT_ALL)
+          .setVibrate(new long[]{0, 220, 120, 220});
         nm.notify(2999, nb.build());
     }
 }

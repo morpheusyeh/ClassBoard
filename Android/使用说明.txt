@@ -1,7 +1,7 @@
 ClassBoard 教师端 · Android 原生版 v3.6.15（Android 7.0 / API 24 及以上）
 
 构建与安装
-从学校服务器 /downloads 或 GitHub Actions（build-apk.yml）获取 APK。源码构建需要 JDK 17、Gradle 8.9、Android SDK 35。在 Android 目录运行 gradle --no-daemon :app:assembleDebug，产物位于 app/build/outputs/apk/debug/app-debug.apk。覆盖安装需保持应用 ID（school.classboard.teacher.nativecall）和签名一致。
+从学校服务器 /downloads 或 GitHub Actions（build-apk.yml）获取 APK。源码构建需要 JDK 17、Gradle 8.9、Android SDK 35。在 Android 目录运行 gradle --no-daemon :app:assembleDebug，产物位于 app/build/outputs/apk/debug/app-debug.apk。GitHub Actions 已配置固定签名密钥以支持直接覆盖安装（如旧版为更早的临时调试签名包，升级到此版时需先卸载一次，此后可直接覆盖升级）。
 开发过程、测试矩阵和发布步骤见 docs/development.md、docs/verification.md 与 docs/deployment.md。
 
 连接与多教室管理

@@ -13,6 +13,9 @@ import CryptoKit
     private var watchdog: Task<Void, Never>?
     private var clearNotice: Task<Void, Never>?
     private var generation = 0
+    // 记录最近一次控屏点击/拖拽的归一化落点与当前可见视口区域，供滚轮按钮定位目标窗口。
+    private var lastPointer: (UInt16, UInt16)?
+    private var visibleViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
 
     func stop() {
         generation += 1
@@ -21,6 +24,48 @@ import CryptoKit
         watchdog?.cancel()
         watchdog = nil
         pending.removeAll()
+    }
+
+    func updateViewport(_ normalizedRect: CGRect) {
+        let clamped = normalizedRect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        visibleViewport = clamped.isNull || clamped.isEmpty ? CGRect(x: 0, y: 0, width: 1, height: 1) : clamped
+    }
+
+    func resetPointer() {
+        lastPointer = nil
+        visibleViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
+    }
+
+    // 优先在最近一次点击/拖拽落点滚动；若尚未点击或已缩放平移离开旧落点，则回退到当前可见画面中心。
+    func scrollTarget() -> (UInt16, UInt16) {
+        if let pt = lastPointer {
+            let nx = CGFloat(pt.0) / 65535
+            let ny = CGFloat(pt.1) / 65535
+            if nx >= visibleViewport.minX && nx <= visibleViewport.maxX &&
+                ny >= visibleViewport.minY && ny <= visibleViewport.maxY {
+                return pt
+            }
+        }
+        let cx = min(1, max(0, visibleViewport.midX))
+        let cy = min(1, max(0, visibleViewport.midY))
+        return (UInt16((cx * 65535).rounded()), UInt16((cy * 65535).rounded()))
+    }
+
+    private func recordPointer(from packet: Data) {
+        let base = packet.startIndex
+        guard packet.count >= 2, packet[base] == 77 else { return }
+        switch packet[base + 1] {
+        case 76, 68, 82 where packet.count == 6:
+            let x = UInt16(packet[base + 2]) | (UInt16(packet[base + 3]) << 8)
+            let y = UInt16(packet[base + 4]) | (UInt16(packet[base + 5]) << 8)
+            lastPointer = (x, y)
+        case 71 where packet.count == 10:
+            let x = UInt16(packet[base + 6]) | (UInt16(packet[base + 7]) << 8)
+            let y = UInt16(packet[base + 8]) | (UInt16(packet[base + 9]) << 8)
+            lastPointer = (x, y)
+        default:
+            break
+        }
     }
 
     private func notice(_ message: String, duration: UInt64) {
@@ -33,6 +78,7 @@ import CryptoKit
     }
 
     func send(_ packet: Data, board: BoardControl, room: Connection, disable: @escaping () -> Void) {
+        recordPointer(from: packet)
         guard pending.count < 4 else {
             notice(boardString("操作较多，请稍候。"), duration: 1_500_000_000)
             return
@@ -132,12 +178,16 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    func perform(send: (Data) -> Void, onText: () -> Void) {
+    func perform(send: (Data) -> Void, scrollTarget: () -> (UInt16, UInt16) = { (32768, 32768) }, onText: () -> Void) {
         switch self {
         case .previous: send(RemotePacket.key(37))
         case .next: send(RemotePacket.key(39))
-        case .scrollUp: send(RemotePacket.wheel(32768, 32768, 240))
-        case .scrollDown: send(RemotePacket.wheel(32768, 32768, -240))
+        case .scrollUp:
+            let pt = scrollTarget()
+            send(RemotePacket.wheel(pt.0, pt.1, 240))
+        case .scrollDown:
+            let pt = scrollTarget()
+            send(RemotePacket.wheel(pt.0, pt.1, -240))
         case .text: onText()
         case .space: send(RemotePacket.key(32))
         case .enter: send(RemotePacket.key(13))
@@ -150,6 +200,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
 @MainActor struct RemoteDeckBar: View {
     @Binding var clickMode: UInt8
     let send: (Data) -> Void
+    var scrollTarget: () -> (UInt16, UInt16) = { (32768, 32768) }
     let onText: () -> Void
     var onKeyboard: (() -> Void)? = nil
     var keyboardExpanded = false
@@ -162,10 +213,12 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                 HStack(spacing: 6) {
                     mousePicker.frame(minWidth: 150, maxWidth: 196)
                     quickButton(boardString("向下滚动"), icon: "arrow.down") {
-                        send(RemotePacket.wheel(32768, 32768, -240))
+                        let pt = scrollTarget()
+                        send(RemotePacket.wheel(pt.0, pt.1, -240))
                     }
                     quickButton(boardString("向上滚动"), icon: "arrow.up") {
-                        send(RemotePacket.wheel(32768, 32768, 240))
+                        let pt = scrollTarget()
+                        send(RemotePacket.wheel(pt.0, pt.1, 240))
                     }
                     quickButton(boardString("上一页"), icon: "chevron.left") {
                         send(RemotePacket.key(37))
@@ -191,7 +244,8 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
             HStack(spacing: 8) {
                 mousePicker
                 Button {
-                    send(RemotePacket.wheel(32768, 32768, -240))
+                    let pt = scrollTarget()
+                    send(RemotePacket.wheel(pt.0, pt.1, -240))
                 } label: {
                     Text(boardString("向下滚动")).font(.subheadline).fixedSize()
                         .frame(minHeight: 36)
@@ -232,7 +286,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
         } else {
             Menu {
                 ForEach(RemoteDeckKey.allCases) { key in
-                    Button(boardString(key.rawValue)) { key.perform(send: send, onText: onText) }
+                    Button(boardString(key.rawValue)) { key.perform(send: send, scrollTarget: scrollTarget, onText: onText) }
                 }
             } label: { keyboardLabel }
                 .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
@@ -330,6 +384,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
     var remoteControl = false
     var clickMode: UInt8 = 76
     var onRemoteSend: ((Data) -> Void)? = nil
+    var onViewportChange: ((CGRect) -> Void)? = nil
     var inputStatus = ""
     @State private var image: UIImage?
     @State private var note = boardString("正在连接教室…")
@@ -402,6 +457,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                         pan = clampedPan(CGSize(width: pan.width + value.translation.width,
                                                height: pan.height + value.translation.height),
                                          image: image, size: geo.size, scale: zoom)
+                        reportViewport(size: geo.size)
                     } else {
                         sendPhotoMovement(value.translation, size: geo.size)
                     }
@@ -411,7 +467,10 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                 .updating($pinch) { value, current, _ in current = value }
                 .onEnded {
                     zoom = min(4, max(1, zoom * $0))
-                    if let image { pan = clampedPan(pan, image: image, size: geo.size, scale: zoom) }
+                    if let image {
+                        pan = clampedPan(pan, image: image, size: geo.size, scale: zoom)
+                        reportViewport(size: geo.size)
+                    }
                 }, including: localViewport && !remoteControl ? .all : .none)
             .overlay {
                 if remoteControl {
@@ -526,7 +585,10 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                 }
             }
         }
-        .onDisappear { image = nil; lastPhotoTranslation = .zero; ripplePos = nil; recovering = false }
+        .onDisappear {
+            image = nil; lastPhotoTranslation = .zero; ripplePos = nil; recovering = false
+            onViewportChange?(CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
     }
     private func fittedSize(_ image: UIImage, in size: CGSize, zoom: CGFloat) -> CGSize {
         let scale = min(size.width / image.size.width, size.height / image.size.height) * zoom
@@ -554,6 +616,22 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
         guard let image else { return }
         zoom = min(4, max(1, requested))
         pan = clampedPan(pan, image: image, size: size, scale: zoom)
+        reportViewport(size: size)
+    }
+
+    private func visibleNormalizedRect(_ image: UIImage, in size: CGSize) -> CGRect {
+        let rect = pictureRect(image, in: size)
+        guard rect.width > 0, rect.height > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        let minX = min(1, max(0, -rect.minX / rect.width))
+        let maxX = min(1, max(minX, (size.width - rect.minX) / rect.width))
+        let minY = min(1, max(0, -rect.minY / rect.height))
+        let maxY = min(1, max(minY, (size.height - rect.minY) / rect.height))
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    private func reportViewport(size: CGSize) {
+        guard let image else { return }
+        onViewportChange?(visibleNormalizedRect(image, in: size))
     }
 
     private func mapPoint(_ pt: CGPoint, size: CGSize, clamp: Bool = false) -> (UInt16, UInt16)? {
@@ -582,6 +660,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                            height: to.y - (from.y - rect.midY) * factor - size.height / 2)
         pan = clampedPan(shift, image: image, size: size, scale: next)
         zoom = next
+        reportViewport(size: size)
     }
 
     private func handleRemoteGesture(_ origin: CGPoint, _ location: CGPoint, size: CGSize) {
@@ -854,6 +933,8 @@ enum BoardPhotoAdjustment {
     @Binding var clickMode: UInt8
     @Binding var remoteStatus: String
     let sendRemote: (Data) -> Void
+    var scrollTarget: () -> (UInt16, UInt16) = { (32768, 32768) }
+    var onViewportChange: ((CGRect) -> Void)? = nil
     @AppStorage("teacher.preview.showBar") private var showBar = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showTextAlert = false
@@ -865,7 +946,7 @@ enum BoardPhotoAdjustment {
         GeometryReader { g in
             let portrait=g.size.height>g.size.width
             VStack(spacing: 0) {
-                HDCanvas(board:board,room:room,localViewport:true,showZoomControls:showBar,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendRemote,inputStatus:remoteStatus)
+                HDCanvas(board:board,room:room,localViewport:true,showZoomControls:showBar,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendRemote,onViewportChange:onViewportChange,inputStatus:remoteStatus)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottom) {
                         if showBar && remoteControl && keyboardExpanded { keyboardPanel }
@@ -873,7 +954,7 @@ enum BoardPhotoAdjustment {
                 if showBar {
                     VStack(spacing: 6) {
                         if remoteControl {
-                            RemoteDeckBar(clickMode: $clickMode, send: sendRemote, onText: { showTextAlert = true },
+                            RemoteDeckBar(clickMode: $clickMode, send: sendRemote, scrollTarget: scrollTarget, onText: { showTextAlert = true },
                                           onKeyboard: { keyboardExpanded.toggle() }, keyboardExpanded: keyboardExpanded,
                                           landscape: true)
                         }
@@ -947,7 +1028,7 @@ enum BoardPhotoAdjustment {
                 ForEach(RemoteDeckKey.allCases) { key in
                     Button {
                         keyboardExpanded = false
-                        key.perform(send: sendRemote, onText: { showTextAlert = true })
+                        key.perform(send: sendRemote, scrollTarget: scrollTarget, onText: { showTextAlert = true })
                     } label: {
                         Text(boardString(key.rawValue)).font(.subheadline)
                             .fixedSize()

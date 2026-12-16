@@ -30,6 +30,7 @@ public final class InboxPushService extends Service {
         }
         if (!running) {
             running = true;
+            InboxPushManager.serviceRunning = true;
             worker = new Thread(this::loop, "ClassBoard-push-service");
             worker.setDaemon(true);
             worker.start();
@@ -75,6 +76,7 @@ public final class InboxPushService extends Service {
 
     @Override public void onDestroy() {
         running = false;
+        InboxPushManager.serviceRunning = false;
         if (worker != null) worker.interrupt();
         super.onDestroy();
     }

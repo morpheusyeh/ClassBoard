@@ -1,8 +1,9 @@
 # 当前开发进度
 
-- 已完成 **Android 原生教师端恢复开发（v3.6.15 / versionCode 29，对齐 iOS 全功能并加入安卓原生信息推送）**：
+- 已修复 **iOS 原生端多窗口远程滚动只操作固定窗口的问题**（[BoardPreview.swift](iOS/ClassBoard/Sources/BoardPreview.swift)、[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）：`BoardInputChannel` 记录最近一次控屏点击/拖拽落点与可见视口区域，内嵌及全屏「向上滚动 / 向下滚动」优先作用于最近点击/拖拽的目标窗口，平移缩放离开旧落点或未点击时回退到当前可见视口中心。已更新 [tests/ios-control.py](tests/ios-control.py) 回归用例并通过 `tests/ios-source-membership.py`（本机无 Swift / Xcode，待 macOS 构建与 iPhone 真机复测）。
+- 已完成 **Android 原生教师端恢复开发与首轮真机问题修复（v3.6.15 / versionCode 30，对齐 iOS 全功能并加入安卓原生信息推送）**：
   - 新增 `BoardSession.java`、`BoardAppearance.java`、`InboxPushManager.java`、`InboxPushService.java`、`InboxPollJobService.java`、`BootReceiver.java`、`LiveSpeechSession.java`、`QrScannerActivity.java`、`PhotoAdjustActivity.java`、`InboxActivity.java`、`SettingsActivity.java`，并重写 `BoardApi.java`、`CallActivity.java`、`MainActivity.java`，更新 `AppearanceActivity.java`、`BoardMedia.java`、`BoardAudioMonitor.java`、`PhotoDrag.java`、`AndroidManifest.xml` 与 `build.gradle`。
-  - 静态审核已通过全部 19 份 Java 源码的括号平衡、跨类方法签名、资源引用与 minSdk 24/targetSdk 34 守卫检查；本机无 JDK/Android SDK，待触发 `.github/workflows/build-apk.yml` 编译 APK 并做真机联调。
+  - 初版（versionCode 29）已通过 [Actions APK 构建 49706965745](https://github.com/morpheusyeh/ClassBoard/actions/runs/49706965745) 产出 APK；本轮针对真机反馈完成 7 项修复（紧凑教室顶栏与全局控件比例、白板画面操控原地更新、双指缩放与平移防滚动冲突、应用内外推送弹窗与游标初始化、视频通话横屏单行底栏与隐藏工具栏、GitHub Actions 固定 PKCS#12 签名支持覆盖安装），版本号升至 `versionCode 30`。静态括号与语法检查已通过 19 份源码，待推送并触发 `.github/workflows/build-apk.yml` 编译验签与真机复测。
 - 已完成**网页「关于」修复与三端在线状态展示、跨端文件保存结果回执、iOS 相册闪退修复、看视频布局上移与看白板操控键优化**：
   - 网页 [teacher.html](Linux/teacher.html) 修正 `refreshAboutDialog` 从 `rooms` 数组取教室 ID；网页、Windows 教师端（[Teacher.cs](Windows-Teacher/source/Teacher.cs)）与 iOS（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）在「关于」页同时显示服务端与白板端在线/离线状态。
   - Windows 白板（[cloud_files.h](Windows-Receiver/source/cloud_files.h)、[local_files.h](Windows-Receiver/source/local_files.h)、[server.h](Windows-Receiver/source/server.h)）与 Linux 服务端（[files.c](Linux/native/files.c)）新增 `fileinfo` 与 `fileack` 详情回执；iOS（[MediaPanel.swift](iOS/ClassBoard/Sources/MediaPanel.swift)）、Windows 教师端（[FileDelivery.cs](Windows-Teacher/source/FileDelivery.cs)）与网页自动轮询并展示保存的文件名或失败原因。

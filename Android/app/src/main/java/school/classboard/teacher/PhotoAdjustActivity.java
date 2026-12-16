@@ -53,14 +53,14 @@ public final class PhotoAdjustActivity extends AppearanceActivity implements Liv
 
         stopSpeechBtn = new Button(this);
         stopSpeechBtn.setText("结束讲话");
-        stopSpeechBtn.setTextSize(13);
+        stopSpeechBtn.setTextSize(12);
         stopSpeechBtn.setTextColor(Color.WHITE);
         stopSpeechBtn.setAllCaps(false);
         stopSpeechBtn.setStateListAnimator(null);
         stopSpeechBtn.setBackground(ui.buttonSkin(this, ui.stopRed, 10, 0));
-        stopSpeechBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
-        stopSpeechBtn.setMinHeight(dp(36));
-        stopSpeechBtn.setMinimumHeight(dp(36));
+        stopSpeechBtn.setPadding(dp(9), dp(3), dp(9), dp(3));
+        stopSpeechBtn.setMinHeight(dp(30));
+        stopSpeechBtn.setMinimumHeight(dp(30));
         BoardAppearance.attachPressFeedback(stopSpeechBtn);
         stopSpeechBtn.setOnClickListener(v -> LiveSpeechSession.get().stop());
         stopSpeechBtn.setVisibility(LiveSpeechSession.get().isActive() ? View.VISIBLE : View.GONE);
@@ -69,21 +69,21 @@ public final class PhotoAdjustActivity extends AppearanceActivity implements Liv
         TextView title = new TextView(this);
         title.setText(tr("调整白板图片"));
         title.setTextColor(ui.ink);
-        title.setTextSize(18);
+        title.setTextSize(15);
         ui.styleText(title, true);
         title.setGravity(Gravity.CENTER);
         top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
 
         Button done = new Button(this);
         done.setText("完成");
-        done.setTextSize(14);
+        done.setTextSize(13);
         done.setTextColor(ui.accent);
         done.setAllCaps(false);
         done.setStateListAnimator(null);
         done.setBackground(ui.buttonSkin(this, ui.accentSoft, 10, 0));
-        done.setPadding(dp(12), dp(4), dp(12), dp(4));
-        done.setMinHeight(dp(36));
-        done.setMinimumHeight(dp(36));
+        done.setPadding(dp(10), dp(3), dp(10), dp(3));
+        done.setMinHeight(dp(30));
+        done.setMinimumHeight(dp(30));
         BoardAppearance.attachPressFeedback(done);
         done.setOnClickListener(v -> finish());
         top.addView(done);

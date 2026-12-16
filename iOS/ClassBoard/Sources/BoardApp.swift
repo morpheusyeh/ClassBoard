@@ -3477,7 +3477,9 @@ private struct BoardHelp: View {
             if tab != 1 { resetPreview() }
         }) {
             BoardViewport(board: board, listening: listening, room: room, remoteControl: $remoteControl,
-                          clickMode: $clickMode, remoteStatus: $inputChannel.status, sendRemote: sendBoardRemote)
+                          clickMode: $clickMode, remoteStatus: $inputChannel.status, sendRemote: sendBoardRemote,
+                          scrollTarget: { inputChannel.scrollTarget() },
+                          onViewportChange: { inputChannel.updateViewport($0) })
         }
         .fullScreenCover(isPresented:$showCallSheet) { NativeCallSheet(room:room) }
         .sheet(isPresented:$group) { GroupPanel(board:board) }
@@ -3498,14 +3500,18 @@ private struct BoardHelp: View {
                 Color.black
                 if tab == 1 && !viewport && !showCallSheet {
                     HDCanvas(board: board, room: room, localViewport: true, remoteControl: remoteControl,
-                             clickMode: clickMode, onRemoteSend: sendBoardRemote, inputStatus: inputChannel.status)
+                             clickMode: clickMode, onRemoteSend: sendBoardRemote,
+                             onViewportChange: { inputChannel.updateViewport($0) },
+                             inputStatus: inputChannel.status)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 20))
             .padding(.horizontal, 12).padding(.top, 8)
             if remoteControl && inlineTools {
-                RemoteDeckBar(clickMode: $clickMode, send: sendBoardRemote, onText: { showRemoteText = true })
+                RemoteDeckBar(clickMode: $clickMode, send: sendBoardRemote,
+                              scrollTarget: { inputChannel.scrollTarget() },
+                              onText: { showRemoteText = true })
                     .padding(.horizontal, 12)
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -3693,6 +3699,7 @@ private struct BoardHelp: View {
 
     private func resetPreview() {
         inputChannel.stop()
+        inputChannel.resetPointer()
         remoteControl = false
         clickMode = 76
         inputChannel.status = ""

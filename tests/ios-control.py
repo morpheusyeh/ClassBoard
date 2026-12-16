@@ -51,6 +51,7 @@ final class Viewport {
     var recovering = false
     var clickMode: UInt8 = 76
     var onRemoteSend: ((Data) -> Void)?
+    var onViewportChange: ((CGRect) -> Void)?
     func showRipple(_ point: CGPoint) {}
 """ + section('    final class TouchView:', '\n}\n') + section('    private func fittedSize', '    private func showRipple') + section('    private func adjustViewport', '    // 手势给出') + """
     func check() {
@@ -105,6 +106,8 @@ final class Viewport {
     @MainActor static func main() async throws {
         Viewport().check()
         let channel = BoardInputChannel(), board = BoardControl(), room = Connection()
+        let initialTarget = channel.scrollTarget()
+        precondition(initialTarget.0 == 32768 && initialTarget.1 == 32768)
         func send(_ x: UInt16) {
             channel.send(RemotePacket.mouse(76,x,10), board: board, room: room) { fatalError() }
         }
@@ -122,6 +125,17 @@ final class Viewport {
         send(4)
         try await Task.sleep(nanoseconds: 50_000_000)
         precondition(channel.status.contains("未收到"))
+        let clickedTarget = channel.scrollTarget()
+        precondition(clickedTarget.0 == 4 && clickedTarget.1 == 10)
+        channel.updateViewport(CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5))
+        let pannedTarget = channel.scrollTarget()
+        precondition(pannedTarget.0 == 49151 && pannedTarget.1 == 49151)
+        channel.send(RemotePacket.drag(1000, 1000, 50000, 52000), board: board, room: room) { fatalError() }
+        let draggedTarget = channel.scrollTarget()
+        precondition(draggedTarget.0 == 50000 && draggedTarget.1 == 52000)
+        channel.resetPointer()
+        let resetTarget = channel.scrollTarget()
+        precondition(resetTarget.0 == 32768 && resetTarget.1 == 32768)
     }
 }
 """
