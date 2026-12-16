@@ -1,5 +1,9 @@
 # ClassBoard 交接记录
 
+- **Android 原生教师端恢复开发（v3.6.15 / versionCode 29，源码实现与静态审核已完成，待 CI 构建 APK 及真机验收）**：
+  - 按 iOS v3.6.15 全部功能（不含 iOS 推送）完成 Android 原生端重写与补齐，并接入 Android 原生信息推送（实时前台服务 + 省电 `JobScheduler` + 开机恢复，不依赖外部推送服务）。
+  - 核心改动位于 `Android/app/build.gradle`、`Android/app/src/main/AndroidManifest.xml` 及 `Android/app/src/main/java/school/classboard/teacher/` 下全部 19 份 Java 源码；`.github/workflows/build-apk.yml` 产物名已更新为 `ClassBoardTeacher-3.6.15-debug`。
+  - 因本机未安装 JDK / Android SDK，仅完成静态语法、跨类签名、资源引用及 minSdk 24 / targetSdk 34 兼容性审核。待用户确认后提交推送并触发 `build-apk.yml` 验证编译，再进行 Android 真机联调（重点核对 Android 13+ 通知权限、后台实时/省电推送、同网直连与大文件投递、远程操控双指缩放、实时讲话与白板图片调整）。
 - **控制端在线状态、文件保存回执与 iOS 三项交互优化（源码已完成，待打包与真机验收）**：
   - 修复网页教师端（[teacher.html](Linux/teacher.html)）「关于」读取白板版本失败（原复选框未设置 `value`），并在网页、Windows 教师端（[Teacher.cs](Windows-Teacher/source/Teacher.cs)）和 iOS（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）的「关于」页同时展示服务端与白板端各自的在线/离线状态。
   - 跨端文件发送新增 `fileinfo` / `fileack` 详情协议（见 [docs/protocol.md](docs/protocol.md)），覆盖 Linux 服务端（[files.c](Linux/native/files.c)）、Windows 白板（[cloud_files.h](Windows-Receiver/source/cloud_files.h)、[local_files.h](Windows-Receiver/source/local_files.h)、[server.h](Windows-Receiver/source/server.h)）及三端控制端，上传后自动回执「已保存到白板：下载\\<文件名>」或具体失败原因。

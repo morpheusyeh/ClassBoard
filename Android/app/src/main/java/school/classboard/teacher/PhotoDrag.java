@@ -8,10 +8,10 @@ final class PhotoDrag {
     private float lastX,lastY;
     private int dx,dy;
     private boolean sending;
-    private final BoardApi api;private final String room;private final Executor worker;
+    private final BoardSession.Connection conn;private final Executor worker;
     private final ImageView view;private final Report report;
-    PhotoDrag(ImageView v,BoardApi client,String id,Executor executor,Report errors){
-        view=v;api=client;room=id;worker=executor;report=errors;
+    PhotoDrag(ImageView v,BoardSession.Connection connection,Executor executor,Report errors){
+        view=v;conn=connection;worker=executor;report=errors;
         v.setOnTouchListener((unused,e)->touch(e));
     }
     boolean touch(MotionEvent e){
@@ -33,7 +33,7 @@ final class PhotoDrag {
         if(sending||(dx==0&&dy==0))return;
         if(!view.isShown()||!view.hasWindowFocus()){dx=dy=0;return;}
         int x=Math.max(-10000,Math.min(10000,dx)),y=Math.max(-10000,Math.min(10000,dy));dx=dy=0;sending=true;
-        worker.execute(()->{try{api.send(room,"scene",new byte[]{80,(byte)x,(byte)(x>>8),(byte)y,(byte)(y>>8)});}
+        worker.execute(()->{try{BoardApi.deliver(conn,"scene",new byte[]{80,(byte)x,(byte)(x>>8),(byte)y,(byte)(y>>8)});}
             catch(Exception e){view.post(()->{dx=dy=0;report.error(e.getMessage());});}
             finally{view.post(()->{sending=false;flush();});}});
     }

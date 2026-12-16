@@ -61,7 +61,7 @@ Linux 开发环境安装 C 编译器、Make、SQLite 和 OpenSSL 开发库、Nod
 | 浏览器教师端与 Android PWA | `Linux/teacher.html` 聚合教室，`Linux/phone.html` 提供单教室控制，`Linux/call.html` 提供通话 | `Linux/android-worker.js`、`Linux/pcm.js`、白板局域网内嵌页 |
 | Windows 白板接收端 | `Windows-Receiver/source/board.c` 是 Win32 入口，`cloud.h` 管理出站 HTTPS，`server.h` 处理直连，`playlist.h` 与 `tasktimer.h` 管理本地定时任务，`audio_monitor.h` 采集 WASAPI | 打包脚本会将 `Windows-Receiver/source/phone.html` 编入 EXE。通话另由 `ClassBoardCall.py` 处理 |
 | Windows 教师端 | `Windows-Teacher/source/Teacher.cs` 管理主界面与请求，`Desktop.cs` 管理画面，`TeacherPreferences.cs` 恢复本机工作台偏好，`InboxImagePreview.cs` 负责收件原图预览，`Media.cs` 与 `WebRtcView.cs` 管理通话 | `source/build.ps1` 编译 WinForms，`launcher/build_launcher.py` 生成可自更新的发布包 |
-| Android 原生端 | `Android/app/src/main/java/school/classboard/teacher/` 下的 `MainActivity.java`、`BoardApi.java`、`CallActivity.java` 与 `BoardAudioMonitor.java` | Gradle 配置、原生 APK 与网页 PWA 的测试范围 |
+| Android 原生端 | `Android/app/src/main/java/school/classboard/teacher/` 下的 `MainActivity.java`、`BoardApi.java`、`BoardSession.java`、`BoardAppearance.java`、`CallActivity.java`、`InboxActivity.java`、`InboxPushManager.java`、`SettingsActivity.java`、`PhotoAdjustActivity.java`、`QrScannerActivity.java`、`LiveSpeechSession.java`、`BoardAudioMonitor.java` 等 | Gradle 配置（含 ZXing）、原生 APK、Android 13+ 推送权限及网页 PWA 的测试范围 |
 | iOS 原生端 | `iOS/ClassBoard/Sources/`、`Info.plist` 及 Xcode 项目 | BoardApp 入口与收件、BoardSession 会话、LiveCall 通话、CallVideo 视频、AudioBuffers 音频、MediaPanel 媒体、BoardPreview 预览、BoardAppearance 主题。验包时核对名称、本地化和 WebRTC 框架 |
 | iPhone Scriptable | `Scriptable/ClassBoard-iPhone-HD.scriptable` 的 JSON `script` 字段 | v3.6.10 后停止打包脚本。脚本部分页面还会加载服务端网页 |
 
@@ -116,9 +116,9 @@ python Windows-Teacher/launcher/build_launcher.py --app Windows-Teacher/source/C
 - `Appearance.cs` 应用主窗口和独立应用窗口的主题与字号。 预览入口先通过状态接口检查连通性，内嵌预览和独立窗口的请求使用可取消的超时。卡片、媒体操作栏和按钮使用 `Teacher.cs` 中的共用样式。
 - 首次构建需要访问 NuGet 以获取 WebView2 SDK。机器缺少 WebView2 Runtime 时，应用可以启动内嵌的微软引导安装器，通话仍可使用 HTTPS。
 
-### Android 教师端（暂停维护）
+### Android 教师端
 
-以下命令用于历史原生端。自 v3.6.11 起 Release 跳过 Android APK。使用 JDK 17、Gradle 8.9、Android SDK 35，最低 Android API 24。
+使用 JDK 17、Gradle 8.9、Android SDK 35，最低 Android API 24（`targetSdk 34`）。
 
 ```bash
 cd Android

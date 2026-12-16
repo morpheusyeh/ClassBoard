@@ -19,7 +19,7 @@
 
 - GitHub Release 必须同时发布 Windows 白板完整版和轻量更新 ZIP，另附 Linux 和 Windows 教师端完整 ZIP、iOS IPA 和 SHA-256 清单。独立 EXE 仅供 Actions 调试。
 
-iOS Scriptable 脚本端已于 v3.6.10 停止维护。后续功能、缺陷修复、版本号更新、测试与发行打包仅针对受维护的客户端。iOS 使用原生 App。Android 原生端自 v3.6.11 起暂停维护，保留源码与历史 APK，常规构建及发行不含 Android 原生端。
+iOS Scriptable 脚本端已于 v3.6.10 停止维护。后续功能、缺陷修复、版本号更新、测试与发行打包仅针对受维护的客户端。iOS 与 Android 均使用原生 App（Android 原生端已恢复维护，APK 构建工作流见 `.github/workflows/build-apk.yml`）。
 
 - 教师端「白板消息」按当前学校账号的授权教室汇总。修改收件箱时用两个班级核对消息来源和顺序；修改界面外观时核对跟随系统、手动夜间和较大字号。
 

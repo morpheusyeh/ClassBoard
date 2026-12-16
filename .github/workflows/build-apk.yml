@@ -22,6 +22,6 @@ jobs:
       - run: gradle --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassBoardTeacher-2.5-debug
+          name: ClassBoardTeacher-3.6.15-debug
           path: Android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

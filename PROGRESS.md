@@ -1,5 +1,8 @@
 # 当前开发进度
 
+- 已完成 **Android 原生教师端恢复开发（v3.6.15 / versionCode 29，对齐 iOS 全功能并加入安卓原生信息推送）**：
+  - 新增 `BoardSession.java`、`BoardAppearance.java`、`InboxPushManager.java`、`InboxPushService.java`、`InboxPollJobService.java`、`BootReceiver.java`、`LiveSpeechSession.java`、`QrScannerActivity.java`、`PhotoAdjustActivity.java`、`InboxActivity.java`、`SettingsActivity.java`，并重写 `BoardApi.java`、`CallActivity.java`、`MainActivity.java`，更新 `AppearanceActivity.java`、`BoardMedia.java`、`BoardAudioMonitor.java`、`PhotoDrag.java`、`AndroidManifest.xml` 与 `build.gradle`。
+  - 静态审核已通过全部 19 份 Java 源码的括号平衡、跨类方法签名、资源引用与 minSdk 24/targetSdk 34 守卫检查；本机无 JDK/Android SDK，待触发 `.github/workflows/build-apk.yml` 编译 APK 并做真机联调。
 - 已完成**网页「关于」修复与三端在线状态展示、跨端文件保存结果回执、iOS 相册闪退修复、看视频布局上移与看白板操控键优化**：
   - 网页 [teacher.html](Linux/teacher.html) 修正 `refreshAboutDialog` 从 `rooms` 数组取教室 ID；网页、Windows 教师端（[Teacher.cs](Windows-Teacher/source/Teacher.cs)）与 iOS（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）在「关于」页同时显示服务端与白板端在线/离线状态。
   - Windows 白板（[cloud_files.h](Windows-Receiver/source/cloud_files.h)、[local_files.h](Windows-Receiver/source/local_files.h)、[server.h](Windows-Receiver/source/server.h)）与 Linux 服务端（[files.c](Linux/native/files.c)）新增 `fileinfo` 与 `fileack` 详情回执；iOS（[MediaPanel.swift](iOS/ClassBoard/Sources/MediaPanel.swift)）、Windows 教师端（[FileDelivery.cs](Windows-Teacher/source/FileDelivery.cs)）与网页自动轮询并展示保存的文件名或失败原因。

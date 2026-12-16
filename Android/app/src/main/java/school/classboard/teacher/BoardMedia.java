@@ -6,10 +6,12 @@ import android.media.*;
 import android.net.Uri;
 import java.io.*;
 import java.nio.*;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class BoardMedia {
-    static final int RATE=24000, REC_LIMIT=RATE*120, MAX_PCM=64*1024*1024-44;
+    // 录音上限 120 秒；本地语音素材上限 10 分钟（与 iOS 端一致，24 kHz 16-bit 单声道）。
+    static final int RATE=24000, REC_LIMIT=RATE*120, MAX_VOICE_PCM=600*RATE*2, MAX_PCM=MAX_VOICE_PCM;
     static volatile int recordPeak;
     static byte[] jpeg(Context context,Uri uri)throws IOException{
         BitmapFactory.Options opt=new BitmapFactory.Options();opt.inJustDecodeBounds=true;
@@ -31,8 +33,49 @@ final class BoardMedia {
             throw new IOException("图片编码失败或超过大小限制。");
         }finally{if(image!=b)image.recycle();}
     }
+    // 发送前将本机待发图片顺时针或逆时针旋转 90° 并重新编码为 JPEG。
+    static byte[] rotateJpeg(byte[] source,boolean clockwise)throws IOException{
+        if(source==null||source.length==0)throw new IOException("没有可旋转的图片");
+        Bitmap bmp=BitmapFactory.decodeByteArray(source,0,source.length);
+        if(bmp==null)throw new IOException("图片解码失败");
+        try{
+            Matrix m=new Matrix();
+            m.postRotate(clockwise?90f:-90f);
+            Bitmap rotated=Bitmap.createBitmap(bmp,0,0,bmp.getWidth(),bmp.getHeight(),m,true);
+            try{return jpeg(rotated);}finally{if(rotated!=bmp)rotated.recycle();}
+        }finally{bmp.recycle();}
+    }
+    // 将勾选的多张图片合成为 1920x1080 黑底拼图 JPEG。
+    static byte[] buildCollage(List<byte[]> photos)throws IOException{
+        if(photos==null||photos.isEmpty())throw new IOException("请先勾选至少一张图片");
+        int count=photos.size();
+        int cols=(int)Math.ceil(Math.sqrt(count));
+        int rows=(count+cols-1)/cols;
+        Bitmap sheet=Bitmap.createBitmap(1920,1080,Bitmap.Config.ARGB_8888);
+        try{
+            Canvas canvas=new Canvas(sheet);
+            canvas.drawColor(Color.BLACK);
+            float cellW=1920f/cols, cellH=1080f/rows;
+            Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG|Paint.ANTI_ALIAS_FLAG);
+            for(int i=0;i<count;i++){
+                byte[] raw=photos.get(i);
+                Bitmap img=BitmapFactory.decodeByteArray(raw,0,raw.length);
+                if(img==null)continue;
+                try{
+                    float scale=Math.min((cellW-8f)/img.getWidth(),(cellH-8f)/img.getHeight());
+                    float w=img.getWidth()*scale, h=img.getHeight()*scale;
+                    float left=(i%cols)*cellW+(cellW-w)/2f;
+                    float top=(i/cols)*cellH+(cellH-h)/2f;
+                    canvas.drawBitmap(img,null,new RectF(left,top,left+w,top+h),paint);
+                }finally{img.recycle();}
+            }
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            if(!sheet.compress(Bitmap.CompressFormat.JPEG,86,out))throw new IOException("拼图编码失败");
+            return out.toByteArray();
+        }finally{sheet.recycle();}
+    }
     static byte[] wave(byte[] pcm)throws IOException{
-        if(pcm.length<2||pcm.length>MAX_PCM)throw new IOException("音频转换后超过 64 MB 上限");
+        if(pcm.length<2||pcm.length>MAX_PCM)throw new IOException("本地语音不能超过 10 分钟。");
         ByteBuffer b=ByteBuffer.allocate(44+pcm.length).order(ByteOrder.LITTLE_ENDIAN);
         b.put(BoardApi.bytes("RIFF")).putInt(pcm.length+36).put(BoardApi.bytes("WAVEfmt ")).putInt(16);
         b.putShort((short)1).putShort((short)1).putInt(RATE).putInt(RATE*2).putShort((short)2).putShort((short)16);
@@ -114,7 +157,7 @@ final class BoardMedia {
                     ByteBuffer buf=codec.getOutputBuffer(i).duplicate().order(ByteOrder.LITTLE_ENDIAN);
                     buf.position(info.offset);buf.limit(info.offset+info.size);
                     while(buf.remaining()>=2*channels){int sum=0;for(int k=0;k<channels;k++)sum+=buf.getShort();int val=sum/channels;
-                        phase+=RATE;while(phase>=rate){if(pcm.size()>=MAX_PCM)throw new IOException("音频转换后超过 64 MB 上限");pcm.write(val);pcm.write(val>>8);phase-=rate;}}
+                        phase+=RATE;while(phase>=rate){if(pcm.size()>=MAX_PCM)throw new IOException("本地语音不能超过 10 分钟。");pcm.write(val);pcm.write(val>>8);phase-=rate;}}
                     outputEnd=(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;codec.releaseOutputBuffer(i,false);
                 }
             }

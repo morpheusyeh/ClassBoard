@@ -6,7 +6,14 @@ android {
         applicationId 'school.classboard.teacher.nativecall'
         minSdk 24
         targetSdk 34
-        versionCode 23
-        versionName '3.6.10'
+        versionCode 29
+        versionName '3.6.15'
     }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    implementation 'com.google.zxing:core:3.5.3'
 }

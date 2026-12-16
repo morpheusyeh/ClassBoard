@@ -88,7 +88,7 @@ iOS 退出登录支持本机离线清除。要同步撤销服务端会话，请�
 | Linux 服务端 ZIP | 服务端更新 | `/downloads/server`，部署后检查 `/health`、`/version` |
 | Windows 白板完整 ZIP | 白板更新 | `/downloads/receiver`，白板界面内手动检查并安装 |
 | Windows 教师端 ZIP | 教师端更新 | `/downloads/teacher`，教师端「播放设置」检查更新 |
-| Android APK（暂停维护） | 移动端与脚本 | `/downloads/android` 保留已上传的历史包，Release 从 v3.6.11 起停止附 APK |
+| Android APK | 移动端与脚本 | `/downloads/android`，通过 `.github/workflows/build-apk.yml` 构建并核对 manifest 版本号 |
 | iOS IPA | 移动端与脚本 | `/downloads/ios`，解包检查 Bundle ID、名称和 WebRTC |
 | Scriptable（历史 v3.6.10） | 移动端与脚本 | `/downloads/scriptable`，导入后核对脚本版本 |
 | SenseVoice 模型包 | 语音转文字模型 | `/downloads/asr`，从白板端一键下载安装 |

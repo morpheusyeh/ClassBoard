@@ -37,10 +37,10 @@ iOS 对话默认显示最近 30 条，点顶部省略号继续展开。学校管
 | --- | --- | --- |
 | 学校首次部署 | 安装 Linux 服务，在管理后台建立教室并为教师账号分配教室 | [部署与备份](docs/deployment.md) |
 | 教室白板 | 首装选 `ClassBoard-Windows-Receiver.zip`，已有语音资源时可用 `ClassBoard-Windows-Receiver-Light.zip` 更新 | [白板安装](#2-windows-白板接收端安装) |
-| 教师上课 | 访问学校的 `/teacher`，或安装 [iPhone](iOS/安装说明.md)、[Windows](Windows-Teacher/使用说明.txt) 客户端。登录后先核对班级 | [教师端接入](#3-教师控制端安装与接入) |
+| 教师上课 | 访问学校的 `/teacher`，或安装 [iPhone](iOS/安装说明.md)、[Android](Android/使用说明.txt)、[Windows](Windows-Teacher/使用说明.txt) 客户端。登录后先核对班级 | [教师端接入](#3-教师控制端安装与接入) |
 | 开发与联调 | 编译 Linux 服务，用临时教室验证权限、轮询、音频和文件分块 | [开发](docs/development.md) · [回归测试](docs/verification.md) · [当前进度](PROGRESS.md) |
 
-当前维护 Linux 服务与网页、Windows 白板和教师端、原生 iOS。Android 原生端暂停维护，Android 用户可使用学校网页。iPhone Scriptable 停留在 v3.6.10。本文描述当前源码，已发布包的功能以对应版本的[变更记录](CHANGELOG.md)为准。
+当前维护 Linux 服务与网页、Windows 白板和教师端、原生 iOS 与原生 Android（已恢复维护，对齐 iOS v3.6.15 功能并内置安卓原生信息推送）。iPhone Scriptable 停留在 v3.6.10。本文描述当前源码，已发布包的功能以对应版本的[变更记录](CHANGELOG.md)为准。
 
 ## ✨ 核心功能
 
@@ -108,7 +108,7 @@ flowchart LR
 | [`Linux/`](Linux/) | C11 服务端源码（`native/`）、管理后台（`admin.html`）、教师工作台（`teacher.html`）、教室控制页（`phone.html`）、下载中心（`downloads.html`）、实时通话页（`call.html`，含嵌入式模式）、一键部署脚本（`deploy.sh`）、TURN 安装脚本（`setup-turn.sh`）、Nginx 反代脚本（`setup-nginx.sh`）及 `systemd` 单元 |
 | [`Windows-Receiver/`](Windows-Receiver/) | Windows x64 白板端源码（`source/`，含原生 WASAPI 音频监听 `audio_monitor.h`、远程键鼠 `remote_input.h`、离线语音识别 `asr.h`）、WebRTC/HTTPS 实时通话组件（`ClassBoardCall.py` / `StartCall.cmd`）及开机异常恢复脚本 |
 | [`Windows-Teacher/`](Windows-Teacher/) | Windows 教师端 C# WinForms 源码（`source/`，含内置 WebView2 WebRTC 宿主 `WebRtcView.cs`、NAudio 实时监听播放与录音波形横幅）及自更新外层启动器（`launcher/`） |
-| [`Android/`](Android/) | Android 原生教师端 Gradle 工程（暂停维护，历史版本支持 WebRTC / HTTPS 实时通话、白板预览操控与录音音量提示） |
+| [`Android/`](Android/) | Android 原生教师端 Gradle 工程（Android 7.0+，对齐 iOS 全功能，支持学校 HTTPS 与局域网直连、扫码配对、高清差分预览与操控、实时讲话、大文件投递及安卓原生信息推送） |
 | [`iOS/`](iOS/) | iPhone 原生教师端 Xcode 工程（iOS 16+，SwiftUI） |
 | [`Scriptable/`](Scriptable/) | 历史 iPhone 脚本（最终版本 v3.6.10，已停止维护；独立停靠不遮挡工具栏的横屏白板预览、远程操控、双路音频监听、实时通话与 24 kHz WAV 录音） |
 | [`tests/`](tests/) | 网页预览与拖动交互自动化测试（`web-preview.cjs`） |
@@ -252,9 +252,9 @@ curl -fsS "$base_url/downloads/list"
 <tr>
 <td><b>🤖 Android 教师端</b></td>
 <td>
-1. 从 <code>/downloads/android</code> 或从 [v3.6.10 历史发行页](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.10) 下载 <code>ClassBoardTeacher-android.apk</code>（Android 7.0+，原生端暂停维护）。<br/>
-2. 首次打开输入服务器 HTTPS 地址和教师账号登录，页面顶部显示教室名称（含编号）与当前版本号。<br/>
-3. 从 <b>「看白板画面」</b> 进入横屏预览，可操作白板桌面并独立开关 <b>「电脑声音」</b> 与 <b>「教室麦」</b>。支持带实时音量条的课堂录音，以及 <b>「实时通话」</b>（WebRTC / HTTPS 视频 / HTTPS 语音单键切换，通话中实时显示通道状态并可随时开关手机麦克风）。
+1. 从 <code>/downloads/android</code> 或 GitHub Actions（<code>build-apk.yml</code>）获取最新 APK（Android 7.0+ / API 24+，详见 <a href="Android/使用说明.txt"><code>Android/使用说明.txt</code></a>）。<br/>
+2. 支持同时管理学校 HTTPS 账号与局域网 HTTP（<code>:18765</code>）白板，支持扫码自动识别学校地址或局域网配对二维码；提供中英文切换、4 套界面色系、字号与夜间模式以及服务端/白板端在线版本查询。<br/>
+3. 完整支持文字通知、多班群发、高清差分预览与单指操控/双指缩放并存、双路监听、单向实时讲话、图片旋转与 9 图拼图、白板图片调整、录音与 10 分钟音频、大文件分块投递回执、8 类定时任务与播放记录、双向白板消息中心及 <b>安卓原生后台信息推送</b>（实时前台服务 / 省电定时双模式）。
 </td>
 </tr>
 <tr>

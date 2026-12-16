@@ -6,7 +6,10 @@ import android.media.AudioTrack;
 import android.util.Base64;
 import java.io.IOException;
 
-/** Plays actual PCM after a short prebuffer and refills after an underrun. */
+/**
+ * 白板双路音频监听（电脑声音 bit=1，教室麦克风 bit=2，混音 mask=3）。
+ * 支持学校 HTTPS 与同网直连，短时断网自动重连最多 45 秒，缓冲不足时预留 300 ms 防止卡顿。
+ */
 final class BoardAudioMonitor {
     interface Listener {
         void onState(int mask);
@@ -15,8 +18,7 @@ final class BoardAudioMonitor {
 
     private int mask;
     private int seq;
-    private BoardApi activeApi;
-    private String activeRoom;
+    private BoardSession.Connection activeConn;
     private AudioTrack track;
     private static final int SAMPLE_RATE=16000;
     private static final int MAX_BACKLOG=SAMPLE_RATE*2;
@@ -27,27 +29,23 @@ final class BoardAudioMonitor {
         return mask;
     }
 
-    void toggle(int bit, BoardApi api, String room, Listener listener) {
-        if (api == null || room == null || room.isEmpty()) return;
+    void toggle(int bit, BoardSession.Connection conn, Listener listener) {
+        if (conn == null) return;
         int mySeq = 0;
-        String prevRoom = null;
-        BoardApi prevApi = null;
+        BoardSession.Connection prevConn = null;
         boolean startLoop = false;
         synchronized (this) {
-            if (activeRoom != null && !activeRoom.equals(room)) {
-                prevApi = activeApi;
-                prevRoom = activeRoom;
+            if (activeConn != null && !activeConn.base.equals(conn.base)) {
+                prevConn = activeConn;
                 seq++;
                 mask = 0;
                 closeTrackLocked();
             }
             mask ^= bit;
             if (mask == 0) {
-                prevApi = api;
-                prevRoom = room;
+                prevConn = conn;
                 seq++;
-                activeApi = null;
-                activeRoom = null;
+                activeConn = null;
                 closeTrackLocked();
                 if (listener != null) listener.onState(0);
             } else {
@@ -56,8 +54,7 @@ final class BoardAudioMonitor {
                     resetBufferLocked();
                 } catch (IOException | IllegalStateException ex) {
                     mask = 0;
-                    activeApi = null;
-                    activeRoom = null;
+                    activeConn = null;
                     closeTrackLocked();
                     if (listener != null) {
                         listener.onState(0);
@@ -65,9 +62,8 @@ final class BoardAudioMonitor {
                     }
                     return;
                 }
-                if (activeRoom == null) {
-                    activeApi = api;
-                    activeRoom = room;
+                if (activeConn == null) {
+                    activeConn = conn;
                     mySeq = ++seq;
                     startLoop = true;
                 } else {
@@ -76,39 +72,36 @@ final class BoardAudioMonitor {
                 if (listener != null) listener.onState(mask);
             }
         }
-        if (prevApi != null && prevRoom != null) {
-            notifyStopAsync(prevApi, prevRoom);
+        if (prevConn != null) {
+            notifyStopAsync(prevConn);
         }
         if (startLoop) {
             final int runSeq = mySeq;
-            Thread t = new Thread(() -> runLoop(runSeq, api, room, listener), "ClassBoard-audmon");
+            Thread t = new Thread(() -> runLoop(runSeq, conn, listener), "ClassBoard-audmon");
             t.setDaemon(true);
             t.start();
         }
     }
 
     void stop(boolean notifyBoard) {
-        BoardApi prevApi;
-        String prevRoom;
+        BoardSession.Connection prevConn;
         boolean wasActive;
         synchronized (this) {
-            wasActive = mask != 0 && activeApi != null && activeRoom != null;
-            prevApi = activeApi;
-            prevRoom = activeRoom;
+            wasActive = mask != 0 && activeConn != null;
+            prevConn = activeConn;
             mask = 0;
             seq++;
-            activeApi = null;
-            activeRoom = null;
+            activeConn = null;
             closeTrackLocked();
         }
         if (notifyBoard && wasActive) {
-            notifyStopAsync(prevApi, prevRoom);
+            notifyStopAsync(prevConn);
         }
     }
 
-    private static void notifyStopAsync(BoardApi api, String room) {
+    private static void notifyStopAsync(BoardSession.Connection conn) {
         Thread t = new Thread(() -> {
-            try { api.plan(room, "audmon|0"); } catch (Exception ignored) {}
+            try { BoardApi.callText(conn, "plan", BoardApi.bytes("audmon|0"), null, true, true); } catch (Exception ignored) {}
         }, "ClassBoard-audmon-stop");
         t.setDaemon(true);
         t.start();
@@ -182,8 +175,8 @@ final class BoardAudioMonitor {
         }
     }
 
-    private void runLoop(int runSeq, BoardApi api, String room, Listener listener) {
-        int errCount = 0;
+    private void runLoop(int runSeq, BoardSession.Connection conn, Listener listener) {
+        long reconnectSince = 0L;
         while (true) {
             int curMask;
             synchronized (this) {
@@ -192,7 +185,7 @@ final class BoardAudioMonitor {
             }
             long started=android.os.SystemClock.elapsedRealtime();
             try {
-                String r = api.plan(room, "audmon|" + curMask);
+                String r = BoardApi.callText(conn, "plan", BoardApi.bytes("audmon|" + curMask), null, true, true);
                 synchronized (this) {
                     if (runSeq != seq || mask == 0) return;
                 }
@@ -205,7 +198,10 @@ final class BoardAudioMonitor {
                     return;
                 }
                 if("A1|stopped".equals(r))throw new IOException("白板声音监听已停止。");
-                errCount=0;
+                if (reconnectSince != 0L) {
+                    reconnectSince = 0L;
+                    if (listener != null) listener.onError("");
+                }
                 byte[] pcm=r.length()>3?Base64.decode(r.substring(3),Base64.DEFAULT):null;
                 playPcm(runSeq,curMask,pcm);
                 long remaining=(pcm==null?120:100)-(android.os.SystemClock.elapsedRealtime()-started);
@@ -216,8 +212,12 @@ final class BoardAudioMonitor {
                 synchronized (this) {
                     if (runSeq != seq || mask == 0) return;
                 }
-                errCount++;
-                if (errCount >= 12) {
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (reconnectSince == 0L) {
+                    reconnectSince = now;
+                    synchronized (this) { if (track != null) resetBufferLocked(); }
+                }
+                if (now - reconnectSince >= 45_000L) {
                     stop(false);
                     if (listener != null) {
                         listener.onState(0);
@@ -226,7 +226,8 @@ final class BoardAudioMonitor {
                     }
                     return;
                 }
-                try { Thread.sleep(500); } catch (InterruptedException ie) { return; }
+                if (listener != null) listener.onError("正在恢复白板声音…");
+                try { Thread.sleep(1000); } catch (InterruptedException ie) { return; }
             }
         }
     }

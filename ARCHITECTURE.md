@@ -97,7 +97,7 @@ iOS 设置使用本机偏好保存主题、字号、色系和正文颜色，独�
 | Windows 白板 | [主进程](Windows-Receiver/source/board.c) 管理展示与桌面入口，[云连接](Windows-Receiver/source/cloud.h) 主动连接学校服务器，[直连服务](Windows-Receiver/source/server.h) 接受局域网操作。任务和待发送事件保存在白板本地。 |
 | 白板消息窗口 | [独立窗口](Windows-Receiver/source/message_window.h) 与接收端共用进程、设备连接和发件队列。[桌面快捷方式](Windows-Receiver/source/startup.h) 通过 `--message` 打开窗口。发件听写在本机录音并复用离线语音识别引擎，识别结果进入草稿，再按原有文字消息流程发送。 |
 
-[Scriptable](Scriptable) 保留 v3.6.10 历史源码。后续 iPhone 控制端由原生 iOS App 提供。Android 原生端暂停维护，服务端继续兼容已有 Android APK。
+[Scriptable](Scriptable) 保留 v3.6.10 历史源码。后续 iPhone 控制端由原生 iOS App 提供。Android 原生端已恢复维护（对齐 iOS v3.6.15 功能并接入原生信息推送），浏览器仍可访问学校网页。
 
 教师操作偏好保存在设备端。iOS 使用 `UserDefaults`，继续用 Keychain 保存已有连接。Windows 教师端沿用按服务器和教师账号隔离的本机工作台目录，保存 `controller.preferences`。网页工作台使用浏览器本地存储，按站点来源与教师账号隔离，学校教室页按教室路径保存，局域网直连页按白板地址保存。恢复教室时以当前可访问列表为准。本机偏好不经服务器同步，收件、节目及白板播放设置仍由原有模块管理。
 
@@ -127,7 +127,7 @@ iOS 应用从 SwiftUI 的 WindowGroup 应用主题和动态字号，应用内表
 
 iOS 文字页与媒体页共用内嵌白板画面组件。文字页展开时按当前教室拉取画面，收起、切换栏目或进入全屏预览时停止内嵌请求。iOS 的 Siri 快捷指令将操作交给前台界面。切班读取本机班级列表，发送经用户确认后复用现有白板文字投递接口。
 
-Android 桌面快捷方式进入前台教师界面。选班和口述正文使用系统语音输入，确认发送后复用白板文字接口。学校网页由外部浏览器打开。
+Android 原生端采用与 iOS 一致的多来源教室存储（学校 HTTPS 与局域网 HTTP `:18765`），支持同网 HMAC-SHA256 签名直连、大文件分块投递、实时讲话与原生信息推送（`InboxPushManager` 协调实时前台服务 `InboxPushService` 与省电定时 `InboxPollJobService`，与前台弹窗共用同步锁与游标，`BootReceiver` 负责开机恢复）。桌面快捷方式进入前台教师界面，选班和口述正文使用系统语音输入，学校网页由外部浏览器打开。
 
 管理后台从 Linux 服务端 ZIP 的 `Linux/VERSION`、Windows 教师端和白板端 ZIP 的 `ClassBoard.VERSION` 读取版本。发布时校验版本文件格式，下载列表使用包内版本。服务端解析 iOS 主 App 的 Info.plist、Android APK 的 manifest、Scriptable 文档中的 APP_VERSION 和可选语音模型版本文件。历史已记录的版本仍可显示。
 

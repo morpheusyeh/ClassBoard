@@ -5,8 +5,11 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import java.util.Locale;
 
 public class AppearanceActivity extends Activity {
+    protected BoardAppearance ui;
+
     @Override protected void attachBaseContext(Context base){
         SharedPreferences p=base.getSharedPreferences("teacher",MODE_PRIVATE);
         Configuration config=new Configuration(base.getResources().getConfiguration());
@@ -14,13 +17,20 @@ public class AppearanceActivity extends Activity {
         if(theme!=0)config.uiMode=(config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
             | (theme==2 ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
         config.fontScale*=1f+0.15f*p.getInt("appearanceFont",0);
+        String lang=p.getString(BoardSession.KEY_LANGUAGE,"system");
+        if("en".equals(lang))config.setLocale(Locale.ENGLISH);
+        else if("zh-Hans".equals(lang))config.setLocale(Locale.SIMPLIFIED_CHINESE);
         super.attachBaseContext(base.createConfigurationContext(config));
     }
     boolean night(){
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
     }
+    String tr(String zh){
+        return BoardSession.tr(this,zh);
+    }
     @Override protected void onCreate(Bundle state){
         setTheme(night()?android.R.style.Theme_Material_NoActionBar:android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
+        ui=BoardAppearance.of(this,night());
     }
 }
