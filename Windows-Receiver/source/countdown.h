@@ -22,7 +22,7 @@ static int clock_command(Command *c){
         if(clockEnd)clockEnd+=60000;else if(clockLeft)clockLeft+=60000;else return 409;
     }else if(c->size==2&&p[1]=='C'){
         if(!clockEnd&&!clockLeft&&showing!=A_TEXT)return 409;
-        hide_message();return 200;
+        hide_message();pop();return 200;
     }else{
         U sec;if(c->size<3||c->size>7||(p[1]!='0'&&p[1]!='1')||!unsigned_field(p+2,&sec)||!sec||sec>3600)return 400;
         stop_media();showing=A_TEXT;clockEnd=now+sec*1000u;clockBell=p[1]=='1';clockShown=0xffffffffu;
