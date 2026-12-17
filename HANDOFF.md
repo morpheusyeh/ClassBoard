@@ -226,4 +226,4 @@ v3.6.10 发布后停止维护 Scriptable；后续 iPhone 需求进入原生端�
 局域网自动选路需要 Linux 服务端和 Windows 白板接收端先升级，随后升级 iOS 和 Windows 教师端。未发现白板时继续走学校服务。网页工作台通过 HTTPS 打开，当前白板局域网入口是 HTTP，因此学校网页保持中转。使用 Nginx 的部署还需要应用新版代理规则。联调应包含两个教室以及手机切网、撤权和旧版回退。
 
 </details>
-  - 本轮补充完成 4 项新需求：Android 控屏滚动按最近落点/可见视口指定目标窗口、远程输文字弹窗防键盘遮挡、Android 自适应桌面图标去白边、全端倒计时新增「取消」(`KC`) 且白板倒计时字体放大至屏高 `2/3`；同步更新 `ARCHITECTURE.md`、`README.md`、`docs/development.md`、`docs/verification.md`、`docs/deployment.md`。
+  - 本轮补充完成 4 项新需求：Android 控屏滚动按最近落点/可见视口指定目标窗口、远程输文字弹窗防键盘遮挡、Android 自适应桌面图标去白边、全端倒计时新增「取消」(`KC`) 且白板倒计时字体放大至屏高 `2/3`；全端 `v3.6.16` Release（[49983112726](https://github.com/morpheusyeh/ClassBoard/actions/runs/49983112726)）与 Android `versionCode 31` APK（[49983624642](https://github.com/morpheusyeh/ClassBoard/actions/runs/49983624642)）均已编译成功，待真机复测。
