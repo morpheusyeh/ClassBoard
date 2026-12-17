@@ -14,6 +14,7 @@ on:
           - receiver
           - teacher
           - ios
+          - android
       publish_release:
         type: boolean
         description: Publish a GitHub Release (requires all components)
@@ -38,6 +39,7 @@ jobs:
       receiver: ${{ steps.changes.outputs.receiver }}
       teacher: ${{ steps.changes.outputs.teacher }}
       ios: ${{ steps.changes.outputs.ios }}
+      android: ${{ steps.changes.outputs.android }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -57,13 +59,14 @@ jobs:
           ios=false
 
           if [[ "${{ github.ref }}" == refs/tags/v* ]] || [[ "${{ github.event_name }}" == "workflow_dispatch" && ( "${{ inputs.publish_release }}" == "true" || "${{ inputs.target }}" == "all" ) ]]; then
-            linux=true; receiver=true; teacher=true; ios=true
+            linux=true; receiver=true; teacher=true; ios=true; android=true
           elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             case "${{ inputs.target }}" in
               linux) linux=true ;;
               receiver) receiver=true ;;
               teacher) teacher=true ;;
               ios) ios=true ;;
+              android) android=true ;;
             esac
           else
             BEFORE="${{ github.event.before }}"
@@ -76,11 +79,12 @@ jobs:
             echo "$FILES"
             while IFS= read -r f; do
               case "$f" in
-                VERSION) linux=true; receiver=true; teacher=true; ios=true ;;
+                VERSION) linux=true; receiver=true; teacher=true; ios=true; android=true ;;
                 Linux/*) linux=true ;;
                 Windows-Receiver/*) receiver=true ;;
                 Windows-Teacher/*) teacher=true ;;
                 iOS/*) ios=true ;;
+                Android/*) android=true ;;
               esac
             done <<< "$FILES"
           fi
@@ -89,7 +93,8 @@ jobs:
           echo "receiver=$receiver" >> "$GITHUB_OUTPUT"
           echo "teacher=$teacher" >> "$GITHUB_OUTPUT"
           echo "ios=$ios" >> "$GITHUB_OUTPUT"
-          echo "Build plan: linux=$linux receiver=$receiver teacher=$teacher ios=$ios"
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "Build plan: linux=$linux receiver=$receiver teacher=$teacher ios=$ios android=$android"
 
   linux-server:
     name: Package Linux Server Bundle
@@ -297,9 +302,35 @@ jobs:
           path: iOS/ClassBoardTeacher.ipa
           if-no-files-found: error
 
+  android-apk:
+    name: Package Android APK
+    needs: detect
+    if: needs.detect.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build Android debug APK
+        working-directory: Android
+        run: gradle --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ClassBoard-Android
+          path: Android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: [detect, linux-server, windows-receiver, windows-teacher, ios-personal]
+    needs: [detect, linux-server, windows-receiver, windows-teacher, ios-personal, android-apk]
     if: ${{ !failure() && !cancelled() && (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)) }}
     runs-on: ubuntu-24.04
     steps:
@@ -315,6 +346,7 @@ jobs:
           cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver-Light.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release-assets/
           cp raw-artifacts/ClassBoard-iOS/ClassBoardTeacher.ipa release-assets/ClassBoardTeacher-ios.ipa
+          cp raw-artifacts/ClassBoard-Android/app-debug.apk release-assets/ClassBoardTeacher-android.apk
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           ls -lh release-assets/
       - name: Verify release packages
@@ -361,6 +393,10 @@ jobs:
                   assert "课堂白板" in local.decode(encoding)
               assert archive.getinfo(root + "Frameworks/WebRTC.framework/WebRTC").file_size > 0
               assert root + "embedded.mobileprovision" not in archive.namelist()
+          with zipfile.ZipFile(assets / "ClassBoardTeacher-android.apk") as archive:
+              assert archive.testzip() is None
+              assert "AndroidManifest.xml" in archive.namelist()
+              assert "classes.dex" in archive.namelist()
           PY
           (cd release-assets && sha256sum -c SHA256SUMS.txt)
       - name: Create GitHub Release
@@ -381,7 +417,7 @@ jobs:
             printf '\n### 下载与安装\n\n'
             printf '%s\n' '- Linux 服务端、Windows 白板与教师端提供完整 ZIP。白板首次安装使用完整版，已安装白板可选 ClassBoard-Windows-Receiver-Light.zip，沿用原语音资源。'
             printf '%s\n' '- iOS IPA 适用于 SideStore 或 AltStore 签名侧载。'
-            printf '%s\n' '- Android 原生端暂停维护，原有 APK 可在 v3.6.10 获取。'
+            printf '%s\n' '- Android APK（ClassBoardTeacher-android.apk）可直接安装或升级。'
             printf '%s\n' '- SHA256SUMS.txt 提供发行文件校验值。'
             printf '\n构建记录 https://github.com/%s/actions/runs/%s\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
           } > release-notes.md

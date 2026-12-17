@@ -380,7 +380,7 @@ iOS 原生端的「看白板」支持收起操控工具栏。在学校服务器�
 
 - **日常分支推送（`push`）**：**不会**自动触发构建。
 - **手动定向编译**：在 Actions → `Package ClassBoard Clients` → `Run workflow`，可在 `target` 中指定单个端（`linux` / `receiver` / `teacher` / `ios`）或 `all`（`publish_release` 默认 `false`，仅产出 Artifacts 不发 Release）。
-- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（使用尚未发布的新版本号），或在 `Run workflow` 勾选 `publish_release: true`，即可构建受维护的组件。后续 Release 提供 Linux 服务端、白板完整版、白板轻量版、Windows 教师端四个 ZIP 和 iOS IPA，另附 `SHA256SUMS.txt`。
+- **正式发布 Release**：统一更新 [`VERSION`](VERSION) 与各端版本号后，推送 `v*` 标签（使用尚未发布的新版本号），或在 `Run workflow` 勾选 `publish_release: true`，即可构建受维护的组件。后续 Release 提供 Linux 服务端、白板完整版、白板轻量版、Windows 教师端四个 ZIP、iOS IPA 和 Android APK，另附 `SHA256SUMS.txt`。
 
 ---
 
