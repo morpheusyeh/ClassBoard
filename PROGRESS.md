@@ -1,5 +1,7 @@
 # 当前开发进度
 
+- 已完成**全端倒计时自定义时长（最高 24 小时，三列滚轮拨动）**：白板端 [countdown.h](Windows-Receiver/source/countdown.h) 将 `K<0|1><秒数>` 扩展至 1–86400 秒并支持满 1 小时 `HH:MM:SS` 显示，iOS（`.wheel`）、Android（`NumberPicker`）、Windows 教师端（三列鼠标滚轮拨盘）、学校网页与白板局域网页（`scroll-snap` 三列滚轮）均保留 1/3/5/10/15 分钟、1 小时、24 小时快捷选项并支持时/分/秒滚轮拨动与持久化（超过 1 小时需同步升级白板端）。本地已通过 Windows 白板 MinGW-w64 编译（`Windows-Receiver/source/build.py`）、Windows 教师端 Roslyn 编译及自更新启动器打包、Android `gradle --no-daemon :app:assembleDebug` 编译与 `adb` 真机安装、网页 JS 语法校验、三项 `.cjs` 回归测试与 `tests/ios-source-membership.py`；已将 Windows 白板轻量包（`552,089 B`）与 Windows 教师端完整包（`3,339,906 B`）上传至学校服务器下载中心核对 SHA-256 `MATCH`（线上固定签名 Android APK 暂保留未覆盖）；待 CI 编译 Android 正式签名包 / Linux 服务端 / iOS 及真机联调验证。
+
 - GitHub v3.6.16 已换用构建 50005997130 的白板完整版和轻量版，验包通过，待真机验证。
 
 - Windows 白板 `814ddd3` 将倒计时字号上限从可用高度的 2/3 调到 2/5。`KC` 隐藏展示后直接返回，避免 `pop()` 再次显示全屏窗口。学校下载中心此前上传的 `49995864484` 未包含此修复。

@@ -45,7 +45,7 @@ sealed partial class Teacher {
     readonly CheckBox keep=new CheckBox{Text="在本机记住登录",AutoSize=true};
     readonly ComboBox ttl=Choice(),mode=Choice(),cycle=Choice(),groups=Choice(),templates=Choice();
     readonly int[] expirySeconds={0,60,600,3600,86400};
-    readonly NumericUpDown hold=Number(1,3600,10), minutes=Number(1,60,5);
+    readonly NumericUpDown hold=Number(1,3600,10), hours=Number(0,24,0), minutes=Number(0,59,5), seconds=Number(0,59,0);
     readonly CheckBox bell=new CheckBox{Text="结束时响铃",AutoSize=true};
     readonly CheckedListBox days=new CheckedListBox{Width=360,Height=52,MultiColumn=true,ColumnWidth=50,CheckOnClick=true};
     readonly CheckedListBox targets=new CheckedListBox{Width=425,Height=140,CheckOnClick=true,HorizontalScrollbar=true};
@@ -299,10 +299,55 @@ sealed partial class Teacher {
         ShelfButtons(shelfCard,"教室分组",groups,true);ShelfButtons(shelfCard,"通知模板",templates,false);
         var tools=Page("课堂工具","课堂倒计时、播报声音自检与每日免打扰");
         var timerCard=Card(tools,"课堂倒计时");
+        var presetRow=Row();timerCard.Controls.Add(presetRow);
+        foreach(int presetSec in new[]{60,180,300,600,900,3600,86400}){
+            int p=presetSec;
+            var pb=new Button{Text=p>=3600?(p/3600)+" 小时":(p/60)+" 分钟",AutoSize=true,Height=30,Padding=new Padding(8,0,8,0),Margin=new Padding(0,0,6,0)};
+            pb.Click+=(s,e)=>{hours.Value=p/3600;minutes.Value=(p%3600)/60;seconds.Value=0;};
+            presetRow.Controls.Add(pb);
+        }
+        hours.ValueChanged+=(s,e)=>{bool cap=hours.Value>=24;if(cap){if(minutes.Value!=0)minutes.Value=0;if(seconds.Value!=0)seconds.Value=0;}minutes.Enabled=!cap;seconds.Enabled=!cap;};
         var timerRow=Row();timerCard.Controls.Add(timerRow);
-        Add(timerRow,"分钟数",minutes);timerRow.Controls.Add(bell);
+        // 滚轮式三列拨盘（支持鼠标滚轮上下拨动、点击上下项步进，同时与 NumericUpDown 偏好同步）。
+        Func<NumericUpDown,string,Panel> makeDrum=(num,unit)=>{
+            int maxVal=(int)num.Maximum;
+            var drum=new Panel{Width=86,Height=96,Margin=new Padding(0,0,10,0),BorderStyle=BorderStyle.FixedSingle,Cursor=Cursors.Hand};
+            var prevLbl=new Label{Dock=DockStyle.Top,Height=28,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Color.Gray};
+            var curLbl=new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleCenter,Font=new Font(Font.FontFamily,13f,FontStyle.Bold)};
+            var nextLbl=new Label{Dock=DockStyle.Bottom,Height=28,TextAlign=ContentAlignment.MiddleCenter,ForeColor=Color.Gray};
+            drum.Controls.Add(curLbl);drum.Controls.Add(prevLbl);drum.Controls.Add(nextLbl);
+            Action stepUp=()=>{if(!num.Enabled)return;int v=(int)num.Value;num.Value=v<=0?maxVal:v-1;};
+            Action stepDown=()=>{if(!num.Enabled)return;int v=(int)num.Value;num.Value=v>=maxVal?0:v+1;};
+            Action paint=()=>{
+                int v=(int)num.Value,p=v<=0?maxVal:v-1,n=v>=maxVal?0:v+1;
+                prevLbl.Text=p.ToString("00")+" "+unit;
+                curLbl.Text=v.ToString("00")+" "+unit;
+                nextLbl.Text=n.ToString("00")+" "+unit;
+                curLbl.ForeColor=num.Enabled?ForeColor:Color.Gray;
+            };
+            prevLbl.Click+=(s,e)=>stepUp();
+            nextLbl.Click+=(s,e)=>stepDown();
+            MouseEventHandler onWheel=(s,e)=>{
+                if(e.Delta>0)stepUp();else if(e.Delta<0)stepDown();
+                if(e is HandledMouseEventArgs hm)hm.Handled=true;
+            };
+            drum.MouseWheel+=onWheel;prevLbl.MouseWheel+=onWheel;curLbl.MouseWheel+=onWheel;nextLbl.MouseWheel+=onWheel;
+            drum.MouseEnter+=(s,e)=>drum.Focus();
+            num.ValueChanged+=(s,e)=>paint();
+            num.EnabledChanged+=(s,e)=>paint();
+            paint();
+            return drum;
+        };
+        timerRow.Controls.Add(makeDrum(hours,"时"));
+        timerRow.Controls.Add(makeDrum(minutes,"分"));
+        timerRow.Controls.Add(makeDrum(seconds,"秒"));
+        timerRow.Controls.Add(bell);
         var r=Row();timerCard.Controls.Add(r);
-        var tStart=ActionButton(r,"开始倒计时",()=>Scene("K"+(bell.Checked?"1":"0")+((int)minutes.Value*60)));StylePrimary(tStart);
+        var tStart=ActionButton(r,"开始倒计时",()=>{
+            int total=(int)hours.Value*3600+(hours.Value>=24?0:(int)minutes.Value*60+(int)seconds.Value);
+            if(total<1||total>86400)throw new Exception("倒计时时长需在 1 秒至 24 小时之间。");
+            return Scene("K"+(bell.Checked?"1":"0")+total);
+        });StylePrimary(tStart);
         ActionButton(r,"暂停 / 继续",()=>Scene("KP"));ActionButton(r,"加一分钟",()=>Scene("KA"));
         var tCancel=ActionButton(r,"取消倒计时",()=>Scene("KC"));StyleDanger(tCancel);
         var diagCard=Card(tools,"播报自检");

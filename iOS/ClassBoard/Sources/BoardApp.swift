@@ -908,19 +908,104 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     @State private var tone: BoardNoticeTone = .progress
     @ObservedObject var board: BoardControl
     let room: Connection
+    @AppStorage("teacher.timer.hours") private var hours = 0
     @AppStorage("teacher.timer.minutes") private var minutes = 3
+    @AppStorage("teacher.timer.seconds") private var seconds = 0
     @AppStorage("teacher.timer.bell") private var bell = true
     @State private var start = Date()
     @State private var end = Date()
     @State private var note = ""
     @State private var busy = false
+    /// 白板端倒计时协议 `K<0|1><秒数>` 接受 1~86400 秒（1 秒至 24 小时）；满 1 小时显示 HH:MM:SS。
+    private var clampedHours: Int { min(24, max(0, hours)) }
+    private var clampedMinutes: Int { clampedHours >= 24 ? 0 : min(59, max(0, minutes)) }
+    private var clampedSeconds: Int { clampedHours >= 24 ? 0 : min(59, max(0, seconds)) }
+    private var totalSeconds: Int { clampedHours * 3600 + clampedMinutes * 60 + clampedSeconds }
+    private var durationLabel: String {
+        clampedHours > 0
+            ? String(format: "%02d:%02d:%02d", clampedHours, clampedMinutes, clampedSeconds)
+            : String(format: "%02d:%02d", clampedMinutes, clampedSeconds)
+    }
     var body: some View {
         Section(boardString("课堂工具")) {
-            Picker(boardString("倒计时"), selection:$minutes) {
-                Text(boardString("3 分钟")).tag(3); Text(boardString("5 分钟")).tag(5); Text(boardString("10 分钟")).tag(10)
+            HStack {
+                Text(boardString("倒计时"))
+                Spacer()
+                Text(durationLabel).font(.title3.weight(.semibold)).monospacedDigit()
             }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([60, 180, 300, 600, 900, 3600, 86400], id: \.self) { preset in
+                        let active = totalSeconds == preset
+                        let label = preset >= 3600
+                            ? boardString("%d 小时", preset / 3600)
+                            : boardString("%d 分钟", preset / 60)
+                        Button(label) {
+                            hours = preset / 3600
+                            minutes = (preset % 3600) / 60
+                            seconds = 0
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(active ? .accentColor : .secondary)
+                        .controlSize(.small)
+                    }
+                }
+            }
+            HStack(spacing: 0) {
+                Picker(boardString("时"), selection: Binding(
+                    get: { clampedHours },
+                    set: { v in
+                        hours = min(24, max(0, v))
+                        if hours >= 24 { minutes = 0; seconds = 0 }
+                    }
+                )) {
+                    ForEach(0...24, id: \.self) { h in
+                        Text("\(h) \(boardString("时"))").monospacedDigit().tag(h)
+                    }
+                }
+                .pickerStyle(.wheel)
+                .frame(maxWidth: .infinity)
+                .clipped()
+
+                Picker(boardString("分"), selection: Binding(
+                    get: { clampedMinutes },
+                    set: { v in minutes = clampedHours >= 24 ? 0 : min(59, max(0, v)) }
+                )) {
+                    ForEach(0...59, id: \.self) { m in
+                        Text("\(m) \(boardString("分"))").monospacedDigit().tag(m)
+                    }
+                }
+                .pickerStyle(.wheel)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .disabled(clampedHours >= 24)
+                .opacity(clampedHours >= 24 ? 0.38 : 1)
+
+                Picker(boardString("秒"), selection: Binding(
+                    get: { clampedSeconds },
+                    set: { v in seconds = clampedHours >= 24 ? 0 : min(59, max(0, v)) }
+                )) {
+                    ForEach(0...59, id: \.self) { s in
+                        Text("\(s) \(boardString("秒"))").monospacedDigit().tag(s)
+                    }
+                }
+                .pickerStyle(.wheel)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .disabled(clampedHours >= 24)
+                .opacity(clampedHours >= 24 ? 0.38 : 1)
+            }
+            .frame(height: 150)
             Toggle(boardString("结束时响铃"),isOn:$bell)
-            BoardRowButton(boardString("开始倒计时")) { scene("K" + (bell ? "1" : "0") + String(minutes*60)) }
+            BoardRowButton(boardString("开始倒计时")) {
+                let sec = totalSeconds
+                guard sec >= 1 && sec <= 86400 else {
+                    tone = .error
+                    note = boardString("倒计时时长需在 1 秒至 24 小时之间。")
+                    return
+                }
+                scene("K" + (bell ? "1" : "0") + String(sec))
+            }
             BoardRowButton(boardString("暂停 / 继续")) { scene("KP") }
             BoardRowButton(boardString("加一分钟")) { scene("KA") }
             BoardRowButton(boardString("取消倒计时")) { scene("KC") }

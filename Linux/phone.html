@@ -105,6 +105,15 @@ textarea{resize:vertical;min-height:124px}.pin{letter-spacing:.2em;font-size:cal
 label{display:block;margin:10px 0;font-size:calc(13px * var(--text-scale,1));font-weight:600;color:var(--muted)}
 label input[type=checkbox]{display:inline-block;width:18px;height:18px;margin:0 8px 0 0;vertical-align:middle;accent-color:var(--blue)}
 .row{flex-wrap:wrap;gap:8px}.row button{min-height:40px}
+.timer-wheels{position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:8px 0;padding:4px 6px;border-radius:14px;background:var(--surface-muted);user-select:none;-webkit-user-select:none}
+.timer-wheels::before{content:"";position:absolute;left:8px;right:8px;top:50%;height:40px;transform:translateY(-50%);border-radius:10px;background:var(--surface);box-shadow:0 1px 4px rgba(0,0,0,.06);pointer-events:none}
+.wheel-col{position:relative;z-index:1;height:120px;overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch;transition:opacity .15s}
+.wheel-col::-webkit-scrollbar{display:none}
+.wheel-col.disabled{opacity:.38;pointer-events:none}
+.wheel-pad{height:40px}
+.wheel-item{height:40px;display:flex;align-items:center;justify-content:center;scroll-snap-align:center;font-size:calc(16px * var(--text-scale,1));font-variant-numeric:tabular-nums;color:var(--muted);cursor:pointer;transition:color .12s,transform .12s}
+.wheel-item.active{color:var(--ink);font-weight:700;transform:scale(1.06)}
+@media(prefers-reduced-motion:reduce){.wheel-item,.wheel-col{transition:none}}
 .filebtn{position:relative;display:inline-flex;align-items:center;justify-content:center;color:var(--blue);background:var(--blue-soft);margin:4px 2px}
 .filebtn:hover{background:rgba(0,122,255,.18)}
 .filebtn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;margin:0}
@@ -197,7 +206,7 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 <ol id="taskList"></ol><p class="help" id="taskState"></p><p role="status" aria-live="polite" id="planNote"></p>
 <div class="cardhead"><h2>最近播放记录</h2><button type="button" class="neutral" id="refreshReceipts">刷新记录</button><button type="button" id="clearLogs" disabled>清空播放记录</button></div><ol id="receiptList"></ol><button type="button" class="neutral" id="olderLogs" aria-label="加载更早的播放记录" hidden>…</button><button type="button" class="neutral" id="foldLogs" hidden>收起</button><p class="help" id="receiptNote" role="status"></p>
 </details><details class="card planner"><summary>课堂工具与声音自检</summary>
-<h3>倒计时</h3><div class="row"><select id="minutes"><option value="180">3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select><label><input id="bell" type="checkbox">结束时响铃</label><button id="timerStart">开始</button><button id="timerPause">暂停 / 继续</button><button id="timerAdd">加 1 分钟</button><button id="timerCancel">取消</button></div>
+<h3>倒计时</h3><div class="row"><select id="minutes" aria-label="倒计时预设时长"><option value="60">1 分钟</option><option value="180" selected>3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option><option value="900">15 分钟</option><option value="3600">1 小时</option><option value="86400">24 小时</option><option value="custom">自定义</option></select><label><input id="bell" type="checkbox">结束时响铃</label></div><div class="timer-wheels" aria-label="倒计时滚轮"><div class="wheel-col" id="wheelHour" role="listbox" aria-label="小时"></div><div class="wheel-col" id="wheelMin" role="listbox" aria-label="分钟"></div><div class="wheel-col" id="wheelSec" role="listbox" aria-label="秒"></div></div><div class="row"><button id="timerStart">开始</button><button id="timerPause">暂停 / 继续</button><button id="timerAdd">加 1 分钟</button><button id="timerCancel">取消</button></div>
 <h3>播报自检</h3><div class="row"><button id="diagnose">检查声音设备</button><button id="testVoice">试播一句中文</button></div><p id="report" role="status"></p>
 <div id="quietBox"><h3>每日免打扰</h3><div class="row"><input type="time" id="quietFrom" value="08:00" aria-label="开始时间"><input type="time" id="quietTo" value="08:45" aria-label="结束时间"></div><div class="row"><button id="quietRead">查看时段</button><button id="quietSave">保存时段</button><button id="quietOff">关闭免打扰</button></div></div></details>
 <label class="inline help" id="rememberRow" hidden><input type="checkbox" id="remember">在这部手机上记住配对</label></section>
@@ -975,7 +984,72 @@ tool('diagnose',async()=>{
  const [mark,outputs,voice,app,system,name,mute]=(await api('plan','diag')).split('|');if(mark!=='D1')throw Error('请升级白板程序。');
  $('report').textContent=['输出设备：'+(name||(+outputs?'有 '+outputs+' 个设备，名称未报告':'未检测到')),'中文语音合成：'+(+voice?'正常':'失败'),'白板播报音量：'+app+'%','系统音量：'+(+system>=0?system+'%':'未报告'),'系统静音：'+(mute==='1'?'已静音':mute==='0'?'未静音':'未报告')].join('\n');
 });
-tool('timerStart',()=>sceneTool('K'+($('bell').checked?'1':'0')+$('minutes').value));
+// 倒计时三列滚轮（1~86400 秒，即 1 秒至 24 小时），与预设下拉双向同步。
+const timerState={h:0,m:3,s:0};
+const wheelItemH=40;
+const reducedMotion=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function buildWheel(id,max,unit,key){
+ const el=$(id);el.innerHTML='';
+ const topPad=document.createElement('div');topPad.className='wheel-pad';el.appendChild(topPad);
+ for(let i=0;i<=max;i++){
+  const item=document.createElement('div');item.className='wheel-item';item.dataset.v=i;
+  item.textContent=String(i).padStart(2,'0')+' '+unit;
+  item.onclick=()=>{el.scrollTo({top:i*wheelItemH,behavior:reducedMotion?'auto':'smooth'});setWheelValue(key,i,true)};
+  el.appendChild(item);
+ }
+ const botPad=document.createElement('div');botPad.className='wheel-pad';el.appendChild(botPad);
+ let snapTimer=0;
+ el.addEventListener('scroll',()=>{
+  const idx=Math.max(0,Math.min(max,Math.round(el.scrollTop/wheelItemH)));
+  if(timerState[key]!==idx)setWheelValue(key,idx,false);
+  clearTimeout(snapTimer);
+  snapTimer=setTimeout(()=>{saveRoomOptions()},140);
+ },{passive:true});
+}
+function paintWheelActive(id,val){
+ for(const item of $(id).querySelectorAll('.wheel-item'))item.classList.toggle('active',Number(item.dataset.v)===val);
+}
+function scrollWheelTo(id,val,smooth){
+ const el=$(id);
+ if(Math.round(el.scrollTop/wheelItemH)!==val)el.scrollTo({top:val*wheelItemH,behavior:smooth&&!reducedMotion?'smooth':'auto'});
+ paintWheelActive(id,val);
+}
+function syncWheelUI(smooth){
+ const cap=timerState.h>=24;
+ if(cap){timerState.m=0;timerState.s=0}
+ $('wheelMin').classList.toggle('disabled',cap);
+ $('wheelSec').classList.toggle('disabled',cap);
+ scrollWheelTo('wheelHour',timerState.h,smooth);
+ scrollWheelTo('wheelMin',timerState.m,smooth);
+ scrollWheelTo('wheelSec',timerState.s,smooth);
+ const total=timerState.h*3600+timerState.m*60+timerState.s;
+ const sel=$('minutes'),match=String(total);
+ sel.value=Array.from(sel.options).some(o=>o.value===match)?match:'custom';
+}
+function setWheelValue(key,val,saveNow){
+ timerState[key]=val;
+ if(key==='h'&&val>=24){timerState.m=0;timerState.s=0;$('wheelMin').classList.add('disabled');$('wheelSec').classList.add('disabled');scrollWheelTo('wheelMin',0,false);scrollWheelTo('wheelSec',0,false)}
+ else if(key==='h'){$('wheelMin').classList.remove('disabled');$('wheelSec').classList.remove('disabled')}
+ paintWheelActive(key==='h'?'wheelHour':key==='m'?'wheelMin':'wheelSec',val);
+ const total=timerState.h*3600+timerState.m*60+timerState.s;
+ const sel=$('minutes'),match=String(total);
+ sel.value=Array.from(sel.options).some(o=>o.value===match)?match:'custom';
+ if(saveNow&&typeof saveRoomOptions==='function')saveRoomOptions();
+}
+buildWheel('wheelHour',24,'时','h');buildWheel('wheelMin',59,'分','m');buildWheel('wheelSec',59,'秒','s');
+syncWheelUI(false);
+$('minutes').addEventListener('change',()=>{
+ const v=Number($('minutes').value);
+ if(Number.isInteger(v)&&v>=1&&v<=86400){
+  timerState.h=Math.floor(v/3600);timerState.m=Math.floor((v%3600)/60);timerState.s=v%60;
+  syncWheelUI(true);
+ }
+});
+tool('timerStart',()=>{
+ const total=timerState.h*3600+(timerState.h>=24?0:timerState.m*60+timerState.s);
+ if(total<1||total>86400)throw Error('倒计时时长需在 1 秒至 24 小时之间。');
+ return sceneTool('K'+($('bell').checked?'1':'0')+total);
+});
 tool('timerPause',()=>sceneTool('KP'));tool('timerAdd',()=>sceneTool('KA'));tool('timerCancel',()=>sceneTool('KC'));
 $('quietBox').hidden=!cloudMode;$('expiryRoom').hidden=!cloudMode;
 const asMinute=id=>{const t=$(id).value;if(!t)throw Error('请选择开始和结束时间。');const [h,m]=t.split(':').map(Number);return 60*h+m};
@@ -1067,7 +1141,7 @@ const roomChecks=['quickRead','quickAsk','bell'];
 const roomChoiceOptions=['optA','optB'];
 const weekdaysOptions=Array.from(document.querySelectorAll('#weekdays input'));
 function saveRoomOptions(){
- const options={mode,taskHold:$('taskHold').value,days:weekdaysOptions.filter(day=>day.checked).map(day=>day.value)};
+ const options={mode,taskHold:$('taskHold').value,timerHour:timerState.h,timerMin:timerState.m,timerSec:timerState.s,days:weekdaysOptions.filter(day=>day.checked).map(day=>day.value)};
  for(const id of [...roomSelectOptions,...roomChoiceOptions])options[id]=$(id).value;
  for(const id of roomChecks)options[id]=$(id).checked;
  try{localStorage.setItem(roomOptionsKey,JSON.stringify(options))}catch{}
@@ -1081,6 +1155,17 @@ function restoreRoomOptions(){
   const select=$(id);
   if(Array.from(select.options).some(option=>option.value===options[id]))select.value=options[id];
  }
+ const tHour=Number(options.timerHour),tMin=Number(options.timerMin),tSec=Number(options.timerSec);
+ if((Number.isInteger(tHour)&&tHour>=0&&tHour<=24)||(Number.isInteger(tMin)&&tMin>=0&&tMin<=60)){
+  let h=Number.isInteger(tHour)&&tHour>=0&&tHour<=24?tHour:0;
+  let m=Number.isInteger(tMin)&&tMin>=0&&tMin<=60?tMin:0;
+  if(h===0&&m===60){h=1;m=0}
+  timerState.h=h;timerState.m=h>=24?0:Math.min(59,m);timerState.s=h>=24?0:(Number.isInteger(tSec)&&tSec>=0&&tSec<=59?tSec:0);
+ }else{
+  const preset=Number($('minutes').value);
+  if(Number.isInteger(preset)&&preset>=1&&preset<=86400){timerState.h=Math.floor(preset/3600);timerState.m=Math.floor((preset%3600)/60);timerState.s=preset%60}
+ }
+ syncWheelUI(false);
  for(const id of roomChecks)if(typeof options[id]==='boolean')$(id).checked=options[id];
  for(const id of roomChoiceOptions){
   const value=options[id];

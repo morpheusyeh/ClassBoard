@@ -708,6 +708,16 @@
 "确认发送文件？" = "Send this file?";
 "发送到 %@" = "Send to %@";
 "教室或文件已更改，请重新选择。" = "The classroom or file has changed. Please select again.";
+"%d 分钟" = "%d min";
+"%d 小时" = "%d hr";
+"自定义时长" = "Custom duration";
+"时" = "hr";
+"分" = "min";
+"秒" = "sec";
+"小时：%d 时" = "Hours: %d hr";
+"分钟：%d 分" = "Minutes: %d min";
+"秒数：%d 秒" = "Seconds: %d sec";
+"倒计时时长需在 1 秒至 24 小时之间。" = "Countdown duration must be between 1 second and 24 hours.";
 "画面通道" = "Video transport";
 "正在连接 WebRTC…" = "Connecting to WebRTC…";
 "WebRTC 画面不可用，音频仍在通话。可切换为自动或 HTTPS。" = "WebRTC video is unavailable. Audio is still active. Switch to Auto or HTTPS.";

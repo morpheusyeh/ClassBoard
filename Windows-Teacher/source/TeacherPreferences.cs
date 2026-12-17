@@ -96,7 +96,9 @@ sealed partial class Teacher {
         RememberOption("task.kind",taskKind);
         RememberOption("task.hold",hold);
         RememberOption("task.cycle",cycle);
+        RememberOption("timer.hours",hours);
         RememberOption("timer.minutes",minutes);
+        RememberOption("timer.seconds",seconds);
         RememberOption("timer.bell",bell);
         int initialDays=TeacherDays();
         restoreTeacherOptions["task.days"]=value=>{

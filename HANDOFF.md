@@ -1,5 +1,7 @@
 # ClassBoard 交接记录
 
+- **全端倒计时支持自定义时长（1 秒至 24 小时，三列滚轮拨动，待 iOS CI 构建与真机验收）**：白板端 [countdown.h](Windows-Receiver/source/countdown.h) 将 `K<0|1><秒数>` 上限扩至 `86400` 秒并支持满 1 小时按 `HH:MM:SS` 显示（旧白板仍兼容 ≤1 小时，超 1 小时需升级白板端）；iOS、Android、Windows 教师端、学校网页与白板局域网页均保留 1/3/5/10/15 分钟、1 小时、24 小时快捷选项，并改为「时 / 分 / 秒」三列滚轮拨动、范围校验与本机偏好记忆。本地已通过 Windows 白板 MinGW-w64 编译（`Windows-Receiver/source/build.py`）、Windows 教师端 Roslyn 编译及自更新启动器打包、Android `gradle --no-daemon :app:assembleDebug` 编译与 `adb` 安装、网页 JS 语法与 `.cjs` 回归测试及 `tests/ios-source-membership.py`；已将 Windows 白板轻量包（`552,089 B`）与 Windows 教师端完整包（`3,339,906 B`）上传至学校服务器下载中心并核对 SHA-256 `MATCH`（保留线上固定签名 Android APK 未覆盖）。本机缺少 Xcode，待后续按需触发 CI 构建 Android 固定签名包、Linux 服务端与 iOS 并做真机复测。
+
 - Windows 白板 `814ddd3` 将倒计时字号上限从可用高度的 2/3 调到 2/5。`KC` 隐藏展示后直接返回，避免 `pop()` 再次显示全屏窗口。学校下载中心此前上传的 `49995864484` 未包含此修复。
 
 - **v3.6.16 五端已上传学校服务器下载中心（`/version` 已热更新至 `3.6.16`）**：已上传 `server`（`3,919,121 B`）、`receiver` 轻量包（`549,304 B`，含 `14a267d` `KC` 倒计时取消后会重新显示遮罩的问题，构建 [49995864484](https://github.com/morpheusyeh/ClassBoard/actions/runs/49995864484)）、`teacher`（`3,338,364 B`）、`ios`（`10,103,643 B`）与 `android`（`839,316 B`，`versionCode 31`，构建 [49983624642](https://github.com/morpheusyeh/ClassBoard/actions/runs/49983624642)），`/downloads/list` 五槽位 SHA-256 全部 `MATCH` 且 `ver=3.6.16`（`asr` 与 `scriptable` 保持原样）。交接后按 [docs/verification.md](docs/verification.md) 在真机复测 Android 推送/滚动/图标、iOS 多窗口滚动/看视频/相册及各端倒计时取消与文件回执。

@@ -53,6 +53,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.NumberPicker;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -209,7 +210,9 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     private final ArrayList<BoardApi.PlaybackEntry> playbackHistory = new ArrayList<>();
     private boolean hasOlderHistory = false, historyExpanded = false;
     private String historyWarning = "";
+    private int timerHours = 0;
     private int timerMinutes = 3;
+    private int timerSeconds = 0;
     private boolean timerBell = true;
     private int quietStartMin = 22 * 60, quietEndMin = 7 * 60;
     private String taskDraftText = "";
@@ -248,7 +251,11 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         InboxPushManager.ensureChannels(this);
         stagedOrigin = pref.getString("origin", "");
         stagedUser = pref.getString("user", "");
-        timerMinutes = pref.getInt("timer_minutes", 3);
+        timerHours = Math.max(0, Math.min(24, pref.getInt("timer_hours", 0)));
+        int savedMin = pref.getInt("timer_minutes", 3);
+        if (timerHours == 0 && savedMin == 60) { timerHours = 1; savedMin = 0; }
+        timerMinutes = timerHours >= 24 ? 0 : Math.max(0, Math.min(59, savedMin));
+        timerSeconds = timerHours >= 24 ? 0 : Math.max(0, Math.min(59, pref.getInt("timer_seconds", 0)));
         timerBell = pref.getBoolean("timer_bell", true);
         if (saved != null) {
             pendingShortcut = saved.getString("pendingShortcut");
@@ -2602,16 +2609,109 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     }
 
     private void renderToolsSubTab() {
-        // 1. 倒计时与试音
+        // 1. 倒计时与试音（白板协议 K<0|1><秒数> 支持 1~86400 秒，使用三列原生滚轮拨动时/分/秒）
         LinearLayout timerCard = card(tr("课堂倒计时与试音"), false);
-        LinearLayout minsRow = row(timerCard);
-        for (final int m : new int[]{3, 5, 10}) {
-            chipButton(minsRow, m + tr(" 分钟"), timerMinutes == m, () -> {
-                timerMinutes = m;
-                pref.edit().putInt("timer_minutes", m).apply();
+        final TextView timerDisplay = new TextView(this);
+        timerDisplay.setTextColor(ui.ink);
+        timerDisplay.setTextSize(22);
+        timerDisplay.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+        timerDisplay.setGravity(Gravity.CENTER);
+        timerDisplay.setPadding(0, dp(2), 0, dp(6));
+        final Runnable refreshDisplay = () -> {
+            int h = Math.max(0, Math.min(24, timerHours));
+            int m = h >= 24 ? 0 : Math.max(0, Math.min(59, timerMinutes));
+            int s = h >= 24 ? 0 : Math.max(0, Math.min(59, timerSeconds));
+            timerDisplay.setText(h > 0
+                    ? String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+                    : String.format(Locale.US, "%02d:%02d", m, s));
+        };
+        refreshDisplay.run();
+        timerCard.addView(timerDisplay);
+
+        HorizontalScrollView presetScroll = new HorizontalScrollView(this);
+        presetScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout minsRow = new LinearLayout(this);
+        minsRow.setOrientation(LinearLayout.HORIZONTAL);
+        minsRow.setGravity(Gravity.CENTER_VERTICAL);
+        presetScroll.addView(minsRow);
+        timerCard.addView(presetScroll);
+        final int curTotal = timerHours * 3600 + timerMinutes * 60 + timerSeconds;
+        for (final int preset : new int[]{60, 180, 300, 600, 900, 3600, 86400}) {
+            String label = preset >= 3600 ? ((preset / 3600) + tr(" 小时")) : ((preset / 60) + tr(" 分钟"));
+            chipButton(minsRow, label, curTotal == preset, () -> {
+                timerHours = preset / 3600;
+                timerMinutes = (preset % 3600) / 60;
+                timerSeconds = 0;
+                pref.edit().putInt("timer_hours", timerHours).putInt("timer_minutes", timerMinutes).putInt("timer_seconds", 0).apply();
                 renderClassroomShell();
             });
         }
+
+        LinearLayout wheelBox = new LinearLayout(this);
+        wheelBox.setOrientation(LinearLayout.HORIZONTAL);
+        wheelBox.setGravity(Gravity.CENTER);
+        wheelBox.setBackground(ui.rounded(this, ui.field, 14));
+        wheelBox.setPadding(dp(6), dp(4), dp(6), dp(4));
+        LinearLayout.LayoutParams wheelBoxLp = new LinearLayout.LayoutParams(-1, -2);
+        wheelBoxLp.setMargins(0, dp(8), 0, dp(6));
+        timerCard.addView(wheelBox, wheelBoxLp);
+
+        final NumberPicker hourPicker = new NumberPicker(this);
+        final NumberPicker minPicker = new NumberPicker(this);
+        final NumberPicker secPicker = new NumberPicker(this);
+        final String unitH = tr("时"), unitM = tr("分"), unitS = tr("秒");
+        NumberPicker[] pickers = new NumberPicker[]{hourPicker, minPicker, secPicker};
+        int[] maxVals = new int[]{24, 59, 59};
+        int[] curVals = new int[]{timerHours, timerMinutes, timerSeconds};
+        String[] units = new String[]{unitH, unitM, unitS};
+        for (int i = 0; i < 3; i++) {
+            final NumberPicker np = pickers[i];
+            final String u = units[i];
+            np.setMinValue(0);
+            np.setMaxValue(maxVals[i]);
+            np.setValue(Math.max(0, Math.min(maxVals[i], curVals[i])));
+            np.setWrapSelectorWheel(true);
+            np.setDescendantFocusability(NumberPicker.FOCUS_BLOCK_DESCENDANTS);
+            np.setFormatter(val -> String.format(Locale.US, "%02d %s", val, u));
+            // 拨动滚轮时阻止外层 ScrollView 抢占竖向滑动手势。
+            np.setOnTouchListener((v, ev) -> {
+                if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+                return false;
+            });
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, dp(148), 1f);
+            wheelBox.addView(np, pLp);
+        }
+        final Runnable applyCap = () -> {
+            boolean cap = timerHours >= 24;
+            if (cap) {
+                timerMinutes = 0;
+                timerSeconds = 0;
+                minPicker.setValue(0);
+                secPicker.setValue(0);
+            }
+            minPicker.setEnabled(!cap);
+            secPicker.setEnabled(!cap);
+            minPicker.setAlpha(cap ? 0.38f : 1f);
+            secPicker.setAlpha(cap ? 0.38f : 1f);
+        };
+        applyCap.run();
+        hourPicker.setOnValueChangedListener((p, oldV, newV) -> {
+            timerHours = newV;
+            applyCap.run();
+            refreshDisplay.run();
+            pref.edit().putInt("timer_hours", timerHours).putInt("timer_minutes", timerMinutes).putInt("timer_seconds", timerSeconds).apply();
+        });
+        minPicker.setOnValueChangedListener((p, oldV, newV) -> {
+            timerMinutes = timerHours >= 24 ? 0 : newV;
+            refreshDisplay.run();
+            pref.edit().putInt("timer_minutes", timerMinutes).apply();
+        });
+        secPicker.setOnValueChangedListener((p, oldV, newV) -> {
+            timerSeconds = timerHours >= 24 ? 0 : newV;
+            refreshDisplay.run();
+            pref.edit().putInt("timer_seconds", timerSeconds).apply();
+        });
+
         CheckBox bellCb = new CheckBox(this);
         bellCb.setText(tr("结束时响铃"));
         bellCb.setTextColor(ui.ink);
@@ -2623,7 +2723,21 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         });
         timerCard.addView(bellCb);
         LinearLayout tRow = row(timerCard);
-        button(tRow, tr("开始倒计时"), true, () -> deliverImmediate("scene", BoardApi.bytes("K" + (timerBell ? "1" : "0") + (timerMinutes * 60))));
+        button(tRow, tr("开始倒计时"), true, () -> {
+            int h = Math.max(0, Math.min(24, hourPicker.getValue()));
+            int m = h >= 24 ? 0 : Math.max(0, Math.min(59, minPicker.getValue()));
+            int s = h >= 24 ? 0 : Math.max(0, Math.min(59, secPicker.getValue()));
+            int total = h * 3600 + m * 60 + s;
+            if (total < 1 || total > 86400) {
+                note(tr("倒计时时长需在 1 秒至 24 小时之间。"), ui.noticeError);
+                return;
+            }
+            timerHours = h;
+            timerMinutes = m;
+            timerSeconds = s;
+            pref.edit().putInt("timer_hours", h).putInt("timer_minutes", m).putInt("timer_seconds", s).apply();
+            deliverImmediate("scene", BoardApi.bytes("K" + (timerBell ? "1" : "0") + total));
+        });
         button(tRow, tr("暂停/继续"), false, () -> deliverImmediate("scene", BoardApi.bytes("KP")));
         button(tRow, tr("加一分钟"), false, () -> deliverImmediate("scene", BoardApi.bytes("KA")));
         LinearLayout tRow2 = row(timerCard);

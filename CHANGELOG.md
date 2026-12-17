@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- **全端倒计时支持自定义时长（1 秒至 24 小时，三列滚轮拨动）**：白板接收端（[countdown.h](Windows-Receiver/source/countdown.h)）将 `K<0|1><秒数>` 上限从 3600 秒扩展至 86400 秒（24 小时，使用 64 位毫秒计数防止溢出），满 1 小时按 `HH:MM:SS` 显示、不足 1 小时保持 `MM:SS` 显示（旧版白板仍兼容 ≤3600 秒，超过 1 小时需同步升级白板端）；[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)（原生 `.wheel` 三列滚轮，同步更新 [Localizable.strings](iOS/ClassBoard/Sources/en.lproj/Localizable.strings)）、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)（原生 `NumberPicker` 三列滚轮并拦截外层滚动冲突，同步更新 [BoardSession.java](Android/app/src/main/java/school/classboard/teacher/BoardSession.java)）、[Workspace.cs](Windows-Teacher/source/Workspace.cs) / [TeacherPreferences.cs](Windows-Teacher/source/TeacherPreferences.cs)（三列鼠标滚轮/点击拨盘）、[Linux/phone.html](Linux/phone.html) 与 [Windows-Receiver/source/phone.html](Windows-Receiver/source/phone.html)（`scroll-snap` 三列滚轮）均支持「时 / 分 / 秒」滚轮拨动与常用快捷时长（含 1 小时、24 小时），自动校验 1–86400 秒范围并记住本机上次自定义时长。本地已通过 Windows 白板编译（MinGW-w64 `Windows-Receiver/source/build.py`）、Windows 教师端编译（Roslyn 4.11.0 + 原生 x64 自更新启动器）、Android 调试包编译（`gradle --no-daemon :app:assembleDebug`）及真机安装、网页脚本语法检查、`tests/web-preview.cjs`、`tests/inbox-poll.cjs`、`tests/playback-display.cjs` 与 `tests/ios-source-membership.py`；已将本机打包的 Windows 白板轻量包（`552,089 B`）与 Windows 教师端完整包（`3,339,906 B`）上传至学校服务器下载中心并核对 `/downloads/list` SHA-256 全部 `MATCH`（保留线上 CI 固定签名 Android APK 未覆盖）；Android 固定签名包、Linux 服务端网页与 iOS 待 CI 构建后上传，各端待真机复测。
 - Windows 白板 `814ddd3` 将倒计时字号上限从可用高度的 2/3 调到 2/5。`KC` 隐藏展示后直接返回，避免 `pop()` 再次显示全屏窗口。学校下载中心此前上传的 `49995864484` 未包含此修复。
 
 ## v3.6.16

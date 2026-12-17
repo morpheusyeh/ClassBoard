@@ -418,6 +418,12 @@ final class BoardSession {
         EN_MAP.put("发送", "Send");
         EN_MAP.put("删除", "Delete");
         EN_MAP.put("确认", "Confirm");
+        EN_MAP.put("自定义时长", "Custom duration");
+        EN_MAP.put(" 小时", " hr");
+        EN_MAP.put("时", "hr");
+        EN_MAP.put("分", "min");
+        EN_MAP.put("秒", "sec");
+        EN_MAP.put("倒计时时长需在 1 秒至 24 小时之间。", "Countdown duration must be between 1 second and 24 hours.");
     }
 
     static String tr(Context ctx, String zh) {
