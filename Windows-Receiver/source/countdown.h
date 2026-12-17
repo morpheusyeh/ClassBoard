@@ -2,6 +2,7 @@
 extern int MessageBeep(U);
 static uint64_t clockEnd,clockLeft;
 static U clockShown,clockBell;
+static int countdown_active(void){return clockEnd||clockLeft;}
 static void clear_countdown(void){clockEnd=clockLeft=clockShown=0;}
 static void paint_clock(void){
     uint64_t now=GetTickCount64(),left=clockEnd?(clockEnd>now?clockEnd-now:0):clockLeft;
@@ -19,6 +20,9 @@ static int clock_command(Command *c){
         if(clockEnd){clockLeft=clockEnd>now?clockEnd-now:1;clockEnd=0;}else{clockEnd=now+clockLeft;clockLeft=0;}
     }else if(c->size==2&&p[1]=='A'){
         if(clockEnd)clockEnd+=60000;else if(clockLeft)clockLeft+=60000;else return 409;
+    }else if(c->size==2&&p[1]=='C'){
+        if(!clockEnd&&!clockLeft&&showing!=A_TEXT)return 409;
+        hide_message();return 200;
     }else{
         U sec;if(c->size<3||c->size>7||(p[1]!='0'&&p[1]!='1')||!unsigned_field(p+2,&sec)||!sec||sec>3600)return 400;
         stop_media();showing=A_TEXT;clockEnd=now+sec*1000u;clockBell=p[1]=='1';clockShown=0xffffffffu;

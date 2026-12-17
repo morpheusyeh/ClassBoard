@@ -113,6 +113,7 @@
 "发送语音" = "Send audio";
 "取消" = "Cancel";
 "取消任务" = "Cancel task";
+"取消倒计时" = "Cancel countdown";
 "取消回复" = "Cancel reply";
 "另一个输入框正在听写。" = "Dictation is active in another field.";
 "右键" = "Right click";

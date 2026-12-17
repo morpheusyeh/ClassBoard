@@ -923,6 +923,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             BoardRowButton(boardString("开始倒计时")) { scene("K" + (bell ? "1" : "0") + String(minutes*60)) }
             BoardRowButton(boardString("暂停 / 继续")) { scene("KP") }
             BoardRowButton(boardString("加一分钟")) { scene("KA") }
+            BoardRowButton(boardString("取消倒计时")) { scene("KC") }
             BoardRowButton(boardString("测试白板中文语音")) { scene("I同学们好，这是课堂白板中文试音。") }
         }.disabled(busy)
         if room.base.scheme == "https" {

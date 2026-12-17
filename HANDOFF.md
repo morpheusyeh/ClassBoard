@@ -1,10 +1,10 @@
 # ClassBoard 交接记录
 
-- **iOS 多窗口远程滚动定位修复（源码与回归用例已更新，待 macOS 构建与真机复测）**：修复 [BoardPreview.swift](iOS/ClassBoard/Sources/BoardPreview.swift) 与 [BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift) 中「向上滚动 / 向下滚动」固定发往屏幕正中 `(32768, 32768)` 导致多窗口时只滚动固定窗口的问题；现由 `BoardInputChannel` 跟踪最近点击/拖拽落点与当前可见视口，优先滚动当前操作窗口，缩放平移离开后回退至当前可见画面中心。已更新 [tests/ios-control.py](tests/ios-control.py) 并通过 `tests/ios-source-membership.py`，待 macOS Xcode 构建及 iPhone 真机验证。
-- **Android 原生教师端恢复开发与真机体验修复（v3.6.15 / versionCode 30，待重新触发 CI 构建 APK 及真机复测）**：
+- **iOS 多窗口远程滚动定位修复（已通过 [Actions iOS 构建 49965035558](https://github.com/morpheusyeh/ClassBoard/actions/runs/49965035558)，待真机复测）**：修复 [BoardPreview.swift](iOS/ClassBoard/Sources/BoardPreview.swift) 与 [BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift) 中「向上滚动 / 向下滚动」固定发往屏幕正中 `(32768, 32768)` 导致多窗口时只滚动固定窗口的问题；现由 `BoardInputChannel` 跟踪最近点击/拖拽落点与当前可见视口，优先滚动当前操作窗口，缩放平移离开后回退至当前可见画面中心。已更新 [tests/ios-control.py](tests/ios-control.py) 并通过 `tests/ios-source-membership.py`。
+- **Android 原生教师端恢复开发与后台推送加固（v3.6.15 / versionCode 31，待提交推送并触发 CI 构建 APK 及真机复测）**：
   - 按 iOS v3.6.15 全部功能（不含 iOS 推送）完成 Android 原生端重写与补齐，并接入 Android 原生信息推送（实时前台服务 + 省电 `JobScheduler` + 开机恢复，不依赖外部推送服务）。
-  - 初版（versionCode 29）已通过 [Actions APK 构建 49706965745](https://github.com/morpheusyeh/ClassBoard/actions/runs/49706965745)（`822,535 B`）。本轮根据真机反馈完成 7 项修复（versionCode 30）：缩小主页面教室状态条与全局按钮/卡片尺寸；「白板画面」操控/点击模式/画质/暂停改为原地刷新不再重建页面；修复浏览与操控下双指缩放与平移被 `ScrollView` 拦截的问题；修复应用内前台弹窗被 `hasWindowFocus()` 阻塞及系统通知渠道/游标/权限竞态，并在设置页补充推送状态诊断；视频通话横屏改为单行紧凑底栏且支持点画面隐藏工具栏；配置仓库 Actions Secrets（`ANDROID_KEYSTORE_*`）固定签名并在 `build.gradle` / `build-apk.yml` 中接入，支持后续直接覆盖安装。
-  - 本机无 JDK / Android SDK，已完成 19 份 Java 源码静态语法检查。待用户确认提交推送并触发 `build-apk.yml` 编译验签后，在真机复测以上 7 项改动（注意：从旧临时调试签名包升级到固定签名包需最后一次卸载旧版，此后即可直接覆盖安装）。
+  - 初版（versionCode 29，构建 [49706965745](https://github.com/morpheusyeh/ClassBoard/actions/runs/49706965745)）与 7 项体验修复版（versionCode 30，构建 [49965030029](https://github.com/morpheusyeh/ClassBoard/actions/runs/49965030029)）均已通过 Actions 编译并经真机实测。本轮针对「切到后台后收不到消息推送」完成专项修复（versionCode 31）：`MainActivity` 改为在 `onResume()` 提前拉起实时前台服务、`onStop()` 仅刷新低功耗唤醒兜底避免 Android 12+ 后台限制；新增 [InboxWakeReceiver.java](Android/app/src/main/java/school/classboard/teacher/InboxWakeReceiver.java) 提供 60 秒 `AlarmManager.setAndAllowWhileIdle` 唤醒并保留 `JobScheduler` 双重保底；前台服务与唤醒轮询均短持 `PARTIAL_WAKE_LOCK`；通知渠道升级为 `IMPORTANCE_LOW`（常驻服务）+ 同教室新消息先清旧再发防折叠静音；设置页新增电池优化状态检测、服务错误诊断及一键「关闭省电/电池优化限制」按钮。
+  - 本机无 JDK / Android SDK，待用户确认提交推送并触发 `build-apk.yml` 编译后，在真机开启「关闭省电/电池优化限制」并复测切后台/锁屏推送到达。
 - **控制端在线状态、文件保存回执与 iOS 三项交互优化（源码已完成，待打包与真机验收）**：
   - 修复网页教师端（[teacher.html](Linux/teacher.html)）「关于」读取白板版本失败（原复选框未设置 `value`），并在网页、Windows 教师端（[Teacher.cs](Windows-Teacher/source/Teacher.cs)）和 iOS（[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）的「关于」页同时展示服务端与白板端各自的在线/离线状态。
   - 跨端文件发送新增 `fileinfo` / `fileack` 详情协议（见 [docs/protocol.md](docs/protocol.md)），覆盖 Linux 服务端（[files.c](Linux/native/files.c)）、Windows 白板（[cloud_files.h](Windows-Receiver/source/cloud_files.h)、[local_files.h](Windows-Receiver/source/local_files.h)、[server.h](Windows-Receiver/source/server.h)）及三端控制端，上传后自动回执「已保存到白板：下载\\<文件名>」或具体失败原因。
@@ -226,3 +226,4 @@ v3.6.10 发布后停止维护 Scriptable；后续 iPhone 需求进入原生端�
 局域网自动选路需要 Linux 服务端和 Windows 白板接收端先升级，随后升级 iOS 和 Windows 教师端。未发现白板时继续走学校服务。网页工作台通过 HTTPS 打开，当前白板局域网入口是 HTTP，因此学校网页保持中转。使用 Nginx 的部署还需要应用新版代理规则。联调应包含两个教室以及手机切网、撤权和旧版回退。
 
 </details>
+  - 本轮补充完成 4 项新需求：Android 控屏滚动按最近落点/可见视口指定目标窗口、远程输文字弹窗防键盘遮挡、Android 自适应桌面图标去白边、全端倒计时新增「取消」(`KC`) 且白板倒计时字体放大至屏高 `2/3`；同步更新 `ARCHITECTURE.md`、`README.md`、`docs/development.md`、`docs/verification.md`、`docs/deployment.md`。

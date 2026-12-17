@@ -304,6 +304,7 @@ sealed partial class Teacher {
         var r=Row();timerCard.Controls.Add(r);
         var tStart=ActionButton(r,"开始倒计时",()=>Scene("K"+(bell.Checked?"1":"0")+((int)minutes.Value*60)));StylePrimary(tStart);
         ActionButton(r,"暂停 / 继续",()=>Scene("KP"));ActionButton(r,"加一分钟",()=>Scene("KA"));
+        var tCancel=ActionButton(r,"取消倒计时",()=>Scene("KC"));StyleDanger(tCancel);
         var diagCard=Card(tools,"播报自检");
         var diagRow=Row();diagCard.Controls.Add(diagRow);
         ActionButton(diagRow,"声音设备自检",async()=>{var v=(await Plan("diag")).Split('|');if(v.Length<7||v[0]!="D1")throw new Exception("白板未提供自检结果。");MessageBox.Show(this,"输出设备："+v[5]+"（"+v[1]+" 个）\n中文朗读："+(v[2]=="1"?"正常":"不可用")+"\n播报音量："+v[3]+"%\n系统音量："+v[4]+"%\n系统静音："+(v[6]=="1"?"是":v[6]=="0"?"否":"未知"),"声音设备自检");});

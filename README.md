@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/morpheusyeh/ClassBoard?label=Release&color=176754)](https://github.com/morpheusyeh/ClassBoard/releases)
 [![Server](https://img.shields.io/badge/Server-Linux%20C11%20%2B%20systemd-183e35)](#1-linux-服务端安装)
 [![Receiver](https://img.shields.io/badge/Whiteboard-Windows%20x64-115f64)](#2-windows-白板接收端安装)
-[![Clients](https://img.shields.io/badge/Clients-Web%20%7C%20Windows%20%7C%20iOS-20573f)](#3-教师控制端安装与接入)
+[![Clients](https://img.shields.io/badge/Clients-Web%20%7C%20Windows%20%7C%20iOS%20%7C%20Android-20573f)](#3-教师控制端安装与接入)
 
 [核心功能](#-核心功能) · [系统架构](#-系统架构) · [安装部署](#-安装与部署步骤) · [下载中心与在线升级](#-下载中心与在线升级) · [本地构建](#-本地编译与测试) · [常见问题](#-常见问题排查)
 
@@ -254,7 +254,7 @@ curl -fsS "$base_url/downloads/list"
 <td>
 1. 从 <code>/downloads/android</code> 或 GitHub Actions（<code>build-apk.yml</code>）获取最新 APK（Android 7.0+ / API 24+，详见 <a href="Android/使用说明.txt"><code>Android/使用说明.txt</code></a>）。<br/>
 2. 支持同时管理学校 HTTPS 账号与局域网 HTTP（<code>:18765</code>）白板，支持扫码自动识别学校地址或局域网配对二维码；提供中英文切换、4 套界面色系、字号与夜间模式以及服务端/白板端在线版本查询。<br/>
-3. 完整支持文字通知、多班群发、高清差分预览与单指操控/双指缩放并存、双路监听、单向实时讲话、图片旋转与 9 图拼图、白板图片调整、录音与 10 分钟音频、大文件分块投递回执、8 类定时任务与播放记录、双向白板消息中心及 <b>安卓原生后台信息推送</b>（实时前台服务 / 省电定时双模式）。
+3. 完整支持文字通知、多班群发、高清差分预览与单指操控/双指缩放并存、双路监听、单向实时讲话、图片旋转与 9 图拼图、白板图片调整、录音与 10 分钟音频、大文件分块投递回执、8 类定时任务与播放记录、双向白板消息中心及 <b>安卓原生后台信息推送</b>（实时前台服务 + 60 秒低功耗唤醒 / 省电定时双模式，建议在「设置 → 信息推送」中关闭电池优化限制）；CI 已启用固定签名支持覆盖安装。
 </td>
 </tr>
 <tr>

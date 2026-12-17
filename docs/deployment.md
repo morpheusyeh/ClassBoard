@@ -157,7 +157,7 @@ sudo journalctl -u classboard-bark.service -n 30 --no-pager
 3. 前置 Nginx 时，应用新版 `Linux/setup-nginx.sh` 生成的 `/b/<room>/api/photo-ws` 转发规则，保留 WebSocket Upgrade 请求头。Linux 自带 HTTPS 监听直接提供该入口。
 4. 用测试班级核对同网与异网拖图、Wi-Fi 和蜂窝网络切换，以及升级前后旧客户端的发送。旧版链路由教师端探测后沿用原发送入口。[验收步骤](verification.md#自动直连与异地拖图验收)
 
-三端 GitHub Actions 构建只生成 iOS、Windows 教师端和 Windows 白板端产物。部署学校模式时需另准备 Linux 服务端 ZIP。构建产物与 GitHub Release、学校服务器下载中心分别管理。
+三端 `package-all.yml` 构建生成 iOS、Windows 教师端和 Windows 白板端产物；Android APK 由 `.github/workflows/build-apk.yml` 独立构建，并复用仓库 Secrets 中的固定 PKCS#12 签名（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`）以支持后续直接覆盖安装。部署学校模式时需另准备 Linux 服务端 ZIP。构建产物与 GitHub Release、学校服务器下载中心分别管理。
 
 ## 启用局域网文件投递
 

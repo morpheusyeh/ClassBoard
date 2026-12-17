@@ -181,6 +181,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     private float boardMultiPrevX, boardMultiPrevY;
     private boolean boardMultiTouch;
     private int[] boardDownPt;
+    private int[] boardLastRemotePt;
+    private RectF boardVisibleViewport = new RectF(0f, 0f, 1f, 1f);
     private float boardDownX, boardDownY;
     private boolean boardDragMoved;
     private Bitmap boardLastBitmap;
@@ -296,6 +298,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         super.onResume();
         active = true;
         InboxPushManager.appInForeground = true;
+        // 在前台恢复时确保实时推送前台服务与后台唤醒已就绪，避免退后台后再启动 FGS 触发 Android 12+ 限制。
+        InboxPushManager.syncPushState(this);
         LiveSpeechSession.get().addListener(this);
         updateLiveSpeechUi(LiveSpeechSession.get().isActive(), LiveSpeechSession.get().getNote());
         handler.removeCallbacks(poll);
@@ -345,7 +349,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         recording.set(false);
         stopPlayer();
         boardAudio.stop(true);
-        InboxPushManager.syncPushState(this);
+        // 退到后台时仅刷新低功耗唤醒与定时任务兜底，避免在后台态调用 startForegroundService。
+        InboxPushManager.ensureBackgroundSchedule(this);
         super.onStop();
     }
 
@@ -1510,6 +1515,9 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                         boardRemoteCtrl = !boardRemoteCtrl;
                         remoteInputGen++;
                         remoteInputExec.getQueue().clear();
+                        if (!boardRemoteCtrl) {
+                            boardLastRemotePt = null;
+                        }
                         updateInlineBoardControls();
                     });
             button(ctrlRow, tr("横屏全屏"), true, () -> openCall(true));
@@ -1522,8 +1530,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             boardModeBtns[0] = chipButton(deck, tr("左键"), boardClickMode == 76, () -> { boardClickMode = 76; updateInlineBoardControls(); });
             boardModeBtns[1] = chipButton(deck, tr("双击"), boardClickMode == 68, () -> { boardClickMode = 68; updateInlineBoardControls(); });
             boardModeBtns[2] = chipButton(deck, tr("右键"), boardClickMode == 82, () -> { boardClickMode = 82; updateInlineBoardControls(); });
-            chipButton(deck, tr("向下滚动"), false, () -> sendInlineRemote(wheelPkt(32768, 32768, -240)));
-            chipButton(deck, tr("向上滚动"), false, () -> sendInlineRemote(wheelPkt(32768, 32768, 240)));
+            chipButton(deck, tr("向下滚动"), false, () -> { int[] pt = inlineScrollTarget(); sendInlineRemote(wheelPkt(pt[0], pt[1], -240)); });
+            chipButton(deck, tr("向上滚动"), false, () -> { int[] pt = inlineScrollTarget(); sendInlineRemote(wheelPkt(pt[0], pt[1], 240)); });
             chipButton(deck, tr("上一页"), false, () -> sendInlineRemote(keyPkt(37, 0)));
             chipButton(deck, tr("下一页"), false, () -> sendInlineRemote(keyPkt(39, 0)));
             chipButton(deck, tr("回车"), false, () -> sendInlineRemote(keyPkt(13, 0)));
@@ -1687,6 +1695,15 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         m.setScale(r.width() / d.getIntrinsicWidth(), r.height() / d.getIntrinsicHeight());
         m.postTranslate(r.left, r.top);
         img.setImageMatrix(m);
+        float rw = r.width(), rh = r.height();
+        if (rw > 0f && rh > 0f) {
+            float l = Math.max(0f, Math.min(1f, (0f - r.left) / rw));
+            float t = Math.max(0f, Math.min(1f, (0f - r.top) / rh));
+            float ri = Math.max(0f, Math.min(1f, (img.getWidth() - r.left) / rw));
+            float b = Math.max(0f, Math.min(1f, (img.getHeight() - r.top) / rh));
+            if (ri > l && b > t) boardVisibleViewport = new RectF(l, t, ri, b);
+            else boardVisibleViewport = new RectF(0f, 0f, 1f, 1f);
+        }
     }
 
     private boolean handleInlineRemoteTouch(ImageView img, MotionEvent e, ScaleGestureDetector scale) {
@@ -1740,6 +1757,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             if (end == null) end = start;
             if (boardClickMode == 76 && boardDragMoved) sendInlineRemote(dragPkt(start[0], start[1], end[0], end[1]));
             else sendInlineRemote(mousePkt(boardClickMode, end[0], end[1]));
+            boardLastRemotePt = end;
             return true;
         }
         if (act == MotionEvent.ACTION_CANCEL) {
@@ -1756,6 +1774,20 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         if (!clamp && (nx < 0 || nx > 1 || ny < 0 || ny > 1)) return null;
         return new int[]{Math.round(Math.max(0f, Math.min(1f, nx)) * 65535f),
                 Math.round(Math.max(0f, Math.min(1f, ny)) * 65535f)};
+    }
+
+    private int[] inlineScrollTarget() {
+        if (boardLastRemotePt != null) {
+            float nx = boardLastRemotePt[0] / 65535f;
+            float ny = boardLastRemotePt[1] / 65535f;
+            if (nx >= boardVisibleViewport.left && nx <= boardVisibleViewport.right
+                    && ny >= boardVisibleViewport.top && ny <= boardVisibleViewport.bottom) {
+                return boardLastRemotePt;
+            }
+        }
+        float cx = Math.max(0f, Math.min(1f, boardVisibleViewport.centerX()));
+        float cy = Math.max(0f, Math.min(1f, boardVisibleViewport.centerY()));
+        return new int[]{Math.round(cx * 65535f), Math.round(cy * 65535f)};
     }
 
     private void sendInlineRemote(byte[] pkt) {
@@ -1814,9 +1846,21 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     }
 
     private void promptInlineRemoteText() {
+        ScrollView wrap = new ScrollView(this);
+        wrap.setFillViewport(true);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(12), dp(20), dp(4));
         EditText input = new EditText(this);
         input.setHint(tr("输入要发送到白板的文字"));
-        new AlertDialog.Builder(this).setTitle(tr("发送到白板输入框")).setView(input)
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setMinLines(2);
+        input.setMaxLines(6);
+        input.setVerticalScrollBarEnabled(true);
+        input.setMovementMethod(new android.text.method.ScrollingMovementMethod());
+        box.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        wrap.addView(box);
+        AlertDialog dlg = new AlertDialog.Builder(this).setTitle(tr("发送到白板输入框")).setView(wrap)
                 .setPositiveButton(tr("发送"), (d, w) -> {
                     String s = input.getText().toString();
                     if (!s.isEmpty()) {
@@ -1827,7 +1871,11 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                         System.arraycopy(utf, 0, pkt, 2, len);
                         sendInlineRemote(pkt);
                     }
-                }).setNegativeButton(tr("取消"), null).show();
+                }).setNegativeButton(tr("取消"), null).create();
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
+        dlg.show();
     }
 
     private static byte[] mousePkt(int op, int x, int y) {
@@ -2578,7 +2626,9 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         button(tRow, tr("开始倒计时"), true, () -> deliverImmediate("scene", BoardApi.bytes("K" + (timerBell ? "1" : "0") + (timerMinutes * 60))));
         button(tRow, tr("暂停/继续"), false, () -> deliverImmediate("scene", BoardApi.bytes("KP")));
         button(tRow, tr("加一分钟"), false, () -> deliverImmediate("scene", BoardApi.bytes("KA")));
-        button(timerCard, tr("测试白板中文语音"), false, () -> deliverImmediate("scene", BoardApi.bytes("I同学们好，这是课堂白板中文试音。")));
+        LinearLayout tRow2 = row(timerCard);
+        styledButton(tRow2, tr("取消倒计时"), ui.redSoft, ui.red, () -> deliverImmediate("scene", BoardApi.bytes("KC")));
+        button(tRow2, tr("测试白板中文语音"), false, () -> deliverImmediate("scene", BoardApi.bytes("I同学们好，这是课堂白板中文试音。")));
 
         // 2. 每日免打扰（仅学校连接）
         if (activeRoom.isSchool()) {

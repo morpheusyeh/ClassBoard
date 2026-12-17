@@ -61,7 +61,7 @@ Linux 开发环境安装 C 编译器、Make、SQLite 和 OpenSSL 开发库、Nod
 | 浏览器教师端与 Android PWA | `Linux/teacher.html` 聚合教室，`Linux/phone.html` 提供单教室控制，`Linux/call.html` 提供通话 | `Linux/android-worker.js`、`Linux/pcm.js`、白板局域网内嵌页 |
 | Windows 白板接收端 | `Windows-Receiver/source/board.c` 是 Win32 入口，`cloud.h` 管理出站 HTTPS，`server.h` 处理直连，`playlist.h` 与 `tasktimer.h` 管理本地定时任务，`audio_monitor.h` 采集 WASAPI | 打包脚本会将 `Windows-Receiver/source/phone.html` 编入 EXE。通话另由 `ClassBoardCall.py` 处理 |
 | Windows 教师端 | `Windows-Teacher/source/Teacher.cs` 管理主界面与请求，`Desktop.cs` 管理画面，`TeacherPreferences.cs` 恢复本机工作台偏好，`InboxImagePreview.cs` 负责收件原图预览，`Media.cs` 与 `WebRtcView.cs` 管理通话 | `source/build.ps1` 编译 WinForms，`launcher/build_launcher.py` 生成可自更新的发布包 |
-| Android 原生端 | `Android/app/src/main/java/school/classboard/teacher/` 下的 `MainActivity.java`、`BoardApi.java`、`BoardSession.java`、`BoardAppearance.java`、`CallActivity.java`、`InboxActivity.java`、`InboxPushManager.java`、`SettingsActivity.java`、`PhotoAdjustActivity.java`、`QrScannerActivity.java`、`LiveSpeechSession.java`、`BoardAudioMonitor.java` 等 | Gradle 配置（含 ZXing）、原生 APK、Android 13+ 推送权限及网页 PWA 的测试范围 |
+| Android 原生端 | `Android/app/src/main/java/school/classboard/teacher/` 下的 `MainActivity.java`、`BoardApi.java`、`BoardSession.java`、`BoardAppearance.java`、`CallActivity.java`、`InboxActivity.java`、`InboxPushManager.java`、`InboxPushService.java`、`InboxPollJobService.java`、`InboxWakeReceiver.java`、`BootReceiver.java`、`SettingsActivity.java`、`PhotoAdjustActivity.java`、`QrScannerActivity.java`、`LiveSpeechSession.java`、`BoardAudioMonitor.java` 等 | Gradle 配置（含 ZXing 与自适应图标资源）、原生 APK、固定签名、Android 13+ 推送权限及网页 PWA 的测试范围 |
 | iOS 原生端 | `iOS/ClassBoard/Sources/`、`Info.plist` 及 Xcode 项目 | BoardApp 入口与收件、BoardSession 会话、LiveCall 通话、CallVideo 视频、AudioBuffers 音频、MediaPanel 媒体、BoardPreview 预览、BoardAppearance 主题。验包时核对名称、本地化和 WebRTC 框架 |
 | iPhone Scriptable | `Scriptable/ClassBoard-iPhone-HD.scriptable` 的 JSON `script` 字段 | v3.6.10 后停止打包脚本。脚本部分页面还会加载服务端网页 |
 
@@ -125,7 +125,7 @@ cd Android
 gradle --no-daemon :app:assembleDebug
 ```
 
-产物为 `Android/app/build/outputs/apk/debug/app-debug.apk`。覆盖安装需要原应用签名密钥与一致的应用 ID。调试 APK 的安装与正式版本覆盖升级分别验收。PWA 从 Linux 服务端的 `/android` 打开，单独检查网页部署与缓存行为。
+产物为 `Android/app/build/outputs/apk/debug/app-debug.apk`。覆盖安装需要原应用签名密钥与一致的应用 ID；CI（`.github/workflows/build-apk.yml`）已通过 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 在 `Android/app/build.gradle` 中配置固定 PKCS#12 签名并经 `apksigner` 校验（从旧临时调试签名包升级需卸载一次，此后可直接覆盖安装）。调试 APK 的安装与正式版本覆盖升级分别验收。PWA 从 Linux 服务端的 `/android` 打开，单独检查网页部署与缓存行为。
 
 ### iOS 原生端
 

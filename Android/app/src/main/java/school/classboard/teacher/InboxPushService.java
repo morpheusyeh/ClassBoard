@@ -3,10 +3,12 @@
 package school.classboard.teacher;
 
 import android.app.*;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 
 public final class InboxPushService extends Service {
     private volatile boolean running;
@@ -22,13 +24,21 @@ public final class InboxPushService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        Notification notif = buildForegroundNotification();
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(InboxPushManager.SERVICE_NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        } else {
-            startForeground(InboxPushManager.SERVICE_NOTIF_ID, notif);
+        try {
+            Notification notif = buildForegroundNotification();
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(InboxPushManager.SERVICE_NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(InboxPushManager.SERVICE_NOTIF_ID, notif);
+            }
+            InboxPushManager.lastServiceError = "";
+        } catch (Exception e) {
+            InboxPushManager.lastServiceError = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            InboxPushManager.ensureBackgroundSchedule(this);
+            stopSelf();
+            return START_NOT_STICKY;
         }
-        if (!running) {
+        if (!running || worker == null || !worker.isAlive()) {
             running = true;
             InboxPushManager.serviceRunning = true;
             worker = new Thread(this::loop, "ClassBoard-push-service");
@@ -63,7 +73,22 @@ public final class InboxPushService extends Service {
                 }
                 // 应用在前台时交由 MainActivity 弹窗提示，避免后台服务抢先推进游标。
                 if (!InboxPushManager.appInForeground) {
-                    InboxPushManager.poll(this, true, true);
+                    PowerManager.WakeLock wl = null;
+                    try {
+                        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                        if (pm != null) {
+                            wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ClassBoard:InboxSvc");
+                            wl.setReferenceCounted(false);
+                            wl.acquire(20_000L);
+                        }
+                        InboxPushManager.poll(this, true, true);
+                    } finally {
+                        if (wl != null) {
+                            try {
+                                if (wl.isHeld()) wl.release();
+                            } catch (Exception ignored) {}
+                        }
+                    }
                 }
                 Thread.sleep(12_000L);
             } catch (InterruptedException e) {
@@ -74,10 +99,16 @@ public final class InboxPushService extends Service {
         }
     }
 
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        InboxPushManager.ensureBackgroundSchedule(this);
+        super.onTaskRemoved(rootIntent);
+    }
+
     @Override public void onDestroy() {
         running = false;
         InboxPushManager.serviceRunning = false;
         if (worker != null) worker.interrupt();
+        InboxPushManager.ensureBackgroundSchedule(this);
         super.onDestroy();
     }
 

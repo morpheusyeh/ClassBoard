@@ -386,14 +386,15 @@ static H message_font(int px){
 }
 static void paint_message(H dc,Rect r){
     static int starts[604],lengths[604];int height=r.bottom-r.top,width=r.right-r.left;
-    int lo=4,hi=height/3;if(hi>190)hi=190;
-    if(plan.font)hi=dp((int)plan.font);
+    int isClock=countdown_active();
+    int lo=4,hi=isClock?height*2/3:height/3;
+    if(!isClock){if(hi>190)hi=190;if(plan.font)hi=dp((int)plan.font);}
     while(lo<hi){
         int sz=(lo+hi+1)/2;H f=message_font(sz),old=SelectObject(dc,f);
         Point line;GetTextExtentPoint32W(dc,L"国Ag",3,&line);
         int count=wrap_lines(dc,message,width,starts,lengths);
         SelectObject(dc,old);DeleteObject(f);
-        if(count*(line.y+sz/5)<=height)lo=sz;else hi=sz-1;
+        if((!isClock||count==1)&&count*(line.y+sz/5)<=height)lo=sz;else hi=sz-1;
     }
     H f=message_font(lo),old=SelectObject(dc,f);Point line;GetTextExtentPoint32W(dc,L"国Ag",3,&line);
     int count=wrap_lines(dc,message,width,starts,lengths),step=line.y+lo/5,y=r.top+(height-count*step)/2;

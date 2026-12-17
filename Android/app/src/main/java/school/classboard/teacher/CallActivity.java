@@ -128,6 +128,8 @@ public final class CallActivity extends AppearanceActivity {
     private float multiPrevY;
     private boolean multiTouchActive;
     private int[] downPt;
+    private int[] lastRemotePt;
+    private RectF visibleViewport = new RectF(0f, 0f, 1f, 1f);
     private float downX;
     private float downY;
     private boolean dragMoved;
@@ -239,6 +241,9 @@ public final class CallActivity extends AppearanceActivity {
         inputExec.getQueue().clear();
         remoteError = "";
         downPt = null;
+        if (!on) {
+            lastRemotePt = null;
+        }
         if (ctrlBtn != null) {
             ctrlBtn.setText(tr(on ? "切回浏览" : "操控白板"));
             ctrlBtn.setBackground(skin(on ? 0xff34c759 : 0xff3a3a3c, 10));
@@ -347,6 +352,29 @@ public final class CallActivity extends AppearanceActivity {
         transform.setScale(picture.width() / image.getIntrinsicWidth(), picture.height() / image.getIntrinsicHeight());
         transform.postTranslate(picture.left, picture.top);
         screen.setImageMatrix(transform);
+        float rw = picture.width(), rh = picture.height();
+        if (rw > 0f && rh > 0f) {
+            float l = Math.max(0f, Math.min(1f, (0f - picture.left) / rw));
+            float t = Math.max(0f, Math.min(1f, (0f - picture.top) / rh));
+            float ri = Math.max(0f, Math.min(1f, (screen.getWidth() - picture.left) / rw));
+            float b = Math.max(0f, Math.min(1f, (screen.getHeight() - picture.top) / rh));
+            if (ri > l && b > t) visibleViewport = new RectF(l, t, ri, b);
+            else visibleViewport = new RectF(0f, 0f, 1f, 1f);
+        }
+    }
+
+    private int[] scrollTarget() {
+        if (lastRemotePt != null) {
+            float nx = lastRemotePt[0] / 65535f;
+            float ny = lastRemotePt[1] / 65535f;
+            if (nx >= visibleViewport.left && nx <= visibleViewport.right
+                    && ny >= visibleViewport.top && ny <= visibleViewport.bottom) {
+                return lastRemotePt;
+            }
+        }
+        float cx = Math.max(0f, Math.min(1f, visibleViewport.centerX()));
+        float cy = Math.max(0f, Math.min(1f, visibleViewport.centerY()));
+        return new int[]{Math.round(cx * 65535f), Math.round(cy * 65535f)};
     }
 
     private void changeZoom(float next) {
@@ -484,9 +512,11 @@ public final class CallActivity extends AppearanceActivity {
             if (end == null) end = start;
             if (clickMode == 76 && dragMoved) {
                 sendRemoteInput(dragPkt(start[0], start[1], end[0], end[1]));
+                lastRemotePt = end;
                 return true;
             }
             sendRemoteInput(mousePkt(clickMode, end[0], end[1]));
+            lastRemotePt = end;
             return true;
         }
         return false;
@@ -530,24 +560,39 @@ public final class CallActivity extends AppearanceActivity {
         int[] keys = {37, 39, 0, 0, 0, 32, 13, 27, 116, 9, 8};
         new AlertDialog.Builder(this).setTitle(tr("键盘和滚动")).setItems(labels, (dialog, index) -> {
             if (index == 4) promptRemoteText();
-            else if (index == 2 || index == 3) sendRemoteInput(wheelPkt(32768, 32768, index == 2 ? 240 : -240));
+            else if (index == 2 || index == 3) { int[] pt = scrollTarget(); sendRemoteInput(wheelPkt(pt[0], pt[1], index == 2 ? 240 : -240)); }
             else sendRemoteInput(keyPkt(keys[index], 0));
         }).show();
     }
 
     private void promptRemoteText() {
+        ScrollView wrap = new ScrollView(this);
+        wrap.setFillViewport(true);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(12), dp(20), dp(4));
         EditText input = new EditText(this);
         input.setHint(tr("输入要发送到白板的文字"));
-        input.setMaxLines(4);
-        new AlertDialog.Builder(this)
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setMinLines(2);
+        input.setMaxLines(6);
+        input.setVerticalScrollBarEnabled(true);
+        input.setMovementMethod(new android.text.method.ScrollingMovementMethod());
+        box.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        wrap.addView(box);
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle(tr("发送到白板输入框"))
-                .setView(input)
+                .setView(wrap)
                 .setPositiveButton(tr("发送"), (d, w) -> {
                     byte[] pkt = textPkt(input.getText().toString());
                     if (pkt != null) sendRemoteInput(pkt);
                 })
                 .setNegativeButton(tr("取消"), null)
-                .show();
+                .create();
+        if (dlg.getWindow() != null) {
+            dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
+        dlg.show();
     }
 
     private Button deckPill(LinearLayout row, String label, int bg, Runnable action) {
@@ -740,8 +785,8 @@ public final class CallActivity extends AppearanceActivity {
                     updateModeButtons();
                 });
             }
-            deckPill(remoteDeck, tr("向下滚动"), 0xff2c2c2e, () -> sendRemoteInput(wheelPkt(32768, 32768, -240)));
-            deckPill(remoteDeck, tr("向上滚动"), 0xff2c2c2e, () -> sendRemoteInput(wheelPkt(32768, 32768, 240)));
+            deckPill(remoteDeck, tr("向下滚动"), 0xff2c2c2e, () -> { int[] pt = scrollTarget(); sendRemoteInput(wheelPkt(pt[0], pt[1], -240)); });
+            deckPill(remoteDeck, tr("向上滚动"), 0xff2c2c2e, () -> { int[] pt = scrollTarget(); sendRemoteInput(wheelPkt(pt[0], pt[1], 240)); });
             deckPill(remoteDeck, tr("上一页"), 0xff2c2c2e, () -> sendRemoteInput(keyPkt(37, 0)));
             deckPill(remoteDeck, tr("下一页"), 0xff2c2c2e, () -> sendRemoteInput(keyPkt(39, 0)));
             deckPill(remoteDeck, tr("回车"), 0xff2c2c2e, () -> sendRemoteInput(keyPkt(13, 0)));

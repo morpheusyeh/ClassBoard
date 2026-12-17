@@ -127,7 +127,7 @@ iOS 应用从 SwiftUI 的 WindowGroup 应用主题和动态字号，应用内表
 
 iOS 文字页与媒体页共用内嵌白板画面组件。文字页展开时按当前教室拉取画面，收起、切换栏目或进入全屏预览时停止内嵌请求。iOS 的 Siri 快捷指令将操作交给前台界面。切班读取本机班级列表，发送经用户确认后复用现有白板文字投递接口。
 
-Android 原生端采用与 iOS 一致的多来源教室存储（学校 HTTPS 与局域网 HTTP `:18765`），支持同网 HMAC-SHA256 签名直连、大文件分块投递、实时讲话与原生信息推送（`InboxPushManager` 协调实时前台服务 `InboxPushService` 与省电定时 `InboxPollJobService`，与前台弹窗共用同步锁与游标，`BootReceiver` 负责开机恢复）。桌面快捷方式进入前台教师界面，选班和口述正文使用系统语音输入，学校网页由外部浏览器打开。
+Android 原生端采用与 iOS 一致的多来源教室存储（学校 HTTPS 与局域网 HTTP `:18765`），支持同网 HMAC-SHA256 签名直连、大文件分块投递、实时讲话与原生信息推送（`InboxPushManager` 协调实时前台服务 `InboxPushService`、低功耗唤醒 `InboxWakeReceiver` 的 60 秒 `AlarmManager.setAndAllowWhileIdle` 与短时 `PARTIAL_WAKE_LOCK` 兜底，以及省电定时 `InboxPollJobService`，与前台弹窗共用同步锁与游标，`BootReceiver` 负责开机恢复）。桌面快捷方式进入前台教师界面，选班和口述正文使用系统语音输入，学校网页由外部浏览器打开。
 
 管理后台从 Linux 服务端 ZIP 的 `Linux/VERSION`、Windows 教师端和白板端 ZIP 的 `ClassBoard.VERSION` 读取版本。发布时校验版本文件格式，下载列表使用包内版本。服务端解析 iOS 主 App 的 Info.plist、Android APK 的 manifest、Scriptable 文档中的 APP_VERSION 和可选语音模型版本文件。历史已记录的版本仍可显示。
 

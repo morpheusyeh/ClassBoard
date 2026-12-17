@@ -197,7 +197,7 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 <ol id="taskList"></ol><p class="help" id="taskState"></p><p role="status" aria-live="polite" id="planNote"></p>
 <div class="cardhead"><h2>最近播放记录</h2><button type="button" class="neutral" id="refreshReceipts">刷新记录</button><button type="button" id="clearLogs" disabled>清空播放记录</button></div><ol id="receiptList"></ol><button type="button" class="neutral" id="olderLogs" aria-label="加载更早的播放记录" hidden>…</button><button type="button" class="neutral" id="foldLogs" hidden>收起</button><p class="help" id="receiptNote" role="status"></p>
 </details><details class="card planner"><summary>课堂工具与声音自检</summary>
-<h3>倒计时</h3><div class="row"><select id="minutes"><option value="180">3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select><label><input id="bell" type="checkbox">结束时响铃</label><button id="timerStart">开始</button><button id="timerPause">暂停 / 继续</button><button id="timerAdd">加 1 分钟</button></div>
+<h3>倒计时</h3><div class="row"><select id="minutes"><option value="180">3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option></select><label><input id="bell" type="checkbox">结束时响铃</label><button id="timerStart">开始</button><button id="timerPause">暂停 / 继续</button><button id="timerAdd">加 1 分钟</button><button id="timerCancel">取消</button></div>
 <h3>播报自检</h3><div class="row"><button id="diagnose">检查声音设备</button><button id="testVoice">试播一句中文</button></div><p id="report" role="status"></p>
 <div id="quietBox"><h3>每日免打扰</h3><div class="row"><input type="time" id="quietFrom" value="08:00" aria-label="开始时间"><input type="time" id="quietTo" value="08:45" aria-label="结束时间"></div><div class="row"><button id="quietRead">查看时段</button><button id="quietSave">保存时段</button><button id="quietOff">关闭免打扰</button></div></div></details>
 <label class="inline help" id="rememberRow" hidden><input type="checkbox" id="remember">在这部手机上记住配对</label></section>
@@ -976,7 +976,7 @@ tool('diagnose',async()=>{
  $('report').textContent=['输出设备：'+(name||(+outputs?'有 '+outputs+' 个设备，名称未报告':'未检测到')),'中文语音合成：'+(+voice?'正常':'失败'),'白板播报音量：'+app+'%','系统音量：'+(+system>=0?system+'%':'未报告'),'系统静音：'+(mute==='1'?'已静音':mute==='0'?'未静音':'未报告')].join('\n');
 });
 tool('timerStart',()=>sceneTool('K'+($('bell').checked?'1':'0')+$('minutes').value));
-tool('timerPause',()=>sceneTool('KP'));tool('timerAdd',()=>sceneTool('KA'));
+tool('timerPause',()=>sceneTool('KP'));tool('timerAdd',()=>sceneTool('KA'));tool('timerCancel',()=>sceneTool('KC'));
 $('quietBox').hidden=!cloudMode;$('expiryRoom').hidden=!cloudMode;
 const asMinute=id=>{const t=$(id).value;if(!t)throw Error('请选择开始和结束时间。');const [h,m]=t.split(':').map(Number);return 60*h+m};
 tool('quietSave',async()=>{const a=asMinute('quietFrom'),b=asMinute('quietTo');if(a===b)throw Error('起止时间应不同。');await api('quiet',[a,b,-new Date().getTimezoneOffset()].join('|'));note('已保存每日免打扰时段。')});

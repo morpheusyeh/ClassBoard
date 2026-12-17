@@ -25,6 +25,7 @@ public final class SettingsActivity extends AppearanceActivity {
     private boolean previewExpanded;
     private String serverVer = "—", boardVer = "—";
     private boolean loadingVersions;
+    private boolean refreshOnResume;
     private TextView serverVerView, boardVerView, pushStatusView;
 
     private int dp(int n) { return BoardAppearance.dp(this, n); }
@@ -38,6 +39,15 @@ public final class SettingsActivity extends AppearanceActivity {
         if (draftPreview == null) draftPreview = "";
         render();
         refreshVersions();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (refreshOnResume) {
+            refreshOnResume = false;
+            InboxPushManager.syncPushState(this);
+            render();
+        }
     }
 
     @Override protected void onDestroy() {
@@ -198,6 +208,7 @@ public final class SettingsActivity extends AppearanceActivity {
         boolean hasSchool = !BoardSession.schoolRooms(this).isEmpty();
         boolean pushEnabled = BoardSession.isPushEnabled(this);
         boolean hasPerm = InboxPushManager.hasNotificationPermission(this);
+        boolean batteryFree = InboxPushManager.isIgnoringBatteryOptimizations(this);
 
         Switch pushSwitch = new Switch(this);
         pushSwitch.setText("开启白板消息后台推送");
@@ -239,7 +250,11 @@ public final class SettingsActivity extends AppearanceActivity {
             }
             if ("realtime".equals(mode)) {
                 diag += InboxPushManager.serviceRunning ? " · 后台服务运行中" : " · 后台服务待启动";
+                if (!InboxPushManager.lastServiceError.isEmpty()) {
+                    diag += "（" + InboxPushManager.lastServiceError + "）";
+                }
             }
+            diag += batteryFree ? " · 已忽略电池优化" : " · 未关闭电池优化（切后台可能被系统限制）";
         }
         pushStatusView = makeText(pushCard,
                 !hasSchool ? "登录学校教师账号后即可接收各授权教室的白板发件与学生反馈推送。"
@@ -257,6 +272,9 @@ public final class SettingsActivity extends AppearanceActivity {
                     openAppNotificationSettings();
                 }
             });
+        }
+        if (hasSchool && pushEnabled && !batteryFree) {
+            makeBtn(pushCard, "关闭省电/电池优化限制（防后台断推）", true, this::openBatteryOptimizationSettings);
         }
         LinearLayout pushBtns = new LinearLayout(this);
         pushBtns.setOrientation(LinearLayout.HORIZONTAL);
@@ -309,6 +327,7 @@ public final class SettingsActivity extends AppearanceActivity {
     }
 
     private void openAppNotificationSettings() {
+        refreshOnResume = true;
         Intent i = new Intent();
         if (Build.VERSION.SDK_INT >= 26) {
             i.setAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
@@ -318,6 +337,25 @@ public final class SettingsActivity extends AppearanceActivity {
             i.setData(Uri.parse("package:" + getPackageName()));
         }
         try { startActivity(i); } catch (ActivityNotFoundException ignored) {}
+    }
+
+    private void openBatteryOptimizationSettings() {
+        refreshOnResume = true;
+        if (Build.VERSION.SDK_INT >= 23) {
+            try {
+                Intent direct = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                direct.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(direct);
+                return;
+            } catch (Exception ignored) {}
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                return;
+            } catch (Exception ignored) {}
+        }
+        Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        fallback.setData(Uri.parse("package:" + getPackageName()));
+        try { startActivity(fallback); } catch (ActivityNotFoundException ignored) {}
     }
 
     private void showHelpDialog() {

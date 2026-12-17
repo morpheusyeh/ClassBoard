@@ -11,26 +11,33 @@ import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.os.Build;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import java.util.*;
 
 final class InboxPushManager {
     static final String CHANNEL_MESSAGES = "classboard_messages_v2";
     private static final String LEGACY_CHANNEL_MESSAGES = "classboard_messages";
-    static final String CHANNEL_SERVICE = "classboard_push_service";
+    static final String CHANNEL_SERVICE = "classboard_push_service_v2";
+    private static final String LEGACY_CHANNEL_SERVICE = "classboard_push_service";
     static final int SERVICE_NOTIF_ID = 1001;
     static final int JOB_ID = 2001;
+    static final int WAKE_ALARM_REQ = 2002;
+    static final long WAKE_ALARM_INTERVAL_MS = 60_000L;
     static final Object POLL_LOCK = new Object();
 
     static volatile boolean appInForeground = false;
     static volatile boolean serviceRunning = false;
     static volatile long lastPollAtMs = 0L;
     static volatile String lastPollError = "";
+    static volatile String lastServiceError = "";
 
     static void ensureChannels(Context ctx) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         try { nm.deleteNotificationChannel(LEGACY_CHANNEL_MESSAGES); } catch (Exception ignored) {}
+        try { nm.deleteNotificationChannel(LEGACY_CHANNEL_SERVICE); } catch (Exception ignored) {}
         NotificationChannel msg = new NotificationChannel(CHANNEL_MESSAGES, "白板消息推送", NotificationManager.IMPORTANCE_HIGH);
         msg.setDescription("接收各授权教室的白板发件与学生反馈通知");
         msg.enableVibration(true);
@@ -45,15 +52,27 @@ final class InboxPushManager {
         msg.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION), aa);
         nm.createNotificationChannel(msg);
 
-        NotificationChannel svc = new NotificationChannel(CHANNEL_SERVICE, "消息推送后台服务", NotificationManager.IMPORTANCE_MIN);
+        NotificationChannel svc = new NotificationChannel(CHANNEL_SERVICE, "消息推送后台服务", NotificationManager.IMPORTANCE_LOW);
         svc.setDescription("保持课堂白板实时消息推送连接");
         svc.setShowBadge(false);
+        svc.setSound(null, null);
+        svc.enableVibration(false);
         nm.createNotificationChannel(svc);
     }
 
     static boolean hasNotificationPermission(Context ctx) {
-        if (Build.VERSION.SDK_INT < 33) return true;
-        return ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        if (Build.VERSION.SDK_INT >= 33
+                && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return false;
+        }
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        return nm == null || nm.areNotificationsEnabled();
+    }
+
+    static boolean isIgnoringBatteryOptimizations(Context ctx) {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
     }
 
     static void syncPushState(Context ctx) {
@@ -64,18 +83,32 @@ final class InboxPushManager {
         JobScheduler scheduler = (JobScheduler) app.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         if (!enabled) {
             stopRealtimeService(app);
+            cancelWakeAlarm(app);
             if (scheduler != null) scheduler.cancel(JOB_ID);
             return;
         }
         if ("realtime".equals(mode)) {
-            if (scheduler != null) scheduler.cancel(JOB_ID);
+            // 实时模式同时保留低功耗定时唤醒与 JobScheduler 兜底，避免系统休眠或杀后台导致断推。
+            scheduleNextWakeAlarm(app);
+            schedulePeriodicJob(app);
             if (!serviceRunning) {
                 startRealtimeService(app);
             }
         } else {
             stopRealtimeService(app);
+            cancelWakeAlarm(app);
             schedulePeriodicJob(app);
         }
+    }
+
+    // 仅刷新后台唤醒兜底（不触发 startForegroundService），供退后台时安全调用。
+    static void ensureBackgroundSchedule(Context ctx) {
+        Context app = ctx.getApplicationContext();
+        if (!BoardSession.isPushEnabled(app) || BoardSession.schoolRooms(app).isEmpty()) return;
+        if ("realtime".equals(BoardSession.getPushMode(app))) {
+            scheduleNextWakeAlarm(app);
+        }
+        schedulePeriodicJob(app);
     }
 
     private static void startRealtimeService(Context ctx) {
@@ -83,10 +116,41 @@ final class InboxPushManager {
         try {
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(intent);
             else ctx.startService(intent);
-        } catch (Exception ignored) {
+            lastServiceError = "";
+        } catch (Exception e) {
             // Android 12+ 在受限后台无法启动前台服务时自动回退到 JobScheduler。
+            lastServiceError = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            scheduleNextWakeAlarm(ctx);
             schedulePeriodicJob(ctx);
         }
+    }
+
+    static void scheduleNextWakeAlarm(Context ctx) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = wakeAlarmPendingIntent(ctx);
+        long triggerAt = SystemClock.elapsedRealtime() + WAKE_ALARM_INTERVAL_MS;
+        try {
+            if (Build.VERSION.SDK_INT >= 23) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    static void cancelWakeAlarm(Context ctx) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        try {
+            am.cancel(wakeAlarmPendingIntent(ctx));
+        } catch (Exception ignored) {}
+    }
+
+    private static PendingIntent wakeAlarmPendingIntent(Context ctx) {
+        Intent i = new Intent(ctx, InboxWakeReceiver.class).setAction(InboxWakeReceiver.ACTION_WAKE_POLL);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        return PendingIntent.getBroadcast(ctx, WAKE_ALARM_REQ, i, flags);
     }
 
     // 登录后立即在后台初始化各教室收件游标，避免刚登录时的新消息被首次轮询当作历史跳过。
@@ -282,14 +346,13 @@ final class InboxPushManager {
               .setShowWhen(true)
               .setWhen(System.currentTimeMillis())
               .setAutoCancel(true)
+              .setOnlyAlertOnce(false)
               .setContentIntent(pi)
               .setDefaults(Notification.DEFAULT_ALL)
               .setVibrate(new long[]{0, 220, 120, 220});
-            if (Build.VERSION.SDK_INT < 26) {
-                nb.setPriority(Notification.PRIORITY_HIGH);
-            } else {
-                nb.setPriority(Notification.PRIORITY_HIGH);
-            }
+            nb.setPriority(Notification.PRIORITY_HIGH);
+            // 先清除同教室旧通知再发布，确保连续多条消息均能重新触发横幅与提示音。
+            nm.cancel(notifId);
             nm.notify(notifId, nb.build());
         }
     }
