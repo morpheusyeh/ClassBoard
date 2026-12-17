@@ -951,6 +951,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                     }
                 }
             }
+            // 三列原生滚轮拨动时/分/秒；选满 24 小时时锁定分、秒为 0，确保总时长不超过 86400 秒。
             HStack(spacing: 0) {
                 Picker(boardString("时"), selection: Binding(
                     get: { clampedHours },

@@ -1,5 +1,10 @@
 # 本地测试与真机验收
 
+- **全端 24 小时三列滚轮自定义倒计时**：
+  - **本地编译与校验**：Windows 白板（MinGW-w64 `Windows-Receiver/source/build.py` 产出 `ClassBoard.exe` 并打包 `ClassBoard-Windows-Receiver-Light.zip`，`552,089 B`）、Windows 教师端（Roslyn 4.11.0 + `build_launcher.py` 打包 `ClassBoard-Windows-Teacher.zip`，`3,339,906 B`）、Android 调试包（`gradle --no-daemon :app:assembleDebug` 并 `adb install -r` 安装至测试机 `XT2201_2`）、网页脚本语法（`Linux/phone.html`、`Windows-Receiver/source/phone.html`）、`tests/web-preview.cjs`、`tests/inbox-poll.cjs`、`tests/playback-display.cjs` 与 `tests/ios-source-membership.py` 全部通过。
+  - **学校服务器与 GitHub Release**：已将 `ClassBoard-Windows-Receiver-Light.zip`（`receiver` 槽位，`sha256=665df8fdf359...`）与 `ClassBoard-Windows-Teacher.zip`（`teacher` 槽位，`sha256=b20552c5a057...`）上传学校服务器下载中心并核对 `/downloads/list` `MATCH`（保留线上 CI 固定签名 Android APK 未覆盖）。iOS 通过 [Actions 构建 50052026489](https://github.com/morpheusyeh/ClassBoard/actions/runs/50052026489) 编出并通过 `python tests/ios-ipa.py` 验包（`3.6.16 (30)`，`10,117,429 B`，`sha256=fe32669e4ae5...`），已替换 [v3.6.16 Release](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.16) 中的 `ClassBoardTeacher-ios.ipa` 与 `SHA256SUMS.txt`。
+  - **待真机验收**：在 Windows 白板与各控制端分别拨动滚轮测试 30 秒、1 分 30 秒、1 小时与 24 小时倒计时，核对满 1 小时 `HH:MM:SS` 与不足 1 小时 `MM:SS` 切换、24 小时时分/秒锁定、暂停/继续、加 1 分钟、取消及本机偏好恢复。
+
 - 构建 50005997130 通过回归和 Windows x64 打包。两个 ZIP 的 CRC、版本、语音模型差异及 EXE 一致性通过，GitHub v3.6.16 已替换两包并更新 SHA256SUMS.txt，远端摘要与本地相符；新版白板轻量包（`549,305 B`，`sha256=71b6612f6835...`）已重新上传至学校服务器下载中心并核对 `/downloads/list` `receiver` 槽位 `MATCH`。
 
 - Windows 真机待测。分别在运行和暂停时取消倒计时，确认桌面立即可点击、无空白遮罩且原定结束时间不再响铃。重新开始后核对数字单行居中。
