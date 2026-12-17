@@ -57,6 +57,7 @@ jobs:
           receiver=false
           teacher=false
           ios=false
+          android=false
 
           if [[ "${{ github.ref }}" == refs/tags/v* ]] || [[ "${{ github.event_name }}" == "workflow_dispatch" && ( "${{ inputs.publish_release }}" == "true" || "${{ inputs.target }}" == "all" ) ]]; then
             linux=true; receiver=true; teacher=true; ios=true; android=true
