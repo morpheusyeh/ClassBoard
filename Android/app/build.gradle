@@ -7,7 +7,7 @@ android {
         minSdk 24
         targetSdk 34
         versionCode 31
-        versionName '3.6.15'
+        versionName '3.6.16'
     }
     signingConfigs {
         // CI 或本机提供固定签名密钥时复用到 debug 构建，确保每次生成的 APK 证书一致、可直接覆盖安装。

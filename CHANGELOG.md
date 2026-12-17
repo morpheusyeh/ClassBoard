@@ -2,6 +2,8 @@
 
 ## 未发布
 
+## v3.6.16
+
 - **iOS 原生端多窗口滚轮定位修复（[BoardPreview.swift](iOS/ClassBoard/Sources/BoardPreview.swift)、[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）**：修复白板打开多个窗口时点击「向上滚动 / 向下滚动」始终向屏幕正中 `(32768, 32768)` 发送滚轮事件、只能在固定窗口滚动的问题。改为由 `BoardInputChannel` 记录最近一次点击/拖拽落点与当前可见视口区域：落点仍在当前视口内时优先向该落点发送滚轮，尚未点击或已缩放平移离开旧落点时回退到当前可见画面中心。已同步补充 [tests/ios-control.py](tests/ios-control.py) 用例并通过 `python tests/ios-source-membership.py` 校验，且已通过 [Actions iOS 构建 49965035558](https://github.com/morpheusyeh/ClassBoard/actions/runs/49965035558)（待真机复测）。
 - **Android 原生教师端恢复开发与真机体验修复（v3.6.15 / versionCode 31，对齐 iOS 全功能并新增安卓原生信息推送）**：
   - **本轮新增交互、图标与全端倒计时优化（versionCode 31，待提交推送并触发 Actions 编译复测）**：
