@@ -1,8 +1,8 @@
 # 当前开发进度
 
-- GitHub v3.6.16 已换用构建 50005997130 的白板完整版和轻量版，验包通过，待真机验证。
+- GitHub v3.6.16 已换用构建 50005997130 的白板完整版和轻量版，验包通过；新版白板轻量包（`549,305 B`，`sha256=71b6612f6835...`）已重新上传学校服务器下载中心并核对 `MATCH`，待 Windows 真机验证。
 
-- Windows 白板 `814ddd3` 将倒计时字号上限从可用高度的 2/3 调到 2/5。`KC` 隐藏展示后直接返回，避免 `pop()` 再次显示全屏窗口。学校下载中心此前上传的 `49995864484` 未包含此修复。
+- Windows 白板 `814ddd3` 将倒计时字号上限从可用高度的 2/3 调到 2/5。`KC` 隐藏展示后直接返回，避免 `pop()` 再次显示全屏窗口。
 
 - **v3.6.16 五端产物已上传学校服务器并完成热更新**：已将 `server`（`3,919,121 B`）、`receiver` 轻量包（`549,304 B`，含 `14a267d` 倒计时取消后会重新显示遮罩的问题，构建 [49995864484](https://github.com/morpheusyeh/ClassBoard/actions/runs/49995864484)）、`teacher`（`3,338,364 B`）、`ios`（`10,103,643 B`）与 `android`（`839,316 B`，`versionCode 31`，构建 [49983624642](https://github.com/morpheusyeh/ClassBoard/actions/runs/49983624642)）上传至学校服务器下载中心并核对 SHA-256 全部 `MATCH`；服务端 `/version` 已自动切换至 `3.6.16`（7/7 槽位就绪），待各端真机复测。
 - 已修复 **iOS 原生端多窗口远程滚动只操作固定窗口的问题**（[BoardPreview.swift](iOS/ClassBoard/Sources/BoardPreview.swift)、[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)）：`BoardInputChannel` 记录最近一次控屏点击/拖拽落点与可见视口区域，内嵌及全屏「向上滚动 / 向下滚动」优先作用于最近点击/拖拽的目标窗口，平移缩放离开旧落点或未点击时回退到当前可见视口中心。已更新 [tests/ios-control.py](tests/ios-control.py) 回归用例并通过 `tests/ios-source-membership.py` 与 [Actions iOS 构建 49965035558](https://github.com/morpheusyeh/ClassBoard/actions/runs/49965035558)（待 iPhone 真机复测）。
