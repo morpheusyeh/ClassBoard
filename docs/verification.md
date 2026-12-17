@@ -1,5 +1,9 @@
 # 本地测试与真机验收
 
+- 构建 50005997130 通过回归和 Windows x64 打包。两个 ZIP 的 CRC、版本、语音模型差异及 EXE 一致性通过，GitHub v3.6.16 已替换两包并更新 SHA256SUMS.txt，远端摘要与本地相符。
+
+- Windows 真机待测。分别在运行和暂停时取消倒计时，确认桌面立即可点击、无空白遮罩且原定结束时间不再响铃。重新开始后核对数字单行居中。
+
 - **`v3.6.16` 五端上传学校服务器与校验**：已将 [v3.6.16](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.16) 全部五项受维护产物上传学校服务器下载中心并核对 `/downloads/list` SHA-256 全部 `MATCH`：`server`（`3,919,121 B`）、`receiver` 轻量包（`549,304 B`，构建 [49995864484](https://github.com/morpheusyeh/ClassBoard/actions/runs/49995864484)）、`teacher`（`3,338,364 B`）、`ios`（`10,103,643 B`）、`android`（`839,316 B`，`versionCode 31`，构建 [49983624642](https://github.com/morpheusyeh/ClassBoard/actions/runs/49983624642)）；服务端 `/version` 已自动切换至 `3.6.16`（7/7 槽位就绪）。以下真机验收项仍待现场复测。
 - **Android 后台推送加固、双端指定窗口滚动、全端倒计时取消与大字号、Android 去白边自适应图标（`v3.6.16` / `versionCode 31`）**：全端 `v3.6.16` Release 已通过 Actions 构建 [49983112726](https://github.com/morpheusyeh/ClassBoard/actions/runs/49983112726)（含 Linux / Windows 白板 / Windows 教师端 / iOS）；Android `versionCode 31` APK 已通过 Actions 构建 [49983624642](https://github.com/morpheusyeh/ClassBoard/actions/runs/49983624642)（`0.79 MB`）。待真机验收：① Android 固定签名覆盖安装及桌面图标无白圈；② 切后台/锁屏推送到达（配合关闭电池优化限制）；③ Android 与 iOS 多窗口下「向上/向下滚动」作用于目标窗口；④ Android 控制白板输入多行文字时键盘不遮挡发送按钮；⑤ 各端倒计时「取消倒计时」与白板大字号单行显示。
 - **三端在线状态、文件保存回执与 iOS 交互优化**：本地已通过 `make -C Linux/native`（0 警告）、`python3 Windows-Receiver/source/build.py`（0 警告）、`python3 tests/ios-source-membership.py`、`bash tests/regression.sh` 全量回归与 `Linux/teacher.html` JS 语法检查；尚未执行 Actions 编译（Windows 教师端 .NET 与 macOS Xcode）、验包、服务器上传及真机验收。待真机验收：① 网页/Windows 教师端/iOS「关于」核对服务端与白板端在线/离线状态及版本；② 三端通过局域网与学校中转发送文件，核对自动回执「已保存到白板：下载\\<文件名>」及重名编号、失败原因；③ iOS 点击「从相册选照片或视频」单次即稳定弹出；④ iOS「看视频」画面位置及下方选项在大字号与横屏下的排版；⑤ iOS「看白板」竖屏「向下滚动」与横屏操控快捷按钮。
