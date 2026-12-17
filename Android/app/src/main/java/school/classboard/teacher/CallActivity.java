@@ -566,7 +566,7 @@ public final class CallActivity extends AppearanceActivity {
     }
 
     private void promptRemoteText() {
-        ScrollView wrap = new ScrollView(this);
+        android.widget.ScrollView wrap = new android.widget.ScrollView(this);
         wrap.setFillViewport(true);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);

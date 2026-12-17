@@ -1873,7 +1873,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                     }
                 }).setNegativeButton(tr("取消"), null).create();
         if (dlg.getWindow() != null) {
-            dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+            dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
         }
         dlg.show();
     }
