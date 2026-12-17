@@ -1,5 +1,6 @@
 # ClassBoard 交接记录
 
+- **v3.6.16 五端已上传学校服务器下载中心（`/version` 已热更新至 `3.6.16`）**：已上传 `server`（`3,919,121 B`）、`receiver` 轻量包（`549,304 B`，含 `14a267d` `KC` 倒计时取消队列修复，构建 [49995864484](https://github.com/morpheusyeh/ClassBoard/actions/runs/49995864484)）、`teacher`（`3,338,364 B`）、`ios`（`10,103,643 B`）与 `android`（`839,316 B`，`versionCode 31`，构建 [49983624642](https://github.com/morpheusyeh/ClassBoard/actions/runs/49983624642)），`/downloads/list` 五槽位 SHA-256 全部 `MATCH` 且 `ver=3.6.16`（`asr` 与 `scriptable` 保持原样）。交接后按 [docs/verification.md](docs/verification.md) 在真机复测 Android 推送/滚动/图标、iOS 多窗口滚动/看视频/相册及各端倒计时取消与文件回执。
 - **iOS 多窗口远程滚动定位修复（已通过 [Actions iOS 构建 49965035558](https://github.com/morpheusyeh/ClassBoard/actions/runs/49965035558)，待真机复测）**：修复 [BoardPreview.swift](iOS/ClassBoard/Sources/BoardPreview.swift) 与 [BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift) 中「向上滚动 / 向下滚动」固定发往屏幕正中 `(32768, 32768)` 导致多窗口时只滚动固定窗口的问题；现由 `BoardInputChannel` 跟踪最近点击/拖拽落点与当前可见视口，优先滚动当前操作窗口，缩放平移离开后回退至当前可见画面中心。已更新 [tests/ios-control.py](tests/ios-control.py) 并通过 `tests/ios-source-membership.py`。
 - **Android 原生教师端恢复开发与后台推送加固（v3.6.15 / versionCode 31，待提交推送并触发 CI 构建 APK 及真机复测）**：
   - 按 iOS v3.6.15 全部功能（不含 iOS 推送）完成 Android 原生端重写与补齐，并接入 Android 原生信息推送（实时前台服务 + 省电 `JobScheduler` + 开机恢复，不依赖外部推送服务）。
