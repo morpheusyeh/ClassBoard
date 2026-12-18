@@ -433,7 +433,8 @@ final class BoardApi {
 
     // 学校账号通用接口
     String post(String path, byte[] data, String revision) throws Exception {
-        String ct = "/account/login".equals(path) ? "application/x-www-form-urlencoded" : "application/octet-stream";
+        String ct = ("/account/login".equals(path) || "/account/register".equals(path))
+                ? "application/x-www-form-urlencoded" : "application/octet-stream";
         return new String(httpExchange(base + path, "POST", data, ct, token, revision, null, null, 10000, 30000, 262144), StandardCharsets.UTF_8);
     }
 
@@ -442,6 +443,29 @@ final class BoardApi {
         String token = new BoardApi(origin, "").post("/account/login", bytes(body), null).trim();
         if (!token.matches("[a-f0-9]{32}")) throw new IOException("服务器登录响应无效。");
         return token;
+    }
+
+    // 教师自助注册：与服务端保持一致的账号与密码校验，并把 409/400/429 转成可读提示。
+    static String register(String origin, String user, String password) throws Exception {
+        String u = user == null ? "" : user.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!u.matches("[a-z0-9][a-z0-9-]{0,30}") || "admin".equals(u)) {
+            throw new IOException("账号需为 1–31 位小写字母、数字或连字符，不能使用 admin。");
+        }
+        if (password == null || password.codePointCount(0, password.length()) < 10
+                || password.getBytes(StandardCharsets.UTF_8).length > 128) {
+            throw new IOException("密码至少 10 位且不超过 128 字节。");
+        }
+        String body = "user=" + form(u) + "&password=" + form(password);
+        try {
+            String token = new BoardApi(origin, "").post("/account/register", bytes(body), null).trim();
+            if (!token.matches("[a-f0-9]{32}")) throw new IOException("服务器注册响应无效。");
+            return token;
+        } catch (Failure e) {
+            if (e.code == 409 || "exists".equals(e.rawBody)) throw new IOException("该教师账号已被占用，请更换账号名。");
+            if (e.code == 429 || "wait".equals(e.rawBody)) throw new IOException("操作过于频繁，请稍后再试。");
+            if (e.code == 400 || "invalid".equals(e.rawBody)) throw new IOException("账号或密码格式无效（账号限小写字母、数字或连字符，密码至少 10 位）。");
+            throw e;
+        }
     }
 
     static void logoutAsync(String origin, String token) {

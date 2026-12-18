@@ -1,6 +1,7 @@
 // 统一管理 App Craft Pro 视觉色系、柔光底场、玻璃卡片、同心圆角、字体与按压反馈。
 package school.classboard.teacher;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -8,7 +9,13 @@ import android.graphics.*;
 import android.graphics.drawable.*;
 import android.os.Build;
 import android.provider.Settings;
+import android.transition.AutoTransition;
+import android.transition.TransitionManager;
 import android.view.*;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.Interpolator;
+import android.view.animation.OvershootInterpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.Button;
 import android.widget.TextView;
 
@@ -220,6 +227,11 @@ final class BoardAppearance {
         }
     }
 
+    private static final Interpolator EASE_OUT = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
+    private static final Interpolator PRESS_DOWN = new DecelerateInterpolator(1.8f);
+    private static final Interpolator SPRING_UP = new OvershootInterpolator(2.2f);
+
+    // 物理按压反馈：按下时压缩下沉并触发轻触觉，抬起或滑出边界时欠阻尼弹性回弹；减少动态效果时仅保留触觉反馈。
     @SuppressWarnings("ClickableViewAccessibility")
     static void attachPressFeedback(View v) {
         v.setOnTouchListener((view, event) -> {
@@ -227,12 +239,87 @@ final class BoardAppearance {
             boolean reduced = reduceMotion(view.getContext());
             if (act == MotionEvent.ACTION_DOWN) {
                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                if (!reduced) view.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start();
+                if (!reduced) {
+                    view.animate().cancel();
+                    view.animate().scaleX(0.95f).scaleY(0.95f)
+                            .translationY(dp(view.getContext(), 1))
+                            .alpha(0.92f)
+                            .setDuration(85)
+                            .setInterpolator(PRESS_DOWN)
+                            .start();
+                }
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                if (!reduced) {
+                    float x = event.getX(), y = event.getY();
+                    boolean inside = x >= 0 && y >= 0 && x <= view.getWidth() && y <= view.getHeight();
+                    if (!inside && view.getScaleX() < 0.99f) {
+                        releasePress(view);
+                    }
+                }
             } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                if (!reduced) view.animate().scaleX(1f).scaleY(1f).setDuration(140).start();
+                if (!reduced) releasePress(view);
             }
             return false;
         });
+    }
+
+    private static void releasePress(View view) {
+        view.animate().cancel();
+        view.animate().scaleX(1f).scaleY(1f)
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(190)
+                .setInterpolator(SPRING_UP)
+                .start();
+    }
+
+    // 界面/标签切换动效（0.20s 零重影定向滑入 + 淡入）；direction: 1 向右切换，-1 向左切换，0 轻浮入。
+    static void animatePageSwap(View target, int direction) {
+        if (target == null || reduceMotion(target.getContext())) return;
+        target.animate().cancel();
+        float shiftX = direction == 0 ? 0f : direction * dp(target.getContext(), 18);
+        float shiftY = direction == 0 ? dp(target.getContext(), 10) : 0f;
+        target.setAlpha(0f);
+        target.setTranslationX(shiftX);
+        target.setTranslationY(shiftY);
+        target.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .translationY(0f)
+                .setDuration(direction == 0 ? 190 : 210)
+                .setInterpolator(EASE_OUT)
+                .start();
+    }
+
+    // 展开/收起、工具栏切换等局部布局变化动效，遵循 0.20s 克制时长并适配减少动态效果。
+    static void beginLayoutTransition(ViewGroup container) {
+        if (container == null || reduceMotion(container.getContext())) return;
+        AutoTransition tr = new AutoTransition();
+        tr.setDuration(200);
+        tr.setInterpolator(EASE_OUT);
+        TransitionManager.beginDelayedTransition(container, tr);
+    }
+
+    // 折叠箭头平滑旋转（0° 收起 / 180° 展开）。
+    static void animateChevron(View chevron, boolean expanded) {
+        if (chevron == null) return;
+        float target = expanded ? 180f : 0f;
+        if (reduceMotion(chevron.getContext())) {
+            chevron.setRotation(target);
+            return;
+        }
+        chevron.animate().cancel();
+        chevron.animate().rotation(target).setDuration(180).setInterpolator(EASE_OUT).start();
+    }
+
+    static void applyActivityEnterTransition(Activity a) {
+        if (a == null || reduceMotion(a)) return;
+        a.overridePendingTransition(R.anim.cb_slide_in_right, R.anim.cb_slide_out_left);
+    }
+
+    static void applyActivityExitTransition(Activity a) {
+        if (a == null || reduceMotion(a)) return;
+        a.overridePendingTransition(R.anim.cb_slide_in_left, R.anim.cb_slide_out_right);
     }
 
     void styleStopButton(Context ctx, Button b) {

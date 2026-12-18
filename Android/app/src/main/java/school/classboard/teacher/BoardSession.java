@@ -397,6 +397,9 @@ final class BoardSession {
         EN_MAP.put("添加教室", "Add Classroom");
         EN_MAP.put("服务端网页", "Server Web");
         EN_MAP.put("教师工作台", "Teacher Console");
+        EN_MAP.put("教师管理台", "Teacher Console");
+        EN_MAP.put("注册教师账号", "Register Teacher");
+        EN_MAP.put("打开教师管理台", "Open Teacher Console");
         EN_MAP.put("管理后台", "Admin Console");
         EN_MAP.put("调整白板图片", "Adjust Board Photo");
         EN_MAP.put("操控白板", "Control");
@@ -424,6 +427,7 @@ final class BoardSession {
         EN_MAP.put("分", "min");
         EN_MAP.put("秒", "sec");
         EN_MAP.put("倒计时时长需在 1 秒至 24 小时之间。", "Countdown duration must be between 1 second and 24 hours.");
+        EN_MAP.put("课堂倒计时", "Classroom Countdown");
     }
 
     static String tr(Context ctx, String zh) {

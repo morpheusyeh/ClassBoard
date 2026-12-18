@@ -298,16 +298,31 @@ sealed partial class Teacher {
         Add(shelfCard,"名称（保存时填写）",shelfName);
         ShelfButtons(shelfCard,"教室分组",groups,true);ShelfButtons(shelfCard,"通知模板",templates,false);
         var tools=Page("课堂工具","课堂倒计时、播报声音自检与每日免打扰");
-        var timerCard=Card(tools,"课堂倒计时");
-        var presetRow=Row();timerCard.Controls.Add(presetRow);
+        var timerCard=Card(tools);
+        // 倒计时默认收起，点击标题按钮展开或收起三列拨盘与操作区。
+        var timerBody=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Visible=false,Margin=new Padding(0,6,0,0),Padding=new Padding(0)};
+        Func<string> timerSummary=()=>{
+            int h=(int)hours.Value,m=h>=24?0:(int)minutes.Value,s=h>=24?0:(int)seconds.Value;
+            return h>0?string.Format("{0:D2}:{1:D2}:{2:D2}",h,m,s):string.Format("{0:D2}:{1:D2}",m,s);
+        };
+        var timerToggle=new Button{AutoSize=true,Height=34,Font=new Font(WorkspaceTypography.Family,11f,FontStyle.Bold),Padding=new Padding(10,4,10,4),Margin=new Padding(0)};
+        StyleNeutral(timerToggle);
+        Action refreshTimerToggle=()=>{timerToggle.Text=(timerBody.Visible?"▾ 课堂倒计时 · ":"▸ 课堂倒计时 · ")+timerSummary();};
+        timerToggle.Click+=(s,e)=>{timerBody.Visible=!timerBody.Visible;refreshTimerToggle();};
+        timerCard.Controls.Add(timerToggle);
+        timerCard.Controls.Add(timerBody);
+        var presetRow=Row();timerBody.Controls.Add(presetRow);
         foreach(int presetSec in new[]{60,180,300,600,900,3600,86400}){
             int p=presetSec;
             var pb=new Button{Text=p>=3600?(p/3600)+" 小时":(p/60)+" 分钟",AutoSize=true,Height=30,Padding=new Padding(8,0,8,0),Margin=new Padding(0,0,6,0)};
             pb.Click+=(s,e)=>{hours.Value=p/3600;minutes.Value=(p%3600)/60;seconds.Value=0;};
             presetRow.Controls.Add(pb);
         }
-        hours.ValueChanged+=(s,e)=>{bool cap=hours.Value>=24;if(cap){if(minutes.Value!=0)minutes.Value=0;if(seconds.Value!=0)seconds.Value=0;}minutes.Enabled=!cap;seconds.Enabled=!cap;};
-        var timerRow=Row();timerCard.Controls.Add(timerRow);
+        hours.ValueChanged+=(s,e)=>{bool cap=hours.Value>=24;if(cap){if(minutes.Value!=0)minutes.Value=0;if(seconds.Value!=0)seconds.Value=0;}minutes.Enabled=!cap;seconds.Enabled=!cap;refreshTimerToggle();};
+        minutes.ValueChanged+=(s,e)=>refreshTimerToggle();
+        seconds.ValueChanged+=(s,e)=>refreshTimerToggle();
+        refreshTimerToggle();
+        var timerRow=Row();timerBody.Controls.Add(timerRow);
         // 滚轮式三列拨盘（支持鼠标滚轮上下拨动、点击上下项步进，同时与 NumericUpDown 偏好同步）。
         Func<NumericUpDown,string,Panel> makeDrum=(num,unit)=>{
             int maxVal=(int)num.Maximum;
@@ -342,7 +357,7 @@ sealed partial class Teacher {
         timerRow.Controls.Add(makeDrum(minutes,"分"));
         timerRow.Controls.Add(makeDrum(seconds,"秒"));
         timerRow.Controls.Add(bell);
-        var r=Row();timerCard.Controls.Add(r);
+        var r=Row();timerBody.Controls.Add(r);
         var tStart=ActionButton(r,"开始倒计时",()=>{
             int total=(int)hours.Value*3600+(hours.Value>=24?0:(int)minutes.Value*60+(int)seconds.Value);
             if(total<1||total>86400)throw new Exception("倒计时时长需在 1 秒至 24 小时之间。");

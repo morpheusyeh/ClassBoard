@@ -206,7 +206,7 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 <ol id="taskList"></ol><p class="help" id="taskState"></p><p role="status" aria-live="polite" id="planNote"></p>
 <div class="cardhead"><h2>最近播放记录</h2><button type="button" class="neutral" id="refreshReceipts">刷新记录</button><button type="button" id="clearLogs" disabled>清空播放记录</button></div><ol id="receiptList"></ol><button type="button" class="neutral" id="olderLogs" aria-label="加载更早的播放记录" hidden>…</button><button type="button" class="neutral" id="foldLogs" hidden>收起</button><p class="help" id="receiptNote" role="status"></p>
 </details><details class="card planner"><summary>课堂工具与声音自检</summary>
-<h3>倒计时</h3><div class="row"><select id="minutes" aria-label="倒计时预设时长"><option value="60">1 分钟</option><option value="180" selected>3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option><option value="900">15 分钟</option><option value="3600">1 小时</option><option value="86400">24 小时</option><option value="custom">自定义</option></select><label><input id="bell" type="checkbox">结束时响铃</label></div><div class="timer-wheels" aria-label="倒计时滚轮"><div class="wheel-col" id="wheelHour" role="listbox" aria-label="小时"></div><div class="wheel-col" id="wheelMin" role="listbox" aria-label="分钟"></div><div class="wheel-col" id="wheelSec" role="listbox" aria-label="秒"></div></div><div class="row"><button id="timerStart">开始</button><button id="timerPause">暂停 / 继续</button><button id="timerAdd">加 1 分钟</button><button id="timerCancel">取消</button></div>
+<details id="timerFold" class="timer-fold"><summary>倒计时 <span id="timerSummary">03:00</span></summary><div class="row"><select id="minutes" aria-label="倒计时预设时长"><option value="60">1 分钟</option><option value="180" selected>3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option><option value="900">15 分钟</option><option value="3600">1 小时</option><option value="86400">24 小时</option><option value="custom">自定义</option></select><label><input id="bell" type="checkbox">结束时响铃</label></div><div class="timer-wheels" aria-label="倒计时滚轮"><div class="wheel-col" id="wheelHour" role="listbox" aria-label="小时"></div><div class="wheel-col" id="wheelMin" role="listbox" aria-label="分钟"></div><div class="wheel-col" id="wheelSec" role="listbox" aria-label="秒"></div></div><div class="row"><button id="timerStart">开始</button><button id="timerPause">暂停 / 继续</button><button id="timerAdd">加 1 分钟</button><button id="timerCancel">取消</button></div></details>
 <h3>播报自检</h3><div class="row"><button id="diagnose">检查声音设备</button><button id="testVoice">试播一句中文</button></div><p id="report" role="status"></p>
 <div id="quietBox"><h3>每日免打扰</h3><div class="row"><input type="time" id="quietFrom" value="08:00" aria-label="开始时间"><input type="time" id="quietTo" value="08:45" aria-label="结束时间"></div><div class="row"><button id="quietRead">查看时段</button><button id="quietSave">保存时段</button><button id="quietOff">关闭免打扰</button></div></div></details>
 <label class="inline help" id="rememberRow" hidden><input type="checkbox" id="remember">在这部手机上记住配对</label></section>
@@ -1014,6 +1014,12 @@ function scrollWheelTo(id,val,smooth){
  if(Math.round(el.scrollTop/wheelItemH)!==val)el.scrollTo({top:val*wheelItemH,behavior:smooth&&!reducedMotion?'smooth':'auto'});
  paintWheelActive(id,val);
 }
+function updateTimerSummary(){
+ const el=$('timerSummary');if(!el)return;
+ const h=timerState.h,m=h>=24?0:timerState.m,s=h>=24?0:timerState.s;
+ const p=n=>String(n).padStart(2,'0');
+ el.textContent=h>0?(p(h)+':'+p(m)+':'+p(s)):(p(m)+':'+p(s));
+}
 function syncWheelUI(smooth){
  const cap=timerState.h>=24;
  if(cap){timerState.m=0;timerState.s=0}
@@ -1025,6 +1031,7 @@ function syncWheelUI(smooth){
  const total=timerState.h*3600+timerState.m*60+timerState.s;
  const sel=$('minutes'),match=String(total);
  sel.value=Array.from(sel.options).some(o=>o.value===match)?match:'custom';
+ updateTimerSummary();
 }
 function setWheelValue(key,val,saveNow){
  timerState[key]=val;
@@ -1034,10 +1041,13 @@ function setWheelValue(key,val,saveNow){
  const total=timerState.h*3600+timerState.m*60+timerState.s;
  const sel=$('minutes'),match=String(total);
  sel.value=Array.from(sel.options).some(o=>o.value===match)?match:'custom';
+ updateTimerSummary();
  if(saveNow&&typeof saveRoomOptions==='function')saveRoomOptions();
 }
 buildWheel('wheelHour',24,'时','h');buildWheel('wheelMin',59,'分','m');buildWheel('wheelSec',59,'秒','s');
 syncWheelUI(false);
+// 倒计时默认收起；展开后立即将三列滚轮同步到当前保存的时长位置。
+if($('timerFold'))$('timerFold').addEventListener('toggle',()=>{if($('timerFold').open)syncWheelUI(false)});
 $('minutes').addEventListener('change',()=>{
  const v=Number($('minutes').value);
  if(Number.isInteger(v)&&v>=1&&v<=86400){

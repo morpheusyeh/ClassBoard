@@ -120,6 +120,8 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     @Published var nickname = ""
     @Published var username = ""
     @Published var password = ""
+    @Published var confirmPassword = ""
+    @Published var registeringTeacher = false
     private var aliases: [String: String]
     private var removed: Set<URL>
     init() {
@@ -677,7 +679,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
     }
 
-    private func loginToServer(_ entered: Connection) async throws -> String {
+    private func loginToServer(_ entered: Connection, register: Bool = false) async throws -> String {
         guard var components = URLComponents(url: entered.base, resolvingAgainstBaseURL: false) else { throw BoardError(boardString("地址无效。")) }
         components.path = ""
         guard let origin = components.url else { throw BoardError(boardString("地址无效。")) }
@@ -690,18 +692,47 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Board-Key") }
             let (data, response) = try await network.data(for: req)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw BoardError(boardString("登录失败，请核对账号、密码或稍后重试。")) }
-            return String(decoding: data, as: UTF8.self)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let text = String(decoding: data, as: UTF8.self)
+            guard statusCode == 200 else {
+                if register {
+                    if statusCode == 409 || text == "exists" { throw BoardError(boardString("该教师账号已被占用，请更换账号名。")) }
+                    if statusCode == 429 || text == "wait" { throw BoardError(boardString("操作过于频繁，请稍后再试。")) }
+                    if statusCode == 400 || text == "invalid" { throw BoardError(boardString("账号需为 1–31 位小写字母、数字或连字符（不能为 admin），密码至少 10 位。")) }
+                    throw BoardError(boardString("注册失败，请检查服务器地址或稍后重试。"))
+                }
+                throw BoardError(boardString("登录失败，请核对账号、密码或稍后重试。"))
+            }
+            return text
+        }
+        let rawUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedUser = register ? rawUser.lowercased() : rawUser
+        if register {
+            guard normalizedUser.range(of: "^[a-z0-9][a-z0-9-]{0,30}$", options: .regularExpression) != nil, normalizedUser != "admin" else {
+                throw BoardError(boardString("账号需为 1–31 位小写字母、数字或连字符，不能使用 admin。"))
+            }
+            guard password.unicodeScalars.count >= 10, password.utf8.count <= 128 else {
+                throw BoardError(boardString("密码至少 10 位且不超过 128 字节。"))
+            }
+            guard password == confirmPassword else {
+                throw BoardError(boardString("两次输入的密码不一致。"))
+            }
         }
         let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
-        guard let user = username.trimmingCharacters(in: .whitespacesAndNewlines).addingPercentEncoding(withAllowedCharacters: safe),
+        guard let user = normalizedUser.addingPercentEncoding(withAllowedCharacters: safe),
               let secret = password.addingPercentEncoding(withAllowedCharacters: safe) else { throw BoardError(boardString("账号或密码无效。")) }
-        let token = try await exchange("login", "user="+user+"&password="+secret)
+        let token = try await exchange(register ? "register" : "login", "user="+user+"&password="+secret)
         guard token.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil else { throw BoardError(boardString("登录响应无效。")) }
+        username = normalizedUser
         password = ""
+        confirmPassword = ""
+        if register {
+            registeringTeacher = false
+            return boardString("教师账号已注册，请打开「教师管理台」注册并管理你的教室。")
+        }
         let rows = try await exchange("rooms", "", token)
         let allowed = parseRooms(rows, origin: origin, token: token)
-        guard !allowed.isEmpty else { throw BoardError(boardString("请让管理员给这个账号分配教室。")) }
+        guard !allowed.isEmpty else { throw BoardError(boardString("当前账号尚无教室，请打开「教师管理台」注册教室。")) }
         let explicit = entered.base.path.hasPrefix("/b/")
         if explicit && !allowed.contains(where: { $0.base == entered.base }) { throw BoardError(boardString("账号没有这间教室的权限。")) }
         let visible = allowed.filter { !removed.contains($0.base) || (explicit && $0.base == entered.base) }
@@ -735,7 +766,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func pair() {
         perform {
             var board = try Connection.parse(self.address, pin: self.pin)
-            if board.base.scheme == "https" { return try await self.loginToServer(board) }
+            if board.base.scheme == "https" { return try await self.loginToServer(board, register: self.registeringTeacher) }
             board.token = try await self.call(board, "pair", board.pin)
             guard board.token.utf8.count == 32,
                   board.token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
@@ -912,6 +943,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     @AppStorage("teacher.timer.minutes") private var minutes = 3
     @AppStorage("teacher.timer.seconds") private var seconds = 0
     @AppStorage("teacher.timer.bell") private var bell = true
+    @State private var timerExpanded = false
     @State private var start = Date()
     @State private var end = Date()
     @State private var note = ""
@@ -928,88 +960,93 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
     var body: some View {
         Section(boardString("课堂工具")) {
-            HStack {
-                Text(boardString("倒计时"))
-                Spacer()
-                Text(durationLabel).font(.title3.weight(.semibold)).monospacedDigit()
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach([60, 180, 300, 600, 900, 3600, 86400], id: \.self) { preset in
-                        let active = totalSeconds == preset
-                        let label = preset >= 3600
-                            ? boardString("%d 小时", preset / 3600)
-                            : boardString("%d 分钟", preset / 60)
-                        Button(label) {
-                            hours = preset / 3600
-                            minutes = (preset % 3600) / 60
-                            seconds = 0
+            // 倒计时默认收起，避免三列滚轮占用课堂工具页首屏空间；点击标题行展开或收起。
+            DisclosureGroup(isExpanded: $timerExpanded) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach([60, 180, 300, 600, 900, 3600, 86400], id: \.self) { preset in
+                            let active = totalSeconds == preset
+                            let label = preset >= 3600
+                                ? boardString("%d 小时", preset / 3600)
+                                : boardString("%d 分钟", preset / 60)
+                            Button(label) {
+                                hours = preset / 3600
+                                minutes = (preset % 3600) / 60
+                                seconds = 0
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(active ? .accentColor : .secondary)
+                            .controlSize(.small)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(active ? .accentColor : .secondary)
-                        .controlSize(.small)
                     }
                 }
-            }
-            // 三列原生滚轮拨动时/分/秒；选满 24 小时时锁定分、秒为 0，确保总时长不超过 86400 秒。
-            HStack(spacing: 0) {
-                Picker(boardString("时"), selection: Binding(
-                    get: { clampedHours },
-                    set: { v in
-                        hours = min(24, max(0, v))
-                        if hours >= 24 { minutes = 0; seconds = 0 }
+                // 三列原生滚轮拨动时/分/秒；选满 24 小时时锁定分、秒为 0，确保总时长不超过 86400 秒。
+                HStack(spacing: 0) {
+                    Picker(boardString("时"), selection: Binding(
+                        get: { clampedHours },
+                        set: { v in
+                            hours = min(24, max(0, v))
+                            if hours >= 24 { minutes = 0; seconds = 0 }
+                        }
+                    )) {
+                        ForEach(0...24, id: \.self) { h in
+                            Text("\(h) \(boardString("时"))").monospacedDigit().tag(h)
+                        }
                     }
-                )) {
-                    ForEach(0...24, id: \.self) { h in
-                        Text("\(h) \(boardString("时"))").monospacedDigit().tag(h)
-                    }
-                }
-                .pickerStyle(.wheel)
-                .frame(maxWidth: .infinity)
-                .clipped()
+                    .pickerStyle(.wheel)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
 
-                Picker(boardString("分"), selection: Binding(
-                    get: { clampedMinutes },
-                    set: { v in minutes = clampedHours >= 24 ? 0 : min(59, max(0, v)) }
-                )) {
-                    ForEach(0...59, id: \.self) { m in
-                        Text("\(m) \(boardString("分"))").monospacedDigit().tag(m)
+                    Picker(boardString("分"), selection: Binding(
+                        get: { clampedMinutes },
+                        set: { v in minutes = clampedHours >= 24 ? 0 : min(59, max(0, v)) }
+                    )) {
+                        ForEach(0...59, id: \.self) { m in
+                            Text("\(m) \(boardString("分"))").monospacedDigit().tag(m)
+                        }
                     }
-                }
-                .pickerStyle(.wheel)
-                .frame(maxWidth: .infinity)
-                .clipped()
-                .disabled(clampedHours >= 24)
-                .opacity(clampedHours >= 24 ? 0.38 : 1)
+                    .pickerStyle(.wheel)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .disabled(clampedHours >= 24)
+                    .opacity(clampedHours >= 24 ? 0.38 : 1)
 
-                Picker(boardString("秒"), selection: Binding(
-                    get: { clampedSeconds },
-                    set: { v in seconds = clampedHours >= 24 ? 0 : min(59, max(0, v)) }
-                )) {
-                    ForEach(0...59, id: \.self) { s in
-                        Text("\(s) \(boardString("秒"))").monospacedDigit().tag(s)
+                    Picker(boardString("秒"), selection: Binding(
+                        get: { clampedSeconds },
+                        set: { v in seconds = clampedHours >= 24 ? 0 : min(59, max(0, v)) }
+                    )) {
+                        ForEach(0...59, id: \.self) { s in
+                            Text("\(s) \(boardString("秒"))").monospacedDigit().tag(s)
+                        }
                     }
+                    .pickerStyle(.wheel)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .disabled(clampedHours >= 24)
+                    .opacity(clampedHours >= 24 ? 0.38 : 1)
                 }
-                .pickerStyle(.wheel)
-                .frame(maxWidth: .infinity)
-                .clipped()
-                .disabled(clampedHours >= 24)
-                .opacity(clampedHours >= 24 ? 0.38 : 1)
-            }
-            .frame(height: 150)
-            Toggle(boardString("结束时响铃"),isOn:$bell)
-            BoardRowButton(boardString("开始倒计时")) {
-                let sec = totalSeconds
-                guard sec >= 1 && sec <= 86400 else {
-                    tone = .error
-                    note = boardString("倒计时时长需在 1 秒至 24 小时之间。")
-                    return
+                .frame(height: 150)
+                Toggle(boardString("结束时响铃"), isOn: $bell)
+                BoardRowButton(boardString("开始倒计时")) {
+                    let sec = totalSeconds
+                    guard sec >= 1 && sec <= 86400 else {
+                        tone = .error
+                        note = boardString("倒计时时长需在 1 秒至 24 小时之间。")
+                        return
+                    }
+                    scene("K" + (bell ? "1" : "0") + String(sec))
                 }
-                scene("K" + (bell ? "1" : "0") + String(sec))
+                BoardRowButton(boardString("暂停 / 继续")) { scene("KP") }
+                BoardRowButton(boardString("加一分钟")) { scene("KA") }
+                BoardRowButton(boardString("取消倒计时")) { scene("KC") }
+            } label: {
+                HStack {
+                    Text(boardString("倒计时"))
+                    Spacer()
+                    Text(durationLabel).font(.title3.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
             }
-            BoardRowButton(boardString("暂停 / 继续")) { scene("KP") }
-            BoardRowButton(boardString("加一分钟")) { scene("KA") }
-            BoardRowButton(boardString("取消倒计时")) { scene("KC") }
             BoardRowButton(boardString("测试白板中文语音")) { scene("I同学们好，这是课堂白板中文试音。") }
         }.disabled(busy)
         if room.base.scheme == "https" {
@@ -3100,13 +3137,21 @@ private struct BoardHelp: View {
                         TextField(boardString("HTTPS 服务器地址或局域网白板地址"), text: $board.address)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         if board.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("https://") {
-                            TextField(boardString("手机账号"), text: $board.username).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            SecureField(boardString("账号密码"), text: $board.password)
+                            Picker(boardString("账号方式"), selection: $board.registeringTeacher) {
+                                Text(boardString("教师登录")).tag(false)
+                                Text(boardString("注册教师账号")).tag(true)
+                            }.pickerStyle(.segmented)
+                            TextField(boardString("教师账号"), text: $board.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            SecureField(board.registeringTeacher ? boardString("设置密码（至少 10 位）") : boardString("账号密码"), text: $board.password)
+                            if board.registeringTeacher {
+                                SecureField(boardString("确认密码"), text: $board.confirmPassword)
+                                Text(boardString("账号限 1–31 位小写字母、数字或连字符，注册后可在「教师管理台」注册教室。")).font(.caption).foregroundStyle(.secondary)
+                            }
                         } else {
                             TextField(boardString("教室名称（可选）"), text: $board.nickname)
                             SecureField(boardString("8 位配对码"), text: $board.pin).keyboardType(.numberPad)
                         }
-                        BoardRowButton(boardString("连接")) { board.pair() }.disabled(board.busy)
+                        BoardRowButton(board.registeringTeacher && board.address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("https://") ? boardString("注册教师账号") : boardString("连接")) { board.pair() }.disabled(board.busy)
                         if let origin = (try? Connection.parse(board.address, pin: ""))?.serverOrigin {
                             serverPages(origin)
                         }
@@ -3274,16 +3319,10 @@ private struct BoardHelp: View {
         return true
     }
 
+    // 控制端只提供教师管理台（/teacher）入口，不暴露服务器管理后台（/admin）。
     private func serverPages(_ origin: URL) -> some View {
-        Menu {
-            Link(destination: origin.appendingPathComponent("teacher")) {
-                Label(boardString("教师工作台"), systemImage: "person.crop.rectangle")
-            }
-            Link(destination: origin.appendingPathComponent("admin")) {
-                Label(boardString("管理后台"), systemImage: "gearshape")
-            }
-        } label: {
-            Label(boardString("服务端网页"), systemImage: "globe")
+        Link(destination: origin.appendingPathComponent("teacher")) {
+            Label(boardString("教师管理台"), systemImage: "person.crop.rectangle")
         }
     }
 

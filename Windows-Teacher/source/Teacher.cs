@@ -102,6 +102,7 @@ sealed partial class Teacher : Form {
         var topBoard=PreviewButton(top,"全屏看白板");StylePrimary(topBoard);
         var topCall=new PressButton{Text="实时通话",AutoSize=true};StyleGreen(topCall);topCall.Click+=(s,e)=>SelectPage("实时通话");top.Controls.Add(topCall);
         var topState=ActionButton(top,"刷新状态",async()=>{status.Text=State(await Api("status"));});StyleTint(topState);
+        var topPortal=new PressButton{Text="教师管理台",AutoSize=true};StyleNeutral(topPortal);topPortal.Click+=(s,e)=>OpenTeacherPortal();top.Controls.Add(topPortal);
         var topOut=ActionButton(top,"退出账号",()=>{ForgetSession();localRoom=false;online.Text="";checkedIds.Clear();StopPreview();recordingFiles.Items.Clear();recordingFiles.Enabled=false;key="";rooms.Items.Clear();message.Clear();audio=photo=null;audioName=null;ResetImage();fileLabel.Text="尚未选择音频"; targets.Items.Clear();groups.Items.Clear();templates.Items.Clear();ShowLogin(true);return Task.CompletedTask;});StyleDanger(topOut);
         rooms.SelectedIndexChanged+=(s,e)=>{online.Text="";feedbackLine.Text="等待教室反馈";version="";tasks.Items.Clear();voices.Items.Clear();history.Clear();status.Text="";};
 
@@ -273,7 +274,10 @@ sealed partial class Teacher : Form {
         var loginCard=Card(account,"学校服务器账号登录");
         loginCard.Controls.Add(login);
         Add(login,"学校 HTTPS 地址（含端口）",host);Add(login,"教师账号",user);Add(login,"密码",password);
-        var loginBtn=ActionButton(login,"登录并读取教室",Login);StylePrimary(loginBtn);
+        var loginRow=Row();login.Controls.Add(loginRow);
+        var loginBtn=ActionButton(loginRow,"登录并读取教室",Login);StylePrimary(loginBtn);
+        var regBtn=ActionButton(loginRow,"注册教师账号",RegisterTeacher);StyleTint(regBtn);
+        var portalBtn=new PressButton{Text="打开教师管理台",AutoSize=true};StyleNeutral(portalBtn);portalBtn.Click+=(s,e)=>OpenTeacherPortal();loginRow.Controls.Add(portalBtn);
 
         AddWorkspacePages(plan,loginCard);
         var localCard=Card(account,"局域网配对直连");
@@ -393,7 +397,7 @@ sealed partial class Teacher : Form {
             using(var r=await http.SendAsync(req,cancellation)){
                 if(r.StatusCode!=HttpStatusCode.OK){
                     var body=await r.Content.ReadAsStringAsync();
-                    throw new ApiException((int)r.StatusCode,body,body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":body=="source-missing"?"原消息已过期，无法回复。":body=="reply-in-progress"?"正在等待白板确认，请稍后查看回复记录。":body=="reply-record"?"白板已展示，回复记录暂未保存。":body=="upload-expired"?"续传已过期，请重新发送。":body=="upload-changed"?"白板展示已改变，请重新发送。":body=="route"&&path.EndsWith("/replydisplay",StringComparison.Ordinal)?"请先更新学校服务器，以记录全屏回复。":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");
+                    throw new ApiException((int)r.StatusCode,body,body=="remote-stopped"?"白板端已停止远程桌面操控。":body=="exists"?"该账号或教室编号已被占用，请更换后再试。":body=="wait"||(int)r.StatusCode==429?"操作过于频繁，请稍后再试。":body=="invalid"?"输入格式无效（账号需小写字母、数字或连字符，密码至少 10 位）。":body=="offline"?"白板离线":body=="quiet"?"教室处于免打扰时段":body=="unconfirmed"?"未收到白板确认，请查询状态":body=="plan-changed"?"任务或设置已变化，请刷新":body=="source-missing"?"原消息已过期，无法回复。":body=="reply-in-progress"?"正在等待白板确认，请稍后查看回复记录。":body=="reply-record"?"白板已展示，回复记录暂未保存。":body=="upload-expired"?"续传已过期，请重新发送。":body=="upload-changed"?"白板展示已改变，请重新发送。":body=="route"&&path.EndsWith("/replydisplay",StringComparison.Ordinal)?"请先更新学校服务器，以记录全屏回复。":r.StatusCode==HttpStatusCode.Forbidden?"登录失败、登录已过期或教室未授权":"白板操作失败（"+(int)r.StatusCode+"）。");
                 }
                 return await r.Content.ReadAsByteArrayAsync();
             }
@@ -402,9 +406,44 @@ sealed partial class Teacher : Form {
     async Task<string> Post(string path,HttpContent data,string rev=null,System.Threading.CancellationToken cancellation=default(System.Threading.CancellationToken)){
         return Encoding.UTF8.GetString(await PostBytes(path,data,rev,cancellation));
     }
-    async Task Login(){
+    Uri ParseServerOrigin(){
         string address=host.Text.Trim();if(!address.Contains("://"))address="https://"+address;
         Uri u;if(!Uri.TryCreate(address,UriKind.Absolute,out u)||u.Scheme!="https"||u.UserInfo!=""||u.Query!=""||u.Fragment!=""||u.AbsolutePath!="/")throw new Exception("请填写 HTTPS 服务器地址和端口。");
+        return u;
+    }
+    // 控制端只提供教师管理台（/teacher）入口，不暴露服务器管理后台（/admin）。
+    void OpenTeacherPortal(){
+        try{
+            Uri u=(!localRoom&&origin!=null)?origin:ParseServerOrigin();
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(new Uri(u,"/teacher").AbsoluteUri){UseShellExecute=true});
+        }catch(Exception ex){SetNotice(status,ex.GetBaseException().Message,NoticeTone.Error);}
+    }
+    async Task RegisterTeacher(){
+        Uri u=ParseServerOrigin();
+        if(key.Length!=0)throw new Exception("注册新账号前请先退出当前账号。");
+        string account=user.Text.Trim().ToLowerInvariant(),pw=password.Text;
+        if(!Regex.IsMatch(account,"^[a-z0-9][a-z0-9-]{0,30}$")||account=="admin")throw new Exception("账号需为 1–31 位小写字母、数字或连字符，不能使用 admin。");
+        int codePoints=new System.Globalization.StringInfo(pw).LengthInTextElements;
+        if(codePoints<10||Encoding.UTF8.GetByteCount(pw)>128)throw new Exception("密码至少 10 位且不超过 128 字节。");
+        using(var dlg=new Form{Text="确认注册教师账号",Width=420,Height=210,FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,MinimizeBox=false}){
+            var tip=new Label{Left=18,Top=16,Width=370,Height=38,Text="即将注册教师账号："+account+"\n请再次输入密码以确认："};
+            var confirm=new TextBox{Left=18,Top=62,Width=366,UseSystemPasswordChar=true};
+            var ok=new Button{Text="确认注册",Left=212,Top=112,Width=84,DialogResult=DialogResult.OK};
+            var cancel=new Button{Text="取消",Left=304,Top=112,Width=80,DialogResult=DialogResult.Cancel};
+            dlg.Controls.AddRange(new Control[]{tip,confirm,ok,cancel});dlg.AcceptButton=ok;dlg.CancelButton=cancel;
+            if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+            if(confirm.Text!=pw)throw new Exception("两次输入的密码不一致。");
+        }
+        origin=u;localRoom=false;key="";
+        string token=await Post("/account/register",new FormUrlEncodedContent(new Dictionary<string,string>{{"user",account},{"password",pw}}));
+        if(!Regex.IsMatch(token,"^[a-f0-9]{32}$"))throw new Exception("注册响应无效。");
+        user.Text=account;password.Clear();
+        try{File.WriteAllText(saved,origin.AbsoluteUri);}catch(IOException){}
+        SetNotice(status,"教师账号已注册，请打开「教师管理台」创建你的教室。",NoticeTone.Success);
+        if(MessageBox.Show(this,"教师账号「"+account+"」已注册成功。\n是否立即在浏览器打开「教师管理台」注册新的教室账号？","注册成功",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes)OpenTeacherPortal();
+    }
+    async Task Login(){
+        Uri u=ParseServerOrigin();
         if(key.Length!=0)throw new Exception("更换账号前请先退出。");origin=u;localRoom=false;loginOwner=user.Text.Trim();key="";string token=await Post("/account/login",new FormUrlEncodedContent(new Dictionary<string,string>{{"user",user.Text.Trim()},{"password",password.Text}}));
         if(!Regex.IsMatch(token,"^[a-f0-9]{32}$"))throw new Exception("登录响应无效。");
         key=token;password.Clear();
@@ -418,7 +457,7 @@ sealed partial class Teacher : Form {
         var visible=entries.Where(f=>!File.Exists(Entry(f[0],".hidden"))||f[0]==requestedRoom).ToList();
         if(visible.Count==0)visible=entries;rooms.Items.Clear();foreach(var f in visible)rooms.Items.Add(new Item{Id=f[0],Name=FormatRoomName(f[0],f[1])});
         ApplyAliases();RefreshTargets();
-        if(rooms.Items.Count==0)throw new Exception("此账号尚无授权教室。");
+        if(rooms.Items.Count==0)throw new Exception("此账号尚无教室，请打开「教师管理台」注册教室。");
         string lastRoom=null;
         if(before==null)ReadTeacherOptions().TryGetValue("room",out lastRoom);
         var available=rooms.Items.Cast<Item>();

@@ -94,6 +94,9 @@ int storage_open(void){
     sqlite3_stmt *read_at=statement("SELECT read_at FROM teacher_replies LIMIT 0");
     if(read_at)sqlite3_finalize(read_at);
     else if(!sql("ALTER TABLE teacher_replies ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0"))return 0;
+    sqlite3_stmt *room_owner=statement("SELECT owner FROM rooms LIMIT 0");
+    if(room_owner)sqlite3_finalize(room_owner);
+    else if(!sql("ALTER TABLE rooms ADD COLUMN owner TEXT NOT NULL DEFAULT ''"))return 0;
     return sql("CREATE TABLE IF NOT EXISTS reply_reads(room TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,version INTEGER NOT NULL);"
                "CREATE TRIGGER IF NOT EXISTS bump_reads AFTER UPDATE OF read_at ON teacher_replies WHEN new.read_at<>old.read_at BEGIN "
                "INSERT INTO reply_reads VALUES(new.room,1) ON CONFLICT(room) DO UPDATE SET version=version+1; END;");
@@ -254,6 +257,182 @@ rollback:
     sql("ROLLBACK");
 finish:
     pthread_mutex_unlock(&lock);free(grants);OPENSSL_cleanse(hash,sizeof hash);return result;
+}
+// 教师自助注册：只允许创建普通启用账号，禁止占用 admin 或覆盖已有账号，并直接签发 30 天会话。
+int account_register(const char *name,const char *password,char token[33]){
+    if(!identifier(name)||!strcmp(name,"admin"))return 400;
+    size_t n=strlen(password),chars=0;
+    for(size_t i=0;i<n;i++)if(((unsigned char)password[i]&0xC0)!=0x80)chars++;
+    if(chars<10||n>128)return 400;
+    char salt[33],hash[65],digest[65];
+    random_hex(salt,16);
+    if(!derive(password,salt,hash))return 500;
+    random_hex(token,16);token_digest(token,digest);
+    pthread_mutex_lock(&lock);
+    int result=500;
+    if(sql("BEGIN IMMEDIATE")){
+        sqlite3_stmt *chk=statement("SELECT 1 FROM users WHERE id=?");
+        int exists=0;
+        if(chk){bindstr(chk,1,name);exists=sqlite3_step(chk)==SQLITE_ROW;sqlite3_finalize(chk);}
+        if(exists){result=409;}
+        else{
+            sqlite3_stmt *s=statement("INSERT INTO users(id,salt,hash,enabled,admin) VALUES(?,?,?,1,0)");
+            if(s){
+                bindstr(s,1,name);bindstr(s,2,salt);bindstr(s,3,hash);
+                if(done(s)){
+                    sql("DELETE FROM tokens WHERE expires<=CAST(strftime('%s','now') AS INTEGER)");
+                    s=statement("INSERT INTO tokens(hash,uid,expires) VALUES(?,?,CAST(strftime('%s','now') AS INTEGER)+?)");
+                    if(s){
+                        bindstr(s,1,digest);bindstr(s,2,name);sqlite3_bind_int(s,3,30*86400);
+                        if(done(s)&&sql("COMMIT"))result=200;
+                    }
+                }
+            }
+        }
+        if(result!=200)sql("ROLLBACK");
+    }
+    pthread_mutex_unlock(&lock);
+    if(result!=200)token[0]=0;
+    OPENSSL_cleanse(hash,sizeof hash);OPENSSL_cleanse(digest,sizeof digest);
+    return result;
+}
+// 仅返回由该教师账号注册归属的教室列表（id、名称、是否已配置白板密码），与管理员授权的公用教室区分。
+char *teacher_owned_rooms(const char *user){
+    if(!identifier(user))return NULL;
+    return listing("SELECT r.id,r.label,CASE WHEN b.room IS NOT NULL THEN 1 ELSE 0 END FROM rooms r LEFT JOIN board_accounts b ON b.room=r.id WHERE r.owner=? ORDER BY r.id",user,3);
+}
+// 教师工作台注册新教室：原子写入教室、归属者授权和白板登录密码，防止出现无主或无密码的半成品教室。
+int teacher_room_create(const char *user,const char *id,const char *label,const char *password){
+    if(!identifier(user)||!room_id(id)||!good_label(label))return 400;
+    size_t n=strlen(password),chars=0;
+    for(size_t i=0;i<n;i++)if(((unsigned char)password[i]&0xC0)!=0x80)chars++;
+    if(chars<10||n>128)return 400;
+    char salt[33],hash[65],secret[65];
+    random_hex(salt,16);random_hex(secret,32);
+    if(!derive(password,salt,hash))return 500;
+    pthread_mutex_lock(&lock);
+    int result=500;
+    if(sql("BEGIN IMMEDIATE")){
+        sqlite3_stmt *chk=statement("SELECT 1 FROM rooms WHERE id=?");
+        int exists=0;
+        if(chk){bindstr(chk,1,id);exists=sqlite3_step(chk)==SQLITE_ROW;sqlite3_finalize(chk);}
+        if(exists){result=409;}
+        else{
+            sqlite3_stmt *s=statement("INSERT INTO rooms(id,label,secret,owner) VALUES(?,?,?,?)");
+            if(s){
+                bindstr(s,1,id);bindstr(s,2,label);bindstr(s,3,secret);bindstr(s,4,user);
+                if(done(s)){
+                    s=statement("INSERT INTO grants(uid,room) VALUES(?,?)");
+                    if(s){
+                        bindstr(s,1,user);bindstr(s,2,id);
+                        if(done(s)){
+                            s=statement("INSERT INTO board_accounts(room,salt,hash) VALUES(?,?,?)");
+                            if(s){
+                                bindstr(s,1,id);bindstr(s,2,salt);bindstr(s,3,hash);
+                                if(done(s)&&sql("COMMIT"))result=200;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if(result!=200)sql("ROLLBACK");
+    }
+    pthread_mutex_unlock(&lock);
+    OPENSSL_cleanse(hash,sizeof hash);OPENSSL_cleanse(secret,sizeof secret);
+    return result;
+}
+int teacher_room_rename(const char *user,const char *id,const char *label){
+    if(!identifier(user)||!room_id(id)||!good_label(label))return 400;
+    pthread_mutex_lock(&lock);
+    int result=500;
+    sqlite3_stmt *chk=statement("SELECT owner FROM rooms WHERE id=?");
+    if(chk){
+        bindstr(chk,1,id);
+        int row=sqlite3_step(chk);
+        if(row!=SQLITE_ROW){result=404;sqlite3_finalize(chk);}
+        else if(strcmp(value(chk,0),user)!=0){result=403;sqlite3_finalize(chk);}
+        else{
+            sqlite3_finalize(chk);
+            sqlite3_stmt *s=statement("UPDATE rooms SET label=? WHERE id=? AND owner=?");
+            if(s){bindstr(s,1,label);bindstr(s,2,id);bindstr(s,3,user);result=done(s)&&sqlite3_changes(db)?200:500;}
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return result;
+}
+int teacher_board_password_save(const char *user,const char *id,const char *password){
+    if(!identifier(user)||!room_id(id))return 400;
+    size_t n=strlen(password),chars=0;
+    for(size_t i=0;i<n;i++)if(((unsigned char)password[i]&0xC0)!=0x80)chars++;
+    if(chars<10||n>128)return 400;
+    char salt[33],hash[65],secret[65];
+    random_hex(salt,16);random_hex(secret,32);
+    if(!derive(password,salt,hash))return 500;
+    pthread_mutex_lock(&lock);
+    int result=500;
+    if(sql("BEGIN IMMEDIATE")){
+        sqlite3_stmt *chk=statement("SELECT owner FROM rooms WHERE id=?");
+        if(chk){
+            bindstr(chk,1,id);
+            int row=sqlite3_step(chk);
+            if(row!=SQLITE_ROW){result=404;sqlite3_finalize(chk);}
+            else if(strcmp(value(chk,0),user)!=0){result=403;sqlite3_finalize(chk);}
+            else{
+                sqlite3_finalize(chk);
+                sqlite3_stmt *s=statement("UPDATE rooms SET secret=? WHERE id=? AND owner=?");
+                if(s){
+                    bindstr(s,1,secret);bindstr(s,2,id);bindstr(s,3,user);
+                    if(done(s)&&sqlite3_changes(db)){
+                        s=statement("INSERT INTO board_accounts(room,salt,hash) VALUES(?,?,?) "
+                                    "ON CONFLICT(room) DO UPDATE SET salt=excluded.salt,hash=excluded.hash");
+                        if(s){
+                            bindstr(s,1,id);bindstr(s,2,salt);bindstr(s,3,hash);
+                            if(done(s)&&sql("COMMIT"))result=200;
+                        }
+                    }
+                }
+            }
+        }
+        if(result!=200)sql("ROLLBACK");
+    }
+    pthread_mutex_unlock(&lock);
+    OPENSSL_cleanse(hash,sizeof hash);OPENSSL_cleanse(secret,sizeof secret);
+    return result;
+}
+// 删除教师名下教室：必须先清理无外键级联的 grants/pending/quiet/inbox，再删除 rooms 触发其余级联清理。
+int teacher_room_delete(const char *user,const char *id){
+    if(!identifier(user)||!room_id(id))return 400;
+    pthread_mutex_lock(&lock);
+    int result=500;
+    if(sql("BEGIN IMMEDIATE")){
+        sqlite3_stmt *chk=statement("SELECT owner FROM rooms WHERE id=?");
+        if(chk){
+            bindstr(chk,1,id);
+            int row=sqlite3_step(chk);
+            if(row!=SQLITE_ROW){result=404;sqlite3_finalize(chk);}
+            else if(strcmp(value(chk,0),user)!=0){result=403;sqlite3_finalize(chk);}
+            else{
+                sqlite3_finalize(chk);
+                int ok=1;
+                const char *cleanups[]={"DELETE FROM grants WHERE room=?","DELETE FROM pending WHERE room=?","DELETE FROM quiet WHERE room=?","DELETE FROM inbox WHERE room=?"};
+                for(size_t i=0;ok&&i<sizeof cleanups/sizeof cleanups[0];i++){
+                    sqlite3_stmt *s=statement(cleanups[i]);
+                    if(!s){ok=0;break;}
+                    bindstr(s,1,id);ok=done(s);
+                }
+                if(ok){
+                    sqlite3_stmt *s=statement("DELETE FROM rooms WHERE id=? AND owner=?");
+                    if(s){bindstr(s,1,id);bindstr(s,2,user);ok=done(s)&&sqlite3_changes(db);}
+                    else ok=0;
+                }
+                if(ok&&sql("COMMIT"))result=200;
+            }
+        }
+        if(result!=200)sql("ROLLBACK");
+    }
+    pthread_mutex_unlock(&lock);
+    return result;
 }
 int authenticate(const char *name,const char *password,int admin,char token[33]){
     if(!identifier(name)||strlen(password)>128)return 403;

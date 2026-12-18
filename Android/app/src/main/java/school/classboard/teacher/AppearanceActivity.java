@@ -2,6 +2,7 @@ package school.classboard.teacher;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.os.Bundle;
@@ -32,5 +33,23 @@ public class AppearanceActivity extends Activity {
         setTheme(night()?android.R.style.Theme_Material_NoActionBar:android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
         ui=BoardAppearance.of(this,night());
+    }
+    @Override public void startActivity(Intent intent, Bundle options){
+        super.startActivity(intent, options);
+        if(intent!=null && intent.getComponent()!=null && getPackageName().equals(intent.getComponent().getPackageName())){
+            BoardAppearance.applyActivityEnterTransition(this);
+        }
+    }
+    @Override public void startActivityForResult(Intent intent, int requestCode, Bundle options){
+        super.startActivityForResult(intent, requestCode, options);
+        if(intent!=null && intent.getComponent()!=null && getPackageName().equals(intent.getComponent().getPackageName())){
+            BoardAppearance.applyActivityEnterTransition(this);
+        }
+    }
+    @Override public void finish(){
+        super.finish();
+        if(!(this instanceof MainActivity)){
+            BoardAppearance.applyActivityExitTransition(this);
+        }
     }
 }

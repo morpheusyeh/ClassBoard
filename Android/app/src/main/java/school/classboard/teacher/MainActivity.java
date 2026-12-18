@@ -214,6 +214,9 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     private int timerMinutes = 3;
     private int timerSeconds = 0;
     private boolean timerBell = true;
+    private boolean timerExpanded = false;
+    private int pendingPageSlideDir = 0;
+    private boolean animateNextRender = false;
     private int quietStartMin = 22 * 60, quietEndMin = 7 * 60;
     private String taskDraftText = "";
     private int taskKindIdx = 0, taskHoldSec = 0, taskCycle = 0;
@@ -262,6 +265,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             activeTab = saved.getInt("activeTab", 0);
             mediaSubTab = saved.getInt("mediaSubTab", 0);
             classSubTab = saved.getInt("classSubTab", 0);
+            timerExpanded = saved.getBoolean("timerExpanded", false);
             draft = saved.getString("draft", "");
             holdIndex = saved.getInt("holdIndex", 0);
             readCount = saved.getInt("readCount", 0);
@@ -291,6 +295,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         out.putInt("activeTab", activeTab);
         out.putInt("mediaSubTab", mediaSubTab);
         out.putInt("classSubTab", classSubTab);
+        out.putBoolean("timerExpanded", timerExpanded);
         out.putString("draft", draft);
         out.putInt("holdIndex", holdIndex);
         out.putInt("readCount", readCount);
@@ -468,10 +473,12 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     private void note(String s, int color) {
         if (notice == null) return;
         boolean empty = (s == null || s.isEmpty());
+        int targetVis = empty ? View.GONE : View.VISIBLE;
+        if (notice.getVisibility() != targetVis) BoardAppearance.beginLayoutTransition(root);
         notice.setText(empty ? "" : s);
         notice.setTextColor(color);
         notice.setBackground(ui.rounded(this, BoardAppearance.withAlpha(color, ui.dark ? 0x2a : 0x18), 12));
-        notice.setVisibility(empty ? View.GONE : View.VISIBLE);
+        notice.setVisibility(targetVis);
     }
 
     private String appVer() {
@@ -733,6 +740,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         if (activeRoom != null) {
             chipButton(top, tr("返回教室"), false, () -> {
                 showingConnectScreen = false;
+                animateNextRender = true;
+                pendingPageSlideDir = -1;
                 renderClassroomShell();
             });
         }
@@ -771,7 +780,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                 String token = BoardApi.login(origin, u, p);
                 BoardSession.RoomStore st = BoardSession.load(this);
                 ArrayList<BoardSession.Connection> rooms = BoardApi.fetchRooms(origin, token, st.aliases);
-                if (rooms.isEmpty()) throw new IOException(tr("此账号尚未分配教室。"));
+                if (rooms.isEmpty()) throw new IOException(tr("此账号尚未创建或分配教室，请打开「教师管理台」注册教室。"));
                 // 合并同学校账号的教室，同时保留已有局域网教室。
                 ArrayList<BoardSession.Connection> kept = new ArrayList<>();
                 for (BoardSession.Connection c : st.rooms) {
@@ -808,7 +817,50 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                 note(tr("已登录并切换到 ") + room.label(), ui.noticeSuccess);
             });
         });
-        button(schoolBtns, tr("服务端网页"), false, () -> openServerPages(connectHostField.getText().toString()));
+        button(schoolBtns, tr("注册教师账号"), false, () -> {
+            final String rawHost = connectHostField.getText().toString().trim();
+            final String u = userField.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+            final String p = pwField.getText().toString();
+            if (rawHost.isEmpty() || u.isEmpty() || p.isEmpty()) {
+                note(tr("请先输入服务器地址、教师账号和密码（至少 10 位）。"), ui.noticeError);
+                return;
+            }
+            EditText confirmField = new EditText(this);
+            confirmField.setSingleLine(true);
+            confirmField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            confirmField.setHint(tr("请再次输入密码"));
+            new AlertDialog.Builder(this)
+                    .setTitle(tr("确认注册教师账号：") + u)
+                    .setMessage(tr("账号限 1–31 位小写字母、数字或连字符，密码至少 10 位。\n注册后可在「教师管理台」中注册并管理你的教室。"))
+                    .setView(confirmField)
+                    .setPositiveButton(tr("确认注册"), (dlg, w) -> {
+                        if (!p.equals(confirmField.getText().toString())) {
+                            note(tr("两次输入的密码不一致。"), ui.noticeError);
+                            return;
+                        }
+                        work(tr("正在注册教师账号…"), () -> {
+                            String origin = BoardApi.origin(rawHost);
+                            String token = BoardApi.register(origin, u, p);
+                            pref.edit().putString("origin", origin).putString("user", u).putString("session", token).apply();
+                            return origin;
+                        }, origin -> {
+                            pwField.setText("");
+                            stagedOrigin = origin;
+                            stagedUser = u;
+                            userField.setText(u);
+                            note(tr("教师账号已注册，请打开「教师管理台」创建你的教室。"), ui.noticeSuccess);
+                            new AlertDialog.Builder(this)
+                                    .setTitle(tr("注册成功"))
+                                    .setMessage(tr("教师账号已注册。现在打开「教师管理台」即可注册新的教室账号并管理名下教室。"))
+                                    .setPositiveButton(tr("打开教师管理台"), (d2, w2) -> openServerPages(origin))
+                                    .setNegativeButton(tr("稍后再说"), null)
+                                    .show();
+                        });
+                    })
+                    .setNegativeButton(tr("取消"), null)
+                    .show();
+        });
+        button(schoolBtns, tr("教师管理台"), false, () -> openServerPages(connectHostField.getText().toString()));
 
         LinearLayout lanCard = card(tr("局域网直连白板（HTTP :18765）"), false);
         connectLanAddrField = input(lanCard, tr("白板局域网 IPv4 地址"), stagedLanAddr, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -906,6 +958,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         startActivity(i);
     }
 
+    // 控制端只提供教师管理台（/teacher）入口，不暴露服务器管理后台（/admin）。
     private void openServerPages(String address) {
         final String origin;
         try {
@@ -914,15 +967,12 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             note(error(e), ui.noticeError);
             return;
         }
-        new AlertDialog.Builder(this).setTitle(tr("服务端网页"))
-                .setItems(new String[]{tr("教师工作台"), tr("管理后台")}, (dialog, index) -> {
-                    Intent link = new Intent(Intent.ACTION_VIEW, Uri.parse(origin + (index == 0 ? "/teacher" : "/admin")));
-                    try {
-                        startActivity(link);
-                    } catch (ActivityNotFoundException e) {
-                        note(tr("手机没有可打开网页的浏览器。"), ui.noticeError);
-                    }
-                }).show();
+        Intent link = new Intent(Intent.ACTION_VIEW, Uri.parse(origin + "/teacher"));
+        try {
+            startActivity(link);
+        } catch (ActivityNotFoundException e) {
+            note(tr("手机没有可打开网页的浏览器。"), ui.noticeError);
+        }
     }
 
     // ==================== 主教室壳层（顶栏 + 教室头卡 + 四标签页 + 底栏）====================
@@ -1011,6 +1061,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             boolean sel = (activeTab == idx);
             Button tb = styledButton(nav, tabNames[i], sel ? ui.accentSoft : Color.TRANSPARENT, sel ? ui.accent : ui.subtle, () -> {
                 if (activeTab != idx && movable()) {
+                    pendingPageSlideDir = idx > activeTab ? 1 : -1;
+                    animateNextRender = true;
                     activeTab = idx;
                     renderClassroomShell();
                 }
@@ -1021,6 +1073,12 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         }
         attachTabBarSwipe(nav);
         root.addView(nav, new LinearLayout.LayoutParams(-1, -2));
+        if (animateNextRender) {
+            int dir = pendingPageSlideDir;
+            animateNextRender = false;
+            pendingPageSlideDir = 0;
+            BoardAppearance.animatePageSwap(scroll, dir);
+        }
         refreshState();
     }
 
@@ -1034,6 +1092,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                 if (Math.abs(dx) > dp(48) && movable()) {
                     int next = dx < 0 ? Math.min(3, activeTab + 1) : Math.max(0, activeTab - 1);
                     if (next != activeTab) {
+                        pendingPageSlideDir = next > activeTab ? 1 : -1;
+                        animateNextRender = true;
                         activeTab = next;
                         renderClassroomShell();
                         return true;
@@ -1055,7 +1115,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         items.add(tr("+ 添加教室 / 切换账号"));
         items.add(tr("管理教室（别名 / 移除）"));
         items.add(tr("刷新学校教室列表"));
-        if (activeRoom != null && activeRoom.isSchool()) items.add(tr("打开服务端网页"));
+        if (activeRoom != null && activeRoom.isSchool()) items.add(tr("教师管理台"));
         items.add(tr("外观与推送设置"));
 
         new AlertDialog.Builder(this).setTitle(tr("教室与来源") + " · " + appVer())
@@ -1544,6 +1604,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             chipButton(deck, tr("回车"), false, () -> sendInlineRemote(keyPkt(13, 0)));
             chipButton(deck, "Esc", false, () -> sendInlineRemote(keyPkt(27, 0)));
             chipButton(deck, tr("输入文字"), false, this::promptInlineRemoteText);
+            chipButton(deck, tr("空格"), false, () -> sendInlineRemote(keyPkt(32, 0)));
+            chipButton(deck, "F5", false, () -> sendInlineRemote(keyPkt(116, 0)));
             boardRemoteDeckScroll.addView(deck);
             boardRemoteDeckScroll.setVisibility(boardRemoteCtrl ? View.VISIBLE : View.GONE);
             box.addView(boardRemoteDeckScroll, new LinearLayout.LayoutParams(-1, -2));
@@ -1840,7 +1902,9 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             boardCtrlBtn.setBackground(ui.buttonSkin(this, boardRemoteCtrl ? ui.green : ui.accentSoft, 10, 0));
         }
         if (boardRemoteDeckScroll != null) {
-            boardRemoteDeckScroll.setVisibility(boardRemoteCtrl ? View.VISIBLE : View.GONE);
+            int targetVis = boardRemoteCtrl ? View.VISIBLE : View.GONE;
+            if (boardRemoteDeckScroll.getVisibility() != targetVis) BoardAppearance.beginLayoutTransition(page);
+            boardRemoteDeckScroll.setVisibility(targetVis);
         }
         int[] modes = {76, 68, 82};
         for (int i = 0; i < boardModeBtns.length; i++) {
@@ -1913,6 +1977,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             boolean sel = mediaSubTab == idx;
             styledButton(seg, subs[i], sel ? ui.accent : ui.surface, sel ? Color.WHITE : ui.ink, () -> {
                 if (mediaSubTab != idx && movable()) {
+                    pendingPageSlideDir = idx > mediaSubTab ? 1 : -1;
+                    animateNextRender = true;
                     mediaSubTab = idx;
                     renderClassroomShell();
                 }
@@ -2294,6 +2360,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             boolean sel = classSubTab == idx;
             styledButton(seg, subs[i], sel ? ui.accent : ui.surface, sel ? Color.WHITE : ui.ink, () -> {
                 if (classSubTab != idx && movable()) {
+                    pendingPageSlideDir = idx > classSubTab ? 1 : -1;
+                    animateNextRender = true;
                     classSubTab = idx;
                     renderClassroomShell();
                 }
@@ -2609,14 +2677,46 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     }
 
     private void renderToolsSubTab() {
-        // 1. 倒计时与试音（白板协议 K<0|1><秒数> 支持 1~86400 秒，使用三列原生滚轮拨动时/分/秒）
-        LinearLayout timerCard = card(tr("课堂倒计时与试音"), false);
+        // 1. 倒计时（默认收起，点击标题栏展开三列原生滚轮与操作按钮；白板协议 K<0|1><秒数> 支持 1~86400 秒）
+        LinearLayout timerCard = card(null, false);
+        LinearLayout timerHead = new LinearLayout(this);
+        timerHead.setOrientation(LinearLayout.HORIZONTAL);
+        timerHead.setGravity(Gravity.CENTER_VERTICAL);
+        timerHead.setMinimumHeight(dp(40));
+        timerHead.setPadding(dp(4), dp(4), dp(4), dp(4));
+        timerHead.setBackground(ui.buttonSkin(this, Color.TRANSPARENT, 10, 0));
+        BoardAppearance.attachPressFeedback(timerHead);
+        TextView timerTitle = text(timerHead, tr("课堂倒计时"), 14, ui.ink, true);
+        timerTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         final TextView timerDisplay = new TextView(this);
-        timerDisplay.setTextColor(ui.ink);
-        timerDisplay.setTextSize(22);
+        timerDisplay.setTextColor(ui.accent);
+        timerDisplay.setTextSize(16);
         timerDisplay.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
-        timerDisplay.setGravity(Gravity.CENTER);
-        timerDisplay.setPadding(0, dp(2), 0, dp(6));
+        timerDisplay.setPadding(dp(8), 0, dp(6), 0);
+        timerHead.addView(timerDisplay);
+        final TextView timerChevron = new TextView(this);
+        timerChevron.setText("▾");
+        timerChevron.setTextColor(ui.muted);
+        timerChevron.setTextSize(16);
+        timerChevron.setRotation(timerExpanded ? 180f : 0f);
+        timerChevron.setPadding(dp(4), 0, dp(4), 0);
+        timerHead.addView(timerChevron);
+        timerCard.addView(timerHead, new LinearLayout.LayoutParams(-1, -2));
+
+        final LinearLayout timerBody = new LinearLayout(this);
+        timerBody.setOrientation(LinearLayout.VERTICAL);
+        timerBody.setPadding(0, dp(6), 0, 0);
+        timerBody.setVisibility(timerExpanded ? View.VISIBLE : View.GONE);
+        timerCard.addView(timerBody, new LinearLayout.LayoutParams(-1, -2));
+        timerHead.setOnClickListener(v -> {
+            timerExpanded = !timerExpanded;
+            BoardAppearance.beginLayoutTransition(page);
+            timerBody.setVisibility(timerExpanded ? View.VISIBLE : View.GONE);
+            BoardAppearance.animateChevron(timerChevron, timerExpanded);
+        });
+
+        final int[] presets = new int[]{60, 180, 300, 600, 900, 3600, 86400};
+        final Button[] presetBtns = new Button[presets.length];
         final Runnable refreshDisplay = () -> {
             int h = Math.max(0, Math.min(24, timerHours));
             int m = h >= 24 ? 0 : Math.max(0, Math.min(59, timerMinutes));
@@ -2624,9 +2724,15 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             timerDisplay.setText(h > 0
                     ? String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
                     : String.format(Locale.US, "%02d:%02d", m, s));
+            int total = h * 3600 + m * 60 + s;
+            for (int i = 0; i < presetBtns.length; i++) {
+                Button b = presetBtns[i];
+                if (b == null) continue;
+                boolean sel = total == presets[i];
+                b.setTextColor(sel ? Color.WHITE : ui.ink);
+                b.setBackground(ui.buttonSkin(this, sel ? ui.accent : ui.field, 14, sel ? 0 : ui.line));
+            }
         };
-        refreshDisplay.run();
-        timerCard.addView(timerDisplay);
 
         HorizontalScrollView presetScroll = new HorizontalScrollView(this);
         presetScroll.setHorizontalScrollBarEnabled(false);
@@ -2634,18 +2740,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         minsRow.setOrientation(LinearLayout.HORIZONTAL);
         minsRow.setGravity(Gravity.CENTER_VERTICAL);
         presetScroll.addView(minsRow);
-        timerCard.addView(presetScroll);
-        final int curTotal = timerHours * 3600 + timerMinutes * 60 + timerSeconds;
-        for (final int preset : new int[]{60, 180, 300, 600, 900, 3600, 86400}) {
-            String label = preset >= 3600 ? ((preset / 3600) + tr(" 小时")) : ((preset / 60) + tr(" 分钟"));
-            chipButton(minsRow, label, curTotal == preset, () -> {
-                timerHours = preset / 3600;
-                timerMinutes = (preset % 3600) / 60;
-                timerSeconds = 0;
-                pref.edit().putInt("timer_hours", timerHours).putInt("timer_minutes", timerMinutes).putInt("timer_seconds", 0).apply();
-                renderClassroomShell();
-            });
-        }
+        timerBody.addView(presetScroll);
 
         LinearLayout wheelBox = new LinearLayout(this);
         wheelBox.setOrientation(LinearLayout.HORIZONTAL);
@@ -2654,7 +2749,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         wheelBox.setPadding(dp(6), dp(4), dp(6), dp(4));
         LinearLayout.LayoutParams wheelBoxLp = new LinearLayout.LayoutParams(-1, -2);
         wheelBoxLp.setMargins(0, dp(8), 0, dp(6));
-        timerCard.addView(wheelBox, wheelBoxLp);
+        timerBody.addView(wheelBox, wheelBoxLp);
 
         final NumberPicker hourPicker = new NumberPicker(this);
         final NumberPicker minPicker = new NumberPicker(this);
@@ -2694,7 +2789,23 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             minPicker.setAlpha(cap ? 0.38f : 1f);
             secPicker.setAlpha(cap ? 0.38f : 1f);
         };
+        for (int i = 0; i < presets.length; i++) {
+            final int preset = presets[i];
+            String label = preset >= 3600 ? ((preset / 3600) + tr(" 小时")) : ((preset / 60) + tr(" 分钟"));
+            presetBtns[i] = chipButton(minsRow, label, false, () -> {
+                timerHours = preset / 3600;
+                timerMinutes = (preset % 3600) / 60;
+                timerSeconds = 0;
+                hourPicker.setValue(timerHours);
+                minPicker.setValue(timerMinutes);
+                secPicker.setValue(0);
+                applyCap.run();
+                refreshDisplay.run();
+                pref.edit().putInt("timer_hours", timerHours).putInt("timer_minutes", timerMinutes).putInt("timer_seconds", 0).apply();
+            });
+        }
         applyCap.run();
+        refreshDisplay.run();
         hourPicker.setOnValueChangedListener((p, oldV, newV) -> {
             timerHours = newV;
             applyCap.run();
@@ -2721,8 +2832,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             timerBell = c;
             pref.edit().putBoolean("timer_bell", c).apply();
         });
-        timerCard.addView(bellCb);
-        LinearLayout tRow = row(timerCard);
+        timerBody.addView(bellCb);
+        LinearLayout tRow = row(timerBody);
         button(tRow, tr("开始倒计时"), true, () -> {
             int h = Math.max(0, Math.min(24, hourPicker.getValue()));
             int m = h >= 24 ? 0 : Math.max(0, Math.min(59, minPicker.getValue()));
@@ -2740,9 +2851,13 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         });
         button(tRow, tr("暂停/继续"), false, () -> deliverImmediate("scene", BoardApi.bytes("KP")));
         button(tRow, tr("加一分钟"), false, () -> deliverImmediate("scene", BoardApi.bytes("KA")));
-        LinearLayout tRow2 = row(timerCard);
+        LinearLayout tRow2 = row(timerBody);
         styledButton(tRow2, tr("取消倒计时"), ui.redSoft, ui.red, () -> deliverImmediate("scene", BoardApi.bytes("KC")));
-        button(tRow2, tr("测试白板中文语音"), false, () -> deliverImmediate("scene", BoardApi.bytes("I同学们好，这是课堂白板中文试音。")));
+
+        // 试音独立放在倒计时下方，收起倒计时后仍可直接一键试播。
+        LinearLayout voiceRow = row(timerCard);
+        ((LinearLayout.LayoutParams) voiceRow.getLayoutParams()).topMargin = dp(4);
+        button(voiceRow, tr("测试白板中文语音"), false, () -> deliverImmediate("scene", BoardApi.bytes("I同学们好，这是课堂白板中文试音。")));
 
         // 2. 每日免打扰（仅学校连接）
         if (activeRoom.isSchool()) {

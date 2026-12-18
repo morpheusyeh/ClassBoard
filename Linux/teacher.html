@@ -269,6 +269,16 @@ details.fold summary{cursor:pointer;font-weight:600;color:var(--blue);font-size:
 #inboxImageStatus{margin:0}
 #inboxImageStatus:not(:empty){margin-top:8px}
 
+.auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--fill);padding:4px;border-radius:12px;margin:0 0 14px}
+.auth-tabs button{margin:0;background:transparent;color:var(--muted);min-height:38px;border-radius:9px}
+.auth-tabs button[aria-selected="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.owned-list{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.owned-item{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:var(--surface-muted);border:1px solid var(--line)}
+.owned-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.owned-meta{font-size:13px;color:var(--muted)}
+.owned-actions{display:flex;gap:8px;flex-wrap:wrap}
+#roomManageNote[data-tone="success"]{color:#146442;color:light-dark(#146442,#91e0b7)}
+#roomManageNote[data-tone="error"]{color:#a72d33;color:light-dark(#a72d33,#ffacae)}
 #msg[data-tone="success"],#fileDeliveryNote[data-tone="success"]{color:#146442;color:light-dark(#146442,#91e0b7)}
 #msg[data-tone="progress"],#fileDeliveryNote[data-tone="progress"]{color:#215c9f;color:light-dark(#215c9f,#9ac8ff)}
 #msg[data-tone="error"],#fileDeliveryNote[data-tone="error"]{color:#a72d33;color:light-dark(#a72d33,#ffacae)}
@@ -339,12 +349,18 @@ input,textarea,.inbox-bubble,#allInboxText{-webkit-user-select:text;user-select:
   </form>
 </dialog>
 <form id="login">
-  <h2>教师登录</h2>
-  <p class="login-hint">登录学校服务器账号以管理授权教室</p>
-  <label>账号<input id="user" autocomplete="username" placeholder="请输入教师账号" required></label>
+  <div class="auth-tabs" role="tablist" aria-label="账号方式">
+    <button type="button" id="tabLogin" role="tab" aria-selected="true">教师登录</button>
+    <button type="button" id="tabRegister" role="tab" aria-selected="false">注册教师账号</button>
+  </div>
+  <h2 id="authTitle">教师登录</h2>
+  <p class="login-hint" id="authHint">登录教师工作台以控制或管理名下教室</p>
+  <label>教师账号<input id="user" autocomplete="username" placeholder="小写字母、数字或连字符（如 zhang-301）" required></label>
   <label>密码<input id="pw" type="password" autocomplete="current-password" placeholder="请输入密码" required></label>
+  <label id="pwConfirmRow" hidden>确认密码<input id="pwConfirm" type="password" autocomplete="new-password" placeholder="再次输入密码（至少 10 位）"></label>
+  <p id="authRules" class="hint" hidden style="margin:8px 0 0">账号限 1–31 位小写字母、数字或连字符（首字符为字母或数字），密码至少 10 位。</p>
   <label id="keep" hidden><input id="remember" type="checkbox"> 在此安卓设备记住登录</label>
-  <button class="primary" style="width:100%;margin-top:16px;min-height:46px">登录工作台</button>
+  <button id="authSubmit" class="primary" style="width:100%;margin-top:16px;min-height:46px">登录工作台</button>
 </form>
 
 <div id="desk" hidden>
@@ -359,8 +375,23 @@ input,textarea,.inbox-bubble,#allInboxText{-webkit-user-select:text;user-select:
     <p class="selection" id="selection"></p>
     <button type="button" id="resumeRoom" class="tint" hidden>继续上次教室</button>
     <ul id="rooms"></ul>
-    <p id="empty" hidden style="color:var(--muted)">账号尚未分配教室，请联系管理员。</p>
+    <p id="empty" hidden style="color:var(--muted)">当前账号名下还没有教室，可在下方「注册与管理我的教室」中立即注册。</p>
     <div class="toolbar"><button id="refresh" class="tint">刷新教室状态</button></div>
+    <details class="fold" id="roomManagePanel">
+      <summary>注册与管理我的教室</summary>
+      <p class="hint" id="boardLoginHint">注册教室后，在白板端输入本服务器地址、教室编号和白板登录密码即可接入。</p>
+      <form id="createRoomForm">
+        <label>教室编号<input id="newRoomId" placeholder="1–31 位小写字母、数字或连字符，如 class-301" required></label>
+        <label>教室名称<input id="newRoomLabel" placeholder="例如：三年级一班" maxlength="96" required></label>
+        <label>白板登录密码<input id="newRoomPass" type="password" autocomplete="new-password" placeholder="至少 10 位，用于白板端登录" required></label>
+        <div class="toolbar" style="margin-top:10px">
+          <button type="submit" class="primary" id="createRoomBtn">注册新教室</button>
+        </div>
+      </form>
+      <p id="roomManageNote" role="status" style="margin:8px 0 0;font-size:13px"></p>
+      <ul id="ownedRooms" class="owned-list"></ul>
+      <p id="ownedRoomsEmpty" class="hint" hidden style="margin:10px 0 0">此账号尚未注册自己的教室。</p>
+    </details>
     <details class="fold" id="fileDelivery">
       <summary>发送文件到白板</summary>
       <p class="hint">同一局域网内，也可在浏览器打开白板的局域网地址并配对，直接发送文件。</p>
@@ -474,13 +505,13 @@ if(android){
  el('install').onclick=async()=>{if(!prompt)return;const p=prompt;prompt=null;el('install').hidden=true;await p.prompt()};
 }
 function signed(yes){el('desk').hidden=el('out').hidden=!yes;el('login').hidden=yes}
-function logout(){fileReceipt=null;fileNote.textContent='';fileCheck.disabled=true;el('classroomFile').value='';stopDictation();if(imageDialog.open)imageDialog.close();if(el("allInboxDialog").open)el("allInboxDialog").close();closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';lastRoom=lastFileRoom='';el('messageCount').value='0';el('findRoom').value='';el('attachment').textContent='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
+function logout(){fileReceipt=null;fileNote.textContent='';fileCheck.disabled=true;el('classroomFile').value='';stopDictation();if(imageDialog.open)imageDialog.close();if(el("allInboxDialog").open)el("allInboxDialog").close();closeBoardModal();el('deskVoiceResult').textContent='';clearPreview();media=null;owner='';lastRoom=lastFileRoom='';el('messageCount').value='0';el('findRoom').value='';el('attachment').textContent='';el('ownedRooms').textContent='';el('ownedRoomsEmpty').hidden=true;el('roomManageNote').textContent='';el('pwConfirm').value='';token='';sessionStorage.removeItem(android?mobileSlot:slot);if(android)localStorage.removeItem(mobileSlot);sessionStorage.removeItem('classboard.teacher.room');rooms=[];el('rooms').textContent='';el('words').value='';el('msg').textContent='';signed(false)}
 async function post(path,body='',rev=null,raw=false,signal=null){
  const headers={'X-Board-Client':'1'};if(token)headers['X-Board-Key']=token;if(rev!==null)headers['X-Board-Revision']=rev;
  const r=await fetch(path,{method:'POST',headers,body,signal,redirect:'error',cache:'no-store'});
  if(raw&&r.ok)return new Uint8Array(await r.arrayBuffer());
  const s=await r.text();
- if(!r.ok){const e=Error(s==='remote-stopped'?'白板端已停止远程桌面操控。':r.status===403?'账号、密码或教室权限无效。':s==='offline'?'白板离线':s==='quiet'?'正处于免打扰时段，可选择有效期或插播。':s==='upload-expired'?'续传已过期，请重新发送。':s==='upload-changed'?'白板展示已改变，请重新发送。':r.status===409?'白板状态已改变，请重试。':s==='unconfirmed'?'未收到白板确认。':'请求失败，请检查服务器或白板。');e.code=r.status;e.raw=s;throw e}return s;
+ if(!r.ok){const e=Error(s==='remote-stopped'?'白板端已停止远程桌面操控。':s==='exists'?'该账号或教室编号已被占用，请更换后再试。':s==='wait'||r.status===429?'操作过于频繁，请稍后再试。':s==='invalid'?'输入格式无效（账号/编号需小写字母、数字或连字符，密码至少 10 位）。':s==='missing'||r.status===404?'未找到该教室，请刷新后重试。':r.status===403?'账号、密码或教室权限无效。':s==='offline'?'白板离线':s==='quiet'?'正处于免打扰时段，可选择有效期或插播。':s==='upload-expired'?'续传已过期，请重新发送。':s==='upload-changed'?'白板展示已改变，请重新发送。':r.status===409?'白板状态已改变，请重试。':s==='unconfirmed'?'未收到白板确认。':'请求失败，请检查服务器或白板。');e.code=r.status;e.raw=s;throw e}return s;
 }
 async function timedPost(path,body,timeout,raw=false){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
@@ -1548,11 +1579,70 @@ async function load(){
   };
   topRow.append(label,status);actions.append(view,call,open,messaging);li.append(topRow,actions);list.append(li);rooms.push(roomObj);
  }
- el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;signed(true);if(location.hash==='#inbox'){history.replaceState(null,'',location.pathname);openAllInbox()}
- updateFileRooms();updateResumeRoom();syncSelection();saveDeskOptions();for(const room of rooms){if(session!==token)return;try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
+ el('empty').hidden=rooms.length>0;el('groupBox').hidden=!rooms.length;if(!rooms.length)el('roomManagePanel').open=true;signed(true);if(location.hash==='#inbox'){history.replaceState(null,'',location.pathname);openAllInbox()}
+ updateFileRooms();updateResumeRoom();syncSelection();saveDeskOptions();await loadOwnedRooms(session);for(const room of rooms){if(session!==token)return;try{await state(room)}catch{room.status.textContent='状态未知';room.status.className='badge'}}
 }
 async function run(fn){if(busy)return;busy=true;deskStatus('');for(const b of document.querySelectorAll('main button'))b.disabled=true;
  try{await fn()}catch(e){deskStatus(e.message,'error')}finally{busy=false;for(const b of document.querySelectorAll('main button'))b.disabled=false;updateFileButtons()}}
+function roomManageStatus(text,tone=''){const n=el('roomManageNote');n.textContent=text;if(tone)n.dataset.tone=tone;else delete n.dataset.tone;}
+async function loadOwnedRooms(session=token){
+ if(!session||session!==token)return;
+ const list=el('ownedRooms'),emptyNote=el('ownedRoomsEmpty'),hint=el('boardLoginHint');
+ if(hint)hint.textContent='注册教室后，在白板端输入服务器地址 '+location.origin+'、教室编号和白板登录密码即可接入。';
+ let raw='';
+ try{raw=await post('/account/owned-rooms');}catch{return;}
+ if(session!==token)return;
+ list.textContent='';
+ const rows=raw.split('\n').filter(Boolean);
+ emptyNote.hidden=rows.length>0;
+ for(const line of rows){
+  const [id,name,hasBoard]=line.split('\t');
+  if(!/^[a-z0-9][a-z0-9-]{0,30}$/.test(id))continue;
+  const li=document.createElement('li');li.className='owned-item';
+  const head=document.createElement('div');head.className='owned-head';
+  const title=document.createElement('strong');title.textContent=fmtRoom(id,name||id);
+  const meta=document.createElement('span');meta.className='owned-meta';meta.textContent='编号：'+id+' · '+(hasBoard==='1'?'已设白板密码':'未设白板密码');
+  head.append(title,meta);
+  const acts=document.createElement('div');acts.className='owned-actions';
+  const renameBtn=document.createElement('button');renameBtn.type='button';renameBtn.textContent='改名';
+  renameBtn.onclick=()=>run(async()=>{
+   const next=prompt('请输入新的教室名称（1–96 字）：',name||id);
+   if(next===null)return;
+   const trimmed=next.trim();
+   if(!trimmed||trimmed.length>96)throw Error('教室名称需为 1–96 个字符。');
+   await post('/account/rename-room',new URLSearchParams({id,label:trimmed}));
+   roomManageStatus('已更新教室名称：'+trimmed,'success');
+   await load();
+  });
+  const passBtn=document.createElement('button');passBtn.type='button';passBtn.className='tint';passBtn.textContent='重置白板密码';
+  passBtn.onclick=()=>run(async()=>{
+   const next=prompt('请输入新的白板登录密码（至少 10 位，重设后旧白板需重新登录）：');
+   if(next===null)return;
+   if(Array.from(next).length<10||new TextEncoder().encode(next).length>128)throw Error('白板登录密码至少 10 位且不超过 128 字节。');
+   await post('/account/board-password',new URLSearchParams({id,password:next}));
+   roomManageStatus('已重置 '+id+' 的白板登录密码，请用新密码在白板端登录。','success');
+   await loadOwnedRooms();
+  });
+  const delBtn=document.createElement('button');delBtn.type='button';delBtn.className='danger';delBtn.textContent='删除教室';
+  delBtn.onclick=()=>run(async()=>{
+   if(!confirm('确定删除教室「'+(name||id)+'（'+id+'）」？此操作将清空该教室的白板密码与消息记录并断开白板连接。'))return;
+   await post('/account/delete-room',new URLSearchParams({id}));
+   roomManageStatus('已删除教室：'+id,'success');
+   await load();
+  });
+  acts.append(renameBtn,passBtn,delBtn);li.append(head,acts);list.append(li);
+ }
+}
+el('createRoomForm').onsubmit=e=>{e.preventDefault();run(async()=>{
+ const id=el('newRoomId').value.trim().toLowerCase(),label=el('newRoomLabel').value.trim(),password=el('newRoomPass').value;
+ if(!/^[a-z0-9][a-z0-9-]{0,30}$/.test(id))throw Error('教室编号需为 1–31 位小写字母、数字或连字符，且以字母或数字开头。');
+ if(!label||label.length>96)throw Error('请输入 1–96 字的教室名称。');
+ if(Array.from(password).length<10||new TextEncoder().encode(password).length>128)throw Error('白板登录密码至少 10 位且不超过 128 字节。');
+ await post('/account/create-room',new URLSearchParams({id,label,password}));
+ el('newRoomId').value='';el('newRoomLabel').value='';el('newRoomPass').value='';
+ roomManageStatus('教室 '+fmtRoom(id,label)+' 已注册，可在白板端用编号和密码登录。','success');
+ await load();
+});};
 async function group(stop){
  const selected=rooms.filter(r=>r.check.checked),text=el('words').value.trim(),result=[];let failed=false;
  if(!selected.length)throw Error('请先勾选教室。');if(!stop&&(!text||text.split(/\r\n|\n|\r/).length>16))throw Error('请输入朗读文字，最多 16 行。');
@@ -1561,7 +1651,39 @@ async function group(stop){
    result.push(room.name+' · 已确认')}catch(e){failed=true;result.push(room.name+' · '+e.message)}deskStatus(result.join('\n'),failed?'error':'success');
  }
 }
-el('login').onsubmit=e=>{e.preventDefault();run(async()=>{const body=new URLSearchParams({user:el('user').value.trim(),password:el('pw').value});const t=await post('/account/login',body);if(!/^[0-9a-f]{32}$/.test(t))throw Error('登录响应无效。');el('pw').value='';token=t;sessionStorage.setItem(android?mobileSlot:slot,t);if(android){if(el('remember').checked)localStorage.setItem(mobileSlot,t);else localStorage.removeItem(mobileSlot)}await load()})};
+let authMode='login';
+function setAuthMode(mode){
+ authMode=mode==='register'?'register':'login';
+ const reg=authMode==='register';
+ el('tabLogin').setAttribute('aria-selected',String(!reg));
+ el('tabRegister').setAttribute('aria-selected',String(reg));
+ el('authTitle').textContent=reg?'注册教师账号':'教师登录';
+ el('authHint').textContent=reg?'注册后即可登录教师工作台，创建并管理你名下的教室':'登录教师工作台以控制或管理名下教室';
+ el('pw').autocomplete=reg?'new-password':'current-password';
+ el('pw').placeholder=reg?'请设置密码（至少 10 位）':'请输入密码';
+ el('pwConfirmRow').hidden=!reg;el('pwConfirm').required=reg;el('authRules').hidden=!reg;
+ el('authSubmit').textContent=reg?'注册并进入工作台':'登录工作台';
+ deskStatus('');
+}
+el('tabLogin').onclick=()=>setAuthMode('login');
+el('tabRegister').onclick=()=>setAuthMode('register');
+el('login').onsubmit=e=>{e.preventDefault();run(async()=>{
+ const u=el('user').value.trim().toLowerCase(),p=el('pw').value;
+ if(authMode==='register'){
+  if(!/^[a-z0-9][a-z0-9-]{0,30}$/.test(u)||u==='admin')throw Error('账号需为 1–31 位小写字母、数字或连字符，不能使用 admin。');
+  if(Array.from(p).length<10||new TextEncoder().encode(p).length>128)throw Error('密码至少 10 位且不超过 128 字节。');
+  if(p!==el('pwConfirm').value)throw Error('两次输入的密码不一致。');
+ }
+ const body=new URLSearchParams({user:u,password:p});
+ const t=await post(authMode==='register'?'/account/register':'/account/login',body);
+ if(!/^[0-9a-f]{32}$/.test(t))throw Error('登录响应无效。');
+ const justRegistered=authMode==='register';
+ el('pw').value='';el('pwConfirm').value='';token=t;sessionStorage.setItem(android?mobileSlot:slot,t);
+ if(android){if(el('remember').checked)localStorage.setItem(mobileSlot,t);else localStorage.removeItem(mobileSlot)}
+ setAuthMode('login');
+ await load();
+ if(justRegistered)deskStatus('教师账号已注册，请在「注册与管理我的教室」中创建你的第一间教室。','success');
+})};
 el('refresh').onclick=()=>run(async()=>{try{await load()}catch(e){if(e.code===403)logout();throw e}});el('out').onclick=logout;el('read').onclick=()=>run(review);el('stop').onclick=()=>run(()=>group(true));
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 async function photo(f){

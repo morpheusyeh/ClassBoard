@@ -65,11 +65,12 @@ POST `/account/logout`，带 `X-Board-Client: 1` 和 `X-Board-Key: <32 位十六
 
 | 用途 | 路径与请求 | 凭据及用途 |
 | --- | --- | --- |
-| 教师登录 | `POST /account/login`，表单字段 `user`、`password` | `X-Board-Client: 1`，成功返回十六进制会话令牌 |
-| 账号与教室列表 | `POST /account/who`、`POST /account/rooms` | `X-Board-Client: 1` 与 `X-Board-Key`，教室列表为编号与名称组成的 TSV |
+| 教师注册与登录 | `POST /account/register`、`POST /account/login`，表单字段 `user`、`password` | `X-Board-Client: 1`，成功返回 32 位十六进制会话令牌；注册仅允许普通账号（不可为 `admin`），密码至少 10 字符且不超过 128 字节，冲突返回 `409 exists` |
+| 账号与教室列表 | `POST /account/who`、`POST /account/rooms`、`POST /account/owned-rooms` | `X-Board-Client: 1` 与 `X-Board-Key`；`rooms` 返回所有授权教室（编号、名称 TSV），`owned-rooms` 仅返回由该教师注册归属的教室（编号、名称、白板密码标记 TSV） |
+| 教师工作台教室管理 | `POST /account/create-room`、`rename-room`、`board-password`、`delete-room` | `X-Board-Client: 1` 与 `X-Board-Key`；创建时原子写入教室、归属者授权与白板登录密码（至少 10 字符），改名/重设密码/删除严格限制为当前教师归属教室（非归属返回 `403 denied`），重设密码或删除同步撤销该教室白板会话 |
 | 教室操作 | `POST /b/{room}/api/{action}` | 教师令牌和当前教室授权，普通媒体命令使用 `X-Board-Revision` 防止覆盖已变化的状态 |
 | 白板设备 | `POST /b/{room}/board/connect`、`poll`、`ack`、`bye` | `X-Device-Key` 取自本教室 INI。注册后使用 `X-Device-Session` 维持本次设备连接 |
-| 管理后台 | `/admin` 与 `POST /admin/{action}` | 独立管理员登录和安全 Cookie。管理请求还带 `X-ClassBoard-Admin: 1` |
+| 管理后台 | `/admin` 与 `POST /admin/{action}` | 独立管理员登录和安全 Cookie。管理请求还带 `X-ClassBoard-Admin: 1`（控制端不提供 `/admin` 入口，仅提供 `/teacher` 教师管理台入口） |
 | 局域网直连 | 白板 HTTP `/api/{action}` | 使用白板配对码换取直连会话。云端预览、监听、收件箱与 Bark 使用学校 HTTPS |
 
 设备轮询正文是白板状态，例如 `idle|1`。服务器下发 `jobID|action|revision|ttl毫秒`、换行和二进制正文。白板执行后返回 `jobID|HTTP状态|结果`。没有命令时可返回 204。设备会话无效时重新连接，教师请求被拒时根据错误区分权限失效、白板离线和并发修改。当服务器已发布白板更新包时，`poll` 的 200/204 响应头可附带 `X-Board-Release: <64位小写十六进制SHA-256>`（首次查询可读已发布文件，后续从独立加锁的内存缓存读取）；新版白板收到与本地 `ClassBoard-update.sha256` 不同的哈希后，会在空闲时自动静默下载校验并重启（保留更新前的设置与主窗口显示/托盘状态），旧版白板忽略该响应头。

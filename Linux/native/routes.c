@@ -209,6 +209,14 @@ Reply dispatch(Request *r){
     if(!strcmp(r->path,"/account/login")&&!strcmp(r->client,"1")){
         Form f={0};if(!parse_form(r,&f))return message(400,"form");return login(r,&f,0);
     }
+    if(!strcmp(r->path,"/account/register")&&!strcmp(r->client,"1")){
+        Form f={0};if(!parse_form(r,&f))return message(400,"form");
+        if(!login_slot(r->peer))return message(429,"wait");
+        char token[33]={0};
+        int code=account_register(field(&f,"user"),field(&f,"password"),token);
+        pthread_mutex_lock(&throttle);active_hashes--;pthread_mutex_unlock(&throttle);
+        return message(code,code==200?token:code==409?"exists":"invalid");
+    }
     if(!strcmp(r->path,"/account/teacher-release")||!strcmp(r->path,"/account/teacher-download")){
         if(strcmp(r->client,"1")||!permitted(r->token,"",0,NULL))return message(403,"denied");
         return read_release(r,!strcmp(r->path,"/account/teacher-release"),1);
@@ -238,6 +246,42 @@ Reply dispatch(Request *r){
     if(!strcmp(r->path,"/account/rooms")&&!strcmp(r->client,"1")){
         char user[32];if(!permitted(r->token,"",0,user))return message(403,"denied");
         return list_reply(room_list(user));
+    }
+    if(!strcmp(r->path,"/account/owned-rooms")&&!strcmp(r->client,"1")){
+        char user[32];if(!permitted(r->token,"",0,user))return message(403,"denied");
+        return list_reply(teacher_owned_rooms(user));
+    }
+    if(!strcmp(r->path,"/account/create-room")&&!strcmp(r->client,"1")){
+        char user[32];if(!permitted(r->token,"",0,user))return message(403,"denied");
+        Form f={0};if(!parse_form(r,&f))return message(400,"form");
+        if(!login_slot(r->peer))return message(429,"wait");
+        int code=teacher_room_create(user,field(&f,"id"),field(&f,"label"),field(&f,"password"));
+        pthread_mutex_lock(&throttle);active_hashes--;pthread_mutex_unlock(&throttle);
+        return message(code,code==200?"ok":code==409?"exists":"invalid");
+    }
+    if(!strcmp(r->path,"/account/rename-room")&&!strcmp(r->client,"1")){
+        char user[32];if(!permitted(r->token,"",0,user))return message(403,"denied");
+        Form f={0};if(!parse_form(r,&f))return message(400,"form");
+        int code=teacher_room_rename(user,field(&f,"id"),field(&f,"label"));
+        return message(code,code==200?"ok":code==403?"denied":code==404?"missing":"invalid");
+    }
+    if(!strcmp(r->path,"/account/board-password")&&!strcmp(r->client,"1")){
+        char user[32];if(!permitted(r->token,"",0,user))return message(403,"denied");
+        Form f={0};if(!parse_form(r,&f))return message(400,"form");
+        if(!login_slot(r->peer))return message(429,"wait");
+        const char *id=field(&f,"id");
+        int code=teacher_board_password_save(user,id,field(&f,"password"));
+        pthread_mutex_lock(&throttle);active_hashes--;pthread_mutex_unlock(&throttle);
+        if(code==200)revoke_board_session(id);
+        return message(code,code==200?"ok":code==403?"denied":code==404?"missing":"invalid");
+    }
+    if(!strcmp(r->path,"/account/delete-room")&&!strcmp(r->client,"1")){
+        char user[32];if(!permitted(r->token,"",0,user))return message(403,"denied");
+        Form f={0};if(!parse_form(r,&f))return message(400,"form");
+        const char *id=field(&f,"id");
+        int code=teacher_room_delete(user,id);
+        if(code==200)revoke_board_session(id);
+        return message(code,code==200?"ok":code==403?"denied":code==404?"missing":"invalid");
     }
     char room[32],channel[10],action[20];
     if(parts(r->path,room,channel,action)&&!strcmp(channel,"board")&&(!strcmp(action,"release")||!strcmp(action,"download")||!strcmp(action,"asrrelease")||!strcmp(action,"asrdownload"))){

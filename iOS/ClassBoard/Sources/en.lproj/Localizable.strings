@@ -677,6 +677,23 @@
 "清空播放记录" = "Clear playback history";
 "清空此白板的全部播放记录？" = "Clear all playback history on this board for everyone?";
 "收起播放记录" = "Collapse playback history";
+"账号方式" = "Account mode";
+"教师登录" = "Teacher sign in";
+"注册教师账号" = "Register teacher account";
+"教师账号" = "Teacher account";
+"设置密码（至少 10 位）" = "Password (at least 10 characters)";
+"确认密码" = "Confirm password";
+"账号限 1–31 位小写字母、数字或连字符，注册后可在「教师管理台」注册教室。" = "1–31 lowercase letters, digits, or hyphens. After registering, open Teacher Console to create classrooms.";
+"教师管理台" = "Teacher Console";
+"该教师账号已被占用，请更换账号名。" = "This teacher account is already taken. Choose another name.";
+"操作过于频繁，请稍后再试。" = "Too many requests. Please try again later.";
+"账号需为 1–31 位小写字母、数字或连字符（不能为 admin），密码至少 10 位。" = "Account must be 1–31 lowercase letters, digits, or hyphens (not admin), and password at least 10 characters.";
+"注册失败，请检查服务器地址或稍后重试。" = "Registration failed. Check the server address or try again later.";
+"账号需为 1–31 位小写字母、数字或连字符，不能使用 admin。" = "Account must be 1–31 lowercase letters, digits, or hyphens, and cannot be admin.";
+"密码至少 10 位且不超过 128 字节。" = "Password must be at least 10 characters and up to 128 bytes.";
+"两次输入的密码不一致。" = "Passwords do not match.";
+"教师账号已注册，请打开「教师管理台」注册并管理你的教室。" = "Teacher account registered. Open Teacher Console to create and manage your classrooms.";
+"当前账号尚无教室，请打开「教师管理台」注册教室。" = "No classrooms yet. Open Teacher Console to register a classroom.";
 
 "后台刷新与本地通知" = "Background Refresh & Local Alerts";
 "前往系统设置开启通知" = "Open System Settings to Allow Notifications";

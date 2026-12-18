@@ -221,6 +221,7 @@ public final class CallActivity extends AppearanceActivity {
 
     private void setToolbarHidden(boolean hidden) {
         toolbarHidden = hidden;
+        BoardAppearance.beginLayoutTransition(rootLayout);
         if (topBar != null) topBar.setVisibility(hidden ? View.GONE : View.VISIBLE);
         if (bottomPanel != null) bottomPanel.setVisibility(hidden ? View.GONE : View.VISIBLE);
         if (showToolbarBtn != null) showToolbarBtn.setVisibility(hidden ? View.VISIBLE : View.GONE);
@@ -244,6 +245,7 @@ public final class CallActivity extends AppearanceActivity {
         if (!on) {
             lastRemotePt = null;
         }
+        BoardAppearance.beginLayoutTransition(bottomPanel);
         if (ctrlBtn != null) {
             ctrlBtn.setText(tr(on ? "切回浏览" : "操控白板"));
             ctrlBtn.setBackground(skin(on ? 0xff34c759 : 0xff3a3a3c, 10));
@@ -552,18 +554,6 @@ public final class CallActivity extends AppearanceActivity {
         return super.dispatchTouchEvent(ev);
     }
 
-    private void remoteMoreKeys() {
-        String[] labels = {
-                tr("上一页"), tr("下一页"), tr("向上滚动"), tr("向下滚动"),
-                tr("输入文字"), tr("空格"), tr("回车"), "Esc", "F5", "Tab", tr("退格")
-        };
-        int[] keys = {37, 39, 0, 0, 0, 32, 13, 27, 116, 9, 8};
-        new AlertDialog.Builder(this).setTitle(tr("键盘和滚动")).setItems(labels, (dialog, index) -> {
-            if (index == 4) promptRemoteText();
-            else if (index == 2 || index == 3) { int[] pt = scrollTarget(); sendRemoteInput(wheelPkt(pt[0], pt[1], index == 2 ? 240 : -240)); }
-            else sendRemoteInput(keyPkt(keys[index], 0));
-        }).show();
-    }
 
     private void promptRemoteText() {
         android.widget.ScrollView wrap = new android.widget.ScrollView(this);
@@ -792,7 +782,11 @@ public final class CallActivity extends AppearanceActivity {
             deckPill(remoteDeck, tr("回车"), 0xff2c2c2e, () -> sendRemoteInput(keyPkt(13, 0)));
             deckPill(remoteDeck, "Esc", 0xff2c2c2e, () -> sendRemoteInput(keyPkt(27, 0)));
             deckPill(remoteDeck, tr("输入文字"), 0xff2c2c2e, this::promptRemoteText);
-            deckPill(remoteDeck, tr("更多键"), 0xff2c2c2e, this::remoteMoreKeys);
+            // 全屏操控条直接平铺不重复的辅助键，移除与工具条重叠的「更多键」折叠入口。
+            deckPill(remoteDeck, tr("空格"), 0xff2c2c2e, () -> sendRemoteInput(keyPkt(32, 0)));
+            deckPill(remoteDeck, "F5", 0xff2c2c2e, () -> sendRemoteInput(keyPkt(116, 0)));
+            deckPill(remoteDeck, "Tab", 0xff2c2c2e, () -> sendRemoteInput(keyPkt(9, 0)));
+            deckPill(remoteDeck, tr("退格"), 0xff2c2c2e, () -> sendRemoteInput(keyPkt(8, 0)));
             deckPill(remoteDeck, tr("隐藏工具栏"), 0xff2c2c2e, () -> setToolbarHidden(true));
             remoteScroll.addView(remoteDeck);
             bottomPanel.addView(remoteScroll, new LinearLayout.LayoutParams(-1, -2));

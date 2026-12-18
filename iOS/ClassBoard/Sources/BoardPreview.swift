@@ -204,7 +204,7 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
     let onText: () -> Void
     var onKeyboard: (() -> Void)? = nil
     var keyboardExpanded = false
-    /// 横屏操控时空间更宽裕，直接在工具条展开常用快捷按钮（滚动、翻页、回车、Esc、文字输入）。
+    /// 横屏全屏操控直接平铺全部常用与辅助按键（含空格、F5），不再显示重复的折叠键盘入口。
     var landscape = false
 
     var body: some View {
@@ -235,7 +235,12 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                     quickButton(boardString("输入文字"), icon: "character.cursor.ibeam") {
                         onText()
                     }
-                    keyboardControl
+                    quickButton(boardString("空格"), icon: "space") {
+                        send(RemotePacket.key(32))
+                    }
+                    quickButton("F5", icon: "arrow.clockwise") {
+                        send(RemotePacket.key(116))
+                    }
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
             }
@@ -939,7 +944,6 @@ enum BoardPhotoAdjustment {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showTextAlert = false
     @State private var textDraft = ""
-    @State private var keyboardExpanded = false
     @Environment(\.dismiss) private var dismiss
     private var canRemote: Bool { room.base.scheme == "https" }
     var body:some View {
@@ -948,14 +952,10 @@ enum BoardPhotoAdjustment {
             VStack(spacing: 0) {
                 HDCanvas(board:board,room:room,localViewport:true,showZoomControls:showBar,remoteControl:remoteControl,clickMode:clickMode,onRemoteSend:sendRemote,onViewportChange:onViewportChange,inputStatus:remoteStatus)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .bottom) {
-                        if showBar && remoteControl && keyboardExpanded { keyboardPanel }
-                    }
                 if showBar {
                     VStack(spacing: 6) {
                         if remoteControl {
                             RemoteDeckBar(clickMode: $clickMode, send: sendRemote, scrollTarget: scrollTarget, onText: { showTextAlert = true },
-                                          onKeyboard: { keyboardExpanded.toggle() }, keyboardExpanded: keyboardExpanded,
                                           landscape: true)
                         }
                         if !listening.status.isEmpty {
@@ -968,13 +968,11 @@ enum BoardPhotoAdjustment {
                             if canRemote {
                                 Button(remoteControl ? boardString("切回浏览") : boardString("操控白板")) {
                                     remoteControl.toggle()
-                                    keyboardExpanded = false
                                     remoteStatus = ""
                                 }
                                 .buttonStyle(BoardPressStyle(.prominent)).tint(remoteControl ? BoardPalette.active : boardFamily.action)
                             }
                             Button(boardString("隐藏工具栏")) {
-                                keyboardExpanded = false
                                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showBar = false }
                             }
                             .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
@@ -1018,29 +1016,5 @@ enum BoardPhotoAdjustment {
             }
             Button(boardString("取消"), role: .cancel) { textDraft = "" }
         }
-    }
-
-    // Keep the expanded buttons in the viewport so they share its landscape transform
-    // even when the system keeps the window in portrait.
-    private var keyboardPanel: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                ForEach(RemoteDeckKey.allCases) { key in
-                    Button {
-                        keyboardExpanded = false
-                        key.perform(send: sendRemote, scrollTarget: scrollTarget, onText: { showTextAlert = true })
-                    } label: {
-                        Text(boardString(key.rawValue)).font(.subheadline)
-                            .fixedSize()
-                            .frame(minHeight: 36)
-                    }
-                }
-            }
-            .padding(6)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .buttonStyle(BoardPressStyle(.bordered)).tint(.white)
-        .background(BoardPalette.mediaBar.opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
-        .padding([.horizontal, .bottom], 8)
     }
 }
