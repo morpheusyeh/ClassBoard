@@ -1,5 +1,9 @@
 # 本地测试与真机验收
 
+- **教师自助注册、全屏操控去重、倒计时默认收起与 Android 动效升级（提交 `57e628f`）**：
+  - **构建与上传**：本机编译并上传 `receiver`（`552,276 B`，`sha256=258101673c61...`）与 `teacher`（`3,341,389 B`，`sha256=129443af0fce...`），Android 调试包经 `gradle --no-daemon :app:assembleDebug` 编译并 `adb install -r` 安装至测试机 `XT2201_2`；Actions 编译通过全量回归并上传 `server`（[50364850093](https://github.com/morpheusyeh/ClassBoard/actions/runs/50364850093)，`3,928,321 B`，`sha256=c579d9d3b96c...`）与 `ios`（[50364860792](https://github.com/morpheusyeh/ClassBoard/actions/runs/50364860792)，`10,120,037 B`，`sha256=ed9b41d84730...`，通过 `python tests/ios-ipa.py`），学校服务器 `/downloads/list` 四槽位均 `MATCH`。
+  - **待真机验收**：测试教师自助注册、名下教室创建/改名/改密/删除、归属隔离、全端仅保留 `/teacher` 入口、倒计时默认收起展开及 Android 页面与按钮动效。
+
 - **全端 24 小时三列滚轮自定义倒计时**：
   - **本地编译与校验**：Windows 白板（MinGW-w64 `Windows-Receiver/source/build.py` 产出 `ClassBoard.exe` 并打包 `ClassBoard-Windows-Receiver-Light.zip`，`552,089 B`）、Windows 教师端（Roslyn 4.11.0 + `build_launcher.py` 打包 `ClassBoard-Windows-Teacher.zip`，`3,339,906 B`）、Android 调试包（`gradle --no-daemon :app:assembleDebug` 并 `adb install -r` 安装至测试机 `XT2201_2`）、网页脚本语法（`Linux/phone.html`、`Windows-Receiver/source/phone.html`）、`tests/web-preview.cjs`、`tests/inbox-poll.cjs`、`tests/playback-display.cjs` 与 `tests/ios-source-membership.py` 全部通过。
   - **学校服务器与 GitHub Release**：已将 `ClassBoard-Windows-Receiver-Light.zip`（`receiver` 槽位，`sha256=665df8fdf359...`）与 `ClassBoard-Windows-Teacher.zip`（`teacher` 槽位，`sha256=b20552c5a057...`）上传学校服务器下载中心并核对 `/downloads/list` `MATCH`（保留线上 CI 固定签名 Android APK 未覆盖）。iOS 通过 [Actions 构建 50052026489](https://github.com/morpheusyeh/ClassBoard/actions/runs/50052026489) 编出并通过 `python tests/ios-ipa.py` 验包（`3.6.16 (30)`，`10,117,429 B`，`sha256=fe32669e4ae5...`），已替换 [v3.6.16 Release](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.16) 中的 `ClassBoardTeacher-ios.ipa` 与 `SHA256SUMS.txt`，并已上传学校服务器下载中心 `ios` 槽位核对 `/downloads/list` `MATCH`。
