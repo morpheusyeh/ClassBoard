@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
     cli('init', '127.0.0.1', '127.0.0.1', '18080')
     db = sqlite3.connect(dbpath)
     db.execute('PRAGMA wal_autocheckpoint=0')
-    db.executemany('INSERT INTO rooms VALUES(?,?,?)', ((str(i), str(i), 'x'*64) for i in range(100)))
+    db.executemany('INSERT INTO rooms(id,label,secret) VALUES(?,?,?)', ((str(i), str(i), 'x'*64) for i in range(100)))
     db.executemany('INSERT INTO inbox(room,event,body,created) VALUES(?,?,?,?)',
                    ((str(i%100), str(i), '测试消息', i) for i in range(100000)))
     db.execute("INSERT INTO tokens VALUES('fixture','admin',1)")
