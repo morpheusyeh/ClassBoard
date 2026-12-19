@@ -1,4 +1,6 @@
-ClassBoard 教师端 · Android 原生版 v3.6.15（Android 7.0 / API 24 及以上）
+ClassBoard 教师端 · Android 原生版 v3.6.16（Android 7.0 / API 24 及以上）
+
+注册或登录后暂无教室时，直接进入设置创建教室。不同学校即使教室编号相同，也只允许管理当前学校账号名下的教室。
 
 构建与安装
 从学校服务器 /downloads 或 GitHub Actions（build-apk.yml）获取 APK。源码构建需要 JDK 17、Gradle 8.9、Android SDK 35。在 Android 目录运行 gradle --no-daemon :app:assembleDebug 可编出调试包（app-debug.apk），正式发布版（:app:assembleRelease）启用 R8 深度混淆与包名/签名/防调试校验。GitHub Actions 已配置固定签名密钥并自动注入证书指纹，支持直接覆盖安装（如旧版为更早的临时调试签名包，升级到此版时需先卸载一次，此后可直接覆盖升级）。

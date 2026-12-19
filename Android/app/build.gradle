@@ -56,7 +56,15 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig (signingConfigs.release.storeFile != null ? signingConfigs.release : signingConfigs.debug)
+            signingConfig signingConfigs.release
+        }
+    }
+    // 仅在发布任务执行时要求固定签名，调试构建不依赖发布凭据。
+    tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+        doFirst {
+            if (!android.signingConfigs.release.storeFile || !expectedCertSha256) {
+                throw new GradleException('Release requires fixed signing credentials and ANDROID_CERT_SHA256')
+            }
         }
     }
     compileOptions {

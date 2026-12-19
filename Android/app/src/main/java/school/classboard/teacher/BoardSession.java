@@ -256,6 +256,8 @@ final class BoardSession {
             ed.putString(KEY_ACTIVE_BASE, conn.base);
             if (conn.isSchool()) {
                 String origin = conn.serverOrigin();
+                // 切换学校或会话后由设置页重新查询账号名，避免沿用前一个教师的身份。
+                if (!conn.token.equals(prefs(ctx).getString("session", ""))) ed.remove("user");
                 if (origin != null) ed.putString("origin", origin);
                 ed.putString("session", conn.token);
             }

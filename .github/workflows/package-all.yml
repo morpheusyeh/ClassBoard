@@ -329,6 +329,8 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Release requires a fixed signing keystore}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing keystore password}"
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
             KS_PATH="${RUNNER_TEMP}/classboard-signing.p12"
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS_PATH"

@@ -51,6 +51,9 @@ public final class SettingsActivity extends AppearanceActivity {
     private void syncLocalSessionState() {
         activeRoom = BoardSession.activeConnection(this);
         SharedPreferences p = BoardSession.prefs(this);
+        if (!schoolOrigin.equals(p.getString("origin", "")) || !schoolToken.equals(p.getString("session", ""))) {
+            ownedRoomIds.clear();
+        }
         schoolOrigin = p.getString("origin", "");
         schoolToken = p.getString("session", "");
         schoolUser = p.getString("user", "");
@@ -81,10 +84,7 @@ public final class SettingsActivity extends AppearanceActivity {
             try {
                 if (fetchedUser.isEmpty()) {
                     String who = BoardApi.fetchWho(origin, token);
-                    if (!who.isEmpty()) {
-                        fetchedUser = who;
-                        BoardSession.prefs(this).edit().putString("user", who).apply();
-                    }
+                    if (!who.isEmpty()) fetchedUser = who;
                 }
             } catch (Exception ignored) {}
             try {
@@ -94,7 +94,9 @@ public final class SettingsActivity extends AppearanceActivity {
             final Set<String> finalOwned = owned;
             runOnUiThread(() -> {
                 loadingAccount = false;
+                if (!origin.equals(schoolOrigin) || !token.equals(schoolToken) || isFinishing()) return;
                 schoolUser = finalUser;
+                BoardSession.prefs(this).edit().putString("user", finalUser).apply();
                 ownedRoomIds.clear();
                 ownedRoomIds.addAll(finalOwned);
                 render();
@@ -460,7 +462,7 @@ public final class SettingsActivity extends AppearanceActivity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, dp(4), 0, dp(4));
             boolean isCurrent = activeRoom != null && activeRoom.base.equals(c.base);
-            boolean isOwned = c.isSchool() && c.roomId() != null && ownedRoomIds.contains(c.roomId());
+            boolean isOwned = ownsRoom(c);
             StringBuilder sub = new StringBuilder();
             if (isCurrent) sub.append(tr("当前选中"));
             if (c.isLan()) {
@@ -602,6 +604,12 @@ public final class SettingsActivity extends AppearanceActivity {
                 }).show();
     }
 
+    // 教室编号仅在同一学校内唯一，切换账号后旧列表也不能再提交服务端操作。
+    private boolean ownsRoom(BoardSession.Connection room) {
+        return room.isSchool() && schoolOrigin.equals(room.serverOrigin()) && schoolToken.equals(room.token)
+                && room.roomId() != null && ownedRoomIds.contains(room.roomId());
+    }
+
     private void showManageRoomDialog(final BoardSession.Connection target, final boolean isOwned) {
         String[] actions = isOwned
                 ? new String[]{tr("重命名教室（同步服务端）"), tr("重置白板登录密码（同步服务端）"), tr("删除教室（同步服务端）")}
@@ -636,10 +644,10 @@ public final class SettingsActivity extends AppearanceActivity {
                     final String token = schoolToken;
                     final String roomId = target.roomId();
                     final String prevActiveBase = activeRoom != null ? activeRoom.base : null;
-                    if (roomId == null) return;
+                    if (roomId == null || !ownsRoom(target)) return;
                     executor.execute(() -> {
                         try {
-                            BoardApi.renameRoom(origin, token, roomId, newName);
+                            BoardApi.renameRoom(target.serverOrigin(), target.token, roomId, newName);
                             BoardSession.RoomStore st = BoardSession.load(this);
                             st.aliases.remove(target.base);
                             ArrayList<BoardSession.Connection> fresh = BoardApi.fetchRooms(origin, token, st.aliases);
@@ -670,10 +678,10 @@ public final class SettingsActivity extends AppearanceActivity {
                 .setPositiveButton(tr("保存"), (d, w) -> {
                     final String pw = et.getText().toString();
                     final String roomId = target.roomId();
-                    if (roomId == null) return;
+                    if (roomId == null || !ownsRoom(target)) return;
                     executor.execute(() -> {
                         try {
-                            BoardApi.saveBoardPassword(schoolOrigin, schoolToken, roomId, pw);
+                            BoardApi.saveBoardPassword(target.serverOrigin(), target.token, roomId, pw);
                             runOnUiThread(() -> Toast.makeText(this, tr("白板登录密码已更新，白板端需重新登录"), Toast.LENGTH_LONG).show());
                         } catch (Exception e) {
                             String msg = e.getMessage() != null ? e.getMessage() : tr("重置密码失败。");
@@ -693,10 +701,10 @@ public final class SettingsActivity extends AppearanceActivity {
                     final String token = schoolToken;
                     final String roomId = target.roomId();
                     final String prevActiveBase = activeRoom != null ? activeRoom.base : null;
-                    if (roomId == null) return;
+                    if (roomId == null || !ownsRoom(target)) return;
                     executor.execute(() -> {
                         try {
-                            BoardApi.deleteRoom(origin, token, roomId);
+                            BoardApi.deleteRoom(target.serverOrigin(), target.token, roomId);
                             BoardApi.clearLocalRoute(target.base);
                             BoardSession.prefs(this).edit().remove(target.inboxKey()).apply();
                             BoardSession.RoomStore st = BoardSession.load(this);

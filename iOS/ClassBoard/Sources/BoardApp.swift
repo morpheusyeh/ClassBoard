@@ -144,7 +144,14 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let defaults = UserDefaults.standard
         let storedUser = defaults.string(forKey: Self.accountUserKey) ?? ""
         let storedOrigin = defaults.string(forKey: Self.accountOriginKey).flatMap { URL(string: $0) }
-        let storedToken = defaults.string(forKey: Self.accountTokenKey) ?? ""
+        // 旧令牌只迁移一次，钥匙串不可写时清除明文，必要时重新登录。
+        var storedToken = storedOrigin.flatMap { StoredBoard.accountToken(origin: $0) } ?? ""
+        if storedToken.isEmpty, let origin = storedOrigin,
+           let legacy = defaults.string(forKey: Self.accountTokenKey), !legacy.isEmpty,
+           StoredBoard.saveAccount(origin: origin, token: legacy) {
+            storedToken = legacy
+        }
+        defaults.removeObject(forKey: Self.accountTokenKey)
         if let origin = storedOrigin, !storedToken.isEmpty {
             signedInUser = storedUser
             schoolOrigin = origin
@@ -156,16 +163,21 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
         connection = list.first(where: { $0.base.absoluteString == defaults.string(forKey: "classboard.active") }) ?? list.first
     }
-    private func saveSchoolSession(user: String, origin: URL, token: String) {
+    private func saveSchoolSession(user: String, origin: URL, token: String) throws {
+        guard StoredBoard.saveAccount(origin: origin, token: token) else {
+            throw BoardError(boardString("无法保存到本机，请重试。"))
+        }
+        ownedRoomIds = []
         signedInUser = user
         schoolOrigin = origin
         schoolToken = token
         let defaults = UserDefaults.standard
         defaults.set(user, forKey: Self.accountUserKey)
         defaults.set(origin.absoluteString, forKey: Self.accountOriginKey)
-        defaults.set(token, forKey: Self.accountTokenKey)
+        defaults.removeObject(forKey: Self.accountTokenKey)
     }
     private func clearSchoolSession() {
+        StoredBoard.deleteAccount()
         signedInUser = ""
         schoolOrigin = nil
         schoolToken = ""
@@ -208,14 +220,19 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
     func refreshAccountInfo() async {
         guard let origin = schoolOrigin, !schoolToken.isEmpty else { return }
-        if let who = try? await accountExchange(origin: origin, token: schoolToken, action: "who") {
+        // 两次请求使用同一会话快照，退出或切换学校后丢弃迟到响应。
+        let token = schoolToken
+        let who = try? await accountExchange(origin: origin, token: token, action: "who")
+        guard schoolOrigin == origin, schoolToken == token else { return }
+        if let who = who {
             let trimmed = who.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 signedInUser = trimmed
                 UserDefaults.standard.set(trimmed, forKey: Self.accountUserKey)
             }
         }
-        if let ownedRaw = try? await accountExchange(origin: origin, token: schoolToken, action: "owned-rooms") {
+        if let ownedRaw = try? await accountExchange(origin: origin, token: token, action: "owned-rooms") {
+            guard schoolOrigin == origin, schoolToken == token else { return }
             var ids = Set<String>()
             for line in ownedRaw.split(separator: "\n") {
                 let cols = line.split(separator: "\t")
@@ -244,11 +261,14 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         guard password.unicodeScalars.count >= 10, password.utf8.count <= 128 else {
             throw BoardError(boardString("白板登录密码至少 10 位且不超过 128 字节。"))
         }
-        _ = try await accountExchange(origin: origin, token: schoolToken, action: "create-room", fields: [
+        let token = schoolToken
+        _ = try await accountExchange(origin: origin, token: token, action: "create-room", fields: [
             ("id", id), ("label", label), ("password", password)
         ])
-        let rows = try await accountExchange(origin: origin, token: schoolToken, action: "rooms")
-        let allowed = parseRooms(rows, origin: origin, token: schoolToken)
+        guard schoolOrigin == origin, schoolToken == token else { throw CancellationError() }
+        let rows = try await accountExchange(origin: origin, token: token, action: "rooms")
+        guard schoolOrigin == origin, schoolToken == token else { throw CancellationError() }
+        let allowed = parseRooms(rows, origin: origin, token: token)
         let previousBase = connection?.base
         removed.remove(origin.appendingPathComponent("b").appendingPathComponent(id))
         let visible = allowed.filter { !removed.contains($0.base) }
@@ -293,9 +313,11 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty && value.count <= 96 else { throw BoardError(boardString("请输入 1 至 96 个字的班级名称。")) }
         if let id = room.roomId, let origin = room.serverOrigin, origin == schoolOrigin, !schoolToken.isEmpty, ownedRoomIds.contains(id) {
-            _ = try await accountExchange(origin: origin, token: schoolToken, action: "rename-room", fields: [
+            let token = schoolToken
+            _ = try await accountExchange(origin: origin, token: token, action: "rename-room", fields: [
                 ("id", id), ("label", value)
             ])
+            guard schoolOrigin == origin, schoolToken == token else { throw CancellationError() }
             guard let i = rooms.firstIndex(where: { $0.base == room.base }) else { return }
             var next = rooms
             next[i].name = value
@@ -326,7 +348,9 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     // 本地管理班级删除：归属当前教师的学校教室直接同步删除服务端教室，其余教室仅从本机移除。
     func deleteRoomSync(_ room: Connection) async throws {
         if let id = room.roomId, let origin = room.serverOrigin, origin == schoolOrigin, !schoolToken.isEmpty, ownedRoomIds.contains(id) {
-            _ = try await accountExchange(origin: origin, token: schoolToken, action: "delete-room", fields: [("id", id)])
+            let token = schoolToken
+            _ = try await accountExchange(origin: origin, token: token, action: "delete-room", fields: [("id", id)])
+            guard schoolOrigin == origin, schoolToken == token else { throw CancellationError() }
             let next = rooms.filter { $0.base != room.base }
             var names = aliases
             names.removeValue(forKey: room.base.absoluteString)
@@ -933,7 +957,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         username = normalizedUser
         password = ""
         confirmPassword = ""
-        saveSchoolSession(user: normalizedUser, origin: origin, token: token)
+        try saveSchoolSession(user: normalizedUser, origin: origin, token: token)
         Task { await self.refreshAccountInfo() }
         if register {
             registeringTeacher = false

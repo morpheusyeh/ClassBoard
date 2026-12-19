@@ -96,14 +96,14 @@ sealed partial class Teacher : Form {
         login.Dock=DockStyle.None;login.AutoSize=true;login.Padding=new Padding(0);
         host.Width=360;user.Width=password.Width=260;
         try { if(File.Exists(saved))host.Text=File.ReadAllText(saved); }catch(IOException){}
+        // 顶部栏在 TableLayoutPanel 中使用 DockStyle.Fill 随宽自适应，移除「退出账号」至「设置 → 账户管理」避免右上角拥挤截断。
         top.BackColor=IosCard;top.WrapContents=true;top.AutoSize=true;top.AutoSizeMode=AutoSizeMode.GrowAndShrink;
-        top.MinimumSize=new Size(0,58);top.Padding=new Padding(14,8,12,7);top.Dock=DockStyle.Top;top.Paint+=PaintSurface;
+        top.MinimumSize=new Size(0,54);top.Padding=new Padding(14,8,12,7);top.Dock=DockStyle.Fill;top.Paint+=PaintSurface;
         rooms.Width=186;Add(top,"当前教室",rooms);
         var topBoard=PreviewButton(top,"全屏看白板");StylePrimary(topBoard);
         var topCall=new PressButton{Text="实时通话",AutoSize=true};StyleGreen(topCall);topCall.Click+=(s,e)=>SelectPage("实时通话");top.Controls.Add(topCall);
         var topState=ActionButton(top,"刷新状态",async()=>{status.Text=State(await Api("status"));});StyleTint(topState);
         var topPortal=new PressButton{Text="教师管理台",AutoSize=true};StyleNeutral(topPortal);topPortal.Click+=(s,e)=>OpenTeacherPortal();top.Controls.Add(topPortal);
-        var topOut=ActionButton(top,"退出账号",()=>{ForgetSession();localRoom=false;online.Text="";checkedIds.Clear();StopPreview();recordingFiles.Items.Clear();recordingFiles.Enabled=false;key="";rooms.Items.Clear();message.Clear();audio=photo=null;audioName=null;ResetImage();fileLabel.Text="尚未选择音频"; targets.Items.Clear();groups.Items.Clear();templates.Items.Clear();ShowLogin(true);return Task.CompletedTask;});StyleDanger(topOut);
         rooms.SelectedIndexChanged+=(s,e)=>{online.Text="";feedbackLine.Text="等待教室反馈";version="";tasks.Items.Clear();voices.Items.Clear();history.Clear();status.Text="";};
 
         AddBoardHomePage();
@@ -233,7 +233,216 @@ sealed partial class Teacher : Form {
         });
         moreLogs.Visible=foldLogs.Visible=false;
 
-        var appSettings=Page("设置","调整教师端界面皮肤、字体大小，并查看服务端与白板端版本");
+        var appSettings=Page("设置","管理已登录账号与名下教室（同步服务端），调整界面皮肤与字号，并查看版本状态");
+        var accountCard=Card(appSettings,"账户管理");
+        var acctUserLabel=new Label{AutoSize=true,Text="未登录学校教师账号",ForeColor=IosInk,Font=new Font(WorkspaceTypography.Family,10f,FontStyle.Bold),Margin=new Padding(0,2,0,3)};
+        var acctOriginLabel=new Label{AutoSize=true,Text="服务器：未连接",ForeColor=IosMuted,Margin=new Padding(0,0,0,8)};
+        accountCard.Controls.Add(acctUserLabel);accountCard.Controls.Add(acctOriginLabel);
+        var acctTopRow=Row();accountCard.Controls.Add(acctTopRow);
+        var ownedRoomIds=new HashSet<string>(StringComparer.Ordinal);
+        var acctRoomsList=new ListBox{Width=500,Height=126,BorderStyle=BorderStyle.FixedSingle,Margin=new Padding(0,4,0,6)};
+        Button acctCreateBtn=null,acctSignOutBtn=null,acctRefreshBtn=null,acctRenameBtn=null,acctPassBtn=null,acctDeleteBtn=null;
+        Action syncAccountListUi=()=>{};
+        // 刷新设置页「账户管理」卡片：读取当前账号归属教室（旧服务端返回 404 时自动降级为仅本机别名/隐藏），并保持当前选中班级不变。
+        Func<bool,Task> refreshAccountPanel=async fetchRemote=>{
+            bool schoolSigned=!localRoom&&origin!=null&&key.Length>0;
+            bool anySigned=key.Length>0;
+            if(schoolSigned){
+                if(string.IsNullOrEmpty(loginOwner)&&fetchRemote){
+                    try{var who=(await Post("/account/who",new ByteArrayContent(EmptyRequest))).Trim();if(!string.IsNullOrEmpty(who))loginOwner=who;}catch{}
+                }
+                acctUserLabel.Text="已登录账号："+(string.IsNullOrEmpty(loginOwner)?"（教师账号）":loginOwner);
+                acctOriginLabel.Text="学校服务器："+origin.AbsoluteUri;
+            }else if(localRoom&&origin!=null&&key.Length>0){
+                acctUserLabel.Text="当前模式：局域网直连白板";
+                acctOriginLabel.Text="白板地址："+origin.AbsoluteUri;
+            }else{
+                acctUserLabel.Text="未登录学校教师账号";
+                acctOriginLabel.Text="服务器：未连接";
+            }
+            if(acctCreateBtn!=null)acctCreateBtn.Enabled=schoolSigned;
+            if(acctRefreshBtn!=null)acctRefreshBtn.Enabled=schoolSigned;
+            if(acctSignOutBtn!=null)acctSignOutBtn.Enabled=anySigned;
+            if(schoolSigned&&fetchRemote){
+                try{
+                    var raw=await Post("/account/owned-rooms",new ByteArrayContent(EmptyRequest));
+                    ownedRoomIds.Clear();
+                    foreach(var row in raw.Split('\n')){
+                        var p=row.TrimEnd('\r').Split('\t');
+                        if(p.Length>=1&&Regex.IsMatch(p[0],"^[a-z0-9][a-z0-9-]{0,30}$"))ownedRoomIds.Add(p[0]);
+                    }
+                }catch(ApiException ex) when(ex.Code==404){ownedRoomIds.Clear();}
+                catch{}
+            }else if(!schoolSigned){ownedRoomIds.Clear();}
+            syncAccountListUi();
+        };
+        syncAccountListUi=()=>{
+            var prevSel=acctRoomsList.SelectedItem as Item;
+            var activeItem=rooms.SelectedItem as Item;
+            acctRoomsList.BeginUpdate();
+            acctRoomsList.Items.Clear();
+            foreach(Item it in rooms.Items){
+                string tag="";
+                if(activeItem!=null&&activeItem.Id==it.Id)tag+=" [当前选中]";
+                if(localRoom)tag+=" [LAN]";
+                else if(ownedRoomIds.Contains(it.Id))tag+=" [同步服务端]";
+                acctRoomsList.Items.Add(new Item{Id=it.Id,Name=it.Name+tag});
+            }
+            if(acctRoomsList.Items.Count>0){
+                int idx=0;
+                if(prevSel!=null){
+                    for(int i=0;i<acctRoomsList.Items.Count;i++)if(((Item)acctRoomsList.Items[i]).Id==prevSel.Id){idx=i;break;}
+                }else if(activeItem!=null){
+                    for(int i=0;i<acctRoomsList.Items.Count;i++)if(((Item)acctRoomsList.Items[i]).Id==activeItem.Id){idx=i;break;}
+                }
+                acctRoomsList.SelectedIndex=idx;
+            }
+            acctRoomsList.EndUpdate();
+            bool hasItem=acctRoomsList.SelectedItem is Item;
+            bool isOwned=hasItem&&!localRoom&&ownedRoomIds.Contains(((Item)acctRoomsList.SelectedItem).Id);
+            if(acctRenameBtn!=null)acctRenameBtn.Enabled=hasItem;
+            if(acctPassBtn!=null)acctPassBtn.Enabled=isOwned;
+            if(acctDeleteBtn!=null)acctDeleteBtn.Enabled=hasItem&&!localRoom;
+        };
+        acctRoomsList.SelectedIndexChanged+=(s,e)=>{
+            bool hasItem=acctRoomsList.SelectedItem is Item;
+            bool isOwned=hasItem&&!localRoom&&ownedRoomIds.Contains(((Item)acctRoomsList.SelectedItem).Id);
+            if(acctRenameBtn!=null)acctRenameBtn.Enabled=hasItem;
+            if(acctPassBtn!=null)acctPassBtn.Enabled=isOwned;
+            if(acctDeleteBtn!=null)acctDeleteBtn.Enabled=hasItem&&!localRoom;
+        };
+        acctCreateBtn=ActionButton(acctTopRow,"新增学校教室",async()=>{
+            if(localRoom||origin==null||key.Length==0)throw new Exception("请先登录学校教师账号。");
+            string newId="",newLabel="",newPw="";
+            using(var dlg=new Form{Text="新增学校教室（同步服务端）",Width=440,Height=260,FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,MinimizeBox=false}){
+                var l1=new Label{Left=18,Top=14,Width=390,Text="教室编号（1–31 位小写字母、数字或连字符，如 g7-01）："};
+                var t1=new TextBox{Left=18,Top=36,Width=386};
+                var l2=new Label{Left=18,Top=68,Width=390,Text="教室名称（如 初一1班）："};
+                var t2=new TextBox{Left=18,Top=90,Width=386};
+                var l3=new Label{Left=18,Top=122,Width=390,Text="白板登录密码（至少 10 位）："};
+                var t3=new TextBox{Left=18,Top=144,Width=386,UseSystemPasswordChar=true};
+                var ok=new Button{Text="创建并同步",Left=224,Top=182,Width=92,DialogResult=DialogResult.OK};
+                var cancel=new Button{Text="取消",Left=324,Top=182,Width=80,DialogResult=DialogResult.Cancel};
+                dlg.Controls.AddRange(new Control[]{l1,t1,l2,t2,l3,t3,ok,cancel});dlg.AcceptButton=ok;dlg.CancelButton=cancel;
+                if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+                newId=t1.Text.Trim().ToLowerInvariant();newLabel=t2.Text.Trim();newPw=t3.Text;
+            }
+            if(!Regex.IsMatch(newId,"^[a-z0-9][a-z0-9-]{0,30}$"))throw new Exception("教室编号需为 1–31 位小写字母、数字或连字符。");
+            if(newLabel.Length==0)throw new Exception("请输入教室名称。");
+            if(new System.Globalization.StringInfo(newPw).LengthInTextElements<10||Encoding.UTF8.GetByteCount(newPw)>128)throw new Exception("白板登录密码至少 10 位且不超过 128 字节。");
+            await Post("/account/create-room",new FormUrlEncodedContent(new Dictionary<string,string>{{"id",newId},{"label",newLabel},{"password",newPw}}));
+            await ReadRooms();
+            await refreshAccountPanel(true);
+            SetNotice(status,"已创建并同步教室："+newLabel+"（"+newId+"），当前选中班级保持不变。",NoticeTone.Success);
+        });StylePrimary(acctCreateBtn);
+        var acctLanBtn=ActionButton(acctTopRow,"添加局域网教室",async()=>{
+            string rawAddr="",rawPin="";
+            using(var dlg=new Form{Text="添加局域网教室（HTTP :18765）",Width=440,Height=210,FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,MinimizeBox=false}){
+                var l1=new Label{Left=18,Top=14,Width=390,Text="局域网白板地址（如 http://192.168.1.100:18765）："};
+                var t1=new TextBox{Left=18,Top=36,Width=386,Text=localRoom&&origin!=null?origin.AbsoluteUri:"http://"};
+                var l2=new Label{Left=18,Top=68,Width=390,Text="8 位配对码："};
+                var t2=new TextBox{Left=18,Top=90,Width=200,MaxLength=8,UseSystemPasswordChar=true};
+                var ok=new Button{Text="配对并连接",Left=224,Top=130,Width=92,DialogResult=DialogResult.OK};
+                var cancel=new Button{Text="取消",Left=324,Top=130,Width=80,DialogResult=DialogResult.Cancel};
+                dlg.Controls.AddRange(new Control[]{l1,t1,l2,t2,ok,cancel});dlg.AcceptButton=ok;dlg.CancelButton=cancel;
+                if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+                rawAddr=t1.Text.Trim();rawPin=t2.Text.Trim();
+            }
+            if(!rawAddr.Contains("://"))rawAddr="http://"+rawAddr;
+            if(!rawAddr.Contains(":18765"))rawAddr=rawAddr.TrimEnd('/')+":18765";
+            var uri=LocalAddress(rawAddr);
+            if(!Regex.IsMatch(rawPin,"^[0-9]{8}$"))throw new Exception("请输入白板上的 8 位配对码。");
+            if(key.Length>0){
+                if(MessageBox.Show(this,"切换到局域网直连将先退出当前连接，是否继续？","添加局域网教室",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+                SignOutAccount(false);
+            }
+            host.Text=uri.GetLeftPart(UriPartial.Authority);pin.Text=rawPin;
+            await Pair();
+            await refreshAccountPanel(false);
+            SetNotice(status,"已配对并连接局域网白板："+uri.Host,NoticeTone.Success);
+        });StyleTint(acctLanBtn);
+        acctRefreshBtn=ActionButton(acctTopRow,"刷新班级列表",async()=>{
+            await ReadRooms();
+            await refreshAccountPanel(true);
+            SetNotice(status,"已刷新班级列表，当前选中班级保持不变。",NoticeTone.Success);
+        });StyleNeutral(acctRefreshBtn);
+        acctSignOutBtn=ActionButton(acctTopRow,"退出登录",()=>{
+            if(MessageBox.Show(this,"确认退出当前登录账号？","退出登录",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return Task.CompletedTask;
+            SignOutAccount(true);
+            return Task.CompletedTask;
+        });StyleDanger(acctSignOutBtn);
+        accountCard.Controls.Add(new Label{AutoSize=true,Text="管理中的班级（本人创建的学校教室修改将直接同步到服务端）",ForeColor=IosMuted,Margin=new Padding(0,8,0,2)});
+        accountCard.Controls.Add(acctRoomsList);
+        var acctRoomRow=Row();accountCard.Controls.Add(acctRoomRow);
+        acctRenameBtn=ActionButton(acctRoomRow,"重命名教室",async()=>{
+            var sel=acctRoomsList.SelectedItem as Item;
+            if(sel==null)throw new Exception("请先在上方列表中选择教室。");
+            bool isOwned=!localRoom&&ownedRoomIds.Contains(sel.Id);
+            string newName="";
+            using(var dlg=new Form{Text=isOwned?"重命名教室（同步服务端）":"设置本机别名",Width=420,Height=175,FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,MinimizeBox=false}){
+                var l1=new Label{Left=18,Top=16,Width=370,Text=isOwned?"新的教室名称（同步到服务端）：":"本机显示别名（留空恢复原名）："};
+                var t1=new TextBox{Left=18,Top=42,Width=366};
+                var ok=new Button{Text="保存",Left=212,Top=86,Width=84,DialogResult=DialogResult.OK};
+                var cancel=new Button{Text="取消",Left=304,Top=86,Width=80,DialogResult=DialogResult.Cancel};
+                dlg.Controls.AddRange(new Control[]{l1,t1,ok,cancel});dlg.AcceptButton=ok;dlg.CancelButton=cancel;
+                if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+                newName=t1.Text.Trim();
+            }
+            if(isOwned){
+                if(newName.Length==0)throw new Exception("请输入新的教室名称。");
+                await Post("/account/rename-room",new FormUrlEncodedContent(new Dictionary<string,string>{{"id",sel.Id},{"label",newName}}));
+                var aliasPath=Entry(sel.Id,".alias");if(File.Exists(aliasPath))File.Delete(aliasPath);
+                await ReadRooms();
+                await refreshAccountPanel(false);
+                SetNotice(status,"教室名称已同步到服务端。",NoticeTone.Success);
+            }else{
+                var aliasPath=Entry(sel.Id,".alias");
+                if(newName.Length==0){if(File.Exists(aliasPath))File.Delete(aliasPath);}
+                else Atomic(aliasPath,Utf(newName));
+                if(!localRoom)await ReadRooms();else ApplyAliases();
+                await refreshAccountPanel(false);
+                SetNotice(status,"本机别名已更新。",NoticeTone.Success);
+            }
+        });StyleNeutral(acctRenameBtn);
+        acctPassBtn=ActionButton(acctRoomRow,"重置白板密码",async()=>{
+            var sel=acctRoomsList.SelectedItem as Item;
+            if(sel==null||localRoom||!ownedRoomIds.Contains(sel.Id))throw new Exception("仅本人创建的学校教室可重置白板登录密码。");
+            string newPw="";
+            using(var dlg=new Form{Text="重置白板登录密码（同步服务端）",Width=420,Height=175,FormBorderStyle=FormBorderStyle.FixedDialog,StartPosition=FormStartPosition.CenterParent,MaximizeBox=false,MinimizeBox=false}){
+                var l1=new Label{Left=18,Top=16,Width=370,Text="为教室「"+sel.Id+"」设置新的白板登录密码（至少 10 位）："};
+                var t1=new TextBox{Left=18,Top=42,Width=366,UseSystemPasswordChar=true};
+                var ok=new Button{Text="保存",Left=212,Top=86,Width=84,DialogResult=DialogResult.OK};
+                var cancel=new Button{Text="取消",Left=304,Top=86,Width=80,DialogResult=DialogResult.Cancel};
+                dlg.Controls.AddRange(new Control[]{l1,t1,ok,cancel});dlg.AcceptButton=ok;dlg.CancelButton=cancel;
+                if(dlg.ShowDialog(this)!=DialogResult.OK)return;
+                newPw=t1.Text;
+            }
+            if(new System.Globalization.StringInfo(newPw).LengthInTextElements<10||Encoding.UTF8.GetByteCount(newPw)>128)throw new Exception("白板登录密码至少 10 位且不超过 128 字节。");
+            await Post("/account/board-password",new FormUrlEncodedContent(new Dictionary<string,string>{{"id",sel.Id},{"password",newPw}}));
+            SetNotice(status,"白板登录密码已更新，该教室白板需重新登录。",NoticeTone.Success);
+        });StyleTint(acctPassBtn);
+        acctDeleteBtn=ActionButton(acctRoomRow,"删除 / 移除教室",async()=>{
+            var sel=acctRoomsList.SelectedItem as Item;
+            if(sel==null)throw new Exception("请先在上方列表中选择教室。");
+            if(localRoom)throw new Exception("局域网教室请点击「退出登录」断开。");
+            bool isOwned=ownedRoomIds.Contains(sel.Id);
+            if(isOwned){
+                if(MessageBox.Show(this,"将从服务端永久删除教室「"+sel.Id+"」及其白板账号，确定继续？","删除教室（同步服务端）",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                await Post("/account/delete-room",new FormUrlEncodedContent(new Dictionary<string,string>{{"id",sel.Id}}));
+                var aliasPath=Entry(sel.Id,".alias");if(File.Exists(aliasPath))File.Delete(aliasPath);
+                var hiddenPath=Entry(sel.Id,".hidden");if(File.Exists(hiddenPath))File.Delete(hiddenPath);
+                await ReadRooms();
+                await refreshAccountPanel(true);
+                SetNotice(status,"已从服务端删除教室："+sel.Id,NoticeTone.Success);
+            }else{
+                if(rooms.Items.Count<=1)throw new Exception("仅剩一个教室，如需清除请点击「退出登录」。");
+                if(MessageBox.Show(this,"仅从本机列表移除「"+sel.Id+"」，不会删除服务端教室，继续？","移除教室",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+                Atomic(Entry(sel.Id,".hidden"),new byte[0]);
+                await ReadRooms();
+                await refreshAccountPanel(false);
+                SetNotice(status,"已从本机列表移除教室："+sel.Id,NoticeTone.Success);
+            }
+        });StyleDanger(acctDeleteBtn);
         var appearanceCard=Card(appSettings,"外观与字体");
         var aboutCard=Card(appSettings,"关于课堂白板");
         var teacherVerText="v"+Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
@@ -297,8 +506,8 @@ sealed partial class Teacher : Form {
         layout.Controls.Add(bottom,1,2);layout.Controls.Add(status,0,3);layout.SetColumnSpan(status,2);Controls.Add(layout);stopPanel=bottom;
         Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized)CancelStream();};
         FormClosing+=(s,e)=>{if(streaming){e.Cancel=true;closeAfterCall=true;CancelStream();}else if(rtcActive){StopEmbeddedWebRtc();}};
-        tabs.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab!=voice.Parent)StopPreview();if(tabs.SelectedTab==appSettings.Parent)BeginInvoke((Action)(()=>{var _=refreshAbout();}));};
-        rooms.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab==appSettings.Parent)BeginInvoke((Action)(()=>{var _=refreshAbout();}));};
+        tabs.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab!=voice.Parent)StopPreview();if(tabs.SelectedTab==appSettings.Parent)BeginInvoke((Action)(()=>{var _=refreshAbout();var __=refreshAccountPanel(true);}));};
+        rooms.SelectedIndexChanged+=(s,e)=>{if(tabs.SelectedTab==appSettings.Parent)BeginInvoke((Action)(()=>{var _=refreshAbout();var __=refreshAccountPanel(false);}));};
         FormClosed+=(s,e)=>StopPreview();
         Shown+=async(s,e)=>{await ResumeLogin();};
         InitTeacherOptions(duration,ask,speak,first,second);
@@ -345,7 +554,11 @@ sealed partial class Teacher : Form {
         top.Visible=stopPanel.Visible=!v;
         if(v){teacherOptions=null;SelectPage("账号连接");}
         status.Text=v?"请先在「账号连接」登录学校服务器或局域网配对。":"已登录，可直接查看「白板画面」或从左侧切换功能。";
-        if(!v){RestoreTeacherOptions();RefreshTargets();LoadShelves();}
+        if(!v){
+            RestoreTeacherOptions();RefreshTargets();LoadShelves();
+            // 新账号及删除最后一个教室后重新登录时，保留会话以便创建首个教室。
+            if(!localRoom&&rooms.Items.Count==0)SelectPage("设置");
+        }
     }
     Button ActionButton(Control parent,string name,Func<Task> action){
         var b=new PressButton{Text=name,AutoSize=true};StyleNeutral(b);parent.Controls.Add(b);
@@ -439,15 +652,39 @@ sealed partial class Teacher : Form {
         if(!Regex.IsMatch(token,"^[a-f0-9]{32}$"))throw new Exception("注册响应无效。");
         user.Text=account;password.Clear();
         try{File.WriteAllText(saved,origin.AbsoluteUri);}catch(IOException){}
-        SetNotice(status,"教师账号已注册，请打开「教师管理台」创建你的教室。",NoticeTone.Success);
-        if(MessageBox.Show(this,"教师账号「"+account+"」已注册成功。\n是否立即在浏览器打开「教师管理台」注册新的教室账号？","注册成功",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes)OpenTeacherPortal();
+        await EnterSchoolAccount(token);
+        SetNotice(status,"教师账号已注册，请在设置的账户管理中创建教室。",NoticeTone.Success);
     }
     async Task Login(){
         Uri u=ParseServerOrigin();
         if(key.Length!=0)throw new Exception("更换账号前请先退出。");origin=u;localRoom=false;loginOwner=user.Text.Trim();key="";string token=await Post("/account/login",new FormUrlEncodedContent(new Dictionary<string,string>{{"user",user.Text.Trim()},{"password",password.Text}}));
         if(!Regex.IsMatch(token,"^[a-f0-9]{32}$"))throw new Exception("登录响应无效。");
-        key=token;password.Clear();
+        password.Clear();
+        await EnterSchoolAccount(token);
+    }
+    async Task EnterSchoolAccount(string token){
+        key=token;loginOwner=user.Text.Trim();
         try{await ReadRooms();StoreSession();ShowLogin(false);}catch{key="";throw;}
+    }
+    // 退出登录：清理本机凭据与界面状态，并异步通知服务端撤销当前学校会话令牌。
+    void SignOutAccount(bool showLoginPage){
+        var prevOrigin=origin;var prevKey=key;bool wasSchool=!localRoom&&prevOrigin!=null&&prevKey.Length>0;
+        ForgetSession();localRoom=false;online.Text="";checkedIds.Clear();StopPreview();
+        recordingFiles.Items.Clear();recordingFiles.Enabled=false;key="";loginOwner="";rooms.Items.Clear();
+        message.Clear();audio=photo=null;audioName=null;ResetImage();fileLabel.Text="尚未选择音频";
+        targets.Items.Clear();groups.Items.Clear();templates.Items.Clear();
+        if(wasSchool){
+            var _=Task.Run(async()=>{
+                try{
+                    using(var req=new HttpRequestMessage(HttpMethod.Post,new Uri(prevOrigin,"/account/logout"))){
+                        req.Headers.Add("X-Board-Client","1");req.Headers.Add("X-Board-Key",prevKey);
+                        req.Content=new ByteArrayContent(EmptyRequest);
+                        await http.SendAsync(req);
+                    }
+                }catch{}
+            });
+        }
+        if(showLoginPage)ShowLogin(true);
     }
     async Task ReadRooms(){
         if(key.Length==0)throw new Exception("请先登录学校服务器。");if(localRoom){status.Text=State(await Api("status"));return;}
@@ -457,7 +694,7 @@ sealed partial class Teacher : Form {
         var visible=entries.Where(f=>!File.Exists(Entry(f[0],".hidden"))||f[0]==requestedRoom).ToList();
         if(visible.Count==0)visible=entries;rooms.Items.Clear();foreach(var f in visible)rooms.Items.Add(new Item{Id=f[0],Name=FormatRoomName(f[0],f[1])});
         ApplyAliases();RefreshTargets();
-        if(rooms.Items.Count==0)throw new Exception("此账号尚无教室，请打开「教师管理台」注册教室。");
+        if(rooms.Items.Count==0){requestedRoom="";return;}
         string lastRoom=null;
         if(before==null)ReadTeacherOptions().TryGetValue("room",out lastRoom);
         var available=rooms.Items.Cast<Item>();

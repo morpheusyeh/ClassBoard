@@ -1,5 +1,7 @@
 # 部署、升级与发布
 
+`build-apk.yml` 与 `package-all.yml` 都使用固定签名构建 Android Release。缺少密钥或密码时停止构建，不发布临时签名包。升级前核对新旧包证书指纹。
+
 [GitHub Actions](https://github.com/morpheusyeh/ClassBoard/actions/runs/49292141619) 回归、四端构建和验包全部通过。[v3.6.15](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.15) 已发布，源码 `2f09e2f`，iOS 构建号 29。已核对五个包的 GitHub SHA-256 摘要与发行清单一致。未部署到学校服务器。
 
 v3.6.15 摄像头与通话界面改动涉及 Windows 白板和 iOS。发布时核对白板完整版和轻量包中通话组件均已更新。无需更改服务端配置或迁移数据。

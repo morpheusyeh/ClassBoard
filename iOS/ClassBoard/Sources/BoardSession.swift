@@ -122,6 +122,35 @@ enum StoredBoard {
          kSecAttrService as String: Bundle.main.bundleIdentifier ?? "ClassBoard",
          kSecAttrAccount as String: "paired-board"]
     }
+    // 独立保存无教室账号。凭据绑定服务器，避免设置还原后将令牌发往其他学校。
+    private static var accountQuery: [String: Any] {
+        var account = query
+        account[kSecAttrAccount as String] = "school-session"
+        return account
+    }
+    static func accountToken(origin: URL) -> String? {
+        var request = accountQuery
+        request[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let record = try? JSONDecoder().decode([String: String].self, from: data),
+              record["origin"] == origin.absoluteString else { return nil }
+        return record["token"]
+    }
+    static func saveAccount(origin: URL, token: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(["origin": origin.absoluteString, "token": token]) else { return false }
+        let values: [String: Any] = [kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let status = SecItemUpdate(accountQuery as CFDictionary, values as CFDictionary)
+        if status == errSecItemNotFound {
+            return SecItemAdd(accountQuery.merging(values) { _, value in value } as CFDictionary, nil) == errSecSuccess
+        }
+        return status == errSecSuccess
+    }
+    static func deleteAccount() {
+        SecItemDelete(accountQuery as CFDictionary)
+    }
     static func load() -> RoomList {
         var q = query
         q[kSecReturnData as String] = true

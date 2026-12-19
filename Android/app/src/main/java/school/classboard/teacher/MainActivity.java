@@ -780,7 +780,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                 String token = BoardApi.login(origin, u, p);
                 BoardSession.RoomStore st = BoardSession.load(this);
                 ArrayList<BoardSession.Connection> rooms = BoardApi.fetchRooms(origin, token, st.aliases);
-                if (rooms.isEmpty()) throw new IOException(tr("此账号尚未创建或分配教室，请打开「教师管理台」注册教室。"));
+                // 空列表也是有效登录，清除同校旧授权后进入账户管理。
                 // 合并同学校账号的教室，同时保留已有局域网教室。
                 ArrayList<BoardSession.Connection> kept = new ArrayList<>();
                 for (BoardSession.Connection c : st.rooms) {
@@ -793,6 +793,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                 BoardSession.save(this, st);
                 pref.edit().putString("origin", origin).putString("user", u).putString("session", token).apply();
                 // 如果输入的是 /b/<room> 深链则优先切入该教室；否则优先恢复上次退出前选中的班级，默认选中第一个班级。
+                if (rooms.isEmpty()) return null;
                 BoardSession.Connection preferred = rooms.get(0);
                 String targetId = extractDeepRoomId(rawHost);
                 if (targetId != null) {
@@ -813,6 +814,14 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                 pwField.setText("");
                 stagedOrigin = pref.getString("origin", "");
                 stagedUser = u;
+                if (room == null) {
+                    store = BoardSession.load(this);
+                    activeRoom = BoardSession.activeConnection(this);
+                    InboxPushManager.syncPushState(this);
+                    renderConnectScreen();
+                    openSettings();
+                    return;
+                }
                 reloadStore();
                 showingConnectScreen = false;
                 activeTab = 0;
@@ -855,13 +864,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                             stagedOrigin = origin;
                             stagedUser = u;
                             userField.setText(u);
-                            note(tr("教师账号已注册，请打开「教师管理台」创建你的教室。"), ui.noticeSuccess);
-                            new AlertDialog.Builder(this)
-                                    .setTitle(tr("注册成功"))
-                                    .setMessage(tr("教师账号已注册。现在打开「教师管理台」即可注册新的教室账号并管理名下教室。"))
-                                    .setPositiveButton(tr("打开教师管理台"), (d2, w2) -> openServerPages(origin))
-                                    .setNegativeButton(tr("稍后再说"), null)
-                                    .show();
+                            openSettings();
                         });
                     })
                     .setNegativeButton(tr("取消"), null)

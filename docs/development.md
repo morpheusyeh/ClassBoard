@@ -1,5 +1,7 @@
 # 开发与构建
 
+Android 本机构建 Release 需设置 `ANDROID_KEYSTORE_FILE`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和签名证书指纹 `ANDROID_CERT_SHA256`。私钥密码不同时另设 `ANDROID_KEY_PASSWORD`。无发布凭据时使用 `:app:assembleDebug`。
+
 页面设计统一使用 [App Craft Pro](../AGENTS.md)。运行 `python3 tests/ios-navigation.py` 编译并测试抽取的 Swift 逻辑。运行 `python3 tests/camera-feed.py` 模拟摄像头，安装 aiortc、PyAV 和 NumPy 后另跑 `python3 tests/rtc-encoder.py`，使用白板实际视频轨道做本地协商和解码。
 
 使用 Swift 5.9 或更新工具链运行 `python3 tests/ios-control.py`。测试编译 `BoardPreview.swift` 中的输入通道、触点处理和坐标函数，用替身提供 UIKit 和网络对象。回归脚本检测到 swiftc 时自动运行。
