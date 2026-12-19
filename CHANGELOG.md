@@ -4,6 +4,8 @@
 
 ## v3.6.17
 
+- 全端打包使用运行器预装的 Android 命令行工具，并在上传前验证 APK 签名。
+
 本版增加即时免打扰、教师自助注册和教室管理，更新 Android 离线听写、iOS 操作栏和白板倒计时。请先升级学校服务端。跨端回归通过，设备联调另行记录。
 
 - **全端免打扰模式支持「立即开启」（[storage.c](Linux/native/storage.c)、[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)、[Localizable.strings](iOS/ClassBoard/Sources/en.lproj/Localizable.strings)、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)、[BoardSession.java](Android/app/src/main/java/school/classboard/teacher/BoardSession.java)、[Workspace.cs](Windows-Teacher/source/Workspace.cs)、[Linux/phone.html](Linux/phone.html)、[Windows-Receiver/source/phone.html](Windows-Receiver/source/phone.html)、[docs/protocol.md](docs/protocol.md)）**：

@@ -1,5 +1,7 @@
 # 开发与构建
 
+全端工作流与独立 APK 构建使用 Ubuntu 托管镜像自带的 sdkmanager。若日志出现 Failed to find package 'tools'，检查是否仍有步骤请求旧版 tools 包。
+
 在仓库根目录用 JDK 17 运行模型目录回归，无需手机或原生识别库。
 
 ```sh

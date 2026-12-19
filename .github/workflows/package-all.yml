@@ -314,9 +314,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      # 使用托管镜像自带的命令行工具，避免安装已下架的旧 tools 包。
       - name: Install Android SDK 35
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: |
+          SDK_BIN=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)
+          "$SDK_BIN" "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -360,6 +362,8 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle --no-daemon :app:assembleRelease
+      - name: Verify Android release signature
+        run: '"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs Android/app/build/outputs/apk/release/app-release.apk'
       - uses: actions/upload-artifact@v6
         with:
           name: ClassBoard-Android
