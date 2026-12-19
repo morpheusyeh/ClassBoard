@@ -1,5 +1,7 @@
 # 本地测试与真机验收
 
+- v3.6.17 线上验收：/version 返回 3.6.17，/downloads/list 的 server、receiver（完整版）、teacher、android、ios 均为 3.6.17，五项 SHA-256 与发布清单一致。未验证设备端实际安装。
+
 - v3.6.17 在 Windows 的 WSL 运行 `bash tests/regression.sh` 通过。`tests/classroom-transport.py` 对授权教室写入并查询两种免打扰状态，核对三段和四段响应。真机仍需核对插播与普通投递。
 
 - **免打扰模式即时开启（未发布）**：待编译 Linux 服务端与各控制端并真机验收：① 在 iOS / Android / Windows 教师端 / 网页端点击「立即开启（免打扰）」，确认立刻拦截普通文字/媒体发送（返回 `409 quiet`）而插播仍可执行；② 查询状态确认同时展示即时免打扰与已保存的每日时段；③ 点击「关闭免打扰」后立即恢复正常投递。
