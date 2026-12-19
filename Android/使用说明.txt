@@ -1,11 +1,11 @@
 ClassBoard 教师端 · Android 原生版 v3.6.15（Android 7.0 / API 24 及以上）
 
 构建与安装
-从学校服务器 /downloads 或 GitHub Actions（build-apk.yml）获取 APK。源码构建需要 JDK 17、Gradle 8.9、Android SDK 35。在 Android 目录运行 gradle --no-daemon :app:assembleDebug，产物位于 app/build/outputs/apk/debug/app-debug.apk。GitHub Actions 已配置固定签名密钥以支持直接覆盖安装（如旧版为更早的临时调试签名包，升级到此版时需先卸载一次，此后可直接覆盖升级）。
+从学校服务器 /downloads 或 GitHub Actions（build-apk.yml）获取 APK。源码构建需要 JDK 17、Gradle 8.9、Android SDK 35。在 Android 目录运行 gradle --no-daemon :app:assembleDebug 可编出调试包（app-debug.apk），正式发布版（:app:assembleRelease）启用 R8 深度混淆与包名/签名/防调试校验。GitHub Actions 已配置固定签名密钥并自动注入证书指纹，支持直接覆盖安装（如旧版为更早的临时调试签名包，升级到此版时需先卸载一次，此后可直接覆盖升级）。
 开发过程、测试矩阵和发布步骤见 docs/development.md、docs/verification.md 与 docs/deployment.md。
 
 连接与多教室管理
-支持同时保存学校 HTTPS 账号（支持 /b/<教室> 深链）与局域网 HTTP（:18765 / Tailscale）白板，支持扫码自动识别学校地址或局域网配对二维码。顶部教室菜单可切换班级、设置本机别名、移除教室、刷新授权列表或外部打开服务端网页。
+未登录时直接显示登录与配对界面，支持登录或自助注册学校教师账号（支持 /b/<教室> 深链），也支持局域网 HTTP（:18765 / Tailscale）白板配对与扫码连接。登录教师账号后默认选中第一个班级并记住退出前选中的班级；左上角菜单仅显示管理中的班级、「教师管理台」（/teacher）与「设置」。在「设置 → 账户管理」可查看已登录账号与服务器、退出登录、新增学校教室（含教室编号、名称与白板登录密码）或添加局域网教室；本人创建的学校教室可直接同步服务端重命名、重置白板登录密码与删除，退出设置后仍保持之前选中的班级。
 
 文字、媒体与课堂管理
 - 文字页：支持展开内嵌白板画面、600 字 / 16 行通知、语音输入、同时朗读、学生回应双选项、展示时长、离线投递有效期、保留画面朗读、插播朗读、多班级播报/停止、常用文字素材库及一键转定时任务。

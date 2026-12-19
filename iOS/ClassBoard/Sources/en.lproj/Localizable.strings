@@ -741,3 +741,17 @@
 "画面通道切换失败，请重新连接。" = "Could not switch video transport. Please reconnect.";
 "在底栏左右滑动切换页面。通话和白板消息页从左边缘右滑返回。" = "Swipe the tab bar to switch pages. In calls and board messages, swipe from the left edge to go back.";
 "视频默认自动选择画面通道。也可在通话前或通话中指定 HTTPS 或 WebRTC。" = "Video uses Auto by default. You can choose HTTPS or WebRTC before or during a call.";
+"账户管理" = "Account Management";
+"已登录账号" = "Signed-in account";
+"学校服务器" = "School server";
+"未登录学校教师账号" = "Not signed in to a school teacher account";
+"新增学校教室" = "Add school classroom";
+"添加局域网教室" = "Add LAN classroom";
+"管理中的班级" = "Managed classrooms";
+"重命名教室（同步服务端）" = "Rename classroom (syncs to server)";
+"重置白板登录密码（同步服务端）" = "Reset board password (syncs to server)";
+"删除教室（同步服务端）" = "Delete classroom (syncs to server)";
+"创建并同步" = "Create & Sync";
+"配对并添加" = "Pair & Add";
+"当前选中" = "Selected";
+"同步服务端" = "Server synced";

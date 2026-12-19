@@ -2,16 +2,39 @@ plugins { id 'com.android.application' }
 android {
     namespace 'school.classboard.teacher'
     compileSdk 35
+
+    def expectedCertSha256 = (System.getenv('ANDROID_CERT_SHA256') ?: '')
+            .replaceAll('[^0-9a-fA-F]', '').toLowerCase(Locale.ROOT)
+    if (expectedCertSha256.length() != 64) {
+        expectedCertSha256 = ''
+    }
+
     defaultConfig {
         applicationId 'school.classboard.teacher.nativecall'
         minSdk 24
         targetSdk 34
         versionCode 31
         versionName '3.6.16'
+        buildConfigField 'String', 'EXPECTED_SIGNER_SHA256', "\"${expectedCertSha256}\""
+    }
+    buildFeatures {
+        buildConfig true
     }
     signingConfigs {
-        // CI 或本机提供固定签名密钥时复用到 debug 构建，确保每次生成的 APK 证书一致、可直接覆盖安装。
+        // CI 或本机提供固定签名密钥时复用到 debug 与 release 构建，确保每次生成的 APK 证书一致、可直接覆盖安装。
         debug {
+            def ksPath = System.getenv('ANDROID_KEYSTORE_FILE')
+            def ksPass = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            def keyAliasEnv = System.getenv('ANDROID_KEY_ALIAS')
+            def keyPass = System.getenv('ANDROID_KEY_PASSWORD')
+            if (ksPath && file(ksPath).exists() && ksPass && keyAliasEnv) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias keyAliasEnv
+                keyPassword (keyPass ?: ksPass)
+            }
+        }
+        release {
             def ksPath = System.getenv('ANDROID_KEYSTORE_FILE')
             def ksPass = System.getenv('ANDROID_KEYSTORE_PASSWORD')
             def keyAliasEnv = System.getenv('ANDROID_KEY_ALIAS')
@@ -27,6 +50,13 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
+        }
+        release {
+            debuggable false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig (signingConfigs.release.storeFile != null ? signingConfigs.release : signingConfigs.debug)
         }
     }
     compileOptions {

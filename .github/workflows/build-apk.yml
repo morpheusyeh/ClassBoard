@@ -39,23 +39,26 @@ jobs:
               RESOLVED_ALIAS=$(keytool -list -keystore "$KS_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -storetype PKCS12 | awk -F, '/PrivateKeyEntry/{print $1; exit}')
             fi
             test -n "$RESOLVED_ALIAS"
+            CERT_SHA256=$(keytool -list -v -keystore "$KS_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -storetype PKCS12 -alias "$RESOLVED_ALIAS" | awk '/SHA256:/{gsub(":",""); print tolower($2); exit}')
+            test "${#CERT_SHA256}" -eq 64
             echo "ANDROID_KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_ALIAS=$RESOLVED_ALIAS" >> "$GITHUB_ENV"
-            echo "Fixed signing keystore ready (alias=$RESOLVED_ALIAS)."
+            echo "ANDROID_CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
+            echo "Fixed signing keystore ready (alias=$RESOLVED_ALIAS, sha256=${CERT_SHA256:0:12}...)."
           else
-            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; falling back to ephemeral debug keystore."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; falling back to ephemeral debug keystore without strict signer pinning."
           fi
-      - name: Build APK
+      - name: Build Release APK (R8 obfuscated)
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle --no-daemon :app:assembleDebug
+        run: gradle --no-daemon :app:assembleRelease
       - name: Verify APK signature
         run: |
           APKSIGNER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools/35.0.0/apksigner"
-          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: ClassBoardTeacher-3.6.15-debug
-          path: Android/app/build/outputs/apk/debug/app-debug.apk
+          name: ClassBoardTeacher-android-release
+          path: Android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

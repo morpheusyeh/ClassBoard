@@ -342,7 +342,9 @@ static int handle(Client *c,int reuse,Reply *out,int *keep_alive){
     size_t offset=(size_t)(end-head)+4;end[2]=0;
     Request r={0};snprintf(r.peer,sizeof r.peer,"%s",c->peer);
     WebSocketHeaders ws={0};int status=headers(&r,&ws,head);if(status!=200){*out=message(status,"header");return 1;}
-    if(!strcmp(c->peer,"127.0.0.1")&&r.real_ip[0]&&valid_ip(r.real_ip))snprintf(r.peer,sizeof r.peer,"%s",r.real_ip);
+    // 仅在本地回环反代（IPv4/IPv6 loopback）转发时信任已校验格式的 X-Real-IP，确保限流按真实来源 IP 隔离。
+    if((!strcmp(c->peer,"127.0.0.1")||!strcmp(c->peer,"::1")||!strcmp(c->peer,"::ffff:127.0.0.1"))&&r.real_ip[0]&&valid_ip(r.real_ip))
+        snprintf(r.peer,sizeof r.peer,"%s",r.real_ip);
     int upgraded=upgrade_photo(c,&r,&ws,used-offset,out);
     if(upgraded)return upgraded>0;
     if(r.length>8192&&!allowed_large(&r)){*out=message(403,"denied");return 1;}

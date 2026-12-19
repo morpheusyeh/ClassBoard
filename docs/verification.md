@@ -1,5 +1,12 @@
 # 本地测试与真机验收
 
+- **服务端管理员防破解、iOS/Android 设置页账户管理与同步、Android R8 发布版加固及子功能区局部动效（未发布）**：
+  - **本地已通过**：`python tests/ios-source-membership.py`、`node tests/web-preview.cjs`、`node tests/inbox-poll.cjs`、`node tests/playback-display.cjs`，以及 iOS `en.lproj/Localizable.strings` 无重复键校验（746 条、0 重复）与本次修改 C/Java 文件括号配对校验。
+  - **待编译与真机验收**：
+    1. **Linux 服务端**：在 Linux 环境编译 `make -C Linux/native` 并验证 `POST /admin/login` 单 IP 5 分钟 5 次限流、全局连续失败 5 次起触发指数退避锁定（`429 wait`，成功登录后清零），以及通过 IPv4/IPv6 本地回环反代携带 `X-Real-IP` 时按真实来源 IP 独立限流。
+    2. **iOS / Android 账户管理与同步**：分别在真机验证未登录直达登录界面；登录后默认选首班并记住退出前选班；左上角菜单仅显示管理中班级、「教师管理台」与「设置」；在「设置 → 账户管理」查看账号/服务器与退出登录、新增学校教室（账号+密码）与添加局域网教室、本人教室重命名/重设白板密码/删除同步服务端，且退出设置后维持原选中班级。
+    3. **Android 发布版加固与局部动效**：通过 CI `assembleRelease` 验证固定签名覆盖安装与正常联网（同时确认重签名/篡改包名后触发完整性拒绝）；在「媒体」（图片/语音/文件）与「课堂」（播放设置/任务队列/课堂工具）切换时确认仅下方子功能区做滑入切换动画、顶栏与三项切换按钮保持不动。
+
 - **教师自助注册、全屏操控去重、倒计时默认收起与 Android 动效升级（提交 `57e628f`）**：
   - **构建与上传**：本机编译并上传 `receiver`（`552,276 B`，`sha256=258101673c61...`）与 `teacher`（`3,341,389 B`，`sha256=129443af0fce...`），Android 调试包经 `gradle --no-daemon :app:assembleDebug` 编译并 `adb install -r` 安装至测试机 `XT2201_2`；Actions 编译通过全量回归并上传 `server`（[50364850093](https://github.com/morpheusyeh/ClassBoard/actions/runs/50364850093)，`3,928,321 B`，`sha256=c579d9d3b96c...`）与 `ios`（[50364860792](https://github.com/morpheusyeh/ClassBoard/actions/runs/50364860792)，`10,120,037 B`，`sha256=ed9b41d84730...`，通过 `python tests/ios-ipa.py`），学校服务器 `/downloads/list` 四槽位均 `MATCH`。
   - **待真机验收**：测试教师自助注册、名下教室创建/改名/改密/删除、归属隔离、全端仅保留 `/teacher` 入口、倒计时默认收起展开及 Android 页面与按钮动效。

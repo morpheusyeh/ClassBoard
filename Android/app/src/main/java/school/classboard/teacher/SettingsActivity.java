@@ -1,5 +1,5 @@
-// 设置中心（对齐 iOS BoardSettings / BoardHelp / BoardAbout，并将通知区替换为安卓原生信息推送）：
-// 包含语言、外观（主题/字号/色系/正文颜色/预览/恢复默认）、信息推送、使用帮助、关于（含三端在线状态与版本）及退出登录。
+// 设置中心（对齐 iOS BoardSettings / AccountManagementView / BoardHelp / BoardAbout，并将通知区替换为安卓原生信息推送）：
+// 包含账户管理（已登录账号/退出登录/新增学校或局域网教室/本人教室同步服务端）、语言、外观、信息推送、使用帮助与关于。
 package school.classboard.teacher;
 
 import android.Manifest;
@@ -11,8 +11,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.view.*;
 import android.widget.*;
+import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -21,6 +24,9 @@ public final class SettingsActivity extends AppearanceActivity {
     private static final int REQ_NOTIF = 61;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private BoardSession.Connection activeRoom;
+    private String schoolOrigin = "", schoolToken = "", schoolUser = "";
+    private final Set<String> ownedRoomIds = new HashSet<>();
+    private boolean loadingAccount;
     private String draftPreview = "";
     private boolean previewExpanded;
     private String serverVer = "—", boardVer = "—";
@@ -34,11 +40,66 @@ public final class SettingsActivity extends AppearanceActivity {
         super.onCreate(state);
         getWindow().setStatusBarColor(ui.bg);
         getWindow().setNavigationBarColor(ui.bg);
-        activeRoom = BoardSession.activeConnection(this);
+        syncLocalSessionState();
         draftPreview = getIntent().getStringExtra("draft");
         if (draftPreview == null) draftPreview = "";
         render();
         refreshVersions();
+        refreshAccountMetadata();
+    }
+
+    private void syncLocalSessionState() {
+        activeRoom = BoardSession.activeConnection(this);
+        SharedPreferences p = BoardSession.prefs(this);
+        schoolOrigin = p.getString("origin", "");
+        schoolToken = p.getString("session", "");
+        schoolUser = p.getString("user", "");
+        if (schoolOrigin.isEmpty() || schoolToken.isEmpty()) {
+            BoardSession.RoomStore st = BoardSession.load(this);
+            for (BoardSession.Connection c : st.rooms) {
+                if (c.isSchool() && c.serverOrigin() != null && !c.token.isEmpty()) {
+                    schoolOrigin = c.serverOrigin();
+                    schoolToken = c.token;
+                    break;
+                }
+            }
+        }
+    }
+
+    private boolean hasSchoolSession() {
+        return !schoolOrigin.isEmpty() && !schoolToken.isEmpty();
+    }
+
+    private void refreshAccountMetadata() {
+        if (!hasSchoolSession() || loadingAccount) return;
+        loadingAccount = true;
+        final String origin = schoolOrigin;
+        final String token = schoolToken;
+        executor.execute(() -> {
+            String fetchedUser = schoolUser;
+            Set<String> owned = new HashSet<>();
+            try {
+                if (fetchedUser.isEmpty()) {
+                    String who = BoardApi.fetchWho(origin, token);
+                    if (!who.isEmpty()) {
+                        fetchedUser = who;
+                        BoardSession.prefs(this).edit().putString("user", who).apply();
+                    }
+                }
+            } catch (Exception ignored) {}
+            try {
+                owned = BoardApi.fetchOwnedRooms(origin, token);
+            } catch (Exception ignored) {}
+            final String finalUser = fetchedUser;
+            final Set<String> finalOwned = owned;
+            runOnUiThread(() -> {
+                loadingAccount = false;
+                schoolUser = finalUser;
+                ownedRoomIds.clear();
+                ownedRoomIds.addAll(finalOwned);
+                render();
+            });
+        });
     }
 
     @Override protected void onResume() {
@@ -115,6 +176,9 @@ public final class SettingsActivity extends AppearanceActivity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(10), dp(4), dp(10), dp(20));
+
+        // 0. 账户管理（已登录账号、退出登录、添加新教室/局域网教室、管理中的班级同步服务端）
+        renderAccountCard(page);
 
         // 1. 语言
         LinearLayout langCard = makeCard(page, tr("语言"), false);
@@ -312,15 +376,6 @@ public final class SettingsActivity extends AppearanceActivity {
             catch (ActivityNotFoundException ignored) {}
         });
 
-        // 5. 退出登录（仅移除当前学校会话，保留其他学校与局域网配对）
-        if (activeRoom != null && activeRoom.isSchool()) {
-            LinearLayout accountCard = makeCard(page, "账号会话", false);
-            makeText(accountCard, "当前学校服务器：" + activeRoom.serverOrigin(), 13, ui.muted, false);
-            Button signOut = makeBtn(accountCard, tr("退出登录"), false, this::confirmSignOut);
-            signOut.setTextColor(ui.red);
-            signOut.setBackground(ui.buttonSkin(this, ui.redSoft, 12, 0));
-        }
-
         scroll.addView(page);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -359,8 +414,8 @@ public final class SettingsActivity extends AppearanceActivity {
     }
 
     private void showHelpDialog() {
-        String help = "【连接与切换】\n"
-                + "支持使用学校教师账号登录，或输入局域网 IPv4 地址与 8 位配对码直连白板，也可直接扫码连接。点击顶部「切换班级」可管理本机班级、打开服务端网页或进入设置。\n\n"
+        String help = "【连接、账户与班级】\n"
+                + "支持登录或注册学校教师账号，也支持局域网 IPv4 + 8 位配对码直连白板或扫码连接。左上角班级菜单可切换管理中的班级、进入「教师管理台」或打开「设置」；在「设置 → 账户管理」可查看已登录账号、退出登录、新增学校/局域网教室，并对本人创建的教室同步服务端重命名、重置白板密码或删除。\n\n"
                 + "【看白板与实时通话】\n"
                 + "在「白板画面」或顶部「看白板」查看高清主屏幕，开启「操控白板」后单指点击或拖拽操作白板，双指缩放和平移手机画面，按需开启「电脑声音」「教室麦克风」双路监听。\n"
                 + "实时通话支持视频/语音切换，视频模式默认自动选择通道，也可在通话前或通话中切换 HTTPS / WebRTC。\n\n"
@@ -371,13 +426,378 @@ public final class SettingsActivity extends AppearanceActivity {
         new AlertDialog.Builder(this).setTitle(tr("使用帮助")).setMessage(help).setPositiveButton(tr("关闭"), null).show();
     }
 
+    private void renderAccountCard(LinearLayout page) {
+        LinearLayout card = makeCard(page, tr("账户管理"), true);
+        if (hasSchoolSession()) {
+            String whoText = schoolUser.isEmpty() ? tr("获取中…") : schoolUser;
+            makeText(card, tr("已登录账号：") + whoText, 14, ui.ink, true);
+            makeText(card, tr("学校服务器：") + schoolOrigin, 12, ui.muted, false);
+            Button signOut = makeBtn(card, tr("退出登录"), false, this::confirmSignOut);
+            signOut.setTextColor(ui.red);
+            signOut.setBackground(ui.buttonSkin(this, ui.redSoft, 10, 0));
+        } else {
+            makeText(card, tr("未登录学校教师账号"), 13, ui.muted, false);
+        }
+
+        LinearLayout addRow = new LinearLayout(this);
+        addRow.setOrientation(LinearLayout.HORIZONTAL);
+        if (hasSchoolSession()) {
+            makeRowBtn(addRow, tr("新增学校教室"), true, this::showCreateSchoolRoomDialog);
+        }
+        makeRowBtn(addRow, tr("添加局域网教室"), !hasSchoolSession(), this::showAddLanRoomDialog);
+        card.addView(addRow);
+
+        BoardSession.RoomStore st = BoardSession.load(this);
+        TextView listHead = makeText(card, tr("管理中的班级（") + st.rooms.size() + "）", 13, ui.ink, true);
+        listHead.setPadding(0, dp(10), 0, dp(2));
+        if (st.rooms.isEmpty()) {
+            makeText(card, tr("暂无教室，请先新增学校教室或添加局域网教室。"), 12, ui.muted, false);
+            return;
+        }
+        for (final BoardSession.Connection c : st.rooms) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(4), 0, dp(4));
+            boolean isCurrent = activeRoom != null && activeRoom.base.equals(c.base);
+            boolean isOwned = c.isSchool() && c.roomId() != null && ownedRoomIds.contains(c.roomId());
+            StringBuilder sub = new StringBuilder();
+            if (isCurrent) sub.append(tr("当前选中"));
+            if (c.isLan()) {
+                if (sub.length() > 0) sub.append(" · ");
+                sub.append("LAN");
+            } else if (isOwned) {
+                if (sub.length() > 0) sub.append(" · ");
+                sub.append(tr("同步服务端"));
+            }
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            textCol.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            makeText(textCol, c.label(), 13, ui.ink, isCurrent);
+            if (sub.length() > 0) makeText(textCol, sub.toString(), 11, isCurrent ? ui.accent : ui.muted, false);
+            row.addView(textCol);
+
+            Button manage = new Button(this);
+            manage.setText(tr("管理"));
+            manage.setTextSize(12);
+            manage.setTextColor(ui.accent);
+            manage.setAllCaps(false);
+            manage.setStateListAnimator(null);
+            ui.styleText(manage, true);
+            manage.setBackground(ui.buttonSkin(this, ui.accentSoft, 8, 0));
+            manage.setMinHeight(dp(30)); manage.setMinimumHeight(dp(30));
+            manage.setPadding(dp(10), dp(2), dp(10), dp(2));
+            BoardAppearance.attachPressFeedback(manage);
+            manage.setOnClickListener(v -> showManageRoomDialog(c, isOwned));
+            row.addView(manage);
+            card.addView(row);
+        }
+    }
+
+    private void showCreateSchoolRoomDialog() {
+        if (!hasSchoolSession()) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(8), dp(18), dp(4));
+        EditText idInput = new EditText(this);
+        idInput.setSingleLine(true);
+        idInput.setHint(tr("教室编号（如 g7-01，小写字母/数字/连字符）"));
+        EditText labelInput = new EditText(this);
+        labelInput.setSingleLine(true);
+        labelInput.setHint(tr("教室名称（如 初一1班）"));
+        EditText pwInput = new EditText(this);
+        pwInput.setSingleLine(true);
+        pwInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pwInput.setHint(tr("白板登录密码（至少 10 位）"));
+        box.addView(idInput);
+        box.addView(labelInput);
+        box.addView(pwInput);
+        new AlertDialog.Builder(this)
+                .setTitle(tr("新增学校教室"))
+                .setView(box)
+                .setNegativeButton(tr("取消"), null)
+                .setPositiveButton(tr("创建并同步"), (d, w) -> {
+                    final String roomId = idInput.getText().toString().trim().toLowerCase(Locale.ROOT);
+                    final String label = labelInput.getText().toString().trim();
+                    final String pw = pwInput.getText().toString();
+                    final String origin = schoolOrigin;
+                    final String token = schoolToken;
+                    final String prevActiveBase = activeRoom != null ? activeRoom.base : null;
+                    executor.execute(() -> {
+                        try {
+                            BoardApi.createRoom(origin, token, roomId, label, pw);
+                            BoardSession.RoomStore st = BoardSession.load(this);
+                            ArrayList<BoardSession.Connection> fresh = BoardApi.fetchRooms(origin, token, st.aliases);
+                            Set<String> owned = BoardApi.fetchOwnedRooms(origin, token);
+                            mergeSchoolRoomsPreservingActive(st, origin, fresh, prevActiveBase);
+                            runOnUiThread(() -> {
+                                ownedRoomIds.clear();
+                                ownedRoomIds.addAll(owned);
+                                syncLocalSessionState();
+                                InboxPushManager.syncPushState(this);
+                                setResult(RESULT_OK);
+                                Toast.makeText(this, tr("已创建并同步教室：") + label, Toast.LENGTH_SHORT).show();
+                                render();
+                            });
+                        } catch (Exception e) {
+                            String msg = e.getMessage() != null ? e.getMessage() : tr("创建教室失败。");
+                            runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+                        }
+                    });
+                }).show();
+    }
+
+    private void showAddLanRoomDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(8), dp(18), dp(4));
+        EditText addrInput = new EditText(this);
+        addrInput.setSingleLine(true);
+        addrInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        addrInput.setHint("192.168.1.100 或 http://192.168.1.100:18765");
+        EditText pinInput = new EditText(this);
+        pinInput.setSingleLine(true);
+        pinInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        pinInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
+        pinInput.setHint(tr("8 位配对码"));
+        EditText nameInput = new EditText(this);
+        nameInput.setSingleLine(true);
+        nameInput.setHint(tr("教室备注名（可选）"));
+        box.addView(addrInput);
+        box.addView(pinInput);
+        box.addView(nameInput);
+        new AlertDialog.Builder(this)
+                .setTitle(tr("添加局域网教室"))
+                .setView(box)
+                .setNegativeButton(tr("取消"), null)
+                .setPositiveButton(tr("配对并添加"), (d, w) -> {
+                    final String addr = addrInput.getText().toString().trim();
+                    final String pin = pinInput.getText().toString().trim();
+                    final String nick = nameInput.getText().toString().trim();
+                    final BoardSession.Connection prevActive = activeRoom;
+                    executor.execute(() -> {
+                        try {
+                            BoardSession.Connection parsed = BoardSession.Connection.parse(addr, pin);
+                            if (!parsed.isLan()) throw new IOException(tr("请输入局域网 IPv4 地址和 8 位配对码。"));
+                            String tok = BoardApi.pairLan(parsed);
+                            BoardSession.Connection paired = new BoardSession.Connection(parsed.base, parsed.pin, tok, nick.isEmpty() ? parsed.base : nick, "");
+                            BoardSession.RoomStore st = BoardSession.load(this);
+                            st.rooms.removeIf(c -> c.base.equals(paired.base));
+                            st.rooms.add(paired);
+                            st.removed.remove(paired.base);
+                            BoardSession.save(this, st);
+                            // 退出设置后仍保留之前选中的班级；仅当此前无选中班级时设为新班级。
+                            if (prevActive == null) BoardSession.setActiveConnection(this, paired);
+                            runOnUiThread(() -> {
+                                syncLocalSessionState();
+                                setResult(RESULT_OK);
+                                Toast.makeText(this, tr("已添加局域网教室：") + paired.label(), Toast.LENGTH_SHORT).show();
+                                render();
+                            });
+                        } catch (Exception e) {
+                            String msg = e.getMessage() != null ? e.getMessage() : tr("配对失败。");
+                            runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+                        }
+                    });
+                }).show();
+    }
+
+    private void showManageRoomDialog(final BoardSession.Connection target, final boolean isOwned) {
+        String[] actions = isOwned
+                ? new String[]{tr("重命名教室（同步服务端）"), tr("重置白板登录密码（同步服务端）"), tr("删除教室（同步服务端）")}
+                : new String[]{tr("设置本机别名"), tr("从本机移除此教室")};
+        new AlertDialog.Builder(this)
+                .setTitle(target.label())
+                .setItems(actions, (d, which) -> {
+                    if (isOwned) {
+                        if (which == 0) showServerRenameDialog(target);
+                        else if (which == 1) showResetBoardPasswordDialog(target);
+                        else showServerDeleteDialog(target);
+                    } else {
+                        if (which == 0) showLocalAliasDialog(target);
+                        else showLocalRemoveDialog(target);
+                    }
+                })
+                .setNegativeButton(tr("取消"), null)
+                .show();
+    }
+
+    private void showServerRenameDialog(final BoardSession.Connection target) {
+        EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setText(target.name);
+        new AlertDialog.Builder(this)
+                .setTitle(tr("重命名教室（同步服务端）"))
+                .setView(et)
+                .setNegativeButton(tr("取消"), null)
+                .setPositiveButton(tr("保存"), (d, w) -> {
+                    final String newName = et.getText().toString().trim();
+                    final String origin = schoolOrigin;
+                    final String token = schoolToken;
+                    final String roomId = target.roomId();
+                    final String prevActiveBase = activeRoom != null ? activeRoom.base : null;
+                    if (roomId == null) return;
+                    executor.execute(() -> {
+                        try {
+                            BoardApi.renameRoom(origin, token, roomId, newName);
+                            BoardSession.RoomStore st = BoardSession.load(this);
+                            st.aliases.remove(target.base);
+                            ArrayList<BoardSession.Connection> fresh = BoardApi.fetchRooms(origin, token, st.aliases);
+                            mergeSchoolRoomsPreservingActive(st, origin, fresh, prevActiveBase);
+                            runOnUiThread(() -> {
+                                syncLocalSessionState();
+                                setResult(RESULT_OK);
+                                Toast.makeText(this, tr("教室名称已同步到服务端"), Toast.LENGTH_SHORT).show();
+                                render();
+                            });
+                        } catch (Exception e) {
+                            String msg = e.getMessage() != null ? e.getMessage() : tr("重命名失败。");
+                            runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+                        }
+                    });
+                }).show();
+    }
+
+    private void showResetBoardPasswordDialog(final BoardSession.Connection target) {
+        EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        et.setHint(tr("新的白板登录密码（至少 10 位）"));
+        new AlertDialog.Builder(this)
+                .setTitle(tr("重置白板登录密码：") + target.label())
+                .setView(et)
+                .setNegativeButton(tr("取消"), null)
+                .setPositiveButton(tr("保存"), (d, w) -> {
+                    final String pw = et.getText().toString();
+                    final String roomId = target.roomId();
+                    if (roomId == null) return;
+                    executor.execute(() -> {
+                        try {
+                            BoardApi.saveBoardPassword(schoolOrigin, schoolToken, roomId, pw);
+                            runOnUiThread(() -> Toast.makeText(this, tr("白板登录密码已更新，白板端需重新登录"), Toast.LENGTH_LONG).show());
+                        } catch (Exception e) {
+                            String msg = e.getMessage() != null ? e.getMessage() : tr("重置密码失败。");
+                            runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+                        }
+                    });
+                }).show();
+    }
+
+    private void showServerDeleteDialog(final BoardSession.Connection target) {
+        new AlertDialog.Builder(this)
+                .setTitle(tr("删除教室（同步服务端）"))
+                .setMessage(tr("将从服务端永久删除「") + target.label() + tr("」及其白板账号，确定继续？"))
+                .setNegativeButton(tr("取消"), null)
+                .setPositiveButton(tr("确认删除"), (d, w) -> {
+                    final String origin = schoolOrigin;
+                    final String token = schoolToken;
+                    final String roomId = target.roomId();
+                    final String prevActiveBase = activeRoom != null ? activeRoom.base : null;
+                    if (roomId == null) return;
+                    executor.execute(() -> {
+                        try {
+                            BoardApi.deleteRoom(origin, token, roomId);
+                            BoardApi.clearLocalRoute(target.base);
+                            BoardSession.prefs(this).edit().remove(target.inboxKey()).apply();
+                            BoardSession.RoomStore st = BoardSession.load(this);
+                            st.aliases.remove(target.base);
+                            ArrayList<BoardSession.Connection> fresh = BoardApi.fetchRooms(origin, token, st.aliases);
+                            Set<String> owned = BoardApi.fetchOwnedRooms(origin, token);
+                            mergeSchoolRoomsPreservingActive(st, origin, fresh, prevActiveBase);
+                            runOnUiThread(() -> {
+                                ownedRoomIds.clear();
+                                ownedRoomIds.addAll(owned);
+                                syncLocalSessionState();
+                                InboxPushManager.syncPushState(this);
+                                setResult(RESULT_OK);
+                                Toast.makeText(this, tr("已从服务端删除教室"), Toast.LENGTH_SHORT).show();
+                                render();
+                            });
+                        } catch (Exception e) {
+                            String msg = e.getMessage() != null ? e.getMessage() : tr("删除教室失败。");
+                            runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+                        }
+                    });
+                }).show();
+    }
+
+    private void showLocalAliasDialog(final BoardSession.Connection target) {
+        EditText et = new EditText(this);
+        et.setSingleLine(true);
+        et.setText(target.alias);
+        new AlertDialog.Builder(this)
+                .setTitle(tr("设置本机别名"))
+                .setView(et)
+                .setNegativeButton(tr("取消"), null)
+                .setPositiveButton(tr("保存"), (d, w) -> {
+                    String alias = et.getText().toString().trim();
+                    BoardSession.RoomStore st = BoardSession.load(this);
+                    if (alias.isEmpty()) st.aliases.remove(target.base);
+                    else st.aliases.put(target.base, alias);
+                    for (int i = 0; i < st.rooms.size(); i++) {
+                        if (st.rooms.get(i).base.equals(target.base)) {
+                            st.rooms.set(i, st.rooms.get(i).withAlias(alias));
+                        }
+                    }
+                    BoardSession.save(this, st);
+                    syncLocalSessionState();
+                    setResult(RESULT_OK);
+                    render();
+                }).show();
+    }
+
+    private void showLocalRemoveDialog(final BoardSession.Connection target) {
+        new AlertDialog.Builder(this)
+                .setTitle(tr("从本机移除此教室"))
+                .setMessage(tr("仅从本机列表移除「") + target.label() + tr("」，不会删除服务端教室。"))
+                .setNegativeButton(tr("取消"), null)
+                .setPositiveButton(tr("移除"), (d, w) -> {
+                    BoardSession.RoomStore st = BoardSession.load(this);
+                    BoardApi.clearLocalRoute(target.base);
+                    BoardSession.prefs(this).edit().remove(target.inboxKey()).apply();
+                    st.rooms.removeIf(c -> c.base.equals(target.base));
+                    st.removed.add(target.base);
+                    BoardSession.save(this, st);
+                    if (activeRoom != null && activeRoom.base.equals(target.base)) {
+                        BoardSession.setActiveConnection(this, st.rooms.isEmpty() ? null : st.rooms.get(0));
+                    }
+                    syncLocalSessionState();
+                    InboxPushManager.syncPushState(this);
+                    setResult(RESULT_OK);
+                    render();
+                }).show();
+    }
+
+    // 合并最新学校教室列表并尽量维持进入设置前选中的班级；若原班级已删除则切到第一个可用教室。
+    private void mergeSchoolRoomsPreservingActive(BoardSession.RoomStore st, String origin,
+                                                  ArrayList<BoardSession.Connection> fresh, String prevActiveBase) {
+        ArrayList<BoardSession.Connection> kept = new ArrayList<>();
+        for (BoardSession.Connection c : st.rooms) {
+            if (!c.isSchool() || !origin.equals(c.serverOrigin())) kept.add(c);
+        }
+        for (BoardSession.Connection r : fresh) {
+            if (!st.removed.contains(r.base)) kept.add(r);
+        }
+        st.rooms.clear();
+        st.rooms.addAll(kept);
+        BoardSession.save(this, st);
+        BoardSession.Connection restored = null;
+        if (prevActiveBase != null) {
+            for (BoardSession.Connection c : st.rooms) {
+                if (prevActiveBase.equals(c.base)) { restored = c; break; }
+            }
+        }
+        if (restored == null && !st.rooms.isEmpty()) restored = st.rooms.get(0);
+        BoardSession.setActiveConnection(this, restored);
+    }
+
     private void confirmSignOut() {
-        if (activeRoom == null || !activeRoom.isSchool()) return;
-        final String origin = activeRoom.serverOrigin();
-        final String token = activeRoom.token;
+        if (!hasSchoolSession()) return;
+        final String origin = schoolOrigin;
+        final String token = schoolToken;
         new AlertDialog.Builder(this)
                 .setTitle(tr("退出登录"))
-                .setMessage("将清除当前学校服务器在本机的登录会话，保留其他学校和局域网白板配对。")
+                .setMessage(tr("将清除当前学校服务器在本机的登录会话，保留其他学校和局域网白板配对。"))
                 .setNegativeButton(tr("取消"), null)
                 .setPositiveButton(tr("退出登录"), (d, w) -> {
                     BoardSession.RoomStore store = BoardSession.load(this);
@@ -385,13 +805,13 @@ public final class SettingsActivity extends AppearanceActivity {
                     Iterator<BoardSession.Connection> it = store.rooms.iterator();
                     while (it.hasNext()) {
                         BoardSession.Connection c = it.next();
-                        if (origin != null && origin.equals(c.serverOrigin()) && token.equals(c.token)) {
+                        if (origin.equals(c.serverOrigin()) && token.equals(c.token)) {
                             BoardApi.clearLocalRoute(c.base);
                             ed.remove(c.inboxKey());
                             it.remove();
                         }
                     }
-                    ed.remove("session").apply();
+                    ed.remove("session").remove("user").apply();
                     BoardSession.save(this, store);
                     BoardSession.setActiveConnection(this, store.rooms.isEmpty() ? null : store.rooms.get(0));
                     BoardApi.logoutAsync(origin, token);

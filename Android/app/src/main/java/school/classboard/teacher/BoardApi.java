@@ -273,6 +273,7 @@ final class BoardApi {
     private static byte[] httpExchange(String urlStr, String method, byte[] body, String contentType,
                                        String token, String revision, String sid,
                                        Map<String, String> extraHeaders, int connectMs, int readMs, int maxBytes) throws Exception {
+        if (!IntegrityGuard.isVerified()) throw new IOException("客户端完整性校验失败。");
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         try {
             conn.setInstanceFollowRedirects(false);
@@ -433,8 +434,13 @@ final class BoardApi {
 
     // 学校账号通用接口
     String post(String path, byte[] data, String revision) throws Exception {
-        String ct = ("/account/login".equals(path) || "/account/register".equals(path))
-                ? "application/x-www-form-urlencoded" : "application/octet-stream";
+        boolean isForm = "/account/login".equals(path)
+                || "/account/register".equals(path)
+                || "/account/create-room".equals(path)
+                || "/account/rename-room".equals(path)
+                || "/account/board-password".equals(path)
+                || "/account/delete-room".equals(path);
+        String ct = isForm ? "application/x-www-form-urlencoded" : "application/octet-stream";
         return new String(httpExchange(base + path, "POST", data, ct, token, revision, null, null, 10000, 30000, 262144), StandardCharsets.UTF_8);
     }
 
@@ -493,6 +499,89 @@ final class BoardApi {
             }
         }
         return out;
+    }
+
+    static String fetchWho(String origin, String token) throws Exception {
+        return new BoardApi(origin, token).post("/account/who", new byte[0], null).trim();
+    }
+
+    // 返回当前教师名下（owner）可编辑的教室编号；旧服务端返回 404 时降级为空集。
+    static Set<String> fetchOwnedRooms(String origin, String token) throws Exception {
+        Set<String> ids = new HashSet<>();
+        try {
+            String raw = new BoardApi(origin, token).post("/account/owned-rooms", new byte[0], null);
+            for (String row : raw.split("\n")) {
+                String[] p = row.split("\t", 2);
+                if (p.length >= 1 && p[0].matches("[a-z0-9][a-z0-9-]{0,30}")) ids.add(p[0]);
+            }
+            return ids;
+        } catch (Failure e) {
+            if (e.code == 404) return ids;
+            throw e;
+        }
+    }
+
+    // 教师名下教室同步接口：createRoom 原子写入归属与白板密码（至少 10 位）；renameRoom / saveBoardPassword / deleteRoom 均由服务端校验归属权。
+    static void createRoom(String origin, String token, String id, String label, String password) throws Exception {
+        String cleanId = id == null ? "" : id.trim().toLowerCase(java.util.Locale.ROOT);
+        String cleanLabel = label == null ? "" : label.trim();
+        if (!cleanId.matches("[a-z0-9][a-z0-9-]{0,30}")) {
+            throw new IOException("教室编号需为 1–31 位小写字母、数字或连字符。");
+        }
+        if (cleanLabel.isEmpty()) throw new IOException("请输入教室名称。");
+        if (password == null || password.codePointCount(0, password.length()) < 10
+                || password.getBytes(StandardCharsets.UTF_8).length > 128) {
+            throw new IOException("白板登录密码至少 10 位且不超过 128 字节。");
+        }
+        String body = "id=" + form(cleanId) + "&label=" + form(cleanLabel) + "&password=" + form(password);
+        try {
+            new BoardApi(origin, token).post("/account/create-room", bytes(body), null);
+        } catch (Failure e) {
+            if (e.code == 409 || "exists".equals(e.rawBody)) throw new IOException("该教室编号已被占用，请更换编号。");
+            if (e.code == 429 || "wait".equals(e.rawBody)) throw new IOException("操作过于频繁，请稍后再试。");
+            if (e.code == 400 || "invalid".equals(e.rawBody)) throw new IOException("教室编号、名称或密码格式无效（密码至少 10 位）。");
+            throw e;
+        }
+    }
+
+    static void renameRoom(String origin, String token, String id, String label) throws Exception {
+        String cleanLabel = label == null ? "" : label.trim();
+        if (cleanLabel.isEmpty()) throw new IOException("请输入新的教室名称。");
+        String body = "id=" + form(id) + "&label=" + form(cleanLabel);
+        try {
+            new BoardApi(origin, token).post("/account/rename-room", bytes(body), null);
+        } catch (Failure e) {
+            if (e.code == 403 || "denied".equals(e.rawBody)) throw new IOException("仅教室创建者可修改服务端名称。");
+            if (e.code == 404 || "room".equals(e.rawBody)) throw new IOException("服务端未找到该教室。");
+            throw e;
+        }
+    }
+
+    static void saveBoardPassword(String origin, String token, String id, String password) throws Exception {
+        if (password == null || password.codePointCount(0, password.length()) < 10
+                || password.getBytes(StandardCharsets.UTF_8).length > 128) {
+            throw new IOException("白板登录密码至少 10 位且不超过 128 字节。");
+        }
+        String body = "id=" + form(id) + "&password=" + form(password);
+        try {
+            new BoardApi(origin, token).post("/account/board-password", bytes(body), null);
+        } catch (Failure e) {
+            if (e.code == 403 || "denied".equals(e.rawBody)) throw new IOException("仅教室创建者可重置白板登录密码。");
+            if (e.code == 429 || "wait".equals(e.rawBody)) throw new IOException("操作过于频繁，请稍后再试。");
+            if (e.code == 400 || "invalid".equals(e.rawBody)) throw new IOException("白板密码格式无效（至少 10 位）。");
+            throw e;
+        }
+    }
+
+    static void deleteRoom(String origin, String token, String id) throws Exception {
+        String body = "id=" + form(id);
+        try {
+            new BoardApi(origin, token).post("/account/delete-room", bytes(body), null);
+        } catch (Failure e) {
+            if (e.code == 403 || "denied".equals(e.rawBody)) throw new IOException("仅教室创建者可删除该教室。");
+            if (e.code == 404 || "room".equals(e.rawBody)) throw new IOException("服务端未找到该教室。");
+            throw e;
+        }
     }
 
     static String pairLan(BoardSession.Connection lanConn) throws Exception {

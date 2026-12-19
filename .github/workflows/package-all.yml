@@ -320,13 +320,40 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build Android debug APK
+      - name: Prepare fixed signing keystore
         working-directory: Android
-        run: gradle --no-daemon assembleDebug
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            KS_PATH="${RUNNER_TEMP}/classboard-signing.p12"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS_PATH"
+            chmod 600 "$KS_PATH"
+            RESOLVED_ALIAS="${ANDROID_KEY_ALIAS:-classboard}"
+            if ! keytool -list -keystore "$KS_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -storetype PKCS12 -alias "$RESOLVED_ALIAS" >/dev/null 2>&1; then
+              RESOLVED_ALIAS=$(keytool -list -keystore "$KS_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -storetype PKCS12 | awk -F, '/PrivateKeyEntry/{print $1; exit}')
+            fi
+            test -n "$RESOLVED_ALIAS"
+            CERT_SHA256=$(keytool -list -v -keystore "$KS_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -storetype PKCS12 -alias "$RESOLVED_ALIAS" | awk '/SHA256:/{gsub(":",""); print tolower($2); exit}')
+            test "${#CERT_SHA256}" -eq 64
+            echo "ANDROID_KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$RESOLVED_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
+          fi
+      - name: Build Android release APK (R8 obfuscated)
+        working-directory: Android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle --no-daemon :app:assembleRelease
       - uses: actions/upload-artifact@v6
         with:
           name: ClassBoard-Android
-          path: Android/app/build/outputs/apk/debug/app-debug.apk
+          path: Android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
   release:
@@ -347,7 +374,7 @@ jobs:
           cp raw-artifacts/ClassBoard-Windows-Receiver/ClassBoard-Windows-Receiver-Light.zip release-assets/
           cp raw-artifacts/ClassBoard-Windows-Teacher/ClassBoard-Windows-Teacher.zip release-assets/
           cp raw-artifacts/ClassBoard-iOS/ClassBoardTeacher.ipa release-assets/ClassBoardTeacher-ios.ipa
-          cp raw-artifacts/ClassBoard-Android/app-debug.apk release-assets/ClassBoardTeacher-android.apk
+          cp raw-artifacts/ClassBoard-Android/app-release.apk release-assets/ClassBoardTeacher-android.apk
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           ls -lh release-assets/
       - name: Verify release packages

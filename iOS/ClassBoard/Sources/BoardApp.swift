@@ -122,6 +122,14 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     @Published var password = ""
     @Published var confirmPassword = ""
     @Published var registeringTeacher = false
+    @Published var signedInUser = ""
+    @Published var schoolOrigin: URL?
+    @Published var schoolToken = ""
+    @Published var ownedRoomIds: Set<String> = []
+    var hasSchoolSession: Bool { schoolOrigin != nil && !schoolToken.isEmpty }
+    private static let accountUserKey = "classboard.account.user"
+    private static let accountOriginKey = "classboard.account.origin"
+    private static let accountTokenKey = "classboard.account.token"
     private var aliases: [String: String]
     private var removed: Set<URL>
     init() {
@@ -133,16 +141,212 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         removed = saved.removed
         let list = saved.rooms
         rooms = list
-        connection = list.first(where: { $0.base.absoluteString == UserDefaults.standard.string(forKey: "classboard.active") }) ?? list.first
+        let defaults = UserDefaults.standard
+        let storedUser = defaults.string(forKey: Self.accountUserKey) ?? ""
+        let storedOrigin = defaults.string(forKey: Self.accountOriginKey).flatMap { URL(string: $0) }
+        let storedToken = defaults.string(forKey: Self.accountTokenKey) ?? ""
+        if let origin = storedOrigin, !storedToken.isEmpty {
+            signedInUser = storedUser
+            schoolOrigin = origin
+            schoolToken = storedToken
+        } else if let firstSchool = list.first(where: { $0.roomId != nil && !$0.token.isEmpty }), let origin = firstSchool.serverOrigin {
+            signedInUser = storedUser
+            schoolOrigin = origin
+            schoolToken = firstSchool.token
+        }
+        connection = list.first(where: { $0.base.absoluteString == defaults.string(forKey: "classboard.active") }) ?? list.first
+    }
+    private func saveSchoolSession(user: String, origin: URL, token: String) {
+        signedInUser = user
+        schoolOrigin = origin
+        schoolToken = token
+        let defaults = UserDefaults.standard
+        defaults.set(user, forKey: Self.accountUserKey)
+        defaults.set(origin.absoluteString, forKey: Self.accountOriginKey)
+        defaults.set(token, forKey: Self.accountTokenKey)
+    }
+    private func clearSchoolSession() {
+        signedInUser = ""
+        schoolOrigin = nil
+        schoolToken = ""
+        ownedRoomIds = []
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: Self.accountUserKey)
+        defaults.removeObject(forKey: Self.accountOriginKey)
+        defaults.removeObject(forKey: Self.accountTokenKey)
     }
     func choose(_ room: Connection?) {
         connection = room; password = ""; pin = ""; address = ""; nickname = ""; status = ""; text = ""
         UserDefaults.standard.set(room?.base.absoluteString, forKey: "classboard.active")
     }
+    private func accountExchange(origin: URL, token: String, action: String, fields: [(String, String)] = []) async throws -> String {
+        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        let body = fields.compactMap { k, v -> String? in
+            guard let ek = k.addingPercentEncoding(withAllowedCharacters: safe),
+                  let ev = v.addingPercentEncoding(withAllowedCharacters: safe) else { return nil }
+            return ek + "=" + ev
+        }.joined(separator: "&")
+        var req = URLRequest(url: origin.appendingPathComponent("account").appendingPathComponent(action))
+        req.timeoutInterval = 20
+        req.httpMethod = "POST"
+        req.httpBody = Data(body.utf8)
+        req.setValue("1", forHTTPHeaderField: "X-Board-Client")
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Board-Key") }
+        let (data, response) = try await network.data(for: req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let text = String(decoding: data, as: UTF8.self)
+        guard code == 200 else {
+            if code == 409 || text == "exists" { throw BoardError(boardString("该账号或教室编号已被占用，请更换后再试。")) }
+            if code == 429 || text == "wait" { throw BoardError(boardString("操作过于频繁，请稍后再试。")) }
+            if code == 403 || text == "denied" { throw BoardError(boardString("没有此教室的管理权限或登录已失效。")) }
+            if code == 404 || text == "missing" { throw BoardError(boardString("未找到对应教室，请刷新后重试。")) }
+            if code == 400 || text == "invalid" { throw BoardError(boardString("输入格式无效，请核对编号与密码要求。")) }
+            throw BoardError(boardString("请求失败，请检查服务器连接或稍后重试。"))
+        }
+        return text
+    }
+    func refreshAccountInfo() async {
+        guard let origin = schoolOrigin, !schoolToken.isEmpty else { return }
+        if let who = try? await accountExchange(origin: origin, token: schoolToken, action: "who") {
+            let trimmed = who.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                signedInUser = trimmed
+                UserDefaults.standard.set(trimmed, forKey: Self.accountUserKey)
+            }
+        }
+        if let ownedRaw = try? await accountExchange(origin: origin, token: schoolToken, action: "owned-rooms") {
+            var ids = Set<String>()
+            for line in ownedRaw.split(separator: "\n") {
+                let cols = line.split(separator: "\t")
+                if let first = cols.first, !first.isEmpty { ids.insert(String(first)) }
+            }
+            ownedRoomIds = ids
+        }
+    }
+    func isOwnedSchoolRoom(_ room: Connection) -> Bool {
+        guard let id = room.roomId, let origin = room.serverOrigin, origin == schoolOrigin else { return false }
+        return ownedRoomIds.contains(id)
+    }
+    // 在账户管理中直接注册学校教室并同步列表，保持退出设置前的当前选中班级不变。
+    func createSchoolRoom(id rawId: String, label rawLabel: String, password: String) async throws {
+        guard let origin = schoolOrigin, !schoolToken.isEmpty else {
+            throw BoardError(boardString("请先登录学校教师账号。"))
+        }
+        let id = rawId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let label = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard id.range(of: "^[a-z0-9][a-z0-9-]{0,30}$", options: .regularExpression) != nil else {
+            throw BoardError(boardString("教室编号需为 1–31 位小写字母、数字或连字符，且以字母或数字开头。"))
+        }
+        guard !label.isEmpty, label.count <= 96 else {
+            throw BoardError(boardString("请输入 1 至 96 字的教室名称。"))
+        }
+        guard password.unicodeScalars.count >= 10, password.utf8.count <= 128 else {
+            throw BoardError(boardString("白板登录密码至少 10 位且不超过 128 字节。"))
+        }
+        _ = try await accountExchange(origin: origin, token: schoolToken, action: "create-room", fields: [
+            ("id", id), ("label", label), ("password", password)
+        ])
+        let rows = try await accountExchange(origin: origin, token: schoolToken, action: "rooms")
+        let allowed = parseRooms(rows, origin: origin, token: schoolToken)
+        let previousBase = connection?.base
+        removed.remove(origin.appendingPathComponent("b").appendingPathComponent(id))
+        let visible = allowed.filter { !removed.contains($0.base) }
+        rooms.removeAll { $0.serverOrigin == origin }
+        rooms.append(contentsOf: visible)
+        ownedRoomIds.insert(id)
+        _ = StoredBoard.save(rooms, removed: removed, aliases: aliases)
+        if let prev = previousBase, let kept = rooms.first(where: { $0.base == prev }) {
+            connection = kept
+        } else if connection == nil {
+            choose(rooms.first)
+        }
+    }
+    // 在账户管理中添加局域网教室，保持退出设置前的当前选中班级不变。
+    func addLocalRoom(address rawAddress: String, pin rawPin: String, nickname rawNick: String) async throws {
+        var board = try Connection.parse(rawAddress, pin: rawPin)
+        guard board.base.scheme == "http" else {
+            throw BoardError(boardString("请输入局域网白板的 HTTP / IPv4 地址和 8 位配对码。"))
+        }
+        board.token = try await call(board, "pair", board.pin)
+        guard board.token.utf8.count == 32,
+              board.token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw BoardError(boardString("未收到有效配对确认。"))
+        }
+        let nick = rawNick.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !nick.isEmpty { board.name = nick }
+        board.alias = aliases[board.base.absoluteString]
+        let previousBase = connection?.base
+        rooms.removeAll { $0.base == board.base }
+        rooms.append(board)
+        guard StoredBoard.save(rooms, removed: removed, aliases: aliases) else {
+            throw BoardError(boardString("无法保存到本机，请重试。"))
+        }
+        if let prev = previousBase, let kept = rooms.first(where: { $0.base == prev }) {
+            connection = kept
+        } else if connection == nil {
+            choose(board)
+        }
+    }
+    // 本地管理班级改名：归属当前教师的学校教室直接同步到服务端，其余教室更新本机名称。
+    func renameRoomSync(_ room: Connection, to input: String) async throws {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty && value.count <= 96 else { throw BoardError(boardString("请输入 1 至 96 个字的班级名称。")) }
+        if let id = room.roomId, let origin = room.serverOrigin, origin == schoolOrigin, !schoolToken.isEmpty, ownedRoomIds.contains(id) {
+            _ = try await accountExchange(origin: origin, token: schoolToken, action: "rename-room", fields: [
+                ("id", id), ("label", value)
+            ])
+            guard let i = rooms.firstIndex(where: { $0.base == room.base }) else { return }
+            var next = rooms
+            next[i].name = value
+            next[i].alias = nil
+            var names = aliases
+            names.removeValue(forKey: room.base.absoluteString)
+            guard StoredBoard.save(next, removed: removed, aliases: names) else {
+                throw BoardError(boardString("服务端已更新，但无法保存到本机。"))
+            }
+            aliases = names
+            rooms = next
+            if connection?.base == room.base { connection = next[i] }
+            return
+        }
+        try rename(room.base, to: value)
+    }
+    func resetBoardPassword(for room: Connection, password: String) async throws {
+        guard let id = room.roomId, let origin = room.serverOrigin, origin == schoolOrigin, !schoolToken.isEmpty else {
+            throw BoardError(boardString("仅支持为归属当前教师账号的学校教室重置白板密码。"))
+        }
+        guard password.unicodeScalars.count >= 10, password.utf8.count <= 128 else {
+            throw BoardError(boardString("白板登录密码至少 10 位且不超过 128 字节。"))
+        }
+        _ = try await accountExchange(origin: origin, token: schoolToken, action: "board-password", fields: [
+            ("id", id), ("password", password)
+        ])
+    }
+    // 本地管理班级删除：归属当前教师的学校教室直接同步删除服务端教室，其余教室仅从本机移除。
+    func deleteRoomSync(_ room: Connection) async throws {
+        if let id = room.roomId, let origin = room.serverOrigin, origin == schoolOrigin, !schoolToken.isEmpty, ownedRoomIds.contains(id) {
+            _ = try await accountExchange(origin: origin, token: schoolToken, action: "delete-room", fields: [("id", id)])
+            let next = rooms.filter { $0.base != room.base }
+            var names = aliases
+            names.removeValue(forKey: room.base.absoluteString)
+            ownedRoomIds.remove(id)
+            _ = StoredBoard.save(next, removed: removed, aliases: names)
+            aliases = names
+            rooms = next
+            localRoutes[room.base] = nil
+            localProbes.removeValue(forKey: room.base)?.cancel()
+            UserDefaults.standard.removeObject(forKey: room.inboxKey)
+            if connection?.base == room.base { choose(next.first) }
+            return
+        }
+        try forget(room.base)
+    }
     func signOut() throws {
-        guard let room = connection, let origin = room.serverOrigin else { return }
-        let signedOut = rooms.filter { $0.serverOrigin == origin && $0.token == room.token }
-        let remaining = rooms.filter { $0.serverOrigin != origin || $0.token != room.token }
+        guard let origin = schoolOrigin ?? connection?.serverOrigin else { return }
+        let token = !schoolToken.isEmpty ? schoolToken : (connection?.token ?? "")
+        let signedOut = rooms.filter { $0.serverOrigin == origin && (token.isEmpty || $0.token == token) }
+        let remaining = rooms.filter { $0.serverOrigin != origin || (!token.isEmpty && $0.token != token) }
         guard StoredBoard.save(remaining, removed: removed, aliases: aliases) else {
             throw BoardError(boardString("无法保存到本机，请重试。"))
         }
@@ -152,15 +356,18 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             nextLocalProbe[item.base] = nil
             UserDefaults.standard.removeObject(forKey: item.inboxKey)
         }
+        clearSchoolSession()
         rooms = remaining
-        choose(nil)
+        choose(remaining.first)
         username = ""
         address = origin.absoluteString
-        var request = URLRequest(url: origin.appendingPathComponent("account/logout"), timeoutInterval: 8)
-        request.httpMethod = "POST"
-        request.setValue("1", forHTTPHeaderField: "X-Board-Client")
-        request.setValue(room.token, forHTTPHeaderField: "X-Board-Key")
-        Task { _ = try? await network.data(for: request) }
+        if !token.isEmpty {
+            var request = URLRequest(url: origin.appendingPathComponent("account/logout"), timeoutInterval: 8)
+            request.httpMethod = "POST"
+            request.setValue("1", forHTTPHeaderField: "X-Board-Client")
+            request.setValue(token, forHTTPHeaderField: "X-Board-Key")
+            Task { _ = try? await network.data(for: request) }
+        }
     }
 
     func rename(_ base: URL, to input: String) throws {
@@ -726,13 +933,15 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         username = normalizedUser
         password = ""
         confirmPassword = ""
+        saveSchoolSession(user: normalizedUser, origin: origin, token: token)
+        Task { await self.refreshAccountInfo() }
         if register {
             registeringTeacher = false
-            return boardString("教师账号已注册，请打开「教师管理台」注册并管理你的教室。")
+            return boardString("教师账号已注册，可在左上角「设置 → 账户管理」或「教师管理台」添加新教室。")
         }
         let rows = try await exchange("rooms", "", token)
         let allowed = parseRooms(rows, origin: origin, token: token)
-        guard !allowed.isEmpty else { throw BoardError(boardString("当前账号尚无教室，请打开「教师管理台」注册教室。")) }
+        guard !allowed.isEmpty else { throw BoardError(boardString("已登录教师账号，当前尚无教室。可在左上角「设置 → 账户管理」直接添加新教室。")) }
         let explicit = entered.base.path.hasPrefix("/b/")
         if explicit && !allowed.contains(where: { $0.base == entered.base }) { throw BoardError(boardString("账号没有这间教室的权限。")) }
         let visible = allowed.filter { !removed.contains($0.base) || (explicit && $0.base == entered.base) }
@@ -743,7 +952,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         rooms.append(contentsOf: visible)
         choose(selected)
         let saved = StoredBoard.save(rooms, removed: removed, aliases: aliases)
-        if selected == nil { return boardString("已移除本服务器的班级。可扫描班级二维码或输入完整班级地址重新添加。") }
+        if selected == nil { return boardString("已移除本服务器的班级。可在「设置 → 账户管理」添加或恢复班级。") }
         return saved ? boardString("已登录，授权教室已载入。") : boardString("已登录，本次连接可用。")
     }
     func scanned(_ result: Result<String, BoardError>) {
@@ -2900,7 +3109,6 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
 }
 
 @MainActor private struct BoardSettings: View {
-    @State private var signOutError = ""
     @ObservedObject var board: BoardControl
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -2910,9 +3118,27 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
     @AppStorage("appearance.family") private var family = BoardColorFamily.ocean
     @AppStorage("appearance.textTone") private var textTone = BoardTextTone.system
 
+    private var accountSummary: String {
+        if board.hasSchoolSession {
+            return board.signedInUser.isEmpty ? (board.schoolOrigin?.host ?? boardString("已登录")) : board.signedInUser
+        }
+        return boardString("未登录")
+    }
+
     var body: some View {
         NavigationStack {
             Form {
+                Section(boardString("账户与教室")) {
+                    NavigationLink {
+                        AccountManagementView(board: board, closeSettings: { dismiss() })
+                    } label: {
+                        HStack {
+                            Label(boardString("账户管理"), systemImage: "person.crop.circle")
+                            Spacer()
+                            Text(accountSummary).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
                 Section(boardString("语言")) {
                     Picker(boardString("界面语言"), selection: $language) {
                         Text(boardString("跟随系统")).tag(BoardLanguage.system)
@@ -2979,23 +3205,137 @@ struct ClassBoardShortcuts: AppShortcutsProvider {
                     NavigationLink { BoardHelp() } label: { Label(boardString("使用帮助"), systemImage: "questionmark.circle") }
                     NavigationLink { BoardAbout(board: board) } label: { Label(boardString("关于课堂白板"), systemImage: "info.circle") }
                 }
-                if let room = board.connection, room.roomId != nil {
-                    Section {
-                        BoardRowButton(boardString("退出登录"), role: .destructive) {
-                            do {
-                                try board.signOut()
-                                dismiss()
-                            } catch { signOutError = error.localizedDescription }
-                        }.disabled(board.busy)
-                        if !signOutError.isEmpty { Text(signOutError).foregroundStyle(.red) }
-                    } header: { Text(room.serverOrigin?.absoluteString ?? room.label) }
-                }
             }
             .pickerStyle(.navigationLink)
             .boardForm().boardBar().navigationTitle(boardString("设置"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(boardString("完成")) { dismiss() } } }
+            .task { await board.refreshAccountInfo() }
         }
+    }
+}
+
+@MainActor private struct AccountManagementView: View {
+    @ObservedObject var board: BoardControl
+    let closeSettings: () -> Void
+    @State private var newRoomId = ""
+    @State private var newRoomLabel = ""
+    @State private var newRoomPass = ""
+    @State private var lanAddress = ""
+    @State private var lanPin = ""
+    @State private var lanNickname = ""
+    @State private var working = false
+    @State private var feedback = ""
+    @State private var feedbackError = false
+    @State private var confirmSignOut = false
+
+    private func runTask(_ action: @escaping () async throws -> String) {
+        guard !working else { return }
+        working = true
+        feedback = ""
+        feedbackError = false
+        Task {
+            defer { working = false }
+            do {
+                feedback = try await action()
+                feedbackError = false
+            } catch {
+                feedback = (error as? BoardError)?.message ?? error.localizedDescription
+                feedbackError = true
+            }
+        }
+    }
+
+    var body: some View {
+        Form {
+            Section(boardString("已登录账号")) {
+                if board.hasSchoolSession {
+                    LabeledContent(boardString("教师账号"), value: board.signedInUser.isEmpty ? boardString("读取中…") : board.signedInUser)
+                    if let origin = board.schoolOrigin {
+                        LabeledContent(boardString("学校服务器"), value: origin.absoluteString)
+                    }
+                    BoardRowButton(boardString("退出登录"), role: .destructive) {
+                        confirmSignOut = true
+                    }.disabled(working || board.busy)
+                } else {
+                    Text(boardString("当前未登录学校教师账号。")).foregroundStyle(.secondary)
+                }
+            }
+            Section(boardString("管理中的班级")) {
+                if board.rooms.isEmpty {
+                    Text(boardString("暂无已连接的班级。")).foregroundStyle(.secondary)
+                } else {
+                    ForEach(board.rooms, id: \.base) { room in
+                        NavigationLink { RoomEditor(board: board, room: room) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(room.label)
+                                    if board.connection?.base == room.base {
+                                        Text(boardString("当前")).font(.caption2).padding(.horizontal, 6).padding(.vertical, 2)
+                                            .background(Color.accentColor.opacity(0.16), in: Capsule())
+                                            .foregroundStyle(.tint)
+                                    }
+                                }
+                                Text(room.roomId != nil
+                                     ? (board.isOwnedSchoolRoom(room) ? boardString("编号：%@ · 可同步管理", room.roomId ?? "") : boardString("编号：%@ · 授权教室", room.roomId ?? ""))
+                                     : room.base.absoluteString)
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            if board.hasSchoolSession {
+                Section(boardString("添加新教室（同步到服务端）")) {
+                    TextField(boardString("教室编号（小写字母、数字或连字符）"), text: $newRoomId)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField(boardString("教室名称"), text: $newRoomLabel)
+                    SecureField(boardString("白板登录密码（至少 10 位）"), text: $newRoomPass)
+                    BoardRowButton(boardString("注册并添加教室")) {
+                        let id = newRoomId, label = newRoomLabel, pw = newRoomPass
+                        runTask {
+                            try await board.createSchoolRoom(id: id, label: label, password: pw)
+                            newRoomId = ""; newRoomLabel = ""; newRoomPass = ""
+                            return boardString("教室已注册并同步到列表，当前选中班级保持不变。")
+                        }
+                    }.disabled(working)
+                }
+            }
+            Section(boardString("添加局域网教室")) {
+                TextField(boardString("局域网白板 IPv4 地址"), text: $lanAddress)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField(boardString("8 位配对码"), text: $lanPin).keyboardType(.numberPad)
+                TextField(boardString("教室名称（可选）"), text: $lanNickname)
+                BoardRowButton(boardString("配对并添加局域网教室")) {
+                    let addr = lanAddress, pin = lanPin, nick = lanNickname
+                    runTask {
+                        try await board.addLocalRoom(address: addr, pin: pin, nickname: nick)
+                        lanAddress = ""; lanPin = ""; lanNickname = ""
+                        return boardString("局域网教室已添加，当前选中班级保持不变。")
+                    }
+                }.disabled(working)
+            }
+            if working { ProgressView(boardString("正在同步…")) }
+            if !feedback.isEmpty {
+                Text(feedback).foregroundStyle(feedbackError ? .red : .secondary)
+            }
+        }
+        .boardForm()
+        .boardBar()
+        .navigationTitle(boardString("账户管理"))
+        .task { await board.refreshAccountInfo() }
+        .alert(boardString("确认退出登录？"), isPresented: $confirmSignOut) {
+            Button(boardString("取消"), role: .cancel) {}
+            Button(boardString("退出登录"), role: .destructive) {
+                do {
+                    try board.signOut()
+                    if board.connection == nil { closeSettings() }
+                } catch {
+                    feedback = (error as? BoardError)?.message ?? error.localizedDescription
+                    feedbackError = true
+                }
+            }
+        } message: { Text(boardString("将清除本机的学校教师登录会话与该学校教室，保留局域网白板配对。")) }
     }
 }
 
@@ -3337,11 +3677,9 @@ private struct BoardHelp: View {
                 }
             }
             Divider()
-            if let origin = board.connection?.serverOrigin {
+            if let origin = board.schoolOrigin ?? board.connection?.serverOrigin {
                 serverPages(origin)
             }
-            Button(boardString("添加教室")) { board.choose(nil) }
-            Button(boardString("管理班级")) { managing = true }
             Button { showSettings = true } label: { Label(boardString("设置"), systemImage: "gearshape") }
         } label: {
             if textSize >= .xxLarge {
@@ -3849,8 +4187,11 @@ private struct BoardHelp: View {
     @ObservedObject var board: BoardControl
     let room: Connection
     @State private var name: String
+    @State private var boardPassword = ""
     @State private var confirming = false
+    @State private var working = false
     @State private var error = ""
+    @State private var notice = ""
     @Environment(\.dismiss) private var dismiss
 
     init(board: BoardControl, room: Connection) {
@@ -3859,29 +4200,69 @@ private struct BoardHelp: View {
         _name = State(initialValue: room.label)
     }
 
+    private var owned: Bool { board.isOwnedSchoolRoom(room) }
+
     var body: some View {
         Form {
-            Section(boardString("本机班级名称")) {
+            Section(owned ? boardString("教室名称（同步到服务端）") : boardString("本机班级名称")) {
                 TextField(boardString("班级名称"), text: $name)
                 Text(room.base.absoluteString).font(.caption).foregroundStyle(.secondary)
-                BoardRowButton(boardString("保存名称")) {
-                    do { try board.rename(room.base, to: name); dismiss() }
-                    catch { self.error = error.localizedDescription }
+                BoardRowButton(owned ? boardString("保存并同步名称") : boardString("保存名称")) {
+                    guard !working else { return }
+                    working = true; error = ""; notice = ""
+                    Task {
+                        defer { working = false }
+                        do { try await board.renameRoomSync(room, to: name); dismiss() }
+                        catch { self.error = (error as? BoardError)?.message ?? error.localizedDescription }
+                    }
+                }.disabled(working)
+            }
+            if owned {
+                Section(boardString("白板登录密码（同步到服务端）")) {
+                    SecureField(boardString("新白板登录密码（至少 10 位）"), text: $boardPassword)
+                    BoardRowButton(boardString("重置白板登录密码")) {
+                        guard !working else { return }
+                        working = true; error = ""; notice = ""
+                        let pw = boardPassword
+                        Task {
+                            defer { working = false }
+                            do {
+                                try await board.resetBoardPassword(for: room, password: pw)
+                                boardPassword = ""
+                                notice = boardString("白板登录密码已重置，旧白板需使用新密码重新登录。")
+                            } catch {
+                                self.error = (error as? BoardError)?.message ?? error.localizedDescription
+                            }
+                        }
+                    }.disabled(working)
                 }
             }
-            BoardRowButton(boardString("从本机移除"), role: .destructive) { confirming = true }
+            BoardRowButton(owned ? boardString("删除教室（同步服务端）") : boardString("从本机移除"), role: .destructive) {
+                confirming = true
+            }.disabled(working)
+            if working { ProgressView(boardString("正在同步…")) }
+            if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
         }
         .boardForm()
         .boardBar()
         .navigationTitle(boardString("编辑班级"))
-        .alert(boardString("从本机移除“%@”？", room.label), isPresented: $confirming) {
+        .alert(owned ? boardString("删除教室“%@”？", room.label) : boardString("从本机移除“%@”？", room.label), isPresented: $confirming) {
             Button(boardString("取消"), role: .cancel) {}
-            Button(boardString("移除"), role: .destructive) {
-                do { try board.forget(room.base); dismiss() }
-                catch { self.error = error.localizedDescription }
+            Button(owned ? boardString("确认删除") : boardString("移除"), role: .destructive) {
+                guard !working else { return }
+                working = true; error = ""
+                Task {
+                    defer { working = false }
+                    do { try await board.deleteRoomSync(room); dismiss() }
+                    catch { self.error = (error as? BoardError)?.message ?? error.localizedDescription }
+                }
             }
-        } message: { Text(boardString("移除后，可扫描该班级二维码或输入完整班级地址重新添加。")) }
+        } message: {
+            Text(owned
+                 ? boardString("将从服务端和本机同时删除该教室，并断开其白板连接、清空消息记录。")
+                 : boardString("移除后，可扫描该班级二维码或输入完整班级地址重新添加。"))
+        }
     }
 }
 

@@ -428,6 +428,30 @@ final class BoardSession {
         EN_MAP.put("秒", "sec");
         EN_MAP.put("倒计时时长需在 1 秒至 24 小时之间。", "Countdown duration must be between 1 second and 24 hours.");
         EN_MAP.put("课堂倒计时", "Classroom Countdown");
+        EN_MAP.put("账户管理", "Account Management");
+        EN_MAP.put("已登录账号：", "Account: ");
+        EN_MAP.put("学校服务器：", "Server: ");
+        EN_MAP.put("获取中…", "Loading…");
+        EN_MAP.put("未登录学校教师账号", "Not signed in to a school teacher account");
+        EN_MAP.put("新增学校教室", "Add school classroom");
+        EN_MAP.put("添加局域网教室", "Add LAN classroom");
+        EN_MAP.put("管理中的班级", "Managed classrooms");
+        EN_MAP.put("管理中的班级（", "Managed classrooms (");
+        EN_MAP.put("暂无教室，请先新增学校教室或添加局域网教室。", "No classrooms yet. Add a school or LAN classroom first.");
+        EN_MAP.put("当前选中", "Selected");
+        EN_MAP.put("同步服务端", "Server synced");
+        EN_MAP.put("管理", "Manage");
+        EN_MAP.put("创建并同步", "Create & Sync");
+        EN_MAP.put("配对并添加", "Pair & Add");
+        EN_MAP.put("重命名教室（同步服务端）", "Rename classroom (syncs to server)");
+        EN_MAP.put("重置白板登录密码（同步服务端）", "Reset board password (syncs to server)");
+        EN_MAP.put("删除教室（同步服务端）", "Delete classroom (syncs to server)");
+        EN_MAP.put("设置本机别名", "Set local alias");
+        EN_MAP.put("从本机移除此教室", "Remove from this device");
+        EN_MAP.put("确认删除", "Delete");
+        EN_MAP.put("移除", "Remove");
+        EN_MAP.put("教师管理台", "Teacher Console");
+        EN_MAP.put("刷新学校教室列表", "Refresh school classrooms");
     }
 
     static String tr(Context ctx, String zh) {

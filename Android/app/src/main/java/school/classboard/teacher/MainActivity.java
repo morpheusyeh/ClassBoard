@@ -792,12 +792,19 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                 for (BoardSession.Connection r : rooms) st.removed.remove(r.base);
                 BoardSession.save(this, st);
                 pref.edit().putString("origin", origin).putString("user", u).putString("session", token).apply();
-                // 如果输入的是 /b/<room> 深链则优先切入该教室。
+                // 如果输入的是 /b/<room> 深链则优先切入该教室；否则优先恢复上次退出前选中的班级，默认选中第一个班级。
                 BoardSession.Connection preferred = rooms.get(0);
                 String targetId = extractDeepRoomId(rawHost);
                 if (targetId != null) {
                     for (BoardSession.Connection r : rooms) {
                         if (targetId.equals(r.roomId())) { preferred = r; break; }
+                    }
+                } else {
+                    String lastBase = pref.getString(BoardSession.KEY_ACTIVE_BASE, "");
+                    if (!lastBase.isEmpty()) {
+                        for (BoardSession.Connection r : rooms) {
+                            if (lastBase.equals(r.base)) { preferred = r; break; }
+                        }
                     }
                 }
                 BoardSession.setActiveConnection(this, preferred);
@@ -1112,13 +1119,17 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             items.add(prefix + c.label() + (c.isLan() ? " [LAN]" : ""));
         }
         final int roomCount = store.rooms.size();
-        items.add(tr("+ 添加教室 / 切换账号"));
-        items.add(tr("管理教室（别名 / 移除）"));
-        items.add(tr("刷新学校教室列表"));
-        if (activeRoom != null && activeRoom.isSchool()) items.add(tr("教师管理台"));
-        items.add(tr("外观与推送设置"));
+        SharedPreferences pref = BoardSession.prefs(this);
+        String schoolOrigin = (activeRoom != null && activeRoom.isSchool() && activeRoom.serverOrigin() != null)
+                ? activeRoom.serverOrigin() : pref.getString("origin", "");
+        final boolean hasTeacherPortal = !schoolOrigin.isEmpty()
+                && (!pref.getString("session", "").isEmpty() || (activeRoom != null && activeRoom.isSchool()));
+        final String portalOrigin = schoolOrigin;
+        if (hasTeacherPortal) items.add(tr("教师管理台"));
+        if (hasTeacherPortal) items.add(tr("刷新学校教室列表"));
+        items.add(tr("设置"));
 
-        new AlertDialog.Builder(this).setTitle(tr("教室与来源") + " · " + appVer())
+        new AlertDialog.Builder(this).setTitle(tr("管理中的班级") + " · " + appVer())
                 .setItems(items.toArray(new String[0]), (d, idx) -> {
                     if (idx < roomCount) {
                         BoardSession.Connection chosen = store.rooms.get(idx);
@@ -1134,11 +1145,13 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                         return;
                     }
                     int extra = idx - roomCount;
-                    if (extra == 0) renderConnectScreen();
-                    else if (extra == 1) manageRoomsDialog();
-                    else if (extra == 2) refreshSchoolRooms();
-                    else if (extra == 3 && activeRoom != null && activeRoom.isSchool()) openServerPages(activeRoom.serverOrigin());
-                    else openSettings();
+                    if (hasTeacherPortal) {
+                        if (extra == 0) openServerPages(portalOrigin);
+                        else if (extra == 1) refreshSchoolRooms();
+                        else openSettings();
+                    } else {
+                        openSettings();
+                    }
                 })
                 .setNeutralButton(tr("语音选班"), (d, w) -> dictate(REQ_DICTATE_CLASS, tr("请说出班级名称或编号")))
                 .setNegativeButton(tr("取消"), null)
@@ -1971,24 +1984,55 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         LinearLayout seg = new LinearLayout(this);
         seg.setOrientation(LinearLayout.HORIZONTAL);
         seg.setPadding(0, dp(8), 0, dp(2));
+        final LinearLayout mediaSubContainer = new LinearLayout(this);
+        mediaSubContainer.setOrientation(LinearLayout.VERTICAL);
+
         String[] subs = {tr("图片"), tr("语音"), tr("文件")};
+        final Button[] segBtns = new Button[subs.length];
         for (int i = 0; i < subs.length; i++) {
             final int idx = i;
             boolean sel = mediaSubTab == idx;
-            styledButton(seg, subs[i], sel ? ui.accent : ui.surface, sel ? Color.WHITE : ui.ink, () -> {
+            segBtns[i] = styledButton(seg, subs[i], sel ? ui.accent : ui.surface, sel ? Color.WHITE : ui.ink, () -> {
                 if (mediaSubTab != idx && movable()) {
-                    pendingPageSlideDir = idx > mediaSubTab ? 1 : -1;
-                    animateNextRender = true;
+                    int dir = idx > mediaSubTab ? 1 : -1;
                     mediaSubTab = idx;
-                    renderClassroomShell();
+                    for (int k = 0; k < segBtns.length; k++) {
+                        boolean activeSeg = (k == mediaSubTab);
+                        int bg = activeSeg ? ui.accent : ui.surface;
+                        segBtns[k].setBackground(ui.buttonSkin(this, bg, 10, bg == ui.surface ? ui.line : 0));
+                        segBtns[k].setTextColor(activeSeg ? Color.WHITE : ui.ink);
+                    }
+                    // 仅原地重建并动画切换「图片 / 语音 / 文件」子内容区，避免整页重载与整页滑动。
+                    renderMediaSubContent(mediaSubContainer);
+                    BoardAppearance.animatePageSwap(mediaSubContainer, dir);
                 }
             });
         }
         page.addView(seg, new LinearLayout.LayoutParams(-1, -2));
+        page.addView(mediaSubContainer, new LinearLayout.LayoutParams(-1, -2));
+        renderMediaSubContent(mediaSubContainer);
+    }
 
-        if (mediaSubTab == 0) renderPhotoSubTab();
-        else if (mediaSubTab == 1) renderAudioSubTab();
-        else renderFileSubTab();
+    // 原地切换媒体子功能区前先递增预览令牌并清空旧视图引用，防止离开「图片」页后继续轮询已销毁视图。
+    private void renderMediaSubContent(LinearLayout container) {
+        previewSessionToken++;
+        activePreviewImage = null;
+        activePreviewMeta = null;
+        liveSpeechBtnRef = null;
+        liveSpeechNoteRef = null;
+        fileStatusView = null;
+        fileSendBtn = null;
+        fileCancelBtn = null;
+        container.removeAllViews();
+        LinearLayout outerPage = page;
+        page = container;
+        try {
+            if (mediaSubTab == 0) renderPhotoSubTab();
+            else if (mediaSubTab == 1) renderAudioSubTab();
+            else renderFileSubTab();
+        } finally {
+            page = outerPage;
+        }
     }
 
     private void addLiveSpeechCard(LinearLayout parent) {
@@ -2354,27 +2398,50 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         LinearLayout seg = new LinearLayout(this);
         seg.setOrientation(LinearLayout.HORIZONTAL);
         seg.setPadding(0, dp(8), 0, dp(2));
+        final LinearLayout classSubContainer = new LinearLayout(this);
+        classSubContainer.setOrientation(LinearLayout.VERTICAL);
+
         String[] subs = {tr("播放设置"), tr("任务队列"), tr("课堂工具")};
+        final Button[] segBtns = new Button[subs.length];
         for (int i = 0; i < subs.length; i++) {
             final int idx = i;
             boolean sel = classSubTab == idx;
-            styledButton(seg, subs[i], sel ? ui.accent : ui.surface, sel ? Color.WHITE : ui.ink, () -> {
+            segBtns[i] = styledButton(seg, subs[i], sel ? ui.accent : ui.surface, sel ? Color.WHITE : ui.ink, () -> {
                 if (classSubTab != idx && movable()) {
-                    pendingPageSlideDir = idx > classSubTab ? 1 : -1;
-                    animateNextRender = true;
+                    int dir = idx > classSubTab ? 1 : -1;
                     classSubTab = idx;
-                    renderClassroomShell();
+                    for (int k = 0; k < segBtns.length; k++) {
+                        boolean activeSeg = (k == classSubTab);
+                        int bg = activeSeg ? ui.accent : ui.surface;
+                        segBtns[k].setBackground(ui.buttonSkin(this, bg, 10, bg == ui.surface ? ui.line : 0));
+                        segBtns[k].setTextColor(activeSeg ? Color.WHITE : ui.ink);
+                    }
+                    // 仅原地重建并动画切换「播放设置 / 任务队列 / 课堂工具」子内容区，保持顶栏与三项切换栏不动。
+                    renderClassSubContent(classSubContainer);
+                    BoardAppearance.animatePageSwap(classSubContainer, dir);
                 }
             });
         }
         page.addView(seg, new LinearLayout.LayoutParams(-1, -2));
+        page.addView(classSubContainer, new LinearLayout.LayoutParams(-1, -2));
+        renderClassSubContent(classSubContainer);
+    }
 
+    // 原地切换课堂子功能区，保持顶栏与三项切换按钮不动；首次切入播放设置或任务队列时按需拉取 list4。
+    private void renderClassSubContent(LinearLayout container) {
+        container.removeAllViews();
         if (!planLoaded && classSubTab != 2) {
             loadPlanData(false);
         }
-        if (classSubTab == 0) renderPrefsSubTab();
-        else if (classSubTab == 1) renderTasksSubTab();
-        else renderToolsSubTab();
+        LinearLayout outerPage = page;
+        page = container;
+        try {
+            if (classSubTab == 0) renderPrefsSubTab();
+            else if (classSubTab == 1) renderTasksSubTab();
+            else renderToolsSubTab();
+        } finally {
+            page = outerPage;
+        }
     }
 
     private void loadPlanData(boolean showProgress) {
@@ -3582,6 +3649,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         if (req == REQ_SETTINGS) {
             if (result == RESULT_OK) {
                 reloadStore();
+                showingConnectScreen = (activeRoom == null);
                 recreate();
             }
             return;

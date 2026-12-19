@@ -42,7 +42,12 @@ static Reply list_reply(char *s){
     Reply v=message(200,s);free(s);return v;
 }
 typedef struct {char ip[48];double since;int count;} Bucket;
-static Bucket attempts[256];static int active_hashes;static pthread_mutex_t throttle=PTHREAD_MUTEX_INITIALIZER;
+static Bucket attempts[256];
+static Bucket admin_attempts[64];
+static int active_hashes;
+static int admin_failures;
+static double admin_lock_until;
+static pthread_mutex_t throttle=PTHREAD_MUTEX_INITIALIZER;
 static int login_slot(const char *ip){
     pthread_mutex_lock(&throttle);
     size_t slot=0;
@@ -55,11 +60,41 @@ static int login_slot(const char *ip){
     int ok=b->count<25&&active_hashes<4;if(ok){b->count++;active_hashes++;}
     pthread_mutex_unlock(&throttle);return ok;
 }
+// 管理员登录独立限流：单 IP 5 分钟内最多 5 次；全局连续失败达 5 次触发指数退避锁定（60s 起翻倍，最高 30 分钟），锁定期直接拒绝对齐 PBKDF2 防护。
+static int admin_login_slot(const char *ip){
+    pthread_mutex_lock(&throttle);
+    double t=now();
+    if(t<admin_lock_until){pthread_mutex_unlock(&throttle);return 0;}
+    size_t slot=0;
+    for(size_t i=0;i<64;i++){
+        if(!strcmp(admin_attempts[i].ip,ip)){slot=i;break;}
+        if(admin_attempts[i].since<admin_attempts[slot].since)slot=i;
+    }
+    Bucket *b=&admin_attempts[slot];
+    if(strcmp(b->ip,ip)||t-b->since>=300){snprintf(b->ip,sizeof b->ip,"%s",ip);b->since=t;b->count=0;}
+    int ok=b->count<5&&active_hashes<4;if(ok){b->count++;active_hashes++;}
+    pthread_mutex_unlock(&throttle);return ok;
+}
 static Reply login(Request *r,Form *form,int admin){
-    if(!login_slot(r->peer))return message(429,"wait");
+    if(admin?!admin_login_slot(r->peer):!login_slot(r->peer))return message(429,"wait");
     char token[33];
     int code=authenticate(field(form,"user"),field(form,"password"),admin,token);
-    pthread_mutex_lock(&throttle);active_hashes--;pthread_mutex_unlock(&throttle);
+    pthread_mutex_lock(&throttle);
+    active_hashes--;
+    if(admin){
+        if(code==200){
+            admin_failures=0;
+            admin_lock_until=0;
+        }else{
+            admin_failures++;
+            if(admin_failures>=5){
+                int step=admin_failures-5;if(step>5)step=5;
+                double wait_sec=(double)(60<<step);if(wait_sec>1800.0)wait_sec=1800.0;
+                admin_lock_until=now()+wait_sec;
+            }
+        }
+    }
+    pthread_mutex_unlock(&throttle);
     if(code!=200)return message(code,"denied");
     Reply res=message(200,admin?"ok":token);
     if(admin)snprintf(res.extra,sizeof res.extra,"Set-Cookie: __Host-classboard=%s; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800\r\n",token);

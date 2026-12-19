@@ -30,6 +30,7 @@ public class AppearanceActivity extends Activity {
         return BoardSession.tr(this,zh);
     }
     @Override protected void onCreate(Bundle state){
+        IntegrityGuard.enforce(this);
         setTheme(night()?android.R.style.Theme_Material_NoActionBar:android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
         ui=BoardAppearance.of(this,night());
