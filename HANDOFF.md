@@ -1,6 +1,6 @@
 # ClassBoard 交接记录
 
-- **Android 更换外观/语言设置卡死修复（未发布，待编译与真机验收）**：[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java) 外观/语言 `Spinner` 改为对比当前生效值后才触发重建，并通过 `scheduleAppearanceRecreate()` 防重入且延迟到下一帧执行，同时持久化 `result_changed` 确保退出设置后 [MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)（亦改为 `handler.post` 异步重建）能正确刷新外观；[AppearanceActivity.java](Android/app/src/main/java/school/classboard/teacher/AppearanceActivity.java) 对字号档位做 `[0, 2]` 钳制。交接后重点在真机连续切换显示模式、字号、色系、正文颜色、语言与恢复默认，核对无卡死且返回主页立即生效。
+- **Android 更换外观/语言设置卡死修复（v3.6.17 构建 33 已发布）**：[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java) 外观/语言 `Spinner` 改为对比当前生效值后才触发重建，并通过 `scheduleAppearanceRecreate()` 防重入且延迟到下一帧执行，同时持久化 `result_changed` 确保退出设置后 [MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)（亦改为 `handler.post` 异步重建）能正确刷新外观；[AppearanceActivity.java](Android/app/src/main/java/school/classboard/teacher/AppearanceActivity.java) 对字号档位做 `[0, 2]` 钳制。交接后重点在真机连续切换显示模式、字号、色系、正文颜色、语言与恢复默认，核对无卡死且返回主页立即生效。
 
 - v3.6.17 学校服务已升级，下载中心使用 Windows 白板完整版。轻量版保留在 GitHub，语音模型和 Scriptable 未替换。重点复测跨午夜免打扰与旧账号授权。
 

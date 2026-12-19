@@ -1,6 +1,6 @@
 # 当前开发进度
 
-- 已修复 **Android 端更换外观/语言设置后卡死**（[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java)、[AppearanceActivity.java](Android/app/src/main/java/school/classboard/teacher/AppearanceActivity.java)、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)）：取消脆弱的 `readyCount` 计数跳过，改为与当前偏好值比对后才保存并延迟到下一帧 `recreate()`，并跨重建保留 `RESULT_OK` 通知主页面同步刷新（源码已完成括号配平校验，待 Android 编译与真机复测）。
+- 已修复 **Android 端更换外观/语言设置后卡死**（[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java)、[AppearanceActivity.java](Android/app/src/main/java/school/classboard/teacher/AppearanceActivity.java)、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)）：取消脆弱的 `readyCount` 计数跳过，改为与当前偏好值比对后才保存并延迟到下一帧 `recreate()`，并跨重建保留 `RESULT_OK` 通知主页面同步刷新（正式包已发布，手机已覆盖安装同源码调试包，待真机交互复测）。
 
 - v3.6.17 已通过 WSL 回归和全端 Actions 构建，学校服务端及五个下载项均已更新。教室设备升级及真机联调待验收。
 
