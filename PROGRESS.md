@@ -1,5 +1,11 @@
 # 当前开发进度
 
+- Android 离线语音已串行维护模型，支持替换失败回滚与页面暂停取消。Debug 构建、签名和目录模拟测试通过，待真机验证麦克风和原生识别器。
+
+- iOS 内嵌白板底栏已分组并适配紧凑横屏，完成源码审查及 Swift 源文件归属检查。未进行 Xcode 构建或设备验收。
+
+- 已完成 **Android 应用内离线语音转文字**（[OfflineAsrManager.java](Android/app/src/main/java/school/classboard/teacher/OfflineAsrManager.java)、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)、[InboxActivity.java](Android/app/src/main/java/school/classboard/teacher/InboxActivity.java)、[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java)、[build.gradle](Android/app/build.gradle)、[proguard-rules.pro](Android/app/proguard-rules.pro)、`build-apk.yml`、`package-all.yml`）：接入 `sherpa-onnx-2.0.4.aar`（仅打包 `arm64-v8a` / `armeabi-v7a`），按需从学校服务端 `GET <origin>/downloads/asr` 下载或从本机导入 `ClassBoard-ASR-Model.zip`（支持 SenseVoice / Paraformer），下载后全程离线转文字且不再依赖 Google 语音服务；源码与 CI 配置已就绪，待 CI `assembleRelease` 编译与国内安卓真机验收。
+
 - 账户管理与 Android 发布签名修复已在本地完成。Android Debug、Windows 教师端源码编译和 WSL 回归通过。未发布，待 iOS 编译、固定签名覆盖安装及多校真机验收。
 
 - 已完成**服务端管理员登录防破解（选项 1、2）、iOS/Android 控制端账户管理与教室服务端同步及 Android R8 防二次打包加固**（源码与文档已就绪，待 CI/原生编译与真机验收）：

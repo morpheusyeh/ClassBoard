@@ -346,6 +346,14 @@ jobs:
             echo "ANDROID_KEY_ALIAS=$RESOLVED_ALIAS" >> "$GITHUB_ENV"
             echo "ANDROID_CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
           fi
+      - name: Fetch Sherpa-ONNX Android AAR
+        working-directory: Android
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          curl -fL --retry 3 -o app/libs/sherpa-onnx-2.0.4.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+          echo "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc  app/libs/sherpa-onnx-2.0.4.aar" | sha256sum -c -
       - name: Build Android release APK (R8 obfuscated)
         working-directory: Android
         env:

@@ -22,6 +22,7 @@ import java.util.concurrent.Executors;
 
 public final class SettingsActivity extends AppearanceActivity {
     private static final int REQ_NOTIF = 61;
+    private static final int REQ_IMPORT_ASR = 62;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private BoardSession.Connection activeRoom;
     private String schoolOrigin = "", schoolToken = "", schoolUser = "";
@@ -123,6 +124,13 @@ public final class SettingsActivity extends AppearanceActivity {
         if (req == REQ_NOTIF) {
             InboxPushManager.syncPushState(this);
             render();
+        }
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_IMPORT_ASR && res == RESULT_OK && data != null && data.getData() != null) {
+            OfflineAsrManager.importModelFromUri(this, data.getData(), this::render);
         }
     }
 
@@ -355,7 +363,10 @@ public final class SettingsActivity extends AppearanceActivity {
         makeRowBtn(pushBtns, "系统通知设置", false, this::openAppNotificationSettings);
         pushCard.addView(pushBtns);
 
-        // 4. 支持与关于
+        // 4. 离线语音识别（无需 Google 语音服务，模型下载一次后全程离线可用）
+        renderOfflineAsrCard(page);
+
+        // 5. 支持与关于
         LinearLayout aboutCard = makeCard(page, tr("关于课堂白板"), false);
         String verName = "3.6.15";
         int verCode = 29;
@@ -423,9 +434,49 @@ public final class SettingsActivity extends AppearanceActivity {
                 + "实时通话支持视频/语音切换，视频模式默认自动选择通道，也可在通话前或通话中切换 HTTPS / WebRTC。\n\n"
                 + "【图片、语音与文件】\n"
                 + "选图后可先左旋/右旋再发送，发送后点「调整白板图片」可边实时讲话边拖动、缩放与旋转。本地音频最长 10 分钟；文件支持局域网直传 2048 MiB 或学校中转 512 MiB，也支持从微信/系统文件直接分享导入。\n\n"
-                + "【白板消息与信息推送】\n"
-                + "在「白板消息」按班级查看历史对话、原图、引用/全屏回复、已读回执与清空对话。在「设置 → 信息推送」可选择实时推送（后台常驻通知，锁屏秒级提醒）或省电定时推送。";
+                + "【白板消息与离线语音转文字】\n"
+                + "在「白板消息」按班级查看历史对话、原图、引用/全屏回复、已读回执与清空对话。在「设置 → 信息推送」可选择实时推送（后台常驻通知，锁屏秒级提醒）或省电定时推送。在「设置 → 离线语音识别」下载一次学校服务端模型（或导入模型 ZIP）后，即可在应用内离线完成语音转文字，不依赖 Google 语音服务。";
         new AlertDialog.Builder(this).setTitle(tr("使用帮助")).setMessage(help).setPositiveButton(tr("关闭"), null).show();
+    }
+
+    private void renderOfflineAsrCard(LinearLayout page) {
+        LinearLayout card = makeCard(page, tr("离线语音识别"), false);
+        boolean ready = OfflineAsrManager.isModelReady(this);
+        makeText(card, tr("模型状态：") + OfflineAsrManager.modelSummary(this), 14, ready ? ui.accent : ui.ink, true);
+        makeText(card, tr("应用内本地语音转文字（不依赖 Google 语音服务），下载或导入模型后即可离线使用。"), 12, ui.muted, false);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        String resolvedOrigin = OfflineAsrManager.resolveSchoolOrigin(this, schoolOrigin);
+        if (!resolvedOrigin.isEmpty()) {
+            makeRowBtn(row, ready ? tr("更新模型") : tr("从学校服务器下载"), !ready, () ->
+                    OfflineAsrManager.downloadModelWithDialog(this, resolvedOrigin, this::render));
+        }
+        makeRowBtn(row, tr("本机导入 ZIP"), resolvedOrigin.isEmpty() && !ready, () -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/octet-stream"});
+            try { startActivityForResult(pick, REQ_IMPORT_ASR); }
+            catch (ActivityNotFoundException e) {
+                Toast.makeText(this, tr("未找到系统文件选择器。"), Toast.LENGTH_SHORT).show();
+            }
+        });
+        card.addView(row);
+
+        if (ready) {
+            Button del = makeBtn(card, tr("删除离线语音模型"), false, () ->
+                    new AlertDialog.Builder(this)
+                            .setTitle(tr("删除离线语音模型"))
+                            .setMessage(tr("删除后将释放本机空间，下次使用语音转文字时需重新下载或导入模型。"))
+                            .setPositiveButton(tr("删除"), (d, w) -> {
+                                OfflineAsrManager.deleteModel(this, this::render);
+                            })
+                            .setNegativeButton(tr("取消"), null)
+                            .show());
+            del.setTextColor(ui.red);
+            del.setBackground(ui.buttonSkin(this, ui.redSoft, 10, 0));
+        }
     }
 
     private void renderAccountCard(LinearLayout page) {

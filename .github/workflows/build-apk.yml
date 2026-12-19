@@ -48,6 +48,13 @@ jobs:
             echo "ANDROID_CERT_SHA256=$CERT_SHA256" >> "$GITHUB_ENV"
             echo "Fixed signing keystore ready (alias=$RESOLVED_ALIAS, sha256=${CERT_SHA256:0:12}...)."
           fi
+      - name: Fetch Sherpa-ONNX Android AAR
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          curl -fL --retry 3 -o app/libs/sherpa-onnx-2.0.4.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+          echo "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc  app/libs/sherpa-onnx-2.0.4.aar" | sha256sum -c -
       - name: Build Release APK (R8 obfuscated)
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

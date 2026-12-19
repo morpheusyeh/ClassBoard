@@ -454,6 +454,39 @@ final class BoardSession {
         EN_MAP.put("移除", "Remove");
         EN_MAP.put("教师管理台", "Teacher Console");
         EN_MAP.put("刷新学校教室列表", "Refresh school classrooms");
+        EN_MAP.put("离线语音识别", "Offline Speech Recognition");
+        EN_MAP.put("模型状态：", "Model status: ");
+        EN_MAP.put("未下载", "Not downloaded");
+        EN_MAP.put("应用内本地语音转文字（不依赖 Google 语音服务），下载或导入模型后即可离线使用。", "In-app offline speech-to-text (no Google Speech Services required). Works fully offline once downloaded or imported.");
+        EN_MAP.put("从学校服务器下载", "Download from Server");
+        EN_MAP.put("更新模型", "Update Model");
+        EN_MAP.put("本机导入 ZIP", "Import ZIP");
+        EN_MAP.put("删除离线语音模型", "Delete Offline Speech Model");
+        EN_MAP.put("删除后将释放本机空间，下次使用语音转文字时需重新下载或导入模型。", "Deleting frees local storage. You will need to download or import the model again before using speech-to-text.");
+        EN_MAP.put("离线语音模型已删除", "Offline speech model deleted");
+        EN_MAP.put("删除模型失败，请重试。", "Could not delete the model. Please try again.");
+        EN_MAP.put("录音失败，请重试。", "Recording failed. Please try again.");
+        EN_MAP.put("下载离线语音识别模型", "Download Offline Speech Model");
+        EN_MAP.put("首次使用应用内语音转文字，需从学校服务器下载一次识别模型（无需 Google 语音服务，下载后全程离线可用）。", "First-time in-app speech-to-text downloads the recognition model once from your school server (no Google Speech Services needed; fully offline afterwards).");
+        EN_MAP.put("立即下载", "Download Now");
+        EN_MAP.put("当前未连接学校服务器。请前往「设置 → 离线语音识别」登录学校服务器下载模型，或从本机导入 ClassBoard-ASR-Model.zip。", "Not connected to a school server. Open Settings → Offline Speech Recognition to sign in or import ClassBoard-ASR-Model.zip locally.");
+        EN_MAP.put("知道了", "OK");
+        EN_MAP.put("下载离线语音模型", "Downloading Speech Model");
+        EN_MAP.put("正在连接学校服务器…", "Connecting to school server…");
+        EN_MAP.put("正在校验并解压模型…", "Verifying and extracting model…");
+        EN_MAP.put("离线语音模型已就绪", "Offline speech model ready");
+        EN_MAP.put("导入离线语音模型", "Importing Speech Model");
+        EN_MAP.put("正在读取并解压离线语音模型…", "Reading and extracting speech model…");
+        EN_MAP.put("离线语音模型导入成功", "Offline speech model imported");
+        EN_MAP.put("语音转文字", "Speech to Text");
+        EN_MAP.put("语音转文字需要麦克风权限", "Microphone permission is required for speech-to-text");
+        EN_MAP.put("正在聆听… 0.0 秒", "Listening… 0.0 s");
+        EN_MAP.put("说完后点击「完成识别」（本地离线转文字，最长 60 秒）", "Tap Finish when done (local offline recognition, up to 60s)");
+        EN_MAP.put("完成识别", "Finish");
+        EN_MAP.put("正在本地识别…", "Recognizing locally…");
+        EN_MAP.put("录音时间太短，请重试。", "Recording too short, please try again.");
+        EN_MAP.put("未识别到有效语音，请重试。", "No speech detected, please try again.");
+        EN_MAP.put("请说出要回复的内容", "Speak your reply");
     }
 
     static String tr(Context ctx, String zh) {

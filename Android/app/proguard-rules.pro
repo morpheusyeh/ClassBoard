@@ -39,3 +39,10 @@
 
 # ZXing 二维码库无需警告
 -dontwarn com.google.zxing.**
+
+# Sherpa-ONNX 离线语音识别 JNI 绑定与配置类需完整保留，避免 R8 裁剪或重命名导致原生层查找失败
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+-dontwarn com.k2fsa.sherpa.onnx.**

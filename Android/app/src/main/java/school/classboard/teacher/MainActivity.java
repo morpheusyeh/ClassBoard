@@ -105,6 +105,9 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     private static final int PERM_REC_AUDIO = 12;
     private static final int PERM_LIVE_SPEECH = 13;
     private static final int PERM_NOTIFICATIONS = 14;
+    private static final int PERM_DICTATE = 15;
+    private int pendingDictateRequest;
+    private String pendingDictatePrompt = "";
 
     interface Job<T> { T run() throws Exception; }
     interface Done<T> { void show(T result); }
@@ -3605,14 +3608,29 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     }
 
     private void dictate(int request, String prompt) {
-        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
-                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
-        try {
-            startActivityForResult(intent, request);
-        } catch (ActivityNotFoundException e) {
-            toast(tr("系统语音输入不可用，请手动输入或选择。"));
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingDictateRequest = request;
+            pendingDictatePrompt = prompt == null ? "" : prompt;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, PERM_DICTATE);
+            return;
+        }
+        String origin = (activeRoom != null && activeRoom.isSchool() && activeRoom.serverOrigin() != null)
+                ? activeRoom.serverOrigin() : "";
+        OfflineAsrManager.showDictateDialog(this, prompt, origin, spoken -> handleDictatedText(request, spoken));
+    }
+
+    private void handleDictatedText(int req, String spoken) {
+        if (spoken == null) return;
+        String trimmed = spoken.trim();
+        if (trimmed.isEmpty()) return;
+        if (req == REQ_DICTATE_CLASS) selectSpokenClass(trimmed);
+        else if (req == REQ_DICTATE_SHORTCUT && shortcutEditor != null) shortcutEditor.setText(trimmed);
+        else if (req == REQ_DICTATE_DRAFT && editor != null) {
+            String cur = editor.getText().toString();
+            editor.setText(cur.isEmpty() ? trimmed : (cur + "\n" + trimmed));
+        } else if (req == REQ_DICTATE_QUICK_REPLY && quickReplyEditor != null) {
+            String cur = quickReplyEditor.getText().toString();
+            quickReplyEditor.setText(cur.isEmpty() ? trimmed : (cur + " " + trimmed));
         }
     }
 
@@ -3642,6 +3660,18 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         } else if (req == PERM_LIVE_SPEECH) {
             if (granted && activeRoom != null) LiveSpeechSession.get().start(activeRoom);
             else note(tr("实时讲话需要麦克风权限"), ui.noticeError);
+        } else if (req == PERM_DICTATE) {
+            if (granted && pendingDictateRequest != 0) {
+                int reqCode = pendingDictateRequest;
+                String promptText = pendingDictatePrompt;
+                pendingDictateRequest = 0;
+                pendingDictatePrompt = "";
+                dictate(reqCode, promptText);
+            } else {
+                pendingDictateRequest = 0;
+                pendingDictatePrompt = "";
+                toast(tr("语音转文字需要麦克风权限"));
+            }
         } else if (req == PERM_NOTIFICATIONS) {
             InboxPushManager.syncPushState(this);
         }
@@ -3667,18 +3697,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         if (req == REQ_DICTATE_CLASS || req == REQ_DICTATE_SHORTCUT || req == REQ_DICTATE_DRAFT || req == REQ_DICTATE_QUICK_REPLY) {
             if (result == RESULT_OK && data != null) {
                 ArrayList<String> phrases = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-                if (phrases != null && !phrases.isEmpty()) {
-                    String spoken = phrases.get(0).trim();
-                    if (req == REQ_DICTATE_CLASS) selectSpokenClass(spoken);
-                    else if (req == REQ_DICTATE_SHORTCUT && shortcutEditor != null) shortcutEditor.setText(spoken);
-                    else if (req == REQ_DICTATE_DRAFT && editor != null) {
-                        String cur = editor.getText().toString();
-                        editor.setText(cur.isEmpty() ? spoken : (cur + "\n" + spoken));
-                    } else if (req == REQ_DICTATE_QUICK_REPLY && quickReplyEditor != null) {
-                        String cur = quickReplyEditor.getText().toString();
-                        quickReplyEditor.setText(cur.isEmpty() ? spoken : (cur + " " + spoken));
-                    }
-                }
+                if (phrases != null && !phrases.isEmpty()) handleDictatedText(req, phrases.get(0));
             }
             return;
         }

@@ -3982,8 +3982,51 @@ private struct BoardHelp: View {
         }
     }
 
+    private var boardActions: some View {
+        HStack(spacing: 8) {
+            if room.base.scheme == "https" {
+                Button {
+                    remoteControl.toggle()
+                    inputChannel.status = ""
+                    if remoteControl { inlineTools = true }
+                } label: {
+                    BoardToolLabel(title: remoteControl ? boardString("切回浏览") : boardString("操控白板"), icon: "cursorarrow")
+                }
+                .buttonStyle(BoardPressStyle(.bordered))
+                .tint(remoteControl ? boardFamily.tint(colorScheme) : Color.primary)
+                .accessibilityValue(remoteControl ? boardString("开") : boardString("关"))
+            }
+            if remoteControl {
+                Button { inlineTools.toggle() } label: {
+                    Label(inlineTools ? boardString("隐藏工具栏") : boardString("显示工具栏"), systemImage: "slider.horizontal.3")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 20)
+                }
+                .buttonStyle(BoardPressStyle(.bordered))
+            }
+            Button(action: preview) {
+                BoardToolLabel(title: boardString("全屏"), icon: "arrow.up.left.and.arrow.down.right")
+            }
+            .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
+            Menu {
+                Button(boardString("退出展示"), role: .destructive) { board.stop() }
+            } label: {
+                Label(boardString("更多"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                    .frame(width: 44, height: 44)
+                    .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                    .contentShape(Rectangle())
+            }
+        }
+        .controlSize(.small)
+        .disabled(board.busy)
+    }
+
     private var boardScreen: some View {
-        VStack(spacing: 10) {
+        // 横屏合并成一行，为白板保留高度。只改变布局，不重建监听和遥控会话。
+        let controls = verticalSize == .compact
+            ? AnyLayout(HStackLayout(spacing: 8))
+            : AnyLayout(VStackLayout(spacing: 8))
+        return VStack(spacing: 10) {
             ZStack {
                 Color.black
                 if tab == 1 && !viewport && !showCallSheet {
@@ -4002,52 +4045,22 @@ private struct BoardHelp: View {
                               onText: { showRemoteText = true })
                     .padding(.horizontal, 12)
             }
-            VStack(alignment: .leading, spacing: 10) {
-                if room.base.scheme == "https" {
-                    BoardListeningControls(listening: listening, board: board, room: room)
+            VStack(spacing: 6) {
+                controls {
+                    if room.base.scheme == "https" {
+                        BoardListeningControls(listening: listening, board: board, room: room, expanded: true)
+                    }
+                    boardActions
                 }
+                .font(.subheadline.weight(.medium))
                 if !listening.status.isEmpty {
                     Text(listening.status).font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HStack(spacing: 6) {
-                    if room.base.scheme == "https" {
-                        Button {
-                            remoteControl.toggle()
-                            inputChannel.status = ""
-                            if remoteControl { inlineTools = true }
-                        } label: {
-                            Label(remoteControl ? boardString("切回浏览") : boardString("操控白板"), systemImage: "cursorarrow")
-                        }
-                        .buttonStyle(BoardPressStyle(.bordered))
-                        .tint(remoteControl ? boardFamily.tint(colorScheme) : .secondary)
-                        .accessibilityValue(remoteControl ? boardString("开") : boardString("关"))
-                    }
-                    if remoteControl {
-                        Button { inlineTools.toggle() } label: {
-                            Label(inlineTools ? boardString("隐藏工具栏") : boardString("显示工具栏"), systemImage: "slider.horizontal.3")
-                                .labelStyle(.iconOnly)
-                        }
-                        .buttonStyle(BoardPressStyle(.bordered))
-                    }
-                    Spacer(minLength: 0)
-                    Button(action: preview) {
-                        Label(boardString("全屏"), systemImage: "arrow.up.left.and.arrow.down.right")
-                    }
-                    .buttonStyle(BoardPressStyle(.prominent)).tint(boardFamily.action)
-                    Menu {
-                        Button(boardString("退出展示"), role: .destructive) { board.stop() }
-                    } label: {
-                        Label(boardString("更多"), systemImage: "ellipsis.circle").labelStyle(.iconOnly)
-                            .frame(minWidth: 32, minHeight: 32)
-                    }
-                }
-                .controlSize(.small)
-                .disabled(board.busy)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
             .background { deskSurface(radius: 18) }
-            .padding(.horizontal, 12).padding(.bottom, 10)
+            .padding(.horizontal, 12).padding(.bottom, 8)
         }
         .background { BoardBackdrop() }
     }

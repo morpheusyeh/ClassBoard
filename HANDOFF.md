@@ -1,5 +1,11 @@
 # ClassBoard 交接记录
 
+- Android 离线听写已补充生命周期取消和模型回滚。新增 AsrModelStore.java、OfflineAsrManager.java 和 tests/AsrModelStoreTest.java 需一并纳入版本控制。待真机核对退后台后麦克风释放、取消后草稿不变、模型加载与删除。
+
+- iOS 白板画面底栏变更仅涉及 BoardApp.swift 与 LiveCall.swift。全屏预览沿用原监听按钮。真机重点检查横屏切换时监听连续性和工具栏显隐。
+
+- **Android 应用内离线语音转文字（未发布，待 CI `assembleRelease` 与真机验收）**：新增 [OfflineAsrManager.java](Android/app/src/main/java/school/classboard/teacher/OfflineAsrManager.java)，通过 `sherpa-onnx-2.0.4.aar`（`.github/workflows/build-apk.yml` 与 `.github/workflows/package-all.yml` 构建前自动下载并校验 SHA-256；本地如需编译请先将 `sherpa-onnx-2.0.4.aar` 放入 `Android/app/libs/`）替代系统 `RecognizerIntent`，按需从学校服务器 `/downloads/asr` 下载或从本机导入 `ClassBoard-ASR-Model.zip`（兼容 SenseVoice / Paraformer），并在「设置 → 离线语音识别」提供模型管理。交接后重点在无 GMS 国产安卓机验收首次下载、断网离线转写、最长 60 秒录音与 R8 混淆包原生库加载。
+
 - 交接重点为两校同编号教室、零教室注册和登录、iOS 旧会话迁移与切换账号时的迟到响应。Android 两个发布工作流均要求固定签名，未触发 CI。
 
 - **服务端管理员防破解、控制端账户管理同步与 Android R8 加固（源码已就绪，待 CI/原生编译与真机验收）**：

@@ -2,8 +2,10 @@
 // 汇总授权教室历史对话、支持按最新来信置顶、双向分页、原图缩放保存、引用/全屏回复、语音听写、已读回执与按班清空。
 package school.classboard.teacher;
 
+import android.Manifest;
 import android.app.AlertDialog;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.net.Uri;
 import android.os.Bundle;
@@ -26,6 +28,7 @@ import java.util.concurrent.Executors;
 public final class InboxActivity extends AppearanceActivity {
     private static final int REQ_DICTATE = 41;
     private static final int REQ_SAVE_PHOTO = 42;
+    private static final int PERM_DICTATE = 43;
 
     private static final class ClassroomInbox {
         final BoardSession.Connection source;
@@ -933,25 +936,39 @@ public final class InboxActivity extends AppearanceActivity {
     }
 
     private void startDictation() {
-        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PROMPT, "请说出要回复的内容")
-                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
-        try { startActivityForResult(i, REQ_DICTATE); }
-        catch (ActivityNotFoundException e) { Toast.makeText(this, "系统语音输入不可用，请手动输入。", Toast.LENGTH_SHORT).show(); }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, PERM_DICTATE);
+            return;
+        }
+        OfflineAsrManager.showDictateDialog(this, tr("请说出要回复的内容"), "", this::applyDictatedReply);
+    }
+
+    private void applyDictatedReply(String spoken) {
+        if (spoken == null || replyInput == null) return;
+        String trimmed = spoken.trim();
+        if (trimmed.isEmpty()) return;
+        String next = replyDraft.trim().isEmpty() ? trimmed : (replyDraft.trim() + " " + trimmed);
+        if (next.length() > 300) next = next.substring(0, 300);
+        replyInput.setText(next);
+        replyInput.setSelection(next.length());
+    }
+
+    @Override public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req == PERM_DICTATE) {
+            if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) {
+                startDictation();
+            } else {
+                Toast.makeText(this, tr("语音转文字需要麦克风权限"), Toast.LENGTH_SHORT).show();
+            }
+        }
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == REQ_DICTATE && res == RESULT_OK && data != null) {
             ArrayList<String> list = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-            if (list != null && !list.isEmpty() && replyInput != null) {
-                String spoken = list.get(0).trim();
-                String next = replyDraft.trim().isEmpty() ? spoken : (replyDraft.trim() + " " + spoken);
-                if (next.length() > 300) next = next.substring(0, 300);
-                replyInput.setText(next);
-                replyInput.setSelection(next.length());
-            }
+            if (list != null && !list.isEmpty()) applyDictatedReply(list.get(0));
         } else if (req == REQ_SAVE_PHOTO) {
             byte[] bytes = savingPhotoBytes;
             savingPhotoBytes = null;

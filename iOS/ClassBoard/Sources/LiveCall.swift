@@ -259,10 +259,27 @@ import WebRTC
     }
 }
 
+// 内嵌操作栏优先显示完整标题，空间不足时依次省略图标或仅显示图标，保留朗读名称。
+struct BoardToolLabel: View {
+    let title: String
+    let icon: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Label(title, systemImage: icon).fixedSize()
+            Text(title).fixedSize()
+            Image(systemName: icon).font(.system(size: 19, weight: .medium))
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(Text(title))
+    }
+}
+
 @MainActor struct BoardListeningControls: View {
     @ObservedObject var listening: BoardListening
     let board: BoardControl
     let room: Connection
+    var expanded = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -275,10 +292,15 @@ import WebRTC
     private func sourceButton(_ title: String, icon: String, source: Int) -> some View {
         let enabled = listening.mask & source != 0
         return Button { listening.toggle(source, board: board, room: room) } label: {
-            Label(title, systemImage: enabled ? icon + ".fill" : icon)
+            if expanded {
+                BoardToolLabel(title: title, icon: enabled ? icon + ".fill" : icon)
+            } else {
+                Label(title, systemImage: enabled ? icon + ".fill" : icon)
+            }
         }
-        .buttonStyle(BoardPressStyle(.prominent))
-        .tint(enabled ? BoardPalette.active : Color(uiColor: .darkGray))
+        .buttonStyle(BoardPressStyle(enabled || !expanded ? .prominent : .bordered))
+        .tint(enabled ? BoardPalette.active : (expanded ? Color.primary : Color(uiColor: .darkGray)))
+        .accessibilityAddTraits(enabled ? .isSelected : [])
         .accessibilityValue(enabled ? boardString("开") : boardString("关"))
     }
 }

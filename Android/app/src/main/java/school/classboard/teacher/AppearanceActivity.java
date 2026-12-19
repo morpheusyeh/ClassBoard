@@ -10,6 +10,15 @@ import java.util.Locale;
 
 public class AppearanceActivity extends Activity {
     protected BoardAppearance ui;
+    // 录音与首次下载后的自动听写只在发起页面本次前台期间有效。
+    int dictationEpoch;
+    Runnable cancelDictation;
+
+    @Override protected void onPause() {
+        dictationEpoch++;
+        if (cancelDictation != null) cancelDictation.run();
+        super.onPause();
+    }
 
     @Override protected void attachBaseContext(Context base){
         SharedPreferences p=base.getSharedPreferences("teacher",MODE_PRIVATE);

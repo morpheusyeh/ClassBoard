@@ -40,3 +40,4 @@ signing-password
 
 # 本地 App Craft Pro 独立仓库
 /agents/skill/app-craft-pro/
+Android/app/libs/*.aar

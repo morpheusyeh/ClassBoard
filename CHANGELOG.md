@@ -2,6 +2,16 @@
 
 ## 未发布
 
+- Android 离线听写在页面暂停时取消并丢弃迟到结果。串行执行识别和模型维护，增加模型加载验证、替换回滚与容量限制。Debug 编译、签名校验及目录回滚测试通过。
+
+- Android 离线语音依赖校验与本地 Debug 编译通过，尚未验证 Release 和真机识别。
+
+- iOS「白板画面」将监听与操控分组，紧凑横屏合并为一行，窄屏按可用宽度简化标签。Swift 源文件归属及差异检查通过，待 Xcode 和真机验证。
+
+- **Android 应用内离线语音转文字（[OfflineAsrManager.java](Android/app/src/main/java/school/classboard/teacher/OfflineAsrManager.java)、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)、[InboxActivity.java](Android/app/src/main/java/school/classboard/teacher/InboxActivity.java)、[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java)、[build.gradle](Android/app/build.gradle)、[proguard-rules.pro](Android/app/proguard-rules.pro)）**：
+  - 集成 `sherpa-onnx`（`v2.0.4` Android AAR，过滤 `arm64-v8a` / `armeabi-v7a` 并补充 R8 JNI 保留规则），替代依赖系统 `RecognizerIntent` / Google 语音服务的旧听写入口，覆盖文字通知、语音选班、桌面快捷方式、快捷回复与白板消息回复全部语音输入场景。
+  - 首次使用时按需从学校服务器既有公开地址 `GET <origin>/downloads/asr`（`ClassBoard-ASR-Model.zip`）下载并安全解压至应用私有目录（兼容 SenseVoice 与 Paraformer，下载一次后全程离线可用），并在「设置 → 离线语音识别」提供模型状态查看、更新、纯局域网本机 ZIP 导入与删除清理；`.github/workflows/build-apk.yml` 与 `.github/workflows/package-all.yml` 同步在构建前拉取并校验 AAR 的 SHA-256（待 CI `assembleRelease` 编译与真机验收）。
+
 - Android 和 Windows 教师端允许空教室账号登录后直接创建首班。Android 按学校、会话和教室编号核对管理权限，正式构建缺固定签名即停止。iOS 将学校会话迁入钥匙串，丢弃旧会话的延迟响应。本地 Android Debug、Windows Roslyn 编译和跨端回归通过，iOS 待 Xcode 验证。
 
 - **服务端管理员登录防破解与反代真实 IP 限流修复（[Linux/native/routes.c](Linux/native/routes.c)、[Linux/native/main.c](Linux/native/main.c)、[docs/protocol.md](docs/protocol.md)）**：

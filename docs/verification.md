@@ -1,5 +1,13 @@
 # 本地测试与真机验收
 
+- Android 3.6.16 本地 JDK 17 Debug 构建及 apksigner verify 通过。AsrModelStoreTest 用临时目录验证首次安装、重命名失败回滚、中断后读取备份、替换和清理。未模拟原生引擎或麦克风。真机需在文字页和消息页验证录音中锁屏、识别中切后台、首次下载后离开页面不会自动录音，以及失败时原草稿不变。
+
+- iOS 底栏改动的 BoardApp.swift、LiveCall.swift 通过 Tree-sitter 语法解析及工程归属检查，尚未运行 Xcode 类型检查。Android 离线识别依赖 2.0.4 的 SHA-256 与工作流一致，本地 assembleDebug 通过。待测录音过程中切后台、识别期间删除模型及模型更新失败后的恢复。
+
+- iOS 3.6.16 白板底栏待真机验证。小屏中文和英文、较大字号、系统及手动夜间下，检查标签和 VoiceOver 名称。双路监听时旋转屏幕，核对状态保留。切换操控、隐藏及恢复工具栏、进入全屏并返回，检查按压反馈和减少动态效果。局域网直连不应出现学校专属按钮。
+
+- **Android 应用内离线语音转文字（未发布）**：已完成静态语法与括号配对检查，待 CI `assembleRelease`（拉取 `sherpa-onnx-2.0.4.aar` + R8 混淆编译）与无 GMS 安卓真机验收：① 首次点击文字通知/白板消息回复/语音选班的语音按钮，确认弹出下载提示并从 `<origin>/downloads/asr` 正常拉取解压 `ClassBoard-ASR-Model.zip`；② 关闭网络后确认离线转文字正常且识别结果准确；③ 在「设置 → 离线语音识别」核对模型大小显示、本机 ZIP 导入与删除清理。
+
 - 3.6.16 本地验证通过：JDK 17 离线 assembleDebug、缺签名时 preReleaseBuild 按预期拒绝、Roslyn 4.11 编译 Windows 教师端源码（未封装）、WSL regression.sh 和 Swift 源文件归属检查。
 - 待真机验证：Android 和 Windows 新账号创建首班、删至零班后重新登录。Android 保存两校同编号班级，确认另一校仅能本机管理。iOS 升级后检查旧令牌迁移及退出清理，在慢网下切换账号确认旧响应不覆盖新账号。另需 Xcode 构建和 Android 固定签名覆盖安装。
 
