@@ -1,5 +1,10 @@
 # 部署、升级与发布
 
+### v3.6.17 发布记录
+
+- [全端构建 50478434801](https://github.com/morpheusyeh/ClassBoard/actions/runs/50478434801) 通过，标签对应 `36cb9db`。首轮 Android 安装已下架的 SDK tools 包失败，改用运行器预装的 sdkmanager 后重建成功。
+- [GitHub Release](https://github.com/morpheusyeh/ClassBoard/releases/tag/v3.6.17) 的六个程序包摘要均与清单一致。另下载 Linux ZIP，大小 3,930,529 字节，CRC 和内部 VERSION 校验通过。GitHub 发布不会自动改写学校下载中心，线上升级后应另核对 /version。
+
 v3.6.17 发布四个 ZIP、iOS IPA（构建 31）、Android APK（versionCode 32）及 SHA256SUMS.txt。学校服务端升级前备份数据库，重启后核对原有每日免打扰时段及教师授权，再更新控制端。
 
 `build-apk.yml` 与 `package-all.yml` 都使用固定签名构建 Android Release。缺少密钥或密码时停止构建，不发布临时签名包。升级前核对新旧包证书指纹。
