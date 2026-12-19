@@ -1,5 +1,9 @@
 # 本地测试与真机验收
 
+- v3.6.17 在 Windows 的 WSL 运行 `bash tests/regression.sh` 通过。`tests/classroom-transport.py` 对授权教室写入并查询两种免打扰状态，核对三段和四段响应。真机仍需核对插播与普通投递。
+
+- **免打扰模式即时开启（未发布）**：待编译 Linux 服务端与各控制端并真机验收：① 在 iOS / Android / Windows 教师端 / 网页端点击「立即开启（免打扰）」，确认立刻拦截普通文字/媒体发送（返回 `409 quiet`）而插播仍可执行；② 查询状态确认同时展示即时免打扰与已保存的每日时段；③ 点击「关闭免打扰」后立即恢复正常投递。
+
 - Android 3.6.16 本地 JDK 17 Debug 构建及 apksigner verify 通过。AsrModelStoreTest 用临时目录验证首次安装、重命名失败回滚、中断后读取备份、替换和清理。未模拟原生引擎或麦克风。真机需在文字页和消息页验证录音中锁屏、识别中切后台、首次下载后离开页面不会自动录音，以及失败时原草稿不变。
 
 - iOS 底栏改动的 BoardApp.swift、LiveCall.swift 通过 Tree-sitter 语法解析及工程归属检查，尚未运行 Xcode 类型检查。Android 离线识别依赖 2.0.4 的 SHA-256 与工作流一致，本地 assembleDebug 通过。待测录音过程中切后台、识别期间删除模型及模型更新失败后的恢复。

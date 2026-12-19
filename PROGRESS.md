@@ -1,5 +1,9 @@
 # 当前开发进度
 
+- v3.6.17 已通过本地 WSL 回归，含即时开关、跨午夜时段、仅关闭即时及全部关闭。真机和学校部署单独验收。
+
+- 已完成 **免打扰模式支持即时开启**（Linux 服务端 [storage.c](Linux/native/storage.c) + iOS / Android / Windows 教师端 / 网页 `phone.html` + [docs/protocol.md](docs/protocol.md)）：`quiet` 表自动迁移 `manual` 列，`POST /b/{room}/api/quiet` 支持 `now` 立即开启（保留每日时段）与 `0|0|0` 全部关闭，查询兼容 3/4 段返回，全端新增「立即开启」入口（源码与文档已就绪，待各端编译与真机验收）。
+
 - Android 离线语音已串行维护模型，支持替换失败回滚与页面暂停取消。Debug 构建、签名和目录模拟测试通过，待真机验证麦克风和原生识别器。
 
 - iOS 内嵌白板底栏已分组并适配紧凑横屏，完成源码审查及 Swift 源文件归属检查。未进行 Xcode 构建或设备验收。

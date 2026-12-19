@@ -755,3 +755,8 @@
 "配对并添加" = "Pair & Add";
 "当前选中" = "Selected";
 "同步服务端" = "Server synced";
+"免打扰（手机当地时间）" = "Do Not Disturb (phone time)";
+"立即开启免打扰" = "Turn on Do Not Disturb Now";
+"免打扰已立即开启（直到手动关闭）。" = "Do Not Disturb is active now (until turned off).";
+"免打扰已立即开启；每日 " = "Do Not Disturb is active now; daily ";
+"免打扰已立即开启，直到手动关闭。" = "Do Not Disturb is now active until turned off.";

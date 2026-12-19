@@ -13,8 +13,8 @@ android {
         applicationId 'school.classboard.teacher.nativecall'
         minSdk 24
         targetSdk 34
-        versionCode 31
-        versionName '3.6.16'
+        versionCode 32
+        versionName '3.6.17'
         buildConfigField 'String', 'EXPECTED_SIGNER_SHA256', "\"${expectedCertSha256}\""
         // 仅保留真机常用 ARM ABI，避免打包 x86/x86_64 导致 APK 体积翻倍。
         ndk {

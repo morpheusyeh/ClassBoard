@@ -487,6 +487,15 @@ final class BoardSession {
         EN_MAP.put("录音时间太短，请重试。", "Recording too short, please try again.");
         EN_MAP.put("未识别到有效语音，请重试。", "No speech detected, please try again.");
         EN_MAP.put("请说出要回复的内容", "Speak your reply");
+        EN_MAP.put("免打扰（手机当地时间）", "Do Not Disturb (phone time)");
+        EN_MAP.put("立即开启", "Turn On Now");
+        EN_MAP.put("关闭免打扰", "Turn Off DND");
+        EN_MAP.put("保存时段", "Save Schedule");
+        EN_MAP.put("免打扰：", "Do Not Disturb: ");
+        EN_MAP.put("免打扰已立即开启（直到手动关闭）。", "Do Not Disturb is active now (until turned off).");
+        EN_MAP.put("免打扰已立即开启；每日 ", "Do Not Disturb is active now; daily ");
+        EN_MAP.put("免打扰已立即开启，直到手动关闭。", "Do Not Disturb is now active until turned off.");
+        EN_MAP.put("免打扰已关闭。", "Do Not Disturb is off.");
     }
 
     static String tr(Context ctx, String zh) {

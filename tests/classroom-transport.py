@@ -139,6 +139,16 @@ def test(root, directory):
             device["X-Device-Session"] = lease.decode()
             assert board("poll", b"photo|42")[0] == 204
             account = {"X-Board-Client": "1", "X-Board-Key": token}
+            # 即时开关独立于跨午夜时段，全关后恢复旧客户端的三段响应。
+            quiet_path = "/b/c1/api/quiet"
+            for command, expected in [(b"1320|360|480", b"1320|360|480"),
+                                      (b"now", b"1320|360|480|1"),
+                                      (b"60|120|0", b"60|120|0|1"),
+                                      (b"now|0", b"60|120|0"),
+                                      (b"now", b"60|120|0|1"),
+                                      (b"0|0|0", b"0|0|0")]:
+                assert post(quiet_path, command, **account)[0] == 200
+                assert post(quiet_path, **account)[1] == expected
             assert post("/b/c1/api/plan", b"lan1", **dict(account, **{"X-Board-Key": unrelated}))[0] == 403
             # Multi-room notification checks return only visible IDs, never bodies.
             assert form("/admin/create-user", user="both", password="teacher-fixture",

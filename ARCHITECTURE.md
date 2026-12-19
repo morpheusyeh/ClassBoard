@@ -1,5 +1,7 @@
 # ClassBoard 软件架构
 
+Linux 的 quiet 表以教室为单位保存每日时段、时区偏移与独立的 manual 开关。任一条件成立即进入免打扰，既有数据库启动时增量迁移。
+
 Android 的 OfflineAsrManager 在单线程队列中使用和释放原生识别器，录音线程独占麦克风。AsrModelStore 先将 asr 备份为 asr_backup，再将已验证的 asr_staging 切换为 asr。切换中断时优先读取正式目录，缺失时读取备份。
 
 学校会话可独立于教室列表存在。iOS 在本机钥匙串中分开保存学校会话与教室列表，按服务器地址匹配会话，异步刷新结果仅写回原会话。Android 的远端管理权限按服务器、会话和教室编号共同判定。

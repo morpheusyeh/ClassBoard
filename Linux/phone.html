@@ -208,7 +208,7 @@ body.teacher main{max-width:1180px}body.teacher .dockin{max-width:1140px}body.te
 </details><details class="card planner"><summary>课堂工具与声音自检</summary>
 <details id="timerFold" class="timer-fold"><summary>倒计时 <span id="timerSummary">03:00</span></summary><div class="row"><select id="minutes" aria-label="倒计时预设时长"><option value="60">1 分钟</option><option value="180" selected>3 分钟</option><option value="300">5 分钟</option><option value="600">10 分钟</option><option value="900">15 分钟</option><option value="3600">1 小时</option><option value="86400">24 小时</option><option value="custom">自定义</option></select><label><input id="bell" type="checkbox">结束时响铃</label></div><div class="timer-wheels" aria-label="倒计时滚轮"><div class="wheel-col" id="wheelHour" role="listbox" aria-label="小时"></div><div class="wheel-col" id="wheelMin" role="listbox" aria-label="分钟"></div><div class="wheel-col" id="wheelSec" role="listbox" aria-label="秒"></div></div><div class="row"><button id="timerStart">开始</button><button id="timerPause">暂停 / 继续</button><button id="timerAdd">加 1 分钟</button><button id="timerCancel">取消</button></div></details>
 <h3>播报自检</h3><div class="row"><button id="diagnose">检查声音设备</button><button id="testVoice">试播一句中文</button></div><p id="report" role="status"></p>
-<div id="quietBox"><h3>每日免打扰</h3><div class="row"><input type="time" id="quietFrom" value="08:00" aria-label="开始时间"><input type="time" id="quietTo" value="08:45" aria-label="结束时间"></div><div class="row"><button id="quietRead">查看时段</button><button id="quietSave">保存时段</button><button id="quietOff">关闭免打扰</button></div></div></details>
+<div id="quietBox"><h3>免打扰模式</h3><div class="row"><input type="time" id="quietFrom" value="08:00" aria-label="开始时间"><input type="time" id="quietTo" value="08:45" aria-label="结束时间"></div><div class="row"><button id="quietNow">立即开启</button><button id="quietRead">查看状态</button><button id="quietSave">保存时段</button><button id="quietOff">关闭免打扰</button></div></div></details>
 <label class="inline help" id="rememberRow" hidden><input type="checkbox" id="remember">在这部手机上记住配对</label></section>
 <p class="notice" role="status" aria-live="polite" id="note"></p></main>
 <footer class="dock" hidden id="dock"><div class="dockin"><div><small>白板当前状态</small><strong id="screen">待机</strong></div><button class="exit" id="exit">退出全屏</button></div></footer>
@@ -1063,9 +1063,10 @@ tool('timerStart',()=>{
 tool('timerPause',()=>sceneTool('KP'));tool('timerAdd',()=>sceneTool('KA'));tool('timerCancel',()=>sceneTool('KC'));
 $('quietBox').hidden=!cloudMode;$('expiryRoom').hidden=!cloudMode;
 const asMinute=id=>{const t=$(id).value;if(!t)throw Error('请选择开始和结束时间。');const [h,m]=t.split(':').map(Number);return 60*h+m};
+tool('quietNow',async()=>{await api('quiet','now');note('免打扰已立即开启，直到手动关闭。')});
 tool('quietSave',async()=>{const a=asMinute('quietFrom'),b=asMinute('quietTo');if(a===b)throw Error('起止时间应不同。');await api('quiet',[a,b,-new Date().getTimezoneOffset()].join('|'));note('已保存每日免打扰时段。')});
 tool('quietOff',async()=>{await api('quiet','0|0|0');note('免打扰已关闭。')});
-tool('quietRead',async()=>{const [a,b,z]=(await api('quiet')).split('|').map(Number);const fmt=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');if(a!==b){$('quietFrom').value=fmt(a);$('quietTo').value=fmt(b)}note(a===b?'免打扰未开启。':'每日 '+fmt(a)+' 至 '+fmt(b)+' 免打扰（UTC 偏移 '+z+' 分钟）。')});
+tool('quietRead',async()=>{const parts=(await api('quiet')).split('|').map(Number);const [a,b,z]=parts;const manual=parts.length>=4&&parts[3]!==0;const fmt=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');if(a!==b){$('quietFrom').value=fmt(a);$('quietTo').value=fmt(b)}const daily=a===b?'':'每日 '+fmt(a)+' 至 '+fmt(b)+' 免打扰（UTC 偏移 '+z+' 分钟）';note(manual?(daily?'免打扰已立即开启；'+daily+'。':'免打扰已立即开启（直到手动关闭）。'):(daily?daily+'。':'免打扰未开启。'))});
 function lessonTool(parent,title,fn){
  const b=document.createElement('button');b.textContent=title;parent.appendChild(b);
  b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){note(e.message,true)}finally{b.disabled=false}};

@@ -67,7 +67,7 @@ int storage_open(void){
         "CREATE TABLE IF NOT EXISTS grants(uid TEXT REFERENCES users(id),room TEXT REFERENCES rooms(id),PRIMARY KEY(uid,room));"
         "CREATE TABLE IF NOT EXISTS tokens(hash TEXT PRIMARY KEY,uid TEXT REFERENCES users(id),expires INTEGER);"
         "CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY,uid TEXT NOT NULL,room TEXT NOT NULL,action TEXT NOT NULL,body BLOB NOT NULL,expires INTEGER NOT NULL);"
-        "CREATE TABLE IF NOT EXISTS quiet(room TEXT PRIMARY KEY,start INTEGER,end INTEGER,tz INTEGER);"
+        "CREATE TABLE IF NOT EXISTS quiet(room TEXT PRIMARY KEY,start INTEGER,end INTEGER,tz INTEGER,manual INTEGER NOT NULL DEFAULT 0);"
         "CREATE TABLE IF NOT EXISTS room_message_policy(room TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,blocked INTEGER NOT NULL CHECK(blocked IN (0,1)));"
         "CREATE TABLE IF NOT EXISTS inbox(seq INTEGER PRIMARY KEY AUTOINCREMENT,room TEXT NOT NULL,event TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(room,event));"
         "CREATE INDEX IF NOT EXISTS inbox_room ON inbox(room,seq DESC);"
@@ -97,6 +97,10 @@ int storage_open(void){
     sqlite3_stmt *room_owner=statement("SELECT owner FROM rooms LIMIT 0");
     if(room_owner)sqlite3_finalize(room_owner);
     else if(!sql("ALTER TABLE rooms ADD COLUMN owner TEXT NOT NULL DEFAULT ''"))return 0;
+    // 旧库新增列默认为关闭，升级不改变已有每日时段，也不自动开启即时免打扰。
+    sqlite3_stmt *quiet_manual=statement("SELECT manual FROM quiet LIMIT 0");
+    if(quiet_manual)sqlite3_finalize(quiet_manual);
+    else if(!sql("ALTER TABLE quiet ADD COLUMN manual INTEGER NOT NULL DEFAULT 0"))return 0;
     return sql("CREATE TABLE IF NOT EXISTS reply_reads(room TEXT PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,version INTEGER NOT NULL);"
                "CREATE TRIGGER IF NOT EXISTS bump_reads AFTER UPDATE OF read_at ON teacher_replies WHEN new.read_at<>old.read_at BEGIN "
                "INSERT INTO reply_reads VALUES(new.room,1) ON CONFLICT(room) DO UPDATE SET version=version+1; END;");
@@ -503,11 +507,14 @@ Reply claim_pending(const char *room,int revision){
 }
 int quiet_period(const char *room){
     pthread_mutex_lock(&lock);
-    sqlite3_stmt *s=statement("SELECT start,end,tz FROM quiet WHERE room=?");int quiet=0;
+    sqlite3_stmt *s=statement("SELECT start,end,tz,manual FROM quiet WHERE room=?");int quiet=0;
     if(s){bindstr(s,1,room);if(sqlite3_step(s)==SQLITE_ROW){
         int start=sqlite3_column_int(s,0),end=sqlite3_column_int(s,1);
-        int minute=(int)((time(NULL)/60+sqlite3_column_int(s,2))%1440);
-        quiet=start<end?(minute>=start&&minute<end):(start>end&&(minute>=start||minute<end));
+        if(sqlite3_column_int(s,3))quiet=1;
+        else{
+            int minute=(int)((time(NULL)/60+sqlite3_column_int(s,2))%1440);
+            quiet=start<end?(minute>=start&&minute<end):(start>end&&(minute>=start||minute<end));
+        }
     }sqlite3_finalize(s);}
     pthread_mutex_unlock(&lock);return quiet;
 }
@@ -516,12 +523,32 @@ Reply quiet_setting(Request *r,const char *room){
     pthread_mutex_lock(&lock);
     sqlite3_stmt *s=NULL;Reply out;
     if(!r->length){
-        s=statement("SELECT start,end,tz FROM quiet WHERE room=?");
+        s=statement("SELECT start,end,tz,manual FROM quiet WHERE room=?");
         char line[48]="0|0|0";if(s){bindstr(s,1,room);if(sqlite3_step(s)==SQLITE_ROW){
-            snprintf(line,sizeof line,"%d|%d|%d",sqlite3_column_int(s,0),sqlite3_column_int(s,1),sqlite3_column_int(s,2));}sqlite3_finalize(s);}
+            int start=sqlite3_column_int(s,0),end=sqlite3_column_int(s,1),tz=sqlite3_column_int(s,2),manual=sqlite3_column_int(s,3);
+            // 仅即时免打扰开启时追加第 4 段 |1，关闭时维持 3 段格式兼容旧控制端。
+            if(manual)snprintf(line,sizeof line,"%d|%d|%d|1",start,end,tz);
+            else snprintf(line,sizeof line,"%d|%d|%d",start,end,tz);
+        }sqlite3_finalize(s);}
         out=message(200,line);
+    }else if(r->length==3&&!memcmp(r->body,"now",3)){
+        // 即时开启免打扰并保留已配置的每日时段。
+        s=statement("INSERT INTO quiet(room,start,end,tz,manual) VALUES(?,0,0,0,1) ON CONFLICT(room) DO UPDATE SET manual=1");
+        if(s)bindstr(s,1,room);
+        out=s&&done(s)?message(200,"ok"):message(500,"storage");
+    }else if(r->length==5&&!memcmp(r->body,"now|0",5)){
+        s=statement("UPDATE quiet SET manual=0 WHERE room=?");
+        if(s)bindstr(s,1,room);
+        out=s&&done(s)?message(200,"ok"):message(500,"storage");
     }else if(r->length<32&&sscanf((char*)r->body,"%d|%d|%d%c",&a,&b,&z,&extra)==3&&a>=0&&b>=0&&a<1440&&b<1440&&z>=-720&&z<=840){
-        s=statement("INSERT OR REPLACE INTO quiet VALUES(?,?,?,?)");if(s){bindstr(s,1,room);sqlite3_bind_int(s,2,a);sqlite3_bind_int(s,3,b);sqlite3_bind_int(s,4,z);}
+        // 全零明确清除两种模式。仅修改每日时段时保留当前手动开关。
+        if(a==0&&b==0&&z==0){
+            s=statement("INSERT OR REPLACE INTO quiet(room,start,end,tz,manual) VALUES(?,0,0,0,0)");
+            if(s)bindstr(s,1,room);
+        }else{
+            s=statement("INSERT INTO quiet(room,start,end,tz,manual) VALUES(?,?,?,?,0) ON CONFLICT(room) DO UPDATE SET start=excluded.start,end=excluded.end,tz=excluded.tz");
+            if(s){bindstr(s,1,room);sqlite3_bind_int(s,2,a);sqlite3_bind_int(s,3,b);sqlite3_bind_int(s,4,z);}
+        }
         out=s&&done(s)?message(200,"ok"):message(500,"storage");
     }else out=message(400,"time");
     pthread_mutex_unlock(&lock);return out;

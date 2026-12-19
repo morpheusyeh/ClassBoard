@@ -1,5 +1,9 @@
 # ClassBoard 交接记录
 
+- v3.6.17 发布范围为 GitHub 全端产物。学校下载中心及运行中的服务单独部署。首次升级前备份数据库，重点复测跨午夜免打扰与旧账号授权。
+
+- **免打扰模式支持即时开启（未发布，待编译与真机验收）**：Linux 服务端（[storage.c](Linux/native/storage.c)）为 `quiet` 表增量迁移 `manual` 列，`/b/{room}/api/quiet` 支持 `now`（立即开启并保留每日时段）、`now|0`（仅关即时）与 `0|0|0`（全关），查询在即时开启时返回 `start|end|tz|1`；iOS、Android、Windows 教师端与两份 `phone.html` 均已新增「立即开启」并兼容 4 段解析。交接后重点验收：立即开启后普通投递立即返回 `409 quiet`、插播仍可用、关闭后立即恢复以及原有每日时段不被覆盖。
+
 - Android 离线听写已补充生命周期取消和模型回滚。新增 AsrModelStore.java、OfflineAsrManager.java 和 tests/AsrModelStoreTest.java 需一并纳入版本控制。待真机核对退后台后麦克风释放、取消后草稿不变、模型加载与删除。
 
 - iOS 白板画面底栏变更仅涉及 BoardApp.swift 与 LiveCall.swift。全屏预览沿用原监听按钮。真机重点检查横屏切换时监听连续性和工具栏显隐。

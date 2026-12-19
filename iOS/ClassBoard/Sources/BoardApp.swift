@@ -1283,7 +1283,8 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             BoardRowButton(boardString("测试白板中文语音")) { scene("I同学们好，这是课堂白板中文试音。") }
         }.disabled(busy)
         if room.base.scheme == "https" {
-            Section(boardString("每日免打扰（手机当地时间）")) {
+            Section(boardString("免打扰（手机当地时间）")) {
+                BoardRowButton(boardString("立即开启免打扰")) { quiet("now") }
                 DatePicker(boardString("开始"),selection:$start,displayedComponents:.hourAndMinute)
                 DatePicker(boardString("结束"),selection:$end,displayedComponents:.hourAndMinute)
                 BoardRowButton(boardString("保存免打扰")) {
@@ -1306,8 +1307,18 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                 let raw = try await board.call(room,"quiet",cmd)
                 if cmd.isEmpty {
                     let v = raw.split(separator:"|").compactMap { Int($0) }
-                    guard v.count == 3 else { throw BoardError(boardString("无法读取免打扰设置。")) }
-                    note = v[0] == v[1] ? boardString("免打扰已关闭。") : String(format:boardString("%02d:%02d 至 %02d:%02d（UTC 偏移 %d 分钟）"),v[0]/60,v[0]%60,v[1]/60,v[1]%60,v[2])
+                    guard v.count >= 3 else { throw BoardError(boardString("无法读取免打扰设置。")) }
+                    let manual = v.count >= 4 && v[3] != 0
+                    let daily = v[0] != v[1] ? String(format:boardString("%02d:%02d 至 %02d:%02d（UTC 偏移 %d 分钟）"),v[0]/60,v[0]%60,v[1]/60,v[1]%60,v[2]) : ""
+                    if manual {
+                        note = daily.isEmpty ? boardString("免打扰已立即开启（直到手动关闭）。") : (boardString("免打扰已立即开启；每日 ") + daily)
+                    } else {
+                        note = daily.isEmpty ? boardString("免打扰已关闭。") : daily
+                    }
+                } else if cmd == "now" {
+                    note = boardString("免打扰已立即开启，直到手动关闭。")
+                } else if cmd == "0|0|0" {
+                    note = boardString("免打扰已关闭。")
                 } else { note = boardString("白板免打扰设置已保存。") }
             } catch { note = error.localizedDescription }
         }

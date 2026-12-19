@@ -108,6 +108,7 @@ POST `/account/logout`，带 `X-Board-Client: 1` 和 `X-Board-Key: <32 位十六
 - 普通类型为 `read`、`text`、`photo`、`audio`。反馈类型为 `readfeedback`、`feedback`、`photofeedback`、`audiofeedback`。定时任务由 Windows 白板本地持久化和执行。学生可点「已收到」或「需要讲解」，未作答结束也有反馈。
 - `POST /b/{room}/board/event` 的正文由 32 位十六进制事件 ID、换行及 UTF-8 消息组成。白板重试保持事件 ID，服务端按教室和事件 ID 去重。
 - `POST /b/{room}/api/messagepolicy` 复用学校教师身份和教室授权。空正文读取状态，正文 `allow` 或 `block` 更新状态。返回 `allowed` 或 `blocked`，默认允许。
+- `POST /b/{room}/api/quiet` 复用学校教师身份和教室授权（`quiet` 表自动增量迁移 `manual INTEGER NOT NULL DEFAULT 0`）。空正文查询当前免打扰状态：即时免打扰未开启时返回 `start|end|tz`（兼容旧端），即时免打扰开启时返回 `start|end|tz|1`。正文 `now` 立即开启免打扰并保留已有每日时段，`now|0` 仅关闭即时免打扰，`0|0|0` 同时关闭即时免打扰与每日时段，其余合法 `start|end|tz` 更新每日时段。免打扰生效期间（即时开启或命中每日时段）阻断普通投递与 `lan1` 直连授权并返回 `409 quiet`，插播（`scene` `Q`/`U`）与有效期补送逻辑不变。
 - 白板的成功 `poll` 响应含 `X-Board-Messaging: allowed|blocked`。禁止时，手动文字和原图发件返回 HTTP 423 和 `message-blocked`。新版白板使用 `POST /b/{room}/board/taskfeedback` 回传定时任务反馈，保持原事件格式和教室设备鉴权。
 - `POST /b/{room}/board/eventimage` 的请求体为 32 位十六进制事件 ID、换行、最多 1200 字节的 UTF-8 说明、换行及 JPEG 或 PNG 原文件。说明可以为空，图片上限 8 MiB。身份校验沿用教室设备密钥，复用事件去重。
 - 教师从 `POST /b/{room}/api/inbox` 每页读取最多 30 项。每行包含 `序号<TAB>Unix秒<TAB>正文`，按新到旧排列。统一收件箱复用账号教室列表和逐教室接口，按教室 ID 打开独立对话，把每班可见收件和回复历史按时间合并；同一秒内先显示收件，再显示回复，同方向沿用各自序号。单项读取失败时在该班内提示。iOS 以各教室最高已提示序号避免重复弹窗，首次读取时建立基线。

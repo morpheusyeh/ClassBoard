@@ -369,13 +369,14 @@ sealed partial class Teacher {
         var diagRow=Row();diagCard.Controls.Add(diagRow);
         ActionButton(diagRow,"声音设备自检",async()=>{var v=(await Plan("diag")).Split('|');if(v.Length<7||v[0]!="D1")throw new Exception("白板未提供自检结果。");MessageBox.Show(this,"输出设备："+v[5]+"（"+v[1]+" 个）\n中文朗读："+(v[2]=="1"?"正常":"不可用")+"\n播报音量："+v[3]+"%\n系统音量："+v[4]+"%\n系统静音："+(v[6]=="1"?"是":v[6]=="0"?"否":"未知"),"声音设备自检");});
         var testBtn=ActionButton(diagRow,"试播一句中文",()=>Scene("I同学们好，这是课堂白板中文试音。"));StyleTint(testBtn);
-        var quietCard=Card(tools,"每日免打扰");
+        var quietCard=Card(tools,"免打扰模式");
         var qTime=Row();quietCard.Controls.Add(qTime);
         Add(qTime,"开始时间",quietFrom);Add(qTime,"结束时间",quietTo);
         var qBtns=Row();quietCard.Controls.Add(qBtns);
-        ActionButton(qBtns,"查看免打扰",async()=>{var v=(await Api("quiet")).Split('|');int a=int.Parse(v[0]),b=int.Parse(v[1]);quietFrom.Value=DateTime.Today.AddMinutes(a);quietTo.Value=DateTime.Today.AddMinutes(b);status.Text=a==b?"免打扰已关闭。":"免打扰 "+quietFrom.Text+" 至 "+quietTo.Text+"，UTC 偏移 "+v[2]+" 分钟。";});
-        var qSave=ActionButton(qBtns,"保存免打扰",async()=>{var a=quietFrom.Value.Hour*60+quietFrom.Value.Minute;var b=quietTo.Value.Hour*60+quietTo.Value.Minute;if(a==b)throw new Exception("起止时间须不同。");await Api("quiet",Utf(a+"|"+b+"|"+(int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes));});StylePrimary(qSave);
-        var qOff=ActionButton(qBtns,"关闭免打扰",async()=>{await Api("quiet",Utf("0|0|0"));});StyleDanger(qOff);
+        var qNow=ActionButton(qBtns,"立即开启免打扰",async()=>{await Api("quiet",Utf("now"));status.Text="免打扰已立即开启，直到手动关闭。";});StylePrimary(qNow);
+        ActionButton(qBtns,"查看免打扰",async()=>{var v=(await Api("quiet")).Split('|');int a=int.Parse(v[0]),b=int.Parse(v[1]);bool manual=v.Length>=4&&v[3].Trim()!="0";quietFrom.Value=DateTime.Today.AddMinutes(a);quietTo.Value=DateTime.Today.AddMinutes(b);var daily=a==b?"":("每日 "+quietFrom.Text+" 至 "+quietTo.Text+"（UTC 偏移 "+v[2]+" 分钟）");status.Text=manual?(daily==""?"免打扰已立即开启（直到手动关闭）。":"免打扰已立即开启；"+daily+"。"):(daily==""?"免打扰已关闭。":"免打扰："+daily+"。");});
+        var qSave=ActionButton(qBtns,"保存时段",async()=>{var a=quietFrom.Value.Hour*60+quietFrom.Value.Minute;var b=quietTo.Value.Hour*60+quietTo.Value.Minute;if(a==b)throw new Exception("起止时间须不同。");await Api("quiet",Utf(a+"|"+b+"|"+(int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes));status.Text="已保存每日免打扰时段。";});StyleTint(qSave);
+        var qOff=ActionButton(qBtns,"关闭免打扰",async()=>{await Api("quiet",Utf("0|0|0"));status.Text="免打扰已关闭。";});StyleDanger(qOff);
         var repeatCard=Card(plan,"循环与高级设置");
         Add(repeatCard,"至少展示秒数",hold);Add(repeatCard,"重复方式",cycle);Choices(cycle,"仅一次","每周","单周","双周");
         foreach(var name in new[]{"一","二","三","四","五","六","日"})days.Items.Add("周"+name,days.Items.Count<5);

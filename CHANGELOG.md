@@ -2,6 +2,14 @@
 
 ## 未发布
 
+## v3.6.17
+
+本版增加即时免打扰、教师自助注册和教室管理，更新 Android 离线听写、iOS 操作栏和白板倒计时。请先升级学校服务端。跨端回归通过，设备联调另行记录。
+
+- **全端免打扰模式支持「立即开启」（[storage.c](Linux/native/storage.c)、[BoardApp.swift](iOS/ClassBoard/Sources/BoardApp.swift)、[Localizable.strings](iOS/ClassBoard/Sources/en.lproj/Localizable.strings)、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)、[BoardSession.java](Android/app/src/main/java/school/classboard/teacher/BoardSession.java)、[Workspace.cs](Windows-Teacher/source/Workspace.cs)、[Linux/phone.html](Linux/phone.html)、[Windows-Receiver/source/phone.html](Windows-Receiver/source/phone.html)、[docs/protocol.md](docs/protocol.md)）**：
+  - Linux 服务端 `quiet` 表自动增量迁移 `manual` 列；`POST /b/{room}/api/quiet` 新增 `now`（立即开启免打扰并保留已配每日时段）与 `now|0`（仅关即时免打扰），`0|0|0` 同时关闭即时免打扰与每日时段；空正文查询在即时开启时返回 `start|end|tz|1`、未开启时保持 3 段兼容旧端。
+  - iOS、Android、Windows 教师端及两份网页 `phone.html` 均在「免打扰」区新增「立即开启」按钮并支持同时展示即时免打扰与每日时段状态（待各端编译与真机验收）。
+
 - Android 离线听写在页面暂停时取消并丢弃迟到结果。串行执行识别和模型维护，增加模型加载验证、替换回滚与容量限制。Debug 编译、签名校验及目录回滚测试通过。
 
 - Android 离线语音依赖校验与本地 Debug 编译通过，尚未验证 Release 和真机识别。

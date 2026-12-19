@@ -2932,9 +2932,12 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         ((LinearLayout.LayoutParams) voiceRow.getLayoutParams()).topMargin = dp(4);
         button(voiceRow, tr("测试白板中文语音"), false, () -> deliverImmediate("scene", BoardApi.bytes("I同学们好，这是课堂白板中文试音。")));
 
-        // 2. 每日免打扰（仅学校连接）
+        // 2. 免打扰（支持立即开启与每日定时，仅学校连接）
         if (activeRoom.isSchool()) {
-            LinearLayout quietCard = card(tr("每日免打扰（手机当地时间）"), false);
+            LinearLayout quietCard = card(tr("免打扰（手机当地时间）"), false);
+            LinearLayout qNowRow = row(quietCard);
+            button(qNowRow, tr("立即开启"), true, () -> runQuietCmd("now"));
+            styledButton(qNowRow, tr("关闭免打扰"), ui.redSoft, ui.red, () -> runQuietCmd("0|0|0"));
             LinearLayout qTimeRow = row(quietCard);
             button(qTimeRow, String.format(Locale.US, tr("开始 %02d:%02d"), quietStartMin / 60, quietStartMin % 60), false, () -> {
                 new TimePickerDialog(this, (v, hh, mm) -> { quietStartMin = hh * 60 + mm; renderClassroomShell(); },
@@ -2945,13 +2948,12 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                         quietEndMin / 60, quietEndMin % 60, true).show();
             });
             LinearLayout qActRow = row(quietCard);
-            button(qActRow, tr("保存"), true, () -> {
+            button(qActRow, tr("保存时段"), false, () -> {
                 if (quietStartMin == quietEndMin) { note(tr("请选择不同的开始和结束时间。"), ui.noticeError); return; }
                 int tzMin = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
                 runQuietCmd(quietStartMin + "|" + quietEndMin + "|" + tzMin);
             });
             button(qActRow, tr("查询"), false, () -> runQuietCmd(""));
-            styledButton(qActRow, tr("关闭"), ui.redSoft, ui.red, () -> runQuietCmd("0|0|0"));
         }
 
         // 3. 详细播放记录（支持分页、折叠与清除）
@@ -3014,13 +3016,24 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         work(tr("正在同步免打扰设置…"), () -> BoardApi.callText(activeRoom, "quiet", BoardApi.bytes(cmd), null, false, false), raw -> {
             if (cmd.isEmpty()) {
                 String[] p = raw.split("\\|");
-                if (p.length == 3) {
+                if (p.length >= 3) {
                     int a = Integer.parseInt(p[0]), b = Integer.parseInt(p[1]), tz = Integer.parseInt(p[2]);
-                    if (a == b) note(tr("免打扰已关闭。"), ui.noticeSuccess);
-                    else note(String.format(Locale.US, tr("免打扰：%02d:%02d 至 %02d:%02d（UTC%+d分）"), a / 60, a % 60, b / 60, b % 60, tz), ui.noticeSuccess);
+                    boolean manual = p.length >= 4 && !"0".equals(p[3].trim());
+                    String daily = a == b ? "" : String.format(Locale.US, tr("%02d:%02d 至 %02d:%02d（UTC%+d分）"), a / 60, a % 60, b / 60, b % 60, tz);
+                    if (manual) {
+                        note(daily.isEmpty() ? tr("免打扰已立即开启（直到手动关闭）。") : (tr("免打扰已立即开启；每日 ") + daily), ui.noticeSuccess);
+                    } else if (daily.isEmpty()) {
+                        note(tr("免打扰已关闭。"), ui.noticeSuccess);
+                    } else {
+                        note(tr("免打扰：") + daily, ui.noticeSuccess);
+                    }
                 } else {
                     note(raw, ui.noticeProgress);
                 }
+            } else if ("now".equals(cmd)) {
+                note(tr("免打扰已立即开启，直到手动关闭。"), ui.noticeSuccess);
+            } else if ("0|0|0".equals(cmd)) {
+                note(tr("免打扰已关闭。"), ui.noticeSuccess);
             } else {
                 note(tr("白板免打扰设置已保存。"), ui.noticeSuccess);
             }
