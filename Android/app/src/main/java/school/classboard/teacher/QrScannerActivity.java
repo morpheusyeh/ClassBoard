@@ -122,7 +122,8 @@ public final class QrScannerActivity extends AppearanceActivity implements Surfa
             camera.setPreviewCallback(this);
             camera.startPreview();
         } catch (Exception e) {
-            hint.setText("无法启动相机：" + (e.getMessage() == null ? "请重试" : e.getMessage()));
+            String err = e.getMessage() == null ? tr("请重试") : e.getMessage();
+            hint.setText(String.format(java.util.Locale.getDefault(), "%s%s", tr("无法启动相机："), err));
             releaseCamera();
         }
     }

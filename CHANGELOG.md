@@ -2,6 +2,18 @@
 
 ## 未发布
 
+- 补充移动端预览、Windows 白板编码与通话回退的中文注释。订正取帧耗时的统计范围、静止降频条件和直连权限说明，增加有效帧率及操控延迟的实测方法。本次仅更新文档与注释。
+
+- Android 和 iOS 同网白板主预览按取帧及解码耗时调速，静止时降低频率。Windows 白板提高原画 JPEG 质量及 WebRTC 视频分辨率、桌面帧率目标。Android 直连输入回执丢失时不跨通道重发，通话网页仅可申请当前通话的麦克风。本地 Android 3.6.17（33）Debug APK、AAB、Lint、预览节奏测试、MinGW x64 白板编译和跨端回归通过。待 Xcode 编译与同网真机测量，未发布。
+
+- **修复 Android「媒体」子页切换时底部操作栏按钮重复叠加（[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)）**：将底部操作栏及其分隔线固定挂载到根布局，在 `renderMediaSubContent` / `renderClassSubContent` 原地切换子页前清空 `bottomActionBar.removeAllViews()` 并按按钮数同步显隐，消除 `图片 / 语音 / 文件` 来回切换后底部按钮越堆越多、被挤成单字省略号的问题。
+- **集中清理 Android 全部 13 类 Lint 警告（安全、备份、无障碍、性能、图标、国际化与兼容性）**：
+  - **P0 WebRTC 权限与来源校验（[CallActivity.java](Android/app/src/main/java/school/classboard/teacher/CallActivity.java)）**：严格比对通话页 `origin`（协议/主机/端口），禁止 WebView 跨源跳转与文件/内容访问；仅按当前通话与麦克风开关状态授权实际所需媒体资源（麦克风关闭时拒绝录音申请），并在结束通话或销毁页面时清理权限与 WebView 资源。
+  - **P1 电池优化说明、数据备份排除与 12 处触摸手势无障碍**：[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java) 保留后台推送白名单能力并新增说明弹窗、已豁免检测与系统列表引导；[AndroidManifest.xml](Android/app/src/main/AndroidManifest.xml) 接入 [data_extraction_rules.xml](Android/app/src/main/res/xml/data_extraction_rules.xml) 与 [backup_rules.xml](Android/app/src/main/res/xml/backup_rules.xml) 明确排除登录令牌、配对凭据、缓存与离线 ASR 模型；[CallActivity.java](Android/app/src/main/java/school/classboard/teacher/CallActivity.java)、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)、[InboxActivity.java](Android/app/src/main/java/school/classboard/teacher/InboxActivity.java)、[PhotoAdjustActivity.java](Android/app/src/main/java/school/classboard/teacher/PhotoAdjustActivity.java) 与 [PhotoDrag.java](Android/app/src/main/java/school/classboard/teacher/PhotoDrag.java) 区分纯点击与拖动/双指缩放，仅在纯点击路径触发 `performClick()` 避免误触远程点击。
+  - **P2 录音波形性能与通知/桌面图标**：[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java) 录音波形改为直接坐标绘制 `drawRoundRect`，消除 `onDraw` 内循环分配 `RectF`；新增纯白透明状态栏通知小图标（[ic_stat_classboard.xml](Android/app/src/main/res/drawable/ic_stat_classboard.xml)）替换 [InboxPushManager.java](Android/app/src/main/java/school/classboard/teacher/InboxPushManager.java) / [InboxPushService.java](Android/app/src/main/java/school/classboard/teacher/InboxPushService.java) 彩色图标；新增 Android 13+ 主题单色启动图标（[ic_launcher_monochrome.xml](Android/app/src/main/res/drawable/ic_launcher_monochrome.xml)）并接入 `mipmap-anydpi-v26`；将 `teacher_icon.png` 移至 `drawable-nodpi` 并删除未使用的 `teacher_icon_bg.xml`。
+  - **P3 国际化、兼容性与打包配置**：25 处 `setText` 字符串拼接统一改为带占位符的 `String.format(Locale.getDefault(), ...)`；清理 8 处 `minSdk 24` 下冗余的 `SDK_INT >= 23` 判断；将 API 25 桌面快捷方式迁入 [xml-v25/teacher_shortcuts.xml](Android/app/src/main/res/xml-v25/teacher_shortcuts.xml)（`xml/teacher_shortcuts.xml` 保留空定义）；[build.gradle](Android/app/build.gradle) 增加 `bundle.language.enableSplit = false` 支持应用内动态语言切换（已构建并复查 Lint，待真机验收）。
+- Android 修复录音、实时讲话和通话的麦克风权限异常处理，明确图片和音频的本地 URI 范围。本地 Debug 构建和 Lint 通过，已在 XT2201-2 覆盖安装。
+
 ## v3.6.17
 
 - **修复 Android 端更换外观/语言设置后卡死（[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java)、[AppearanceActivity.java](Android/app/src/main/java/school/classboard/teacher/AppearanceActivity.java)、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)）**：

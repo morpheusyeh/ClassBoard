@@ -1,5 +1,13 @@
 # ClassBoard 交接记录
 
+- 复测时先确认学校账号是否取得同网直连授权，再按[性能说明](docs/network-performance.md)分别测量白板画面和视频通话。Android 的预览毫秒数与 iOS 统计范围不同，跨端对比使用相同的外部计时方法。
+
+- Android 和 iOS 同网白板主预览按取帧及解码耗时调速，静止时降低频率。Windows 白板提高原画 JPEG 质量及 WebRTC 视频分辨率、桌面帧率目标。Android 直连输入回执丢失时不跨通道重发，通话网页仅可申请当前通话的麦克风。本地 Android 3.6.17（33）Debug APK、AAB、Lint、预览节奏测试、MinGW x64 白板编译和跨端回归通过。待 Xcode 编译与同网真机测量，未发布。
+
+- **Android 底部操作栏重复按钮修复与 13 类 Lint 全量清理（未发布，已编译并复查 Lint，待真机验收）**：[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java) 在 `renderMediaSubContent` / `renderClassSubContent` 切换子页前先清空 `bottomActionBar` 并同步显隐；[CallActivity.java](Android/app/src/main/java/school/classboard/teacher/CallActivity.java) WebRTC 仅同源授权按需媒体权限并拦截外跳；新增 `data_extraction_rules.xml` / `backup_rules.xml`、`ic_stat_classboard.xml`、`ic_launcher_monochrome.xml`、`xml-v25/teacher_shortcuts.xml`，将 `teacher_icon.png` 移至 `drawable-nodpi` 并删除未使用的 `teacher_icon_bg.xml`；完成 12 处触摸无障碍、录音波形零分配、电池优化说明弹窗、8 处冗余 `SDK_INT` 清理及 `SetTextI18n` 格式化。本地已运行 `gradle :app:assembleDebug :app:lintDebug`。待真机重点验收媒体子页切换底部栏、WebRTC 麦克风开关权限、白板拖拽/缩放无误触、状态栏通知白标及 Android 13 主题图标。
+
+- Android 本地调试包与线上正式包同为 3.6.17（33），仅本地含录音权限与文件打开修复。后续正式发版须递增构建号。
+
 - **Android 更换外观/语言设置卡死修复（v3.6.17 构建 33 已发布）**：[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java) 外观/语言 `Spinner` 改为对比当前生效值后才触发重建，并通过 `scheduleAppearanceRecreate()` 防重入且延迟到下一帧执行，同时持久化 `result_changed` 确保退出设置后 [MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)（亦改为 `handler.post` 异步重建）能正确刷新外观；[AppearanceActivity.java](Android/app/src/main/java/school/classboard/teacher/AppearanceActivity.java) 对字号档位做 `[0, 2]` 钳制。交接后重点在真机连续切换显示模式、字号、色系、正文颜色、语言与恢复默认，核对无卡死且返回主页立即生效。
 
 - v3.6.17 学校服务已升级，下载中心使用 Windows 白板完整版。轻量版保留在 GitHub，语音模型和 Scriptable 未替换。重点复测跨午夜免打扰与旧账号授权。

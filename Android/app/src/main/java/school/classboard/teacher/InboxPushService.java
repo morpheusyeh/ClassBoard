@@ -51,12 +51,12 @@ public final class InboxPushService extends Service {
     private Notification buildForegroundNotification() {
         Intent open = new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent pi = PendingIntent.getActivity(this, 1001, open, flags);
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, InboxPushManager.CHANNEL_SERVICE)
                 : new Notification.Builder(this);
-        return nb.setSmallIcon(R.drawable.teacher_icon)
+        return nb.setSmallIcon(R.drawable.ic_stat_classboard)
                  .setContentTitle("课堂白板消息推送运行中")
                  .setContentText("正在接收授权教室的白板消息与学生反馈")
                  .setOngoing(true)

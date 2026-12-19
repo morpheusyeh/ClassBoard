@@ -466,6 +466,7 @@ final class BoardSession {
         EN_MAP.put("离线语音模型已删除", "Offline speech model deleted");
         EN_MAP.put("删除模型失败，请重试。", "Could not delete the model. Please try again.");
         EN_MAP.put("录音失败，请重试。", "Recording failed. Please try again.");
+        EN_MAP.put("请允许麦克风权限后重试。", "Allow microphone access and try again.");
         EN_MAP.put("下载离线语音识别模型", "Download Offline Speech Model");
         EN_MAP.put("首次使用应用内语音转文字，需从学校服务器下载一次识别模型（无需 Google 语音服务，下载后全程离线可用）。", "First-time in-app speech-to-text downloads the recognition model once from your school server (no Google Speech Services needed; fully offline afterwards).");
         EN_MAP.put("立即下载", "Download Now");

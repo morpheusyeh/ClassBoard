@@ -3,6 +3,7 @@
 package school.classboard.teacher;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.*;
 import android.content.pm.PackageManager;
@@ -182,10 +183,14 @@ public final class SettingsActivity extends AppearanceActivity {
                 if (isFinishing() || isDestroyed()) return;
                 serverVer = res[0];
                 boardVer = res[1];
-                if (serverVerView != null) serverVerView.setText("服务端：" + serverVer);
+                if (serverVerView != null) {
+                    serverVerView.setText(String.format(Locale.getDefault(), "%s%s", tr("服务端："), serverVer));
+                }
                 if (boardVerView != null) {
-                    String label = target != null ? ("白板端（" + target.label() + "）：") : "白板端：";
-                    boardVerView.setText(label + boardVer);
+                    String label = target != null
+                            ? String.format(Locale.getDefault(), "%s（%s）：", tr("白板端"), target.label())
+                            : tr("白板端：");
+                    boardVerView.setText(String.format(Locale.getDefault(), "%s%s", label, boardVer));
                 }
             });
         });
@@ -357,11 +362,11 @@ public final class SettingsActivity extends AppearanceActivity {
         }, "periodic".equals(mode) ? 1 : 0);
         modeSpinner.setEnabled(pushEnabled);
         modeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            boolean first = true;
             @Override public void onNothingSelected(AdapterView<?> p) {}
             @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (first) { first = false; return; }
-                BoardSession.setPushMode(SettingsActivity.this, pos == 1 ? "periodic" : "realtime");
+                String nextMode = pos == 1 ? "periodic" : "realtime";
+                if (nextMode.equals(BoardSession.getPushMode(SettingsActivity.this))) return;
+                BoardSession.setPushMode(SettingsActivity.this, nextMode);
                 InboxPushManager.syncPushState(SettingsActivity.this);
             }
         });
@@ -457,20 +462,43 @@ public final class SettingsActivity extends AppearanceActivity {
         try { startActivity(i); } catch (ActivityNotFoundException ignored) {}
     }
 
+    // 本应用经学校服务器与 GitHub 分发，实时课堂消息推送需防系统休眠断推；先向教师说明用途再引导授权。
+    @SuppressLint("BatteryLife")
     private void openBatteryOptimizationSettings() {
-        refreshOnResume = true;
-        if (Build.VERSION.SDK_INT >= 23) {
-            try {
-                Intent direct = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-                direct.setData(Uri.parse("package:" + getPackageName()));
-                startActivity(direct);
-                return;
-            } catch (Exception ignored) {}
-            try {
-                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
-                return;
-            } catch (Exception ignored) {}
+        if (InboxPushManager.isIgnoringBatteryOptimizations(this)) {
+            Toast.makeText(this, tr("已处于忽略电池优化状态"), Toast.LENGTH_SHORT).show();
+            return;
         }
+        new AlertDialog.Builder(this)
+                .setTitle(tr("后台消息推送保活说明"))
+                .setMessage(tr("为避免锁屏或退到后台后漏收白板消息与学生反馈，建议将课堂白板设为「不受电池优化限制」。你也可以在系统电池优化列表中手动设置。"))
+                .setNegativeButton(tr("取消"), null)
+                .setNeutralButton(tr("系统电池列表"), (d, w) -> {
+                    refreshOnResume = true;
+                    try {
+                        startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    } catch (Exception ignored) {
+                        openAppDetailsSettings();
+                    }
+                })
+                .setPositiveButton(tr("立即允许"), (d, w) -> {
+                    refreshOnResume = true;
+                    try {
+                        Intent direct = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                        direct.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(direct);
+                        return;
+                    } catch (Exception ignored) {}
+                    try {
+                        startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                        return;
+                    } catch (Exception ignored) {}
+                    openAppDetailsSettings();
+                })
+                .show();
+    }
+
+    private void openAppDetailsSettings() {
         Intent fallback = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
         fallback.setData(Uri.parse("package:" + getPackageName()));
         try { startActivity(fallback); } catch (ActivityNotFoundException ignored) {}

@@ -13,7 +13,7 @@
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
   <uses-feature android:name="android.hardware.microphone" android:required="false"/>
   <uses-feature android:name="android.hardware.camera" android:required="false"/>
-  <application android:label="课堂白板教师端" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:usesCleartextTraffic="true">
+  <application android:label="课堂白板教师端" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:fullBackupContent="@xml/backup_rules" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:usesCleartextTraffic="true">
     <provider android:name="school.classboard.teacher.PhotoOutput" android:authorities="school.classboard.teacher.nativecall.capture" android:exported="false" android:grantUriPermissions="true"/>
     <activity android:name="school.classboard.teacher.CallActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false"/>
     <activity android:name="school.classboard.teacher.InboxActivity" android:configChanges="orientation|screenSize|keyboardHidden" android:exported="false" android:windowSoftInputMode="adjustResize"/>
@@ -41,14 +41,13 @@
         <category android:name="android.intent.category.DEFAULT"/>
         <data android:mimeType="*/*"/>
       </intent-filter>
+      <!-- 只接收本地媒体 URI，不接管网页链接。分享入口仍使用 ACTION_SEND。 -->
       <intent-filter>
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
+        <data android:scheme="content"/>
+        <data android:scheme="file"/>
         <data android:mimeType="image/*"/>
-      </intent-filter>
-      <intent-filter>
-        <action android:name="android.intent.action.VIEW"/>
-        <category android:name="android.intent.category.DEFAULT"/>
         <data android:mimeType="audio/*"/>
       </intent-filter>
     </activity>

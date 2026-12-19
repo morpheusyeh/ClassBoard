@@ -14,6 +14,11 @@ cc -D_GNU_SOURCE -ffunction-sections -fdata-sections -Wl,--gc-sections tests/rel
 "$scratch/release"
 python3 tests/camera-feed.py
 python3 tests/ios-source-membership.py
+# 预览调速测试仅依赖 JDK，未安装时保留其他平台回归。
+if command -v javac >/dev/null && command -v java >/dev/null; then
+  javac -encoding UTF-8 -d "$scratch" Android/app/src/main/java/school/classboard/teacher/PreviewPacer.java tests/PreviewPacerTest.java
+  java -cp "$scratch" school.classboard.teacher.PreviewPacerTest
+fi
 # 有 Swift 工具链时运行真实坐标与输入队列代码，纯 C 环境保留其他测试。
 if command -v swiftc >/dev/null; then
   python3 tests/ios-control.py

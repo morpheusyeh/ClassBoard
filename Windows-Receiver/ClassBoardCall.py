@@ -188,11 +188,12 @@ def load_config(root=ROOT):
     return f"https://{host}:{port}/b/{room}/station/", key
 
 
-# 摄像头独立限速。桌面共享仍保留原先的截图频率和字节上限。
-CAMERA_GAPS = (1 / 15, 1 / 20, 1 / 12, 1 / 8)
+# HTTPS 回退通道与 WebRTC 独立调速。下表依次为长边、JPEG 质量、字节上限、桌面周期（秒）。
+# 摄像头按相同下标读取 CAMERA_GAPS，等待新帧的时间不计入编码和上传耗时。
+CAMERA_GAPS = (1 / 20, 1 / 25, 1 / 12, 1 / 8)
 VIDEO_TIERS = (
-    (1920, 80, 220000, 0.16),
-    (1280, 78, 140000, 0.13),
+    (1920, 84, 220000, 0.10),
+    (1280, 82, 140000, 0.08),
     (960, 74, 90000, 0.18),
     (854, 70, 65000, 0.26),
 )
@@ -372,7 +373,7 @@ def board_video_track(feed, stop_event):
 
     class BoardVideoTrack(MediaStreamTrack):
         kind = 'video'
-        fps = 15 if feed.source == 'desktop' else CAMERA_FPS
+        fps = 24 if feed.source == 'desktop' else CAMERA_FPS
 
         def __init__(self):
             super().__init__()
@@ -384,15 +385,15 @@ def board_video_track(feed, stop_event):
             if feed.source == 'desktop':
                 from PIL import ImageGrab
                 img = ImageGrab.grab(all_screens=False).convert('RGB')
-                img.thumbnail((960, 540))
+                img.thumbnail((1280, 720))
                 return np.asarray(img), 'rgb24'
             # 等待新帧唤醒，低帧率摄像头不反复缩放编码同一张图。
             img, seq = feed.latest(self.last_seq, 0.20)
             if seq == self.last_seq or img is None:
                 return None, None
             self.last_seq = seq
-            if feed.cv2 is not None and max(img.shape[:2]) > 960:
-                scale = 960.0 / max(img.shape[:2])
+            if feed.cv2 is not None and max(img.shape[:2]) > 1280:
+                scale = 1280.0 / max(img.shape[:2])
                 img = feed.cv2.resize(
                     img,
                     (max(2, round(img.shape[1] * scale) & ~1), max(2, round(img.shape[0] * scale) & ~1)),
@@ -563,7 +564,8 @@ def start_webrtc_worker(base, key, sid, want_video, feed, captured, speaker, loc
                             self.pts += 320
                             return frame
 
-                def boost_sdp_bitrate(sdp, kbps=1200):
+                # SDP 仅提供协商参数，实际码率仍受编码器及链路拥塞控制影响。
+                def boost_sdp_bitrate(sdp, kbps=2400):
                     lines = []
                     in_video = False
                     has_b = False

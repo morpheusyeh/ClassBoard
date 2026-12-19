@@ -112,8 +112,10 @@ final class BoardMedia {
         recordPeak=0;
         int size=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
         if(size<=0)throw new IOException("此设备不支持录音采样率");
-        AudioRecord mic=new AudioRecord(MediaRecorder.AudioSource.MIC,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(size,8192));
+        // 权限可能在界面授权和后台录音之间被撤销，失败时不生成空语音。
+        AudioRecord mic=null;
         try{
+            mic=new AudioRecord(MediaRecorder.AudioSource.MIC,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(size,8192));
             mic.startRecording();
             if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("无法打开麦克风");
             ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] chunk=new byte[4096];
@@ -130,7 +132,12 @@ final class BoardMedia {
                 out.write(chunk,0,n);
             }
             return wave(out.toByteArray());
-        }finally{recordPeak=0;if(mic.getRecordingState()==AudioRecord.RECORDSTATE_RECORDING)mic.stop();mic.release();}
+        }catch(SecurityException denied){
+            throw new IOException("请允许麦克风权限后重试。",denied);
+        }finally{
+            recordPeak=0;
+            if(mic!=null)mic.release();
+        }
     }
     static byte[] decode(Context context,Uri uri)throws Exception{
         MediaExtractor ex=new MediaExtractor();MediaCodec codec=null;

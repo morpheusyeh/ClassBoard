@@ -24,6 +24,12 @@ android {
     buildFeatures {
         buildConfig true
     }
+    // 支持应用内动态切换中英文时保留全量语言资源。
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
     signingConfigs {
         // CI 或本机提供固定签名密钥时复用到 debug 与 release 构建，确保每次生成的 APK 证书一致、可直接覆盖安装。
         debug {
@@ -76,6 +82,13 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+// 与 AppearanceActivity 的局部 Lint 豁免配套，核对最终配置而非中间值。
+androidComponents.finalizeDsl { config ->
+    if (config.bundle.language.enableSplit != false) {
+        throw new GradleException('ClassBoard requires bundled languages for offline language switching')
+    }
+}
+
 dependencies {
     implementation 'com.google.zxing:core:3.5.3'
     implementation fileTree(dir: 'libs', include: ['*.aar'])

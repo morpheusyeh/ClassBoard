@@ -564,7 +564,17 @@ enum RemoteDeckKey: String, CaseIterable, Identifiable {
                     average = smoothed
                     frameMillis = Int(sample.rounded())
                     meanMillis = Int(smoothed.rounded())
-                    // 画面连续静止时逐步放宽轮询间隔（450ms -> 750ms -> 1200ms），画面变化或操控时立即恢复。
+                    // 主预览按整帧周期调速，与 Android PreviewPacer 同步。只有 F3|same 累加静止次数。
+                    // 直连授权失效后恢复中转节奏。先比较再减耗时，防止慢帧造成 UInt64 下溢。
+                    if board.hasDirectPreview(room) && localViewport {
+                        let moving = original ? (remoteControl ? 67 : 83) : (remoteControl ? 40 : 50)
+                        let interval = unchangedFrames >= 6 ? (remoteControl ? 100 : 350)
+                            : unchangedFrames >= 3 ? (remoteControl ? 67 : 160) : moving
+                        let period = UInt64(interval) * 1_000_000
+                        try await Task.sleep(nanoseconds: max(5_000_000, period > elapsed ? period - elapsed : 0))
+                        continue
+                    }
+                    // 中转及小窗保持较低轮询频率。
                     let viewingDelay: UInt64 = unchangedFrames >= 5 ? 1_200_000_000 : unchangedFrames >= 2 ? 750_000_000 : 450_000_000
                     let editingDelay: UInt64 = unchangedFrames >= 3 ? 480_000_000 : 220_000_000
                     let target: UInt64 = remoteControl ? 150_000_000 : onPhotoDrag != nil ? editingDelay : viewingDelay

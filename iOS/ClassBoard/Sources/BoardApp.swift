@@ -456,6 +456,13 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     }()
 
+    // 仅查询当前会话有效的直连，调节帧率本身不触发授权或网络探测。
+    func hasDirectPreview(_ room: Connection) -> Bool {
+        if room.base.scheme == "http" { return true }
+        guard let route = localRoutes[room.base] else { return false }
+        return route.account == room.token && route.expires > ProcessInfo.processInfo.systemUptime
+    }
+
     // 同网探测只提供候选地址。校验临时授权后才能复用连接，学校令牌不应直接交给候选地址。
     private func localRoute(for room: Connection, cachedOnly: Bool = false) async -> LocalBoardRoute? {
         guard room.base.scheme == "https", !room.token.isEmpty,

@@ -1,5 +1,13 @@
 # 当前开发进度
 
+- 已核对[移动端预览与视频调速参数](docs/network-performance.md)。后续按[验收说明](docs/verification.md)分别记录直连、中转、WebRTC 和 HTTPS 的真机结果。当前未测得实际帧率或延迟改善幅度。
+
+- 本地 Android 3.6.17（33）Debug APK、AAB、Lint、预览节奏测试、MinGW x64 白板编译和跨端回归通过。待 Xcode 编译与同网真机测量，未发布。 Android Lint 0 错误、0 警告，已核对 AAB 语言拆分配置。
+
+- 已修复 **Android「媒体」子页底部操作栏按钮重复叠加** 及 **全部 13 类 Android Lint 警告**（[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)、[CallActivity.java](Android/app/src/main/java/school/classboard/teacher/CallActivity.java)、[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java)、[InboxActivity.java](Android/app/src/main/java/school/classboard/teacher/InboxActivity.java)、[PhotoAdjustActivity.java](Android/app/src/main/java/school/classboard/teacher/PhotoAdjustActivity.java)、[PhotoDrag.java](Android/app/src/main/java/school/classboard/teacher/PhotoDrag.java)、[InboxPushManager.java](Android/app/src/main/java/school/classboard/teacher/InboxPushManager.java)、[InboxPushService.java](Android/app/src/main/java/school/classboard/teacher/InboxPushService.java)、[QrScannerActivity.java](Android/app/src/main/java/school/classboard/teacher/QrScannerActivity.java)、[AndroidManifest.xml](Android/app/src/main/AndroidManifest.xml)、[build.gradle](Android/app/build.gradle) 及图标/备份/快捷方式资源）：原地切换媒体/课堂子页前清空底部操作栏并同步显隐；加固 WebRTC 同源与按需媒体权限；补齐数据提取排除规则、电池优化引导说明、12 处触摸无障碍、录音波形零分配绘制、纯白通知小图标、Android 13 单色图标、API 25 快捷方式资源目录及 `SetTextI18n` 格式化（9 个 Java 文件括号配平与 9 个 XML 文件解析校验全部通过，本地构建与 Lint 通过，待真机验收）。
+
+- 此前 Android 本地录音修复版 lintDebug 为 0 错误、63 警告。已安装到测试手机，待复测权限撤销和实际录音，未替换线上正式包。
+
 - 已修复 **Android 端更换外观/语言设置后卡死**（[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java)、[AppearanceActivity.java](Android/app/src/main/java/school/classboard/teacher/AppearanceActivity.java)、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)）：取消脆弱的 `readyCount` 计数跳过，改为与当前偏好值比对后才保存并延迟到下一帧 `recreate()`，并跨重建保留 `RESULT_OK` 通知主页面同步刷新（正式包已发布，手机已覆盖安装同源码调试包，待真机交互复测）。
 
 - v3.6.17 已通过 WSL 回归和全端 Actions 构建，学校服务端及五个下载项均已更新。教室设备升级及真机联调待验收。

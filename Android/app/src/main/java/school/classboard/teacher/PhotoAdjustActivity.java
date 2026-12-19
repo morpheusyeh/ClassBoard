@@ -2,6 +2,7 @@
 // 调整期间保持 LiveSpeechSession 实时讲话不断开，并可在顶栏一键结束讲话。
 package school.classboard.teacher;
 
+import android.annotation.SuppressLint;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
@@ -26,7 +27,8 @@ public final class PhotoAdjustActivity extends AppearanceActivity implements Liv
     private volatile boolean running, workerBusy;
     private String frameHash = "00000000";
     private Bitmap lastBitmap;
-    private float lastX, lastY;
+    private float downX, downY, lastX, lastY;
+    private boolean dragMoved;
     private int accDx, accDy;
 
     private int dp(int n) { return BoardAppearance.dp(this, n); }
@@ -94,7 +96,7 @@ public final class PhotoAdjustActivity extends AppearanceActivity implements Liv
         preview.setBackground(ui.rounded(this, Color.BLACK, 14));
         preview.setClipToOutline(true);
         preview.setContentDescription("拖动以移动白板上的图片");
-        preview.setOnTouchListener((v, e) -> handleDrag(e));
+        attachPreviewDrag(preview);
         root.addView(preview, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout controls = new LinearLayout(this);
@@ -157,15 +159,24 @@ public final class PhotoAdjustActivity extends AppearanceActivity implements Liv
         b.setOnClickListener(v -> action.run());
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private void attachPreviewDrag(ImageView target) {
+        target.setOnTouchListener((v, e) -> handleDrag(e));
+    }
+
     private boolean handleDrag(MotionEvent e) {
         Drawable d = preview.getDrawable();
         if (d == null) return false;
         int act = e.getActionMasked();
+        int slop = ViewConfiguration.get(this).getScaledTouchSlop();
         if (act == MotionEvent.ACTION_DOWN) {
-            lastX = e.getX(); lastY = e.getY();
+            downX = lastX = e.getX();
+            downY = lastY = e.getY();
+            dragMoved = false;
             return true;
         }
         if (act == MotionEvent.ACTION_MOVE || act == MotionEvent.ACTION_UP) {
+            if (!dragMoved && Math.hypot(e.getX() - downX, e.getY() - downY) > slop) dragMoved = true;
             double scale = Math.min((double) preview.getWidth() / Math.max(1, d.getIntrinsicWidth()),
                     (double) preview.getHeight() / Math.max(1, d.getIntrinsicHeight()));
             accDx += (int) Math.round((e.getX() - lastX) * 10000.0 / Math.max(1.0, d.getIntrinsicWidth() * scale));
@@ -177,6 +188,7 @@ public final class PhotoAdjustActivity extends AppearanceActivity implements Liv
                 accDx = 0; accDy = 0;
                 if (x != 0 || y != 0) enqueueMove(x, y);
             }
+            if (act == MotionEvent.ACTION_UP && !dragMoved) preview.performClick();
             return true;
         }
         return true;

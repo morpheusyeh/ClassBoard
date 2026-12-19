@@ -98,7 +98,8 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex,int delt
     H target=GetDC(owner),full=0,small=0,src=0,dst=0,bitmap=0,encoded=0,global=0;
     if(desktop==3&&(r.right>8192||r.bottom>8192||(uint64_t)r.right*r.bottom>9000000))
         desktop=2;
-    int limit=desktop==3?8192:desktop==2?1920:800;
+    // 只提高课堂展示（desktop=0）的长边上限，旧桌面档保留 800。桌面权限由入口另行校验。
+    int limit=desktop==3?8192:desktop==2?1920:desktop?800:1280;
     int w=r.right>limit?limit:r.right,h=(int)((uint64_t)w*r.bottom/r.right);
     if(h>limit){h=limit;w=(int)((uint64_t)h*r.right/r.bottom);}
     if(h<1)h=1;if(w<1)w=1;
@@ -142,11 +143,12 @@ static int lesson_frame_ex(Command *cmd,int desktop,const char *prevHex,int delt
             GdipDisposeImage(bitmap);bitmap=crop;maxBytes-=10;
         }else area.w=0;
     }
-    const U qualities[]={0,55,35};
-    // 连续复杂帧沿用上次满足大小限制的质量档。留出空间后逐档恢复，避免每帧都重编码三次。
+    // 原画优先保留细字边缘，沿用包体上限；复杂画面降质量后仍可回退至高清。
+    const U qualities[]={desktop==3?90u:82u,65,45,32};
+    // 从最近可用档开始编码。小于预算一半时，下一帧尝试提升一档，避免复杂画面反复试遍所有档。
     static unsigned preferred[4];
     unsigned mode=desktop>=2&&desktop<=3?(unsigned)desktop:0;
-    unsigned attempts=mode?3:1;
+    unsigned attempts=4;
     for(unsigned i=preferred[mode];i<attempts;i++){
         if(encode_preview(bitmap,&jpeg,qualities[i],&encoded,&global))count=GlobalSize(global);
         if(count&&count<=maxBytes){

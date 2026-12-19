@@ -122,6 +122,7 @@ final class BoardApi {
         final int kind;
         final Bitmap bitmap;
         final String hash;
+        // F1/F3 的界面读数在收完响应时采样，未计入后续解码。调速另计完整周期。
         final int elapsedMs;
 
         PreviewResult(int kind, Bitmap bitmap, String hash, int elapsedMs) {
@@ -338,6 +339,7 @@ final class BoardApi {
         String prefix = "request|" + grant.id + "|" + serial + "|" + action + "|" + (revision == null ? -1 : revision) + "|";
         String sigHex = BoardSession.toHex(hmacSha256(grant.key, bytes(prefix + BoardSession.sha256Hex(payload))));
         HttpURLConnection conn = (HttpURLConnection) new URL(grant.address + "/api/" + action).openConnection();
+        boolean verified = false;
         try {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(Math.min(1200, timeoutMs));
@@ -355,7 +357,9 @@ final class BoardApi {
                 out.write(payload);
             }
             int code = conn.getResponseCode();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            int length = conn.getContentLength();
+            if (length > 4 * 1024 * 1024) throw new IOException("白板响应过大");
+            ByteArrayOutputStream out = new ByteArrayOutputStream(length >= 0 ? length : 8192);
             try (InputStream in = code == 200 ? conn.getInputStream() : conn.getErrorStream()) {
                 if (in != null) {
                     byte[] buf = new byte[8192];
@@ -373,9 +377,11 @@ final class BoardApi {
             byte[] expected = hmacSha256(grant.key, bytes("response|" + grant.id + "|" + serial + "|" + code + "|" + BoardSession.sha256Hex(resp)));
             if (!Arrays.equals(sig, expected)) throw new IOException("局域网连接已失效。请重试。");
             if (code != 200) throw new Failure(code, new String(resp, StandardCharsets.UTF_8));
+            verified = true;
             return resp;
         } finally {
-            conn.disconnect();
+            // 仅读完且验签成功才允许连接池复用。下一次请求仍生成独立序号并双向验签。
+            if (!verified) conn.disconnect();
         }
     }
 
@@ -679,7 +685,8 @@ final class BoardApi {
                             LOCAL_GRANTS.remove(conn.base);
                             NEXT_LOCAL_PROBE.put(conn.base, SystemClock.elapsedRealtime() + 4000L);
                         }
-                        if (!"status".equals(action) && !observing && !isUpload) {
+                        // 点击可能已执行但回执丢失，不能切到中转再发同一条输入。
+                        if (interactive || (!"status".equals(action) && !observing && !isUpload)) {
                             throw new IOException("局域网连接已失效。请重试。");
                         }
                     }
@@ -844,6 +851,11 @@ final class BoardApi {
         return callText(conn, action, payload, revision, true, false);
     }
 
+    // 只查询直连状态供预览调速，不能据此授予桌面权限或发起网络探测。
+    static boolean hasDirectPreview(BoardSession.Connection room) {
+        return room.isLan() || resolveLocalRoute(room, true) != null;
+    }
+
     // 高清主屏幕预览：支持 hdframe5/hdframe4 差分补丁 D1 与旧版回退，记录单次取帧耗时。
     static boolean supportsOriginalPreview(BoardSession.Connection conn) {
         if (conn == null || !conn.isSchool()) return false;
@@ -854,7 +866,7 @@ final class BoardApi {
             PREVIEW_LEVELS.put(conn.base, orig ? 3 : 2);
             return orig;
         } catch (Exception e) {
-            PREVIEW_LEVELS.put(conn.base, 2);
+            // 网络超时不等同于旧版，下一次打开时重新探测。
             return false;
         }
     }
@@ -887,7 +899,7 @@ final class BoardApi {
                     if (raw.length == 7 && raw[3] == 's' && raw[4] == 'a' && raw[5] == 'm' && raw[6] == 'e') {
                         return new PreviewResult(PreviewResult.KIND_UNCHANGED, null, h, elapsed);
                     }
-                    if (raw.length == 10 && raw[3] == 's' && raw[4] == 't' && raw[5] == 'o' && raw[6] == 'p') {
+                    if (Arrays.equals(raw, bytes("F3|stopped"))) {
                         return new PreviewResult(PreviewResult.KIND_STOPPED, null, null, elapsed);
                     }
                     if (raw.length > 12 && raw[11] == '|') {

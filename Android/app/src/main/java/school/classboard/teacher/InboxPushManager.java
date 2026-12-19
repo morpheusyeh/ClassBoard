@@ -70,7 +70,6 @@ final class InboxPushManager {
     }
 
     static boolean isIgnoringBatteryOptimizations(Context ctx) {
-        if (Build.VERSION.SDK_INT < 23) return true;
         PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
         return pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
     }
@@ -131,11 +130,7 @@ final class InboxPushManager {
         PendingIntent pi = wakeAlarmPendingIntent(ctx);
         long triggerAt = SystemClock.elapsedRealtime() + WAKE_ALARM_INTERVAL_MS;
         try {
-            if (Build.VERSION.SDK_INT >= 23) {
-                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
-            } else {
-                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
-            }
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
         } catch (Exception ignored) {}
     }
 
@@ -149,7 +144,7 @@ final class InboxPushManager {
 
     private static PendingIntent wakeAlarmPendingIntent(Context ctx) {
         Intent i = new Intent(ctx, InboxWakeReceiver.class).setAction(InboxWakeReceiver.ACTION_WAKE_POLL);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getBroadcast(ctx, WAKE_ALARM_REQ, i, flags);
     }
 
@@ -330,13 +325,13 @@ final class InboxPushManager {
             Intent open = new Intent(ctx, InboxActivity.class)
                     .putExtra("roomBase", room.base)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
             int notifId = 3000 + Math.abs(room.base.hashCode() % 10000);
             PendingIntent pi = PendingIntent.getActivity(ctx, notifId, open, flags);
             Notification.Builder nb = Build.VERSION.SDK_INT >= 26
                     ? new Notification.Builder(ctx, CHANNEL_MESSAGES)
                     : new Notification.Builder(ctx);
-            nb.setSmallIcon(R.drawable.teacher_icon)
+            nb.setSmallIcon(R.drawable.ic_stat_classboard)
               .setContentTitle(title)
               .setContentText(body.toString())
               .setTicker(title + "：" + body)
@@ -363,12 +358,12 @@ final class InboxPushManager {
         if (nm == null) return;
         Intent open = new Intent(ctx, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent pi = PendingIntent.getActivity(ctx, 2999, open, flags);
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(ctx, CHANNEL_MESSAGES)
                 : new Notification.Builder(ctx);
-        nb.setSmallIcon(R.drawable.teacher_icon)
+        nb.setSmallIcon(R.drawable.ic_stat_classboard)
           .setContentTitle("课堂白板 · 推送测试")
           .setContentText("信息推送已启用，收到白板来信和学生反馈时将在此提醒。")
           .setTicker("课堂白板 · 推送测试")

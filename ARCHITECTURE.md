@@ -1,5 +1,7 @@
 # ClassBoard 软件架构
 
+移动端主预览由客户端串行拉取。学校账号通过有效直连授权获取桌面，直连失效时允许只读预览回退到学校 HTTPS。配对码连接只获取课堂展示。Android 的 `PreviewPacer` 和 iOS 的 `HDCanvas` 分别根据路径、画质和连续相同帧次数调节周期。Android 每个预览循环最多保留一张待显示位图。具体参数与[性能说明](docs/network-performance.md)同步维护。
+
 Linux 的 quiet 表以教室为单位保存每日时段、时区偏移与独立的 manual 开关。任一条件成立即进入免打扰，既有数据库启动时增量迁移。
 
 Android 的 OfflineAsrManager 在单线程队列中使用和释放原生识别器，录音线程独占麦克风。AsrModelStore 先将 asr 备份为 asr_backup，再将已验证的 asr_staging 切换为 asr。切换中断时优先读取正式目录，缺失时读取备份。

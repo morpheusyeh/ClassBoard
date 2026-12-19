@@ -5,6 +5,7 @@
 package school.classboard.teacher;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
@@ -140,12 +141,13 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
 
     private SharedPreferences pref;
     private BoardSession.RoomStore store;
-    private BoardSession.Connection activeRoom;
+    private volatile BoardSession.Connection activeRoom;
     private boolean showingConnectScreen;
     private int activeTab = 0;      // 0=文字 1=白板画面 2=媒体 3=课堂
     private int mediaSubTab = 0;    // 0=图片 1=语音 2=文件
     private int classSubTab = 0;    // 0=播放设置 1=任务队列 2=课堂工具
-    private boolean busy, active, checkingPresence, checkingInbox;
+    private boolean busy, checkingPresence, checkingInbox;
+    private volatile boolean active;
     private String pendingShortcut;
 
     // 连接页输入缓存
@@ -178,8 +180,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     private Button fileSendBtn, fileCancelBtn;
 
     // 内嵌白板预览与远程操控状态
-    private boolean boardPreviewPlaying = true, boardOriginalQuality = false, boardSupportsOriginal = false;
-    private boolean boardRemoteCtrl = false, boardPreviewReady = false;
+    private boolean boardPreviewPlaying = true, boardPreviewReady;
+    private volatile boolean boardOriginalQuality, boardSupportsOriginal, boardRemoteCtrl;
     private int boardClickMode = 76;
     private float boardZoom = 1f, boardPanX = 0f, boardPanY = 0f, boardBrowseX, boardBrowseY;
     private float boardMultiPrevX, boardMultiPrevY;
@@ -189,10 +191,9 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     private RectF boardVisibleViewport = new RectF(0f, 0f, 1f, 1f);
     private float boardDownX, boardDownY;
     private boolean boardDragMoved;
-    private Bitmap boardLastBitmap;
-    private String boardLastHash = "00000000";
+    private final Object previewWake = new Object();
     private volatile int remoteInputGen;
-    private int previewSessionToken = 0;
+    private volatile int previewSessionToken;
     private ImageView activePreviewImage;
     private TextView activePreviewMeta;
     private Button boardQualityBtn;
@@ -229,6 +230,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
 
     // 页面核心控件引用
     private LinearLayout root, page, bottomActionBar;
+    private View bottomActionBarSep;
     private ScrollView scroll;
     private TextView notice, headerStatusView, feedbackTextView;
     private LinearLayout feedbackCardBox;
@@ -556,9 +558,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
 
         getWindow().setStatusBarColor(ui.bg);
         getWindow().setNavigationBarColor(ui.surface);
-        if (Build.VERSION.SDK_INT >= 23) {
-            getWindow().getDecorView().setSystemUiVisibility(ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-        }
+        getWindow().getDecorView().setSystemUiVisibility(ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -749,7 +749,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             });
         }
         TextView title = new TextView(this);
-        title.setText(tr("连接教室") + " · " + appVer());
+        title.setText(String.format(Locale.getDefault(), "%s · %s", tr("连接教室"), appVer()));
         title.setTextSize(20);
         title.setTextColor(ui.ink);
         ui.styleText(title, true);
@@ -1051,14 +1051,12 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
 
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        // 固定底部操作栏（若当前页添加了操作按钮则显示）
-        if (bottomActionBar.getChildCount() > 0) {
-            View sep1 = new View(this);
-            sep1.setBackgroundColor(ui.line);
-            root.addView(sep1, new LinearLayout.LayoutParams(-1, dp(1)));
-            bottomActionBar.setVisibility(View.VISIBLE);
-            root.addView(bottomActionBar, new LinearLayout.LayoutParams(-1, -2));
-        }
+        // 固定底部操作栏：始终挂载到根布局并按按钮数显隐，确保原地切换子页时同步更新而不重复叠加。
+        bottomActionBarSep = new View(this);
+        bottomActionBarSep.setBackgroundColor(ui.line);
+        root.addView(bottomActionBarSep, new LinearLayout.LayoutParams(-1, dp(1)));
+        root.addView(bottomActionBar, new LinearLayout.LayoutParams(-1, -2));
+        syncBottomActionBarVisibility();
 
         // 底部 4 标签栏（支持左右滑动切换标签）
         View navSep = new View(this);
@@ -1095,6 +1093,22 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         refreshState();
     }
 
+    private void syncBottomActionBarVisibility() {
+        if (bottomActionBar == null) return;
+        int vis = bottomActionBar.getChildCount() > 0 ? View.VISIBLE : View.GONE;
+        bottomActionBar.setVisibility(vis);
+        if (bottomActionBarSep != null) bottomActionBarSep.setVisibility(vis);
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void preventScrollIntercept(View target) {
+        target.setOnTouchListener((v, ev) -> {
+            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+            return false;
+        });
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
     private void attachTabBarSwipe(View nav) {
         final float[] downX = {0f};
         nav.setOnTouchListener((v, e) -> {
@@ -1265,7 +1279,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         Runnable updateCounter = () -> {
             String s = editor.getText().toString();
             int lines = s.isEmpty() ? 0 : s.split("\r\n|[\r\n]", -1).length;
-            counter.setText(s.length() + " / 600 · " + lines + " / 16 " + tr("行"));
+            counter.setText(String.format(Locale.getDefault(), "%d / 600 · %d / 16 %s", s.length(), lines, tr("行")));
             counter.setTextColor(lines > 16 ? ui.red : ui.subtle);
         };
         updateCounter.run();
@@ -1279,7 +1293,10 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         chipButton(editBar, tr("语音输入"), false, () -> dictate(REQ_DICTATE_DRAFT, tr("请口述要发送的通知")));
         chipButton(editBar, tr("粘贴"), false, () -> {
             String p = readClipboard();
-            if (!p.isEmpty()) editor.setText(editor.getText().toString() + p);
+            if (!p.isEmpty()) {
+                String merged = editor.getText().toString() + p;
+                editor.setText(merged);
+            }
         });
         chipButton(editBar, tr("复制"), false, () -> {
             String s = editor.getText().toString();
@@ -1515,55 +1532,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             }
         });
         img.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> applyBoardMatrix(img));
-        img.setOnTouchListener((v, e) -> {
-            if (boardRemoteCtrl) return handleInlineRemoteTouch(img, e, scaleDetector);
-            scaleDetector.onTouchEvent(e);
-            int act = e.getActionMasked();
-            // 在画面区域内主动拦截父级 ScrollView 滚动，确保双指缩放与单指拖动不被外层列表抢走。
-            if (v.getParent() != null) {
-                boolean disallow = act != MotionEvent.ACTION_UP && act != MotionEvent.ACTION_CANCEL;
-                v.getParent().requestDisallowInterceptTouchEvent(disallow);
-            }
-            if (e.getPointerCount() >= 2) {
-                float cx = (e.getX(0) + e.getX(1)) * 0.5f;
-                float cy = (e.getY(0) + e.getY(1)) * 0.5f;
-                if (!boardMultiTouch || act == MotionEvent.ACTION_POINTER_DOWN) {
-                    boardMultiTouch = true;
-                    boardMultiPrevX = cx;
-                    boardMultiPrevY = cy;
-                } else if (act == MotionEvent.ACTION_MOVE) {
-                    if (boardZoom > 1.01f) {
-                        boardPanX += cx - boardMultiPrevX;
-                        boardPanY += cy - boardMultiPrevY;
-                        applyBoardMatrix(img);
-                    }
-                    boardMultiPrevX = cx;
-                    boardMultiPrevY = cy;
-                }
-                return true;
-            }
-            if (act == MotionEvent.ACTION_DOWN) {
-                boardMultiTouch = false;
-                boardBrowseX = e.getX();
-                boardBrowseY = e.getY();
-            } else if (act == MotionEvent.ACTION_POINTER_UP) {
-                int rem = e.getActionIndex() == 0 ? 1 : 0;
-                if (rem < e.getPointerCount()) {
-                    boardBrowseX = e.getX(rem);
-                    boardBrowseY = e.getY(rem);
-                }
-                boardMultiTouch = false;
-            } else if (act == MotionEvent.ACTION_MOVE && !scaleDetector.isInProgress() && !boardMultiTouch && e.getPointerCount() == 1 && boardZoom > 1.01f) {
-                boardPanX += e.getX() - boardBrowseX;
-                boardPanY += e.getY() - boardBrowseY;
-                applyBoardMatrix(img);
-                boardBrowseX = e.getX();
-                boardBrowseY = e.getY();
-            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                boardMultiTouch = false;
-            }
-            return true;
-        });
+        attachInlineBoardTouch(img, scaleDetector);
 
         // 缩放与画质栏（所有切换均为原地更新，不重建整页）
         LinearLayout zoomRow = row(box);
@@ -1573,7 +1542,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         if (activeRoom.isSchool()) {
             boardQualityBtn = chipButton(zoomRow, tr(boardOriginalQuality ? "原画" : "高清"), boardOriginalQuality, () -> {
                 boardOriginalQuality = !boardOriginalQuality;
-                boardLastHash = "00000000";
+                wakePreview();
                 updateInlineBoardControls();
             });
             boardQualityBtn.setVisibility(boardSupportsOriginal ? View.VISIBLE : View.GONE);
@@ -1691,13 +1660,21 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         }
     }
 
+    private void wakePreview() {
+        synchronized (previewWake) { previewWake.notifyAll(); }
+    }
+
     private void startPreviewLoop(final ImageView targetView, final TextView metaView, final boolean compact) {
         final int token = ++previewSessionToken;
         final BoardSession.Connection room = activeRoom;
-        boardLastHash = "00000000";
-        boardLastBitmap = null;
+        wakePreview();
         boardPreviewReady = false;
         previewExecutor.execute(() -> {
+            if (token != previewSessionToken) return;
+            PreviewPacer pacer = new PreviewPacer();
+            String boardLastHash = "00000000";
+            Bitmap boardLastBitmap = null;
+            boolean lastOriginal = false;
             if (!compact && room.isSchool() && !boardSupportsOriginal) {
                 if (BoardApi.supportsOriginalPreview(room)) {
                     boardSupportsOriginal = true;
@@ -1708,11 +1685,28 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                     });
                 }
             }
-            while (active && token == previewSessionToken && activeRoom != null && activeRoom.base.equals(room.base)) {
+            while (active && token == previewSessionToken) {
+                if (pacer.pendingDisplay) {
+                    SystemClock.sleep(16);
+                    continue;
+                }
+                // 刷新班级列表会重建对象。仅连接或凭据变化时废弃旧帧链。
+                BoardSession.Connection current = activeRoom;
+                if (current == null || !room.base.equals(current.base)
+                        || !room.token.equals(current.token) || !room.pin.equals(current.pin)) break;
+                long delay = 750;
+                long started = SystemClock.elapsedRealtime();
                 try {
                     boolean orig = !compact && boardSupportsOriginal && boardOriginalQuality;
+                    // 切换画质不能沿用上一分辨率的差分基准。
+                    if (lastOriginal != orig) boardLastHash = "00000000";
+                    lastOriginal = orig;
                     BoardApi.PreviewResult res = BoardApi.previewFrame(room, boardLastHash, orig, boardLastBitmap);
                     if (token != previewSessionToken) break;
+                    if (res.kind != BoardApi.PreviewResult.KIND_IDLE) {
+                        delay = pacer.delay(BoardApi.hasDirectPreview(room), boardRemoteCtrl, compact, orig,
+                                res.kind == BoardApi.PreviewResult.KIND_UNCHANGED, SystemClock.elapsedRealtime() - started);
+                    }
                     if (res.kind == BoardApi.PreviewResult.KIND_STOPPED) {
                         runOnUiThread(() -> {
                             if (token != previewSessionToken) return;
@@ -1728,25 +1722,27 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                             if (token != previewSessionToken) return;
                             boardPreviewReady = false;
                             targetView.setImageDrawable(null);
-                            metaView.setText(tr("白板当前待机") + " · " + res.elapsedMs + "ms");
+                            metaView.setText(String.format(Locale.getDefault(), "%s · %dms", tr("白板当前待机"), res.elapsedMs));
                         });
                     } else if (res.kind == BoardApi.PreviewResult.KIND_IMAGE && res.bitmap != null) {
                         boardLastHash = res.hash != null ? res.hash : "00000000";
                         boardLastBitmap = res.bitmap;
                         final Bitmap bmp = res.bitmap;
-                        final String tag = (orig ? tr("原画") : tr("高清")) + " · " + res.elapsedMs + "ms";
+                        final String tag = String.format(Locale.getDefault(), "%s · %dms", orig ? tr("原画") : tr("高清"), res.elapsedMs);
+                        pacer.pendingDisplay = true;
                         runOnUiThread(() -> {
+                            pacer.pendingDisplay = false;
                             if (token != previewSessionToken) return;
                             targetView.setImageBitmap(bmp);
                             if (!compact) applyBoardMatrix(targetView);
                             boardPreviewReady = true;
-                            metaView.setText(tag + (boardRemoteCtrl ? tr(" · 远程操控中") : ""));
+                            metaView.setText(String.format(Locale.getDefault(), "%s%s", tag, boardRemoteCtrl ? tr(" · 远程操控中") : ""));
                         });
                     } else if (res.kind == BoardApi.PreviewResult.KIND_UNCHANGED) {
-                        final String tag = (orig ? tr("原画") : tr("高清")) + " · " + res.elapsedMs + "ms";
+                        final String tag = String.format(Locale.getDefault(), "%s · %dms", orig ? tr("原画") : tr("高清"), res.elapsedMs);
                         runOnUiThread(() -> {
                             if (token != previewSessionToken) return;
-                            metaView.setText(tag + (boardRemoteCtrl ? tr(" · 远程操控中") : ""));
+                            metaView.setText(String.format(Locale.getDefault(), "%s%s", tag, boardRemoteCtrl ? tr(" · 远程操控中") : ""));
                         });
                     }
                 } catch (Exception e) {
@@ -1757,7 +1753,10 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                         metaView.setText(msg);
                     });
                 }
-                try { Thread.sleep(boardRemoteCtrl ? 250 : 750); } catch (InterruptedException e) { break; }
+                synchronized (previewWake) {
+                    if (token != previewSessionToken) break;
+                    try { previewWake.wait(delay); } catch (InterruptedException e) { break; }
+                }
             }
         });
     }
@@ -1792,6 +1791,71 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             if (ri > l && b > t) boardVisibleViewport = new RectF(l, t, ri, b);
             else boardVisibleViewport = new RectF(0f, 0f, 1f, 1f);
         }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void attachInlineBoardTouch(ImageView img, ScaleGestureDetector scaleDetector) {
+        final float[] down = new float[2];
+        final boolean[] moved = new boolean[1];
+        final int slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        img.setOnTouchListener((v, e) -> {
+            if (boardRemoteCtrl) return handleInlineRemoteTouch(img, e, scaleDetector);
+            scaleDetector.onTouchEvent(e);
+            int act = e.getActionMasked();
+            // 在画面区域内主动拦截父级 ScrollView 滚动，确保双指缩放与单指拖动不被外层列表抢走。
+            if (v.getParent() != null) {
+                boolean disallow = act != MotionEvent.ACTION_UP && act != MotionEvent.ACTION_CANCEL;
+                v.getParent().requestDisallowInterceptTouchEvent(disallow);
+            }
+            if (e.getPointerCount() >= 2) {
+                moved[0] = true;
+                float cx = (e.getX(0) + e.getX(1)) * 0.5f;
+                float cy = (e.getY(0) + e.getY(1)) * 0.5f;
+                if (!boardMultiTouch || act == MotionEvent.ACTION_POINTER_DOWN) {
+                    boardMultiTouch = true;
+                    boardMultiPrevX = cx;
+                    boardMultiPrevY = cy;
+                } else if (act == MotionEvent.ACTION_MOVE) {
+                    if (boardZoom > 1.01f) {
+                        boardPanX += cx - boardMultiPrevX;
+                        boardPanY += cy - boardMultiPrevY;
+                        applyBoardMatrix(img);
+                    }
+                    boardMultiPrevX = cx;
+                    boardMultiPrevY = cy;
+                }
+                return true;
+            }
+            if (act == MotionEvent.ACTION_DOWN) {
+                boardMultiTouch = false;
+                moved[0] = false;
+                down[0] = boardBrowseX = e.getX();
+                down[1] = boardBrowseY = e.getY();
+            } else if (act == MotionEvent.ACTION_POINTER_UP) {
+                int rem = e.getActionIndex() == 0 ? 1 : 0;
+                if (rem < e.getPointerCount()) {
+                    boardBrowseX = e.getX(rem);
+                    boardBrowseY = e.getY(rem);
+                }
+                moved[0] = true;
+                boardMultiTouch = false;
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                if (!moved[0] && Math.hypot(e.getX() - down[0], e.getY() - down[1]) > slop) moved[0] = true;
+                if (!scaleDetector.isInProgress() && !boardMultiTouch && e.getPointerCount() == 1 && boardZoom > 1.01f) {
+                    boardPanX += e.getX() - boardBrowseX;
+                    boardPanY += e.getY() - boardBrowseY;
+                    applyBoardMatrix(img);
+                    boardBrowseX = e.getX();
+                    boardBrowseY = e.getY();
+                }
+            } else if (act == MotionEvent.ACTION_UP) {
+                if (!moved[0] && !boardMultiTouch) v.performClick();
+                boardMultiTouch = false;
+            } else if (act == MotionEvent.ACTION_CANCEL) {
+                boardMultiTouch = false;
+            }
+            return true;
+        });
     }
 
     private boolean handleInlineRemoteTouch(ImageView img, MotionEvent e, ScaleGestureDetector scale) {
@@ -1846,6 +1910,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             if (boardClickMode == 76 && boardDragMoved) sendInlineRemote(dragPkt(start[0], start[1], end[0], end[1]));
             else sendInlineRemote(mousePkt(boardClickMode, end[0], end[1]));
             boardLastRemotePt = end;
+            if (!boardDragMoved) img.performClick();
             return true;
         }
         if (act == MotionEvent.ACTION_CANCEL) {
@@ -1882,15 +1947,19 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         if (pkt == null || activeRoom == null || !boardRemoteCtrl) return;
         final int gen = remoteInputGen;
         final BoardSession.Connection target = activeRoom;
+        final int session = previewSessionToken;
+        final long queuedAt = SystemClock.elapsedRealtime();
         try {
             remoteInputExec.execute(() -> {
-                if (gen != remoteInputGen) return;
+                if (gen != remoteInputGen || session != previewSessionToken
+                        || SystemClock.elapsedRealtime() - queuedAt > 3000) return;
                 try {
                     BoardApi.remoteInput(target, pkt);
+                    wakePreview();
                 } catch (Exception e) {
                     final String msg = error(e);
                     runOnUiThread(() -> {
-                        if (isDestroyed()) return;
+                        if (isDestroyed() || gen != remoteInputGen || session != previewSessionToken) return;
                         if (msg.contains("已停止远程桌面操控")) {
                             boardRemoteCtrl = false;
                             updateInlineBoardControls();
@@ -2030,6 +2099,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         fileSendBtn = null;
         fileCancelBtn = null;
         container.removeAllViews();
+        if (bottomActionBar != null) bottomActionBar.removeAllViews();
         LinearLayout outerPage = page;
         page = container;
         try {
@@ -2038,6 +2108,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             else renderFileSubTab();
         } finally {
             page = outerPage;
+            syncBottomActionBarVisibility();
         }
     }
 
@@ -2436,6 +2507,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
     // 原地切换课堂子功能区，保持顶栏与三项切换按钮不动；首次切入播放设置或任务队列时按需拉取 list4。
     private void renderClassSubContent(LinearLayout container) {
         container.removeAllViews();
+        if (bottomActionBar != null) bottomActionBar.removeAllViews();
         if (!planLoaded && classSubTab != 2) {
             loadPlanData(false);
         }
@@ -2447,6 +2519,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             else renderToolsSubTab();
         } finally {
             page = outerPage;
+            syncBottomActionBarVisibility();
         }
     }
 
@@ -2842,10 +2915,7 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             np.setDescendantFocusability(NumberPicker.FOCUS_BLOCK_DESCENDANTS);
             np.setFormatter(val -> String.format(Locale.US, "%02d %s", val, u));
             // 拨动滚轮时阻止外层 ScrollView 抢占竖向滑动手势。
-            np.setOnTouchListener((v, ev) -> {
-                if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
-                return false;
-            });
+            preventScrollIntercept(np);
             LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(0, dp(148), 1f);
             wheelBox.addView(np, pLp);
         }
@@ -3277,9 +3347,10 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             @Override protected void onDraw(Canvas c) {
                 p.setColor(ui.red);
                 float w = getWidth() / (float) hist.length, h = getHeight();
+                float r = dp(2);
                 for (int i = 0; i < hist.length; i++) {
                     float bh = Math.max(dp(3), h * hist[i] / 100f), x = i * w + w * 0.2f;
-                    c.drawRoundRect(new RectF(x, (h - bh) / 2, x + w * 0.6f, (h + bh) / 2), dp(2), dp(2), p);
+                    c.drawRoundRect(x, (h - bh) / 2f, x + w * 0.6f, (h + bh) / 2f, r, r, p);
                 }
             }
         };
@@ -3299,8 +3370,8 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
                 }
                 long sec = Math.max(0, (SystemClock.elapsedRealtime() - recStart) / 1000);
                 String t = String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60);
-                label.setText(tr("正在录音 ") + t + " / 02:00");
-                btn.setText(tr("■ 结束录音 ") + t);
+                label.setText(String.format(Locale.getDefault(), "%s%s / 02:00", tr("正在录音 "), t));
+                btn.setText(String.format(Locale.getDefault(), "%s%s", tr("■ 结束录音 "), t));
                 dot.setAlpha(n % 6 < 3 ? 1f : 0.25f);
                 System.arraycopy(hist, 1, hist, 0, hist.length - 1);
                 hist[hist.length - 1] = Math.max(4, BoardMedia.recordPeak);
@@ -3640,10 +3711,12 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
         else if (req == REQ_DICTATE_SHORTCUT && shortcutEditor != null) shortcutEditor.setText(trimmed);
         else if (req == REQ_DICTATE_DRAFT && editor != null) {
             String cur = editor.getText().toString();
-            editor.setText(cur.isEmpty() ? trimmed : (cur + "\n" + trimmed));
+            String next = cur.isEmpty() ? trimmed : (cur + "\n" + trimmed);
+            editor.setText(next);
         } else if (req == REQ_DICTATE_QUICK_REPLY && quickReplyEditor != null) {
             String cur = quickReplyEditor.getText().toString();
-            quickReplyEditor.setText(cur.isEmpty() ? trimmed : (cur + " " + trimmed));
+            String next = cur.isEmpty() ? trimmed : (cur + " " + trimmed);
+            quickReplyEditor.setText(next);
         }
     }
 

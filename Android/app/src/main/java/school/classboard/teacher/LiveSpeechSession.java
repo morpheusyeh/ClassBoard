@@ -122,6 +122,9 @@ final class LiveSpeechSession {
                 BoardApi.exchangeRoom(room, "scene", body, null, "api", true, true);
             }
         } catch (InterruptedException ignored) {
+        } catch (SecurityException denied) {
+            // 白板可能已收到开始命令，仍由 finally 关闭通道并释放麦克风。
+            if (active) endNote = "请允许麦克风权限后重试。";
         } catch (Exception e) {
             if (active) endNote = e.getMessage() == null ? "实时讲话中断。" : e.getMessage();
         } finally {

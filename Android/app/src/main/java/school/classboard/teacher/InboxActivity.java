@@ -3,6 +3,7 @@
 package school.classboard.teacher;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.*;
 import android.content.pm.PackageManager;
@@ -577,7 +578,9 @@ public final class InboxActivity extends AppearanceActivity {
             @Override public void onTextChanged(CharSequence s, int st, int b, int c) {}
             @Override public void afterTextChanged(Editable s) {
                 replyDraft = s.toString();
-                if (charCountView != null) charCountView.setText(replyDraft.length() + " / 300");
+                if (charCountView != null) {
+                    charCountView.setText(String.format(Locale.getDefault(), "%d / 300", replyDraft.length()));
+                }
             }
         });
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, -2, 1);
@@ -904,18 +907,7 @@ public final class InboxActivity extends AppearanceActivity {
             }
         });
         iv.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> applyMatrix.run());
-        iv.setOnTouchListener((v, e) -> {
-            sgd.onTouchEvent(e);
-            int act = e.getActionMasked();
-            if (act == MotionEvent.ACTION_DOWN) { state[3] = e.getX(); state[4] = e.getY(); }
-            else if (act == MotionEvent.ACTION_MOVE && !sgd.isInProgress() && e.getPointerCount() == 1 && state[0] > 1f) {
-                state[1] += e.getX() - state[3];
-                state[2] += e.getY() - state[4];
-                state[3] = e.getX(); state[4] = e.getY();
-                applyMatrix.run();
-            }
-            return true;
-        });
+        attachZoomImageTouch(iv, sgd, state, applyMatrix);
         int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.65f);
         box.addView(iv, new LinearLayout.LayoutParams(-1, h));
         new AlertDialog.Builder(this)
@@ -933,6 +925,36 @@ public final class InboxActivity extends AppearanceActivity {
                     try { startActivityForResult(intent, REQ_SAVE_PHOTO); }
                     catch (ActivityNotFoundException ex) { Toast.makeText(this, "没有可用的文件保存器", Toast.LENGTH_SHORT).show(); }
                 }).show();
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void attachZoomImageTouch(ImageView iv, ScaleGestureDetector sgd, float[] state, Runnable applyMatrix) {
+        final float[] down = new float[2];
+        final boolean[] moved = new boolean[1];
+        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        iv.setOnTouchListener((v, e) -> {
+            sgd.onTouchEvent(e);
+            int act = e.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                down[0] = state[3] = e.getX();
+                down[1] = state[4] = e.getY();
+                moved[0] = false;
+            } else if (act == MotionEvent.ACTION_POINTER_DOWN) {
+                moved[0] = true;
+            } else if (act == MotionEvent.ACTION_MOVE) {
+                if (!moved[0] && Math.hypot(e.getX() - down[0], e.getY() - down[1]) > slop) moved[0] = true;
+                if (!sgd.isInProgress() && e.getPointerCount() == 1 && state[0] > 1f) {
+                    state[1] += e.getX() - state[3];
+                    state[2] += e.getY() - state[4];
+                    state[3] = e.getX();
+                    state[4] = e.getY();
+                    applyMatrix.run();
+                }
+            } else if (act == MotionEvent.ACTION_UP && !moved[0] && !sgd.isInProgress()) {
+                v.performClick();
+            }
+            return true;
+        });
     }
 
     private void startDictation() {

@@ -20,6 +20,8 @@ public class AppearanceActivity extends Activity {
         super.onPause();
     }
 
+    // Lint 31.7.3 未识别 Groovy 配置。构建时校验禁用语言拆分，已核对 AAB 的 LANGUAGE negate。
+    @android.annotation.SuppressLint("AppBundleLocaleChanges")
     @Override protected void attachBaseContext(Context base){
         SharedPreferences p=base.getSharedPreferences("teacher",MODE_PRIVATE);
         Configuration config=new Configuration(base.getResources().getConfiguration());
