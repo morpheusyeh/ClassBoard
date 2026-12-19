@@ -3696,7 +3696,10 @@ public class MainActivity extends AppearanceActivity implements LiveSpeechSessio
             if (result == RESULT_OK) {
                 reloadStore();
                 showingConnectScreen = (activeRoom == null);
-                recreate();
+                // 延迟到主线程下一帧再重建，避免在 onActivityResult 恢复前同步 recreate 触发卡死。
+                handler.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) recreate();
+                });
             }
             return;
         }

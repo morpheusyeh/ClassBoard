@@ -1,5 +1,7 @@
 # 当前开发进度
 
+- 已修复 **Android 端更换外观/语言设置后卡死**（[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java)、[AppearanceActivity.java](Android/app/src/main/java/school/classboard/teacher/AppearanceActivity.java)、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)）：取消脆弱的 `readyCount` 计数跳过，改为与当前偏好值比对后才保存并延迟到下一帧 `recreate()`，并跨重建保留 `RESULT_OK` 通知主页面同步刷新（源码已完成括号配平校验，待 Android 编译与真机复测）。
+
 - v3.6.17 已通过 WSL 回归和全端 Actions 构建，学校服务端及五个下载项均已更新。教室设备升级及真机联调待验收。
 
 - 已完成 **免打扰模式支持即时开启**（Linux 服务端 [storage.c](Linux/native/storage.c) + iOS / Android / Windows 教师端 / 网页 `phone.html` + [docs/protocol.md](docs/protocol.md)）：`quiet` 表自动迁移 `manual` 列，`POST /b/{room}/api/quiet` 支持 `now` 立即开启（保留每日时段）与 `0|0|0` 全部关闭，查询兼容 3/4 段返回，全端新增「立即开启」入口（源码与文档已就绪，待各端编译与真机验收）。

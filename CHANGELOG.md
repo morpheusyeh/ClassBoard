@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- **修复 Android 端更换外观/语言设置后卡死（[SettingsActivity.java](Android/app/src/main/java/school/classboard/teacher/SettingsActivity.java)、[AppearanceActivity.java](Android/app/src/main/java/school/classboard/teacher/AppearanceActivity.java)、[MainActivity.java](Android/app/src/main/java/school/classboard/teacher/MainActivity.java)）**：
+  - 将设置页外观与语言 `Spinner` 监听由计数跳过（`readyCount < 4` / `first`）改为与当前已保存值直接比对，根除初始化或布局重建时额外回调导致的无限 `recreate()` 卡死。
+  - 增加重入保护并将 `recreate()` 延迟到主线程下一帧（避开下拉弹窗关闭与 `onActivityResult` 同步重建冲突），同时跨 `recreate()` 持久化 `RESULT_OK` 并在后台账号元数据未变化时避免中断下拉交互；对 `appearanceFont` 档位做范围钳制（待 Android 编译与真机验收）。
+
 ## v3.6.17
 
 - 学校 Linux 服务已运行 3.6.17，下载中心五项安装包 SHA-256 均与 GitHub Release 清单一致。

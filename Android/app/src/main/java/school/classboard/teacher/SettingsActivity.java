@@ -23,6 +23,7 @@ import java.util.concurrent.Executors;
 public final class SettingsActivity extends AppearanceActivity {
     private static final int REQ_NOTIF = 61;
     private static final int REQ_IMPORT_ASR = 62;
+    private static final String STATE_RESULT_CHANGED = "result_changed";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private BoardSession.Connection activeRoom;
     private String schoolOrigin = "", schoolToken = "", schoolUser = "";
@@ -33,12 +34,41 @@ public final class SettingsActivity extends AppearanceActivity {
     private String serverVer = "—", boardVer = "—";
     private boolean loadingVersions;
     private boolean refreshOnResume;
+    private boolean resultChanged;
+    private boolean recreating;
     private TextView serverVerView, boardVerView, pushStatusView;
 
     private int dp(int n) { return BoardAppearance.dp(this, n); }
 
+    private static int clampIndex(int idx, int size) {
+        if (size <= 0) return 0;
+        return Math.max(0, Math.min(size - 1, idx));
+    }
+
+    private void markChanged() {
+        resultChanged = true;
+        setResult(RESULT_OK);
+    }
+
+    // 延迟到下一帧再 recreate，避免在 Spinner 下拉弹窗尚未关闭时同步重建导致窗口卡死或循环重建。
+    private void scheduleAppearanceRecreate() {
+        if (recreating || isFinishing() || isDestroyed()) return;
+        recreating = true;
+        markChanged();
+        View decor = getWindow() != null ? getWindow().getDecorView() : null;
+        Runnable task = () -> {
+            if (!isFinishing() && !isDestroyed()) recreate();
+        };
+        if (decor != null) decor.post(task);
+        else runOnUiThread(task);
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) {
+            resultChanged = state.getBoolean(STATE_RESULT_CHANGED, false);
+            if (resultChanged) setResult(RESULT_OK);
+        }
         getWindow().setStatusBarColor(ui.bg);
         getWindow().setNavigationBarColor(ui.bg);
         syncLocalSessionState();
@@ -47,6 +77,11 @@ public final class SettingsActivity extends AppearanceActivity {
         render();
         refreshVersions();
         refreshAccountMetadata();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean(STATE_RESULT_CHANGED, resultChanged);
     }
 
     private void syncLocalSessionState() {
@@ -95,12 +130,14 @@ public final class SettingsActivity extends AppearanceActivity {
             final Set<String> finalOwned = owned;
             runOnUiThread(() -> {
                 loadingAccount = false;
-                if (!origin.equals(schoolOrigin) || !token.equals(schoolToken) || isFinishing()) return;
+                if (!origin.equals(schoolOrigin) || !token.equals(schoolToken)
+                        || isFinishing() || isDestroyed() || recreating) return;
+                boolean changed = !finalUser.equals(schoolUser) || !ownedRoomIds.equals(finalOwned);
                 schoolUser = finalUser;
                 BoardSession.prefs(this).edit().putString("user", finalUser).apply();
                 ownedRoomIds.clear();
                 ownedRoomIds.addAll(finalOwned);
-                render();
+                if (changed) render();
             });
         });
     }
@@ -142,6 +179,7 @@ public final class SettingsActivity extends AppearanceActivity {
             String[] res = BoardApi.fetchVersions(target);
             runOnUiThread(() -> {
                 loadingVersions = false;
+                if (isFinishing() || isDestroyed()) return;
                 serverVer = res[0];
                 boardVer = res[1];
                 if (serverVerView != null) serverVerView.setText("服务端：" + serverVer);
@@ -154,6 +192,7 @@ public final class SettingsActivity extends AppearanceActivity {
     }
 
     private void render() {
+        if (recreating || isFinishing() || isDestroyed()) return;
         SharedPreferences prefs = BoardSession.prefs(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -193,58 +232,68 @@ public final class SettingsActivity extends AppearanceActivity {
         // 1. 语言
         LinearLayout langCard = makeCard(page, tr("语言"), false);
         String curLang = prefs.getString(BoardSession.KEY_LANGUAGE, "system");
-        int langIdx = "zh-Hans".equals(curLang) ? 1 : ("en".equals(curLang) ? 2 : 0);
-        Spinner langSpinner = makeSpinner(langCard, "界面语言", new String[]{"跟随系统", "简体中文", "English"}, langIdx);
+        final int initLangIdx = "zh-Hans".equals(curLang) ? 1 : ("en".equals(curLang) ? 2 : 0);
+        Spinner langSpinner = makeSpinner(langCard, "界面语言", new String[]{"跟随系统", "简体中文", "English"}, initLangIdx);
         langSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            boolean first = true;
             @Override public void onNothingSelected(AdapterView<?> p) {}
             @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (first) { first = false; return; }
+                if (recreating || pos == initLangIdx) return;
                 String val = pos == 1 ? "zh-Hans" : (pos == 2 ? "en" : "system");
+                if (val.equals(prefs.getString(BoardSession.KEY_LANGUAGE, "system"))) return;
                 prefs.edit().putString(BoardSession.KEY_LANGUAGE, val).apply();
-                setResult(RESULT_OK);
-                recreate();
+                scheduleAppearanceRecreate();
             }
         });
 
         // 2. 外观
         LinearLayout appearCard = makeCard(page, tr("外观"), false);
-        Spinner themeSpinner = makeSpinner(appearCard, "显示模式", new String[]{"跟随系统", "浅色", "夜间"}, prefs.getInt(BoardSession.KEY_THEME, 0));
-        Spinner fontSpinner = makeSpinner(appearCard, "界面字号", new String[]{"系统字号", "大", "更大"}, prefs.getInt(BoardSession.KEY_FONT, 0));
+        final int curTheme = clampIndex(prefs.getInt(BoardSession.KEY_THEME, 0), 3);
+        final int curFont = clampIndex(prefs.getInt(BoardSession.KEY_FONT, 0), 3);
+        Spinner themeSpinner = makeSpinner(appearCard, "显示模式", new String[]{"跟随系统", "浅色", "夜间"}, curTheme);
+        Spinner fontSpinner = makeSpinner(appearCard, "界面字号", new String[]{"系统字号", "大", "更大"}, curFont);
 
         BoardAppearance.ColorFamily[] families = BoardAppearance.ColorFamily.values();
         String[] famNames = new String[families.length];
         int famIdx = 0;
-        String curFam = prefs.getString(BoardSession.KEY_FAMILY, "ocean");
+        String savedFam = prefs.getString(BoardSession.KEY_FAMILY, "ocean");
         for (int i = 0; i < families.length; i++) {
             famNames[i] = families[i].titleZh;
-            if (families[i].key.equals(curFam)) famIdx = i;
+            if (families[i].key.equals(savedFam)) famIdx = i;
         }
+        final String curFam = families[famIdx].key;
         Spinner famSpinner = makeSpinner(appearCard, "界面色系", famNames, famIdx);
 
         BoardAppearance.TextTone[] tones = BoardAppearance.TextTone.values();
         String[] toneNames = new String[tones.length];
         int toneIdx = 0;
-        String curTone = prefs.getString(BoardSession.KEY_TEXT_TONE, "system");
+        String savedTone = prefs.getString(BoardSession.KEY_TEXT_TONE, "system");
         for (int i = 0; i < tones.length; i++) {
             toneNames[i] = tones[i].titleZh;
-            if (tones[i].key.equals(curTone)) toneIdx = i;
+            if (tones[i].key.equals(savedTone)) toneIdx = i;
         }
+        final String curTone = tones[toneIdx].key;
         Spinner toneSpinner = makeSpinner(appearCard, "正文颜色", toneNames, toneIdx);
 
+        // 以真实值变更作为触发条件，避免初始化/布局重建时 Spinner 额外回调引发无限 recreate 卡死。
         AdapterView.OnItemSelectedListener appearListener = new AdapterView.OnItemSelectedListener() {
-            int readyCount = 0;
             @Override public void onNothingSelected(AdapterView<?> p) {}
             @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                if (readyCount < 4) { readyCount++; return; }
+                if (recreating) return;
+                int nextTheme = clampIndex(themeSpinner.getSelectedItemPosition(), 3);
+                int nextFont = clampIndex(fontSpinner.getSelectedItemPosition(), 3);
+                String nextFam = families[clampIndex(famSpinner.getSelectedItemPosition(), families.length)].key;
+                String nextTone = tones[clampIndex(toneSpinner.getSelectedItemPosition(), tones.length)].key;
+                if (nextTheme == curTheme && nextFont == curFont
+                        && nextFam.equals(curFam) && nextTone.equals(curTone)) {
+                    return;
+                }
                 prefs.edit()
-                        .putInt(BoardSession.KEY_THEME, themeSpinner.getSelectedItemPosition())
-                        .putInt(BoardSession.KEY_FONT, fontSpinner.getSelectedItemPosition())
-                        .putString(BoardSession.KEY_FAMILY, families[famSpinner.getSelectedItemPosition()].key)
-                        .putString(BoardSession.KEY_TEXT_TONE, tones[toneSpinner.getSelectedItemPosition()].key)
+                        .putInt(BoardSession.KEY_THEME, nextTheme)
+                        .putInt(BoardSession.KEY_FONT, nextFont)
+                        .putString(BoardSession.KEY_FAMILY, nextFam)
+                        .putString(BoardSession.KEY_TEXT_TONE, nextTone)
                         .apply();
-                setResult(RESULT_OK);
-                recreate();
+                scheduleAppearanceRecreate();
             }
         };
         themeSpinner.setOnItemSelectedListener(appearListener);
@@ -267,14 +316,15 @@ public final class SettingsActivity extends AppearanceActivity {
             pv.setLayoutParams(plp);
         }
         makeBtn(appearCard, "恢复默认外观", false, () -> {
+            if (recreating) return;
+            if (curTheme == 0 && curFont == 0 && "ocean".equals(curFam) && "system".equals(curTone)) return;
             prefs.edit()
                     .putInt(BoardSession.KEY_THEME, 0)
                     .putInt(BoardSession.KEY_FONT, 0)
                     .putString(BoardSession.KEY_FAMILY, "ocean")
                     .putString(BoardSession.KEY_TEXT_TONE, "system")
                     .apply();
-            setResult(RESULT_OK);
-            recreate();
+            scheduleAppearanceRecreate();
         });
 
         // 3. 安卓原生信息推送
@@ -588,7 +638,7 @@ public final class SettingsActivity extends AppearanceActivity {
                                 ownedRoomIds.addAll(owned);
                                 syncLocalSessionState();
                                 InboxPushManager.syncPushState(this);
-                                setResult(RESULT_OK);
+                                markChanged();
                                 Toast.makeText(this, tr("已创建并同步教室：") + label, Toast.LENGTH_SHORT).show();
                                 render();
                             });
@@ -643,7 +693,7 @@ public final class SettingsActivity extends AppearanceActivity {
                             if (prevActive == null) BoardSession.setActiveConnection(this, paired);
                             runOnUiThread(() -> {
                                 syncLocalSessionState();
-                                setResult(RESULT_OK);
+                                markChanged();
                                 Toast.makeText(this, tr("已添加局域网教室：") + paired.label(), Toast.LENGTH_SHORT).show();
                                 render();
                             });
@@ -705,7 +755,7 @@ public final class SettingsActivity extends AppearanceActivity {
                             mergeSchoolRoomsPreservingActive(st, origin, fresh, prevActiveBase);
                             runOnUiThread(() -> {
                                 syncLocalSessionState();
-                                setResult(RESULT_OK);
+                                markChanged();
                                 Toast.makeText(this, tr("教室名称已同步到服务端"), Toast.LENGTH_SHORT).show();
                                 render();
                             });
@@ -768,7 +818,7 @@ public final class SettingsActivity extends AppearanceActivity {
                                 ownedRoomIds.addAll(owned);
                                 syncLocalSessionState();
                                 InboxPushManager.syncPushState(this);
-                                setResult(RESULT_OK);
+                                markChanged();
                                 Toast.makeText(this, tr("已从服务端删除教室"), Toast.LENGTH_SHORT).show();
                                 render();
                             });
@@ -800,7 +850,7 @@ public final class SettingsActivity extends AppearanceActivity {
                     }
                     BoardSession.save(this, st);
                     syncLocalSessionState();
-                    setResult(RESULT_OK);
+                    markChanged();
                     render();
                 }).show();
     }
@@ -822,7 +872,7 @@ public final class SettingsActivity extends AppearanceActivity {
                     }
                     syncLocalSessionState();
                     InboxPushManager.syncPushState(this);
-                    setResult(RESULT_OK);
+                    markChanged();
                     render();
                 }).show();
     }
@@ -875,7 +925,7 @@ public final class SettingsActivity extends AppearanceActivity {
                     BoardSession.setActiveConnection(this, store.rooms.isEmpty() ? null : store.rooms.get(0));
                     BoardApi.logoutAsync(origin, token);
                     InboxPushManager.syncPushState(this);
-                    setResult(RESULT_OK);
+                    markChanged();
                     finish();
                 }).show();
     }
@@ -913,7 +963,7 @@ public final class SettingsActivity extends AppearanceActivity {
         ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
         ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         sp.setAdapter(ad);
-        if (selected >= 0 && selected < items.length) sp.setSelection(selected);
+        if (selected >= 0 && selected < items.length) sp.setSelection(selected, false);
         sp.setMinimumHeight(dp(36));
         sp.setBackground(ui.rounded(this, ui.field, 10));
         sp.setPadding(dp(8), dp(2), dp(8), dp(2));

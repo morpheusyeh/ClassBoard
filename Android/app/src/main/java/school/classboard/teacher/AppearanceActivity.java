@@ -26,7 +26,8 @@ public class AppearanceActivity extends Activity {
         int theme=p.getInt("appearanceTheme",0);
         if(theme!=0)config.uiMode=(config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
             | (theme==2 ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
-        config.fontScale*=1f+0.15f*p.getInt("appearanceFont",0);
+        int fontLevel=Math.max(0,Math.min(2,p.getInt("appearanceFont",0)));
+        config.fontScale*=1f+0.15f*fontLevel;
         String lang=p.getString(BoardSession.KEY_LANGUAGE,"system");
         if("en".equals(lang))config.setLocale(Locale.ENGLISH);
         else if("zh-Hans".equals(lang))config.setLocale(Locale.SIMPLIFIED_CHINESE);
